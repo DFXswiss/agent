@@ -137,11 +137,15 @@ A confirmed block ("Bounded flapping" below) ends by neither.
 The block holds only while its `identity` is the record's version (`_ACTIVE`), so the end concerns that version
 alone; a write that kept the login leaves its block to be ended by the same fact (`_SAME_LOGIN`), which then shows
 that this login works, while the block itself holds no more. The block of an own subscription ends with that write and
-is never changed again: there the kept reading shows it (`agent_hub.models.refused_login`). **Bounded flapping**: the
-usage endpoint may accept a token whose model requests the provider refuses. Then a reading would end each block and
-the sessions placed there would be refused again, at the cost of a session each time. Two rules bound that,
-both read from stored rows only (`ended_by`, `identity`, `at`, `ended_at`, the `success` rows of
-`hub.access_observation`, the placements of `hub.session_access`): the hub answers from its database.
+is never changed again: there the kept reading shows it (`agent_hub.models.refused_login`). The key of an own
+subscription names its owner, so its block names the record it was made for (`identity`), and everything a block proves
+it proves of that record alone (`OF_RECORD`); it goes with the record when that is moved (`_follow`). A block the hub
+kept before 2027-01-01 names none: it proves nothing, and the next reading or stored record ends it.
+
+**Bounded flapping**: the usage endpoint may accept a token whose model requests the provider refuses. Then a reading
+would end each block and the sessions placed there would be refused again, at the cost of a session each
+time. Two rules bound that, both read from stored rows only (`ended_by`, `identity`, `at`, `ended_at`, the `success`
+rows of `hub.access_observation`, the placements of `hub.session_access`): the hub answers from its database.
 
 - **Probation** (`probation`): after a reading or an answered request ended the newest block of the record's current
   version, the record is unproven until an answered request on it made after that end (`worked` keeps it as a row
@@ -654,7 +658,9 @@ def carry(connection: Connection, key: str, record: UUID, now: datetime) -> int:
     """The own subscription kept under `key` (`own_key`) is limited under its record's ID from now on
     (`agent_hub.subscriptions.store.carry`): its `exhausted` marks that still hold are kept there as well, without a
     version, so the write that brought this about does not end them - the account is used up whoever it serves. A
-    block is not taken over: a new version of a record ends it. The number of marks."""
+    block holds no more there: a new version of a record ends it. What it proves of the login goes along (`_follow`).
+    The number of marks."""
+    _follow(connection, key, str(record), record, now)
     return int(connection.execute(_CARRIED, {"record": str(record), "key": key, "now": now}).rowcount)
 
 
@@ -691,8 +697,9 @@ def end_reported(connection: Connection, owner: UUID, now: datetime) -> None:
 def carry_back(connection: Connection, record: UUID, key: str, now: datetime) -> int:
     """The other way of `carry`: the record is its owner's own subscription from now on and limited under `key`. The
     marks an earlier own subscription left there end, those of the record that still hold are kept there, and they end
-    under its ID, so that a later `carry` finds one truth. An ended mark is ended by the new version. The number of
-    marks kept."""
+    under its ID, so that a later `carry` finds one truth. An ended mark is ended by the new version. What its blocks
+    prove of the login goes along (`_follow`). The number of marks kept."""
+    _follow(connection, str(record), key, record, now)
     connection.execute(_RENEWED_MARKS, (now, ENDED_BY_VERSION, key, now))
     kept = int(connection.execute(_CARRIED, {"record": key, "key": str(record), "now": now}).rowcount)
     connection.execute(_RENEWED_MARKS, (now, ENDED_BY_VERSION, str(record), now))
@@ -884,9 +891,7 @@ def _own_replaced(connection: Connection, seen: Observed, key: str) -> bool | No
     or the owner has no such record."""
     if seen.record_version is None:
         return None
-    family, owner = owned(key)
-    kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
-    row = connection.execute(_OWN_VERSION, (owner, kind)).fetchone()
+    row = connection.execute(_OWN_VERSION, _own_login(key)).fetchone()
     return None if row is None else int(row[0]) != seen.record_version
 
 
@@ -902,14 +907,19 @@ FIRST_SUBSCRIPTION = "claude_subscription"
 _WRITTEN = "SELECT 1 FROM hub.credential WHERE id = %s AND updated_at > %s"
 
 
+def _own_login(key: str) -> tuple[str, str]:
+    """The owner and the credential kind of the own subscription `key` names (`own_key`)."""
+    family, owner = owned(key)
+    return owner, FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
+
+
 def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
     """The subscription record of the access `key` was written after `since` (the owner's own record of the key's
     program, or the record of the organization the key names): the refused request may still have carried the token
     its renewal revoked, so the refusal is no fact about the record of now. A removed record has
     no write."""
     if key.startswith(OWN):
-        family, owner = owned(key)
-        kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
+        owner, kind = _own_login(key)
         connection.execute(_OWNER_SHARED, (owner,))
         return connection.execute(_RENEWED, (owner, kind, since)).fetchone() is not None
     if RECORD_RE.fullmatch(key):
@@ -925,11 +935,13 @@ _OBSERVED = (
 _LIMITED = (
     "INSERT INTO hub.access_limit (id, access_key, kind, model, identity, at, until, org_id, session_id, device_id,"
     " created_at, reason) VALUES (%(id)s, %(key)s, %(kind)s, %(model)s,"
-    " (SELECT COALESCE(%(identity)s::text, version::text) FROM hub.credential WHERE id = %(record)s), %(at)s,"
-    " %(until)s, %(org)s, %(session)s, %(device)s, %(now)s, %(reason)s)"
+    " COALESCE((SELECT COALESCE(%(identity)s::text, version::text) FROM hub.credential WHERE id = %(record)s),"
+    " (SELECT id::text FROM hub.credential WHERE owner_id = %(owner)s::uuid AND kind = %(login)s::text"
+    " AND is_primary)), %(at)s, %(until)s, %(org)s, %(session)s, %(device)s, %(now)s, %(reason)s)"
 )
-"""A limit of a record carries the version the observation names (`record_version`), else the record's version now;
-a limit of a removed record or of another access carries none."""
+"""A limit of a record carries the version the observation names (`record_version`), else the record's version now. A
+block of an own subscription carries the ID of the record it was judged for (`OF_RECORD`): its key names the owner,
+whose marked record may be another one later. A limit of a removed record or of another access carries none."""
 _OPEN = (
     " AND o.at > COALESCE((SELECT max(x.at) FROM hub.access_observation x WHERE x.access_key = %(key)s"
     " AND x.status = 'success'), '-infinity')"
@@ -960,7 +972,12 @@ def _limit(
     record = key if RECORD_RE.fullmatch(key) else None
     # a version only stamps a record that exists (the statement reads it from the record's row)
     named = None if seen.record_version is None else str(seen.record_version)
+    own: tuple[str | None, str | None] = (None, None)
+    if kind == BLOCKED and key.startswith(OWN):
+        own = _own_login(key)
     values = {
+        "owner": own[0],
+        "login": own[1],
         "id": uuid7(int(now.timestamp() * 1000)),
         "key": key,
         "kind": kind,
@@ -1132,29 +1149,76 @@ _WORKS = (
 made before `at`, of that version, which was written before `at`, or of an earlier version with the same login
 (`_SAME_LOGIN`). Such a block holds no more, but its end is the fact that shows the login works
 (`agent_hub.models.refused_login`)."""
+OF_RECORD = "({limit}.access_key = {record} OR {limit}.identity = {record})"
+"""SQL over a block `limit`: it is one of the record with the ID `record` (text). A block under the record's own key is;
+one under the key of an own subscription is when it names the record (`_LIMITED`). One that names none - the hub before
+2027-01-01 kept only the owner - is a block of no record: it holds until its end as any other, and proves nothing."""
+_SHOWN_BY = f"('{ENDED_BY_READING}', '{ENDED_BY_SUCCESS}')"
+"""The ends of a block that show that its login worked; a new version alone shows nothing."""
 _CONFIRMED = (
-    "SELECT 1 FROM (SELECT e.at, max(e.ended) OVER (PARTITION BY e.access_key ORDER BY e.moment, e.at IS NOT NULL)"
-    " AS ended FROM (SELECT p.access_key, NULL::timestamptz AS at, p.ended_at AS moment, p.ended_at AS ended"
-    " FROM hub.access_limit p WHERE p.access_key = ANY({keys}) AND p.kind = 'blocked' AND p.ended_by IS NOT NULL"
-    " AND p.ended_at >= {login} UNION ALL SELECT b.access_key, b.at, o.decided_at, NULL FROM hub.access_limit b"
+    "SELECT f.at, f.ended FROM (SELECT e.at, max(e.ended) OVER (ORDER BY e.moment, e.at IS NOT NULL) AS ended"
+    " FROM (SELECT NULL::timestamptz AS at, p.ended_at AS moment, p.ended_at AS ended"
+    " FROM hub.access_limit p WHERE p.access_key = ANY({keys}) AND p.kind = 'blocked' AND "
+    + OF_RECORD.replace("{limit}", "p")
+    + f" AND p.ended_by IN {_SHOWN_BY}"
+    " AND p.ended_at >= {login} UNION ALL SELECT b.at, o.decided_at, NULL FROM hub.access_limit b"
     " CROSS JOIN LATERAL (SELECT x.decided_at FROM hub.access_decision x WHERE x.session_id = b.session_id"
     " AND x.decided_at <= b.at ORDER BY x.decided_at DESC, x.seq DESC LIMIT 1) o"
-    " WHERE b.access_key = ANY({keys}) AND b.kind = 'blocked' AND b.at >= {login} AND {made}) e) f"
-    " WHERE f.ended > f.at - %(within)s"
+    " WHERE b.access_key = ANY({keys}) AND b.kind = 'blocked' AND "
+    + OF_RECORD.replace("{limit}", "b")
+    + " AND b.at >= {login} AND {made}) e) f WHERE f.ended > f.at - %(within)s"
 )
-"""The confirmed blocks of the access keys `keys` since a login was written at `login`, those `made` selects, ended or
-not (module docstring, "Confirmation"): a reading or an answered request ended an earlier block of the login within
-`CONFIRMED_WITHIN` before it, and the refused session ran on an order made since that end. The ends and the orders the
-blocks were made on are sorted together, so each order finds the newest end before it in one pass: a long history is
-read once and not once per block."""
+"""The confirmed blocks of `record` under the access keys `keys` since its login was written at `login`, those `made`
+selects, ended or not (module docstring, "Confirmation"): a reading or an answered request ended an earlier block of the
+login within `CONFIRMED_WITHIN` before it, and the refused session ran on an order made since that end. A block of
+another record of the same owner is neither (`OF_RECORD`). The ends and the orders the blocks were made on are sorted
+together, so each order finds the newest end before it in one pass: a long history is read once and not once per
+block."""
 _UNCONFIRMED = (
     " AND NOT EXISTS ("
-    + _CONFIRMED.format(keys="ARRAY[l.access_key]", login=_LOGIN_AT, made="b.at < %(at)s")
+    + _CONFIRMED.format(keys="ARRAY[l.access_key]", record="c.id::text", login=_LOGIN_AT, made="b.at < %(at)s")
     + ")"
 )
 """Only while no block of the login that the record `c` holds is confirmed (`_CONFIRMED`): a confirmed one proves that
 the provider refuses this login, whichever version of it the block `l` was made for and whichever order its session
 ran on."""
+_FOLLOW = (
+    "WITH login AS MATERIALIZED (SELECT "
+    + _LOGIN_AT
+    + " AS written FROM hub.credential c WHERE c.id = %(record)s::uuid), proof AS MATERIALIZED ("
+    + _CONFIRMED.format(
+        keys="ARRAY[%(key)s::text]",
+        record="%(record)s::text",
+        login="(SELECT w.written FROM login w)",
+        made="b.at <= %(now)s",
+    )
+    + " ORDER BY f.at DESC LIMIT 1), newest AS MATERIALIZED (SELECT max(n.ended_at) AS ended FROM hub.access_limit n"
+    " WHERE n.access_key = %(key)s::text AND n.kind = 'blocked' AND "
+    + OF_RECORD.format(limit="n", record="%(record)s::text")
+    + f" AND n.ended_by IN {_SHOWN_BY} AND n.ended_at >= (SELECT w.written FROM login w))"
+    " INSERT INTO hub.access_limit (id, access_key, kind, identity, at, ended_at, ended_by, org_id, session_id,"
+    " device_id, created_at) SELECT gen_random_uuid(), %(to)s::text, 'blocked', %(named)s::text, l.at,"
+    " COALESCE(l.ended_at, GREATEST(l.at, %(now)s)), COALESCE(l.ended_by, 'version'), l.org_id, l.session_id,"
+    " l.device_id, l.created_at FROM hub.access_limit l WHERE l.access_key = %(key)s::text AND l.kind = 'blocked' AND "
+    + OF_RECORD.format(limit="l", record="%(record)s::text")
+    + " AND (l.at = (SELECT p.at FROM proof p) OR l.ended_at = (SELECT p.ended FROM proof p)"
+    " OR l.ended_at = (SELECT n.ended FROM newest n)) AND NOT EXISTS (SELECT 1 FROM hub.access_limit k"
+    " WHERE k.access_key = %(to)s::text AND k.kind = 'blocked' AND k.at = l.at AND k.session_id = l.session_id AND "
+    + OF_RECORD.format(limit="k", record="%(record)s::text")
+    + ")"
+)
+"""What the blocks of a record under `key` prove of the login it holds, kept once more under `to`: the newest confirmed
+block with the end it followed, and the newest end a further block may follow. Each is ended there - a block that still
+held ends with the move (`version`) -, so none holds for anybody and none is a proof of more than it was."""
+
+
+def _follow(connection: Connection, key: str, to: str, record: UUID, now: datetime) -> None:
+    """The record is limited under `to` instead of `key` from now on, with the same login: its blocks go on to prove
+    there what they proved (`_FOLLOW`). A login the provider really refused stays the refused one, and a reading ends
+    no later block of it, until a new login."""
+    named = None if to == str(record) else str(record)
+    values = {"key": key, "to": to, "record": str(record), "named": named, "now": now, "within": CONFIRMED_WITHIN}
+    connection.execute(_FOLLOW, values)
 
 
 def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
@@ -1205,8 +1269,7 @@ def read(
     if RECORD_RE.fullmatch(key):
         ended += _works(connection, key, fetched, ENDED_BY_READING)
     elif key.startswith(OWN):
-        family, owner = owned(key)
-        kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
+        owner, kind = _own_login(key)
         values = {
             "at": fetched,
             "cause": ENDED_BY_READING,
@@ -1220,7 +1283,8 @@ def read(
 
 
 _OWN_WORKS = (
-    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
+    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = CASE WHEN l.identity <> c.id::text"
+    " THEN 'version' ELSE %(cause)s::text END FROM hub.credential c"
     " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
     " AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s" + _UNCONFIRMED
 )
@@ -1228,6 +1292,10 @@ _OWN_WORKS = (
 reading of it, `read`): made before `at`, while that version was written before `at`. The usage endpoint accepted the
 token of the current version, so a block made of one wrong `401`/`403` keeps no session of the owner away beyond the
 next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session.
+
+The key names the owner, the block the record it was made for. A block of a former marked record proves nothing of the
+present one (`OF_RECORD`): it never confirms one of it, and the reading ends it as a limit of a login that is gone
+(`version`), which shows nothing of that other login. One that names no record ends with the reading as well.
 
 Only a block that is not confirmed, by the rule of a record of the organization (`_UNCONFIRMED`, "Bounded flapping" of
 the module docstring): a block made within `CONFIRMED_WITHIN` after a reading ended an earlier block of the same login
@@ -1242,17 +1310,29 @@ session, which confirms the block - not one round after every reading (Review 2 
 
 _DOUBTED = (
     "SELECT EXISTS ("
-    + _CONFIRMED.format(keys="%(keys)s", login="%(login)s", made="(%(later)s OR b.at < %(at)s)")
-    + ") OR %(later)s AND EXISTS (SELECT 1 FROM hub.access_limit l WHERE l.access_key = ANY(%(keys)s)"
-    " AND l.kind = 'blocked' AND l.at >= GREATEST(%(login)s, %(at)s))"
+    + _CONFIRMED.format(
+        keys="%(keys)s", record="%(record)s::text", login="%(login)s", made="(%(later)s OR b.at < %(at)s)"
+    )
+    + ") OR %(later)s AND EXISTS (SELECT 1 FROM hub.access_limit l WHERE l.access_key = ANY(%(keys)s) AND "
+    + OF_RECORD.format(limit="l", record="%(record)s::text")
+    + " AND l.kind = 'blocked' AND l.at >= GREATEST(%(login)s, %(at)s))"
 )
 
 
-def doubted(connection: Connection, keys: Sequence[str], login: datetime, at: datetime, *, later: bool) -> bool:
-    """A readable reading at `at` does not show that the login written at `login` works: a block of `keys` since then,
-    ended or not, is confirmed (`_CONFIRMED`) - a later one that is not proves nothing else - or, with `later`, one was
-    made after the reading. Without `later` the blocks after it are left out."""
-    values = {"keys": list(keys), "login": login, "at": at, "later": later, "within": CONFIRMED_WITHIN}
+def doubted(
+    connection: Connection, keys: Sequence[str], record: UUID, login: datetime, *, at: datetime, later: bool
+) -> bool:
+    """A readable reading at `at` does not show that the login of `record`, written at `login`, works: a block of the
+    record under `keys` since then, ended or not, is confirmed (`_CONFIRMED`) - a later one that is not proves nothing
+    else - or, with `later`, one was made after the reading. Without `later` the blocks after it are left out."""
+    values = {
+        "keys": list(keys),
+        "record": str(record),
+        "login": login,
+        "at": at,
+        "later": later,
+        "within": CONFIRMED_WITHIN,
+    }
     row = connection.execute(_DOUBTED, values).fetchone()
     return row is not None and bool(row[0])
 

@@ -48,14 +48,16 @@ CHANGED, OTHERS = 200, 100_000
 CALLS = 50
 BLOCKS = 1_000
 ENDED = """
-INSERT INTO hub.access_limit (id, access_key, kind, at, ended_at, ended_by, org_id, session_id, device_id, created_at)
-SELECT gen_random_uuid(), %(key)s, 'blocked', t.at, t.at + interval '5 seconds', c.cause, s.org_id, s.id, s.device_id,
-  t.at
+INSERT INTO hub.access_limit (id, access_key, kind, identity, at, ended_at, ended_by, org_id, session_id, device_id,
+  created_at)
+SELECT gen_random_uuid(), %(key)s, 'blocked', %(record)s, t.at, t.at + interval '5 seconds', c.cause, s.org_id, s.id,
+  s.device_id, t.at
 FROM generate_series(1, %(blocks)s) i CROSS JOIN (VALUES (NULL, 0), ('reading', 300)) c(cause, later)
 JOIN hub.session s ON s.id = (%(sessions)s::uuid[])[1 + i %% cardinality(%(sessions)s::uuid[])]
 CROSS JOIN LATERAL (SELECT %(now)s - make_interval(hours => 1, mins => 10 * i, secs => c.later) AS at) t
 """
-"""Blocks of the sessions' access that ended before the stops, after the login was written and the sessions placed."""
+"""Blocks of the record the sessions ran on that ended before the stops, after the login was written and the sessions
+placed."""
 _ROWS = "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at)"
 CHANGES = (
     # removed further records
@@ -105,10 +107,17 @@ def waiting(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
             keys.bill.meter.desk.transition(session, "idle", refused_login.REASON)
         keys.hub.clock.advance(400)
         _changed(keys, owner)
-        seeded = {"key": keys.own_key(writer), "blocks": BLOCKS, "sessions": sessions, "now": keys.hub.clock()}
+        record = _record_id(keys, writer)
+        seeded = {
+            "key": keys.own_key(writer),
+            "record": record,
+            "blocks": BLOCKS,
+            "sessions": sessions,
+            "now": keys.hub.clock(),
+        }
         with keys.hub.pool.connection() as connection, connection.transaction():
             connection.execute(ENDED, seeded)
-        assert _readable(keys, _record_id(keys, writer)) == 0
+        assert _readable(keys, record) == 0
         tables = ("session_transition", "session", "task", "access_limit", "access_decision", "row_history")
         quiet(migrated_db, *(f"hub.{table}" for table in tables))
     yield sessions

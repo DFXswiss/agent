@@ -9,7 +9,8 @@ it: it goes on once the session has an access that works.
   a `blocked` limit of the access ended after it, because a reading or an answered request showed that it works, or
   the newest reading the hub keeps of the record is readable and from after it (`_read_at`): that one counts also where
   the block ended with a write that kept the login, or stayed under the key of the record's former owner. It shows
-  nothing while a block of the login is confirmed or came after it (`agent_hub.models.limits.doubted`). A
+  nothing while a block of the login is confirmed or came after it (`agent_hub.models.limits.doubted`). Only blocks of
+  that very record are asked: the key of an own access names its owner, whose other records prove nothing of it. A
   login written up to `limits.REACH` before the stop counts too: the refused request may still have carried the former
   token. A write that keeps the login - a new name, a new key, a transfer - is no renewal
   (`agent_hub.credentials.records.LOGIN_AT`), nor is a new order for the same record. An own access names no record, so
@@ -209,23 +210,19 @@ def _works_again(
     connection: Connection, record: Record, order: Order, former: Order | None, stopped_at: datetime
 ) -> bool:
     """The refused login of `record`, which `order` names again, was written or shown to work since the stop (module
-    docstring); `former` is the order in effect then."""
-    keys = [order.key] if order.key else []
+    docstring); `former` is the order in effect then, whose key holds the blocks of a record that moved since."""
+    keys = list(dict.fromkeys(named.key for named in (order, former) if named is not None and named.key))
     if record.login_at > stopped_at - limits.REACH or _ended_since(connection, keys, record) > stopped_at:
         return True
     read = _read_at(connection, keys, record, later=True)
-    if read is None or read <= stopped_at:
-        return False
-    # the blocks of the refused access itself, when the record moved since: what came later there is another login's
-    left = [former.key] if former is not None and former.key and former.key != order.key else []
-    until = min(read, stopped_at + limits.REACH)
-    return not left or not limits.doubted(connection, left, record.login_at, until, later=False)
+    return read is not None and read > stopped_at
 
 
 _SHOWN = (limits.ENDED_BY_READING, limits.ENDED_BY_SUCCESS)
 """The ends of a `blocked` limit that show that the login works; a new version of the record alone shows nothing."""
 _UNBLOCKED = (
-    "SELECT max(ended_at) FROM hub.access_limit WHERE access_key = ANY(%s) AND kind = %s AND ended_by = ANY(%s)"
+    "SELECT max(l.ended_at) FROM hub.access_limit l WHERE l.access_key = ANY(%(keys)s) AND l.kind = %(kind)s"
+    " AND l.ended_by = ANY(%(shown)s) AND " + limits.OF_RECORD.format(limit="l", record="%(record)s::text")
 )
 
 
@@ -247,9 +244,9 @@ def _read_at(connection: Connection, keys: list[str], record: Record, *, later: 
         return None
     row = connection.execute(_READ, (record.id,)).fetchone()
     at: datetime | None = None if row is None else row[0]
-    if at is None or at <= record.login_at or limits.doubted(connection, keys, record.login_at, at, later=later):
+    if at is None or at <= record.login_at:
         return None
-    return at
+    return None if limits.doubted(connection, keys, record.id, record.login_at, at=at, later=later) else at
 
 
 def _works_since(connection: Connection, keys: list[str], record: Record) -> datetime:
@@ -259,9 +256,10 @@ def _works_since(connection: Connection, keys: list[str], record: Record) -> dat
 
 
 def _ended_since(connection: Connection, keys: list[str], record: Record) -> datetime:
-    """When the login of `record` was written (`Record.login_at`), or the newest end of a `blocked` limit of one of its
-    access keys by a reading or an answered request (`_SHOWN`) after it."""
-    ((ended,),) = connection.execute(_UNBLOCKED, (keys, limits.BLOCKED, list(_SHOWN))).fetchall()
+    """When the login of `record` was written (`Record.login_at`), or the newest end of one of its `blocked` limits
+    under `keys` by a reading or an answered request (`_SHOWN`) after it, never one of another record of its owner."""
+    values = {"keys": keys, "kind": limits.BLOCKED, "shown": list(_SHOWN), "record": str(record.id)}
+    ((ended,),) = connection.execute(_UNBLOCKED, values).fetchall()
     return record.login_at if ended is None else max(record.login_at, ended)
 
 

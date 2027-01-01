@@ -76,14 +76,16 @@ ON CONFLICT (credential_id) DO NOTHING
 
 BLOCKS = 5_000
 _BLOCKS = """
-INSERT INTO hub.access_limit (id, access_key, kind, at, ended_at, ended_by, org_id, session_id, device_id, created_at)
-SELECT gen_random_uuid(), %(key)s, 'blocked', t.at, t.at + interval '5 seconds', c.cause, s.org_id, s.id, s.device_id,
-  t.at
+INSERT INTO hub.access_limit (id, access_key, kind, identity, at, ended_at, ended_by, org_id, session_id, device_id,
+  created_at)
+SELECT gen_random_uuid(), %(key)s, 'blocked', (SELECT r.id::text FROM hub.credential r
+  WHERE r.owner_id = %(writer)s::uuid AND r.kind = 'openai_subscription' AND r.is_primary), t.at,
+  t.at + interval '5 seconds', c.cause, s.org_id, s.id, s.device_id, t.at
 FROM hub.session s, generate_series(1, %(blocks)s) i CROSS JOIN (VALUES (NULL, 1), ('reading', 2)) c(cause, day)
 CROSS JOIN LATERAL (SELECT %(now)s - make_interval(days => c.day, secs => 10 * i) AS at) t
 WHERE s.id = %(session)s
 """
-"""The ended blocks of the writer's own key of the family (module docstring)."""
+"""The ended blocks of the writer's own key of the family (module docstring), each of the record marked now."""
 
 
 @pytest.fixture(autouse=True)
@@ -123,7 +125,7 @@ def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDa
         with keys.hub.pool.connection() as connection, connection.transaction():
             connection.execute(_READINGS, values)
             key = limits.own_key(keys.bill.scene.writer.id, FAMILY)
-            connection.execute(_BLOCKS, {"key": key, "blocks": BLOCKS, "now": _now(keys), "session": codex})
+            connection.execute(_BLOCKS, {**values, "key": key, "blocks": BLOCKS, "session": codex})
             # the login is older than all of these blocks
             connection.execute(
                 "UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s",

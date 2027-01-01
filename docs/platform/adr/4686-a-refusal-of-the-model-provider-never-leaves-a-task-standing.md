@@ -88,6 +88,14 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   A reading shows nothing while any block of the login is confirmed or one is later than the reading (`agent_hub.models.limits.doubted`).
   A block is confirmed by the time of the login and not by the version, for an own subscription and for one of an organization alike, so a write that keeps the login changes nothing of it.
   Once one is confirmed, no reading and no answered request ends a later block of that login either (`agent_hub.models.limits._CONFIRMED`).
+  Every block belongs to one record, and only the blocks of a record prove something of its login (`agent_hub.models.limits.OF_RECORD`).
+  The key of an own subscription names its owner, so a block under it names the record it was made for in `identity` of `hub.access_limit`.
+  A block of another record of that owner, one that was marked before or that moved away, confirms nothing of the marked one.
+  When a record changes its access key with a transfer or another use, its newest confirmed block, the end that one followed and its newest end by a reading go along as ended blocks (`agent_hub.models.limits._follow`).
+  So a login the provider really refuses stays refused after a move, and a single refusal ends with the next reading there too.
+  Blocks of own subscriptions from before 2027-01-01 name no record and are not assigned one afterwards, because the hub cannot tell reliably which it was.
+  Such a block holds on, proves nothing, and ends with the next readable reading or with the next stored record, also when it was confirmed before.
+  A login that is really refused then costs one more round until a block that names it is confirmed.
   After an unnamed renewal of an older runner a confirmed block therefore counts on until a renewal that is named, or a new login.
   The refused login is the one of the record the session ran on at the stop.
   For an own subscription or API key that is the record its owner had marked then, also when it was removed or moved since (`agent_hub.models.refused_login.record_of`).
