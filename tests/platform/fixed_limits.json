@@ -2001,7 +2001,6 @@
    "TASKS_MAX": "page"
   },
   "src/agent_hub/sessions/work.py": {
-   "OPERATIONS_MAX": "page",
    "WAITS_MAX": "answer"
   },
   "src/agent_hub/sessions/work_cap.py": {

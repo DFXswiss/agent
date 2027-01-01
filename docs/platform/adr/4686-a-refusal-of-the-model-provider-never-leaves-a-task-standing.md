@@ -185,8 +185,9 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A restarted runner no longer knows which credential was refused, so it tries the one it finds once.
 - The parent's device knows the wait of a subagent on another device as of its last read of the device state; a new time of the next try reaches it with the next read.
 - A turn on another device whose end arrived counts as running until its last outputs settled, at most 30 seconds.
-- The stored state of the task stays `idle` with the class of the refusal while the continuation is due; the record says that it waits.
-  The storage of waits in `task.state` and the record `working/github_wait` belong to the code pull request of E-106.
+- The stored state of the task is `pending` with the reason `model_retry` while the continuation is due and nothing else of the task waits ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 5).
+  Once nothing continues it, the state is `idle` with the class of the refusal; the continuation finds the task in both forms.
+  The record `working/github_wait` belongs to the code pull request of E-106.
 - The record for a silent device of a task without an open pull request (unknown instead of waiting for a person) belongs to the same code pull request.
 - A runner shares an answer only among its own sessions, so each device asks for itself.
 - An access without a key, such as an API key, shares no answer.
