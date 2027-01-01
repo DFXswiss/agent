@@ -587,9 +587,9 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
 def test_a_pull_request_another_session_of_the_account_may_have_opened_is_an_adoption(store_dsn: str) -> None:
     """Follow-up of #4598: the same GitHub account does not tell two sessions apart, so a pull request found after a
     lost answer is the session's own creation only while no operation of another session for the same repository, head
-    and base may have opened it - one that still runs, or whose span holds GitHub's `created_at` - unless that
+    and base may have opened it - one that runs, or that ran and whose span holds GitHub's `created_at` - unless that
     operation's result excludes it (it found one open already, or names another number or another ID; a missing ID
-    excludes nothing)."""
+    excludes nothing). One that never ran, such as a duplicate the hub answered, sent no `POST` and does not count."""
     opened: list[dict[str, Any]] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -663,6 +663,10 @@ def test_a_pull_request_another_session_of_the_account_may_have_opened_is_an_ado
             for result in excluding:
                 await others("succeeded", result)
                 assert not await adopted(), result
+            # the other session's executor never ran, so it sent no POST
+            for state in ("received", "accepted", "expired", "duplicate", "denied", "rejected"):
+                await others(state, None)
+                assert not await adopted(), state
             # another head, or a span that does not hold GitHub's time
             await others("failed", None, params={"head": "other"})
             assert not await adopted()

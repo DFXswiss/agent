@@ -317,7 +317,7 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   The read a session made before (`read_before`) compares the ID of the head's repository and the head branch, each
   where both rows name one, and not the ID of the pull request: no read it compares names that ID
   (`github.get_pull_request`, `github.list_commits` and `github.list_reviews` answer without it), so the comparison
-  could never apply; the follow-up of #4598 left it out rather than widen three answers of the API (to-do 184).
+  could never apply; the follow-up of #4598 left it out rather than widen three answers of the API.
   Name and number alone took the new #1 of a repository made anew under the same name for the session's own old #1:
   its adoption was settled without a registration, its link stayed sealed as created, and the merge owner's exemption
   lost the adoption that should deny it.
@@ -328,5 +328,7 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   device names another ID does not count either, and a link of a session on another device is taken as before.
   A creation found again after a lost answer is the session's own only by the author and time window of
   `github.pulls._own`, and since the follow-up of #4598 only while no operation of another session of this device for
-  the same repository, head and base may have opened it (`_other_span`); a session of the same GitHub account on
-  another device is not seen there.
+  the same repository, head and base may have opened it (`_other_span`); only an operation that ran counts there
+  (executing, succeeded or failed), since one the hub answered as a duplicate, denied or rejected, or that expired
+  before its start, sent nothing to GitHub.
+  A session of the same GitHub account on another device is not seen there.
