@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from agent_runner.pings import reconcile, subagent_finished, wake
+from agent_runner.pings.send import Pinger, install
 from agent_runner.subagents import instructions, turns
 from agent_runner.subagents.extensions import FinishedPing
 
@@ -106,6 +107,26 @@ def test_an_end_listed_before_its_delivery_is_acknowledged_with_it(rig: Rig) -> 
         await sees(p, parent, own, "tool")
         await lists(p, parent, 1)
         assert sent(p) == [own]
+        assert await acknowledged(p) == [(own, "hook"), (ping_id(1), "hook")]
+
+    run(rig, body)
+
+
+def test_a_restarted_runner_still_knows_both_ids_of_an_end(rig: Rig) -> None:
+    """The runner restarts between the listed end and its delivery: the new process sends nothing a second time, and
+    acknowledges the delivery under both IDs."""
+
+    async def body(p: PKit) -> None:
+        parent = await p.session(1)
+        own = await instructed(p, parent, FIRST)
+        await tells(p, parent, own)
+        await lists(p, parent, 1)
+        p.pinger = install(p.env.context, Pinger(p.kit.session_env))  # a new process: nothing remembered
+        await lists(p, parent, 1)
+        await tells(p, parent, own)
+        assert sent(p) == [own]
+        assert await acknowledged(p) == []
+        await sees(p, parent, own)
         assert await acknowledged(p) == [(own, "hook"), (ping_id(1), "hook")]
 
     run(rig, body)

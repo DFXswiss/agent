@@ -39,6 +39,7 @@ from agent_runner.pings import note, send
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.outbox.support import item as outbox_item
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -509,6 +510,47 @@ def test_an_old_turn_reported_in_one_batch_with_the_end_hides_no_wake(ops: Ops) 
     ops.desk.transition(session, "working", at=received - timedelta(seconds=900))
     ops.desk.transition(session, "idle", at=received - timedelta(seconds=800))
     assert record(ops, task) == ("blocked", "wake_undelivered")
+
+
+def test_a_batch_sent_again_after_a_restart_of_the_runner_keeps_its_wake(ops: Ops) -> None:
+    """One push holds the beginning and the end of an old turn and the end of the step. Its answer is lost, the runner
+    restarts, sends the stored items again and reports the present state of the session. That is one wake, which stays
+    open until the device acknowledges it: the hub asks again, and the next main session takes it over."""
+    task, session = main_of(ops)
+    operation = step_of(ops, session)
+    rest(ops, session)
+    later(ops, 600)
+    box = ops.outbox
+    first = box.position() + 1
+    result = ops.scene.wg_event(ops.device, "operation.result", ref=operation)
+    end = {
+        "operation_id": operation,
+        "state": "failed",
+        "at": box.now(-300),
+        "result_event_id": str(result["header"]["id"]),
+        "error_code": "upstream_error",
+        "retryable": True,
+    }
+    batch = [
+        box.transition(first, session, "working", at=box.now(-500)),
+        box.transition(first + 1, session, "idle", at=box.now(-400)),
+        box.event(first + 2, result),
+        outbox_item(first + 3, "operation_transition", end),
+    ]
+    assert [status for _seq, status, _error in box.statuses(*batch)] == ["ok"] * 4
+    assert [status for _seq, status, _error in box.statuses(*batch)] == ["replayed"] * 4
+    assert box.statuses(box.transition(first + 4, session, "idle", resync=True)) == [(first + 4, "ok", None)]
+    assert pings(ops, session) == [("operation.finished", operation, 1, True, None)]
+    assert record(ops, task) == ("blocked", "wake_pending")
+    assert listed(ops, session) == [operation]
+    later(ops, steps.WAITS[0].total_seconds())
+    assert steps.wake_due(context(ops)) == 1
+    second = succeeded_by(ops, task, session)
+    assert pings(ops, second) == [("operation.finished", operation, 1, True, None)]
+    assert wakes(ops) == [(operation, "ended", 1), (operation, "again", 2), (operation, "carried", 1)]
+    delivered(ops, second, steps.ping_id(steps.OPERATION, UUID(operation), UUID(second)))
+    later(ops, steps.WAITS[0].total_seconds())
+    assert steps.wake_due(context(ops)) == 0
 
 
 def test_a_device_that_stays_away_is_named(ops: Ops) -> None:
