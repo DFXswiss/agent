@@ -185,6 +185,7 @@ COUNTS: dict[str, int] = {
     "value_usage_foreign": 8,
     "core_pulls": 120,
     "core_list_rows": 700,
+    "red_branch_pulls": 120,
     "measuring_runs": 120,
     "ci_starts": 120,
     "pull_notes": 120,
@@ -246,6 +247,9 @@ glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundre
 list page `/github/:owner/:repo/pull/:number/notes/:org` all, in more than one page.
 `core_list_rows`: the rows of each of the two lists (ADR-2784) of the core repository of `core_pulls`, about those of
 its test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
+`red_branch_pulls`: the pull requests in question of the one cause that turned `main` of the core repository of
+`core_pulls` red (ADR-4679), so the card of its branches shows ten of them and its list page
+`/o/:org/repos/:owner/:name/branches` all.
 `measuring_runs`: the measuring runs of the core repository of `core_pulls` (ADR-2852), one a night, so the page
 `/o/:org/repos/measuring/runs/all` has a dozen pages of the hub, and as many nights without one before them for
 `/o/:org/repos/measuring/nights/all` and as many rows that need a person for `/o/:org/repos/measuring/given/all`.
@@ -864,6 +868,7 @@ class Seeder:
             notes=counts["pull_notes"],
             runs=counts["measuring_runs"],
         )
+        self.red_branch(org, counts["red_branch_pulls"])
         lap("core pulls")
         self.pull_settings(org, founder, [member.id for member in members], counts)
         lap("pull overview, merges and release")
@@ -2575,6 +2580,41 @@ class Seeder:
                 (f"tests/volume-{index % 7}.test.ts", index + 1): skips.KINDS[index % 4] for index in range(count // 10)
             }
             skips.write(connection, read, kinds, at)
+
+    def red_branch(self, org: Org, count: int) -> None:
+        """`main` of the core repository of `core_pulls` is red by a defect of the code (ADR-4679): more failed checks
+        than its card shows, and the first `count` pull requests in question, at most the 200 a cause names - rows as
+        the judge of the branches writes them, inserted directly. The lane runs no GitHub reader and the head has no
+        check, so the judge waits for one and leaves the branch red. A shrunken data set of 0 writes nothing."""
+        if count <= 0:
+            return
+        at = now()
+        head, red = "a" * 40, str(uuid7())
+        checks = [f"volume check {index:02}" for index in range(12)]
+        with self.pool.connection() as connection, connection.transaction():
+            row = connection.execute(
+                "UPDATE hub.core_branch b SET ci = 'failure', light_state = 'red', light_since = %s FROM hub.core_repo r"
+                " WHERE r.id = b.repo_id AND r.org_id = %s AND r.full_name = 'dfxswiss/agent' AND b.name = 'main'"
+                " RETURNING b.id",
+                (at, org.id),
+            ).fetchone()
+            assert row is not None, "core_lists writes the branches"
+            connection.execute(
+                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, seen_at, kinds)"
+                " VALUES (%s, %s, %s, %s, ARRAY['code'])",
+                (row[0], org.id, head, at),
+            )
+            connection.execute(
+                "INSERT INTO hub.core_branch_red (id, org_id, branch_id, since, head_sha, checks)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (red, org.id, row[0], at, head, checks),
+            )
+            connection.execute(
+                "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
+                " first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
+                " VALUES (%s, %s, %s, 'code', 'failed_check', %s, '[]', 0, %s, %s, 0, %s, 0, %s)",
+                (str(uuid7()), org.id, red, at, head, "c" * 40, list(range(1, min(count, 200) + 1)), checks),
+            )
 
     def measuring_runs(self, org: Org, count: int) -> None:
         """`count` nightly measuring runs of the core repository of `core_pulls` (ADR-2852), the newest last night,

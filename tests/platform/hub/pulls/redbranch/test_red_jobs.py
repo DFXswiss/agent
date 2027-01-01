@@ -29,6 +29,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.mirror.support import as_the_mirror
 from tests.platform.hub.pulls.redbranch.support import MAX_AGE, World, sha
 from tests.platform.hub.pulls.test_core_handoff import ORG, double, pull
+from tests.platform.hub.test_volume_cache import Director, script
 
 
 @pytest.fixture
@@ -103,6 +104,29 @@ def test_a_delivery_announces_the_repository_after_its_commit(world: World, woke
     assert (woken, told.TOLD.take()) == ([red_jobs.JOB.name], {repo})
     handoff.enqueue(handoff.Reads(), queue=DirtyQueue(clock=lambda: 0.0))
     assert woken == [red_jobs.JOB.name]
+
+
+@pytest.mark.parametrize(("count", "named"), [(0, None), (12, 12), (250, 200)])
+def test_the_red_branch_of_the_volume_seed_stays_red(
+    world: World, context: Any, pool: Any, monkeypatch: pytest.MonkeyPatch, count: int, named: int | None
+) -> None:
+    """`Seeder.red_branch` of `scripts/hub_test_volume.py`: the list page of the branches has its rows in the volume
+    gate, also after the judge looked at the branch."""
+    volume: Any = script("hub_test_volume")
+    monkeypatch.setattr(volume, "now", world.clock)
+    seeder, org = volume.Seeder(Director(pool)), SimpleNamespace(id=ORG)
+    seeder.core_pulls(org, "abcdef03-0000-7000-8000-000000000003", 3, list_rows=1)
+    seeder.red_branch(org, count)
+    world.clock.advance(3600)
+    red_jobs.Passes().run(context)
+    found = [light for light in store.lights(world.writer, world.org) if light.branch == "main"]
+    if named is None:
+        assert found == []
+        return
+    [light] = found
+    assert light.red is not None
+    [cause] = light.red.causes
+    assert (light.state, light.red.checks_total, cause.kind, cause.pulls_total) == ("red", 12, "code", named)
 
 
 def test_a_push_and_a_result_of_a_listed_branch_name_its_repository(world: World, monkeypatch: Any) -> None:
