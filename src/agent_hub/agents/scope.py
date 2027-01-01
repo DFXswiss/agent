@@ -41,6 +41,10 @@ both kinds of agent of a user with a passkey: a local agent and the hosted orche
 passkey assertion (`needs_confirmation`, `steps_confirmable`, `agent_hub.stepconfirm.gate`). An agent paired to a
 session that is not the hosted orchestrator keeps the refusal, and an account without a passkey keeps the behaviour
 above. The person's confirmation itself is an entry of `EXCEPTIONS`, so no agent confirms a step.
+
+The steps on the approval of production (`PRODUCTION_STEPS`, ADR-5312) are open to the person's agent with full access,
+a local agent and the hosted orchestrator alike, with a proof of its own key; no confirmation of the person decides
+them, and every other agent paired to a session is refused them.
 """
 
 from __future__ import annotations
@@ -65,11 +69,6 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "an agent replaces the recovery code with its signed request instead",
     ("POST", "/v1/me/step-confirmations/{confirmation_id}/confirm"): "the person's confirmation of an agent's step "
     "with a fresh passkey assertion (authenticator): no agent confirms a step of the person (ADR-1750 gap G1)",
-    (
-        "POST",
-        "/v1/workgroups/{wg}/release-approvals",
-    ): "gives a release approval of DFXswiss/agent (ADR-1821): a WebAuthn "
-    "get() of the person's own passkey in the browser; no agent, local or hosted, signs or approves",
     ("POST", "/v1/vnc/{request}/passes"): "gives a pass to the screen of a sandbox to the helper of the web's "
     "button (ADR-106 section 3a): only the signed-in browser asks for it; an agent asks for the screen itself "
     "(section 3b)",
@@ -83,16 +82,6 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "person",
     ("DELETE", "/v1/passkeys/{credential_id}"): "removes a passkey of the account: the account's security stays with "
     "the person",
-    ("POST", "/v1/me/approval-passkeys/register/begin"): "adds an approval key of the release of production: "
-    "a WebAuthn ceremony of the person's authenticator",
-    ("POST", "/v1/me/approval-passkeys/register/finish"): "finishes adding an approval key of the release of "
-    "production (the person's authenticator)",
-    ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): "removes an approval key of the release of production: the "
-    "person's approvals stay with the person",
-    ("POST", "/v1/workgroups/{wg}/deploy-targets"): "registers the keys of a production deploy device and the reader "
-    "key made in the person's browser (ADR-849 section 4): who may approve production stays with the person",
-    ("POST", "/v1/deploy-targets/{id}/signatures"): "stores an approval of a production deploy (ADR-849 section 3): "
-    "sessions and automation never sign, the person's approvals stay with the person",
     ("PUT", "/v1/me/bundles/{slot}"): "replaces a sealed key bundle of the account (its recovery): the account's "
     "security stays with the person",
     ("POST", "/v1/me/credentials/rotate"): "rotates the account's credential key: the account's security stays with "
@@ -121,6 +110,22 @@ tool's generic `api` in a session reaches none of them. Everything else its user
 user; the handlers check the user's rights as for every agent. The writes of the person's laptop bridge are no entry:
 their handler already refuses every agent paired to a session (`agent_hub.hostbridge.service.require_personal`, `403
 forbidden` `personal_agent_only`, ADR-904 section 4)."""
+
+PRODUCTION_STEPS: Mapping[tuple[str, str], str] = {
+    ("POST", "/v1/me/approval-passkeys/register/begin"): "approval_key_add",
+    ("POST", "/v1/me/approval-passkeys/register/finish"): "approval_key_add",
+    ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): "approval_key_remove",
+    ("POST", "/v1/workgroups/{wg}/deploy-targets"): "deploy_target_add",
+    ("POST", "/v1/deploy-targets/{id}/take-over"): "deploy_target_take_over",
+    ("POST", "/v1/deploy-targets/{id}/signatures"): "deploy_sign",
+    ("POST", "/v1/workgroups/{wg}/release-approvals"): "release_approve",
+}
+"""The steps on the approval of production that the person's agent with full access takes like the person (ADR-5312),
+each with the name of its act. A local agent and the hosted orchestrator pass the gate (`agent_allowed`, `full`); every
+other agent paired to a session is refused as before (rule E-72), and the person's step confirmation decides none of
+them. The route itself decides again in its own transaction, binds what it makes to the agent, audits the agent's own
+proof and tells the person (`agent_hub.agents.production.taken`, `agent_hub.agents.proof`). What an agent registers or
+approves here counts only while the agent is active, so it ends with the agent's revocation."""
 
 
 def orchestrator_agent(principal: Principal) -> bool:
@@ -160,17 +165,27 @@ def orchestration_allowed(method: str, path: str, auth: str) -> bool:
 
 
 def agent_allowed(
-    method: str, path: str, auth: str, state: object, *, in_session: bool = False, confirmed_steps: bool = False
+    method: str,
+    path: str,
+    auth: str,
+    state: object,
+    *,
+    in_session: bool = False,
+    confirmed_steps: bool = False,
+    production: bool = False,
 ) -> bool:
     """Whether an agent in `state` may call the route `method path` (path template as declared) of the
     authentication class `auth`; an agent paired to a session (`in_session`) only the routes of
     `orchestration_allowed`, unless the person's step confirmation decides its steps (`confirmed_steps`: the feature
     `step_confirmation` is on and `steps_confirmable` holds; the gate then admits the route only with the person's
-    confirmation of the request, `agent_hub.stepconfirm.gate`). A `HEAD` is decided as the `GET` of the same route."""
+    confirmation of the request, `agent_hub.stepconfirm.gate`). A route of `PRODUCTION_STEPS` only an agent with full
+    access may call (`production`: `steps_confirmable` holds). A `HEAD` is decided as the `GET` of the same route."""
     method = "GET" if method == "HEAD" else method
     if (method, path) in CONFIRMED_ROUTES:
         return state in (CONFIRMED, ACTIVE)
     if state != ACTIVE or (method, path) in EXCEPTIONS:
+        return False
+    if (method, path) in PRODUCTION_STEPS and not production:
         return False
     if in_session and not confirmed_steps and not orchestration_allowed(method, path, auth):
         return False

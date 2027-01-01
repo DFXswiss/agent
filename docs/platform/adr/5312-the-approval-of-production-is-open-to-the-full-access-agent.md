@@ -1,0 +1,167 @@
+# ADR-5312: The approval of production is open to the agent with full access
+
+Status: Accepted (implements group B of [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4); amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) sections 1 to 6 and [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) sections 2, 4, 5 and 13 for the steps named here.
+
+- [KONZEPT](../KONZEPT.md): [E-107](../KONZEPT.md#e-107), [E-91](../KONZEPT.md#e-91), [E-72](../KONZEPT.md#e-72), [E-66](../KONZEPT.md#e-66)
+- Deviates from DESIGN.md: no
+- Summary: A person's own agent with full access registers an approval key, registers a deploy device, signs a deploy and approves a release, each with a proof of its own key.
+  Everything it registers or approves is bound to it, recorded as its act, told to the person at once and counts only while the agent is active.
+  Nobody else gains anything.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## The rule
+
+An agent to which its person has given full access can do everything on the platform that its person can do, with exactly the person's rights.
+Where the person proves a step with a passkey, the agent makes no gesture: the hub accepts the agent's own signature, made with its key under full access ([ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md)).
+A passkey of the person is never copied, a gesture is never imitated, and an act of an agent is never recorded as a gesture of the person.
+An ordinary session, a subagent and an orchestrator made from a session keep their limits (rule E-72).
+
+## Decision
+
+### 1. The steps
+
+`agent_hub.agents.scope.PRODUCTION_STEPS` names the routes of this group and the act of each.
+The request gate admits on them the person's active agent with full access: a locally connected agent, or the hosted orchestrator.
+Every other agent paired to a session is refused there (`403 forbidden`).
+The person's step confirmation decides none of them.
+
+| Step | Route | The agent's proof |
+|---|---|---|
+| B2, an approval key | `POST /v1/me/approval-passkeys/register/begin` and `/finish`, `DELETE /v1/me/approval-passkeys/{credential_id}` | the proof of ADR-4880 over its own key |
+| B3, a deploy device | `POST /v1/workgroups/{wg}/deploy-targets`, `POST /v1/deploy-targets/{id}/take-over` | the signature of its request |
+| B4, a deploy signature | `POST /v1/deploy-targets/{id}/signatures` | the signature of its request, and inside the sealed entry the signature of its approval key |
+| B1, a release approval | `POST /v1/workgroups/{wg}/release-approvals` | the proof of ADR-4880 over the release text |
+| B5, the canary of a release | `POST /v1/tasks` with `release_request` | the approval of B1 |
+
+### 2. One check inside each step
+
+`agent_hub.agents.production.taken` runs in the transaction of the step, after the step locked its own rows.
+It asks `require_active_full` of ADR-4880, which takes the audit lock and then holds the agent's row until the commit.
+So the order of the locks is the one of ADR-4880 section 2, and a revocation comes either before the step, which is then refused and leaves nothing behind, or after it.
+It writes the audit row `agent.proof` with `proof: agent_key`, the person as the actor and the agent beside them, and it returns the notification `agent_act` for the person.
+The caller publishes the notification after its commit, so informing the person neither delays nor stops the step.
+For a browser session `taken` does nothing.
+
+### 3. What an agent makes is bound to it and ends with it
+
+Each thing an agent registers or approves stores the agent's ID and generation:
+
+- the approval key in the agent's own row (`hub.agent.approval_key_at`),
+- a deploy device in `hub.deploy_target.made_by_agent` and `made_by_gen`,
+- a deploy signature in `hub.deploy_entry.by_agent` and `by_gen`,
+- a release approval in `hub.release_approval.agent_id`, `agent_gen` and `proof_id`.
+
+A bound row counts only while its agent is active with that generation.
+Every reader asks for the agent's row in the same statement (`production.alive`), and nothing is copied out of it.
+The revocation of the agent therefore ends all of it in its own transaction, by the one update of the agent's row, on every way an agent is revoked.
+No second statement can be forgotten, none takes a lock against the order of ADR-4880, and the approval tables stay append-only (rule E-66).
+
+What ends:
+
+- **The approval key.** It is no approval key any more; no approval of it counts.
+- **A deploy device.** It reads as retired from the moment of the revocation: it takes no entry, authenticates no device and is no target of a release.
+- **A deploy signature.** The hub hands the entry to no reader and no device any more, and it delivers no release approval.
+- **A release approval whose merge or rollout has not happened.** It counts no longer, at the approval route, at the executor's check right before its write and for the canary.
+  A merge the executor has written stays.
+
+The revocation's audit row and its notification name how many of each ended.
+
+### 4. The approval key of an agent (B2)
+
+A person approves with a passkey.
+An agent approves with its own signing key, the one its certificate names; it makes no new key and holds none of the person.
+
+- `register/begin` of an agent answers a challenge of ADR-4880 over the agent, its key and its person instead of creation options.
+- `register/finish {proof_id, signature}` takes the signature and marks the agent's key as its approval key.
+- The key's public form is an `ssh-ed25519` line, and its fingerprint is the one of that line.
+  `GET /v1/me/approval-passkeys` lists it under `agent_keys` with the agent it belongs to.
+- `DELETE /v1/me/approval-passkeys/{credential_id}` retires it; its credential ID is the SHA-256 of its key blob.
+  An agent also retires a dedicated approval passkey of its person through this route.
+- A key the platform registers counts nowhere by itself.
+  The receiving device lists the keys it takes, and its operator writes that list by hand, for a person's key as for an agent's (ADR-4749 section 6).
+  The hub counts an agent's approval only when the operator's copy of that list names the agent's key for the namespace `dfx-deploy-prd` (`release.trust`, a line of the type `ssh-ed25519`).
+
+The person cannot take an agent's key over.
+The private key stays with the agent, so a key that outlived its agent would be a key in the hands of a revoked agent.
+The person registers a key of their own instead.
+
+### 5. A deploy device (B3)
+
+An agent registers a deploy target through the same route, and the target is bound to it.
+
+`POST /v1/deploy-targets/{id}/take-over` is the step that lets a target outlive the agent.
+A member who writes the workgroup takes the target over, and it is theirs from then on (`taken_over_by`, `taken_over_at`).
+An agent that takes a target over binds it to itself, so it then ends with that agent.
+Only a target that is neither retired nor ended is taken over; an ended one is registered again.
+
+### 6. A deploy signature (B4)
+
+The hub stores sealed entries and opens none.
+What the device verifies is the signature inside the entry, and the agent makes it with its approval key: an SSHSIG of the type `ssh-ed25519` in the namespace `dfx-deploy-prd` over the request text.
+The request text names the target, the commit, a nonce and its end, so one signature holds for one request.
+
+The hub takes a signature entry from an agent only when its `fingerprint` is the one of that agent's own active approval key (`403 forbidden`, `key_not_own`).
+An agent therefore never stores an entry in the name of a passkey.
+
+### 7. A release approval (B1) and its canary (B5)
+
+The agent sends the same body as the person without `credential_id` and `signature`.
+
+1. Without `agent_proof` the hub checks the caller's right and the release text and answers a challenge of ADR-4880: the act `release_approve`, the target `<org>/<request>` and the SHA-256 of the exact text.
+2. With `agent_proof {proof_id, signature}` the hub runs every check of the person's approval.
+   In the place of the passkey it takes the agent's signature over that challenge, once.
+3. The approval counts under the fingerprint of the agent's approval key.
+   That key must be the agent's active approval key (`400 credential_invalid`), the operator's list must name it (`403 forbidden`, `key_not_allowlisted`), and the agent itself must have stored the sealed signature entry in the device's mailbox (`409 conflict`, `signature_undelivered`).
+4. The executor's check right before its write verifies the stored signature again over the statement the hub rebuilds from its own row, and asks that the agent is still active.
+
+A person and their agent are one approver, never two: the approvals of one person count once, whatever keys gave them.
+
+The canary task of a release needs an approval of the caller that counts now; an agent's approval counts for its person.
+
+The person cannot take an approval of an agent over.
+It is a signature of the agent's key, and recording it as the person's own would make an act of an agent a gesture of the person.
+The person approves the same request with a key of their own; both approvals stand side by side.
+
+### 8. Nobody else passes
+
+- **Another user, and the agent of another person.** Every row is read with the person the request acts for; a proof, a key or an entry of another person is unknown (`404 not_found`) or does not verify.
+- **Another organization.** The target of a release approval names the organization, so its proof holds there alone (ADR-4880 section 3).
+- **An ordinary session, a subagent, an orchestrator made from a session.** The gate refuses them the routes of `PRODUCTION_STEPS`, and `taken` would refuse them as well.
+- **A revoked agent.** Its requests are refused (`401 key_revoked`), its open challenges are void, and what it made counts no longer (section 3).
+- **A replayed request.** A request nonce is used once, and a challenge is acted on once.
+- **An altered request.** The request signature covers the whole body, and the proof covers the act, the target and the SHA-256 of the content; another text does not verify.
+
+### 9. Receivers outside the hub
+
+A deploy gate that verifies an approval itself decides on its own list of keys and its own clock.
+ADR-4880 section 7 says what such a receiver checks before it takes an agent on its certificate, and nothing of this decision replaces that.
+A device that fetched a signature entry before the revocation decides without the hub; ADR-4880 names that risk as O2.
+
+## What stays open
+
+- **The key of the hosted orchestrator** lies on a device of the platform (ADR-4880, O1, severity high).
+  Its approvals are as safe as that device until the key never leaves hardware.
+- **A device that already holds an entry** of an agent revoked since acts on its own list (ADR-4880, O2, severity high, accepted).
+  Its operator removes the line of the agent's key, as for a retired passkey.
+
+## Rejected
+
+- **Ending what an agent made by statements of the revocation.**
+  The approval tables are append-only, each way of revoking would have to carry every statement, and the rows of a step would be locked after the agent's row, against the one order of the locks.
+- **A table of approval keys of agents beside the agent's row.**
+  The key is the agent's own, one per agent, and its end is the end of the agent.
+- **An approval key of an agent in the table of the person's approval passkeys.**
+  Every check of a gesture would have to remember the exception.
+- **Counting an agent's approval without the operator's list.**
+  A key registered on the platform alone would then authorize a release, which it never does for a person.
+- **Taking over a key or an approval.**
+  Section 4 and section 7 say why; a device has no private key of the agent and is taken over.
+- **A route of its own for the challenge of a release approval.**
+  The same route answers it, so the agent's way is the person's way with one more round.
+
+## Consequences
+
+- `agents.scope.EXCEPTIONS` no longer names the release approval, and `ORCHESTRATOR_EXCEPTIONS` no longer names a route of this group.
+- The entries B1 to B5 leave ADR-4749 section 4, and their marks leave the route guard.
+- A deploy gate outside this repository takes an agent's signature once its operator lists the agent's key.

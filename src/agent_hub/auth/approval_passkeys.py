@@ -18,7 +18,9 @@ slot `passkey:<credential>`). A person may hold several.
   (`approval_keys.usable`) is on no page; `sign_in_unusable` is the number of sign-in passkeys this page left out for
   that reason, which a client adds up over the pages it reads. A page reads and checks its own rows and one more, so its
   work is bounded by `limit`; the answer names no number of all keys, because only the point of each key tells whether
-  it counts, and that work would grow with the keys of the person (KONZEPT E-87).
+  it counts, and that work would grow with the keys of the person (KONZEPT E-87). The first page also names
+  `agent_keys`: the approval keys of the person's active agents with full access (`auth.approval_agent`, ADR-5312), each
+  with its agent, its `ssh-ed25519` line and its fingerprint; a later page names none.
 - `POST /v1/me/approval-passkeys/register/begin {assertion}`: like a further sign-in passkey, a session alone may not
   add one (04-crypto.md section 5.6): `assertion` is a fresh assertion of an active sign-in passkey of the caller over
   the challenge of `POST /v1/me/recovery/begin`, checked by `agent_hub.me.recovery_code` and audited as
@@ -49,12 +51,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import psycopg
+from pydantic import model_validator
 
 from agent_core.passkey.errors import PasskeyRefusal
 from agent_core.passkey.webauthn import FLAG_ED, verify_registration
 from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.agents import production
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.auth import approval_keys
+from agent_hub.auth import approval_agent, approval_keys
 from agent_hub.auth.ceremonies import (
     ES256,
     RP_NAME,
@@ -67,7 +71,7 @@ from agent_hub.auth.ceremonies import (
     lock_credential_id,
     relying_party,
 )
-from agent_hub.auth.fields import Strict, Uuid7, decode
+from agent_hub.auth.fields import B64u64, Strict, Uuid7, decode
 from agent_hub.auth.keys import Principal
 from agent_hub.auth.register import AttestationCredential
 from agent_hub.crypto.encoding import canonical, format_time
@@ -77,6 +81,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
+from agent_hub.notifications.rules import publish_rows
 
 KIND = "add_approval_passkey"
 PURPOSE = "approval"
@@ -128,16 +133,28 @@ _START: dict[str, Position] = {
 
 
 class ApprovalBegin(Strict):
-    """`{assertion}`: a fresh assertion of an active sign-in passkey of the caller (KOR-01)."""
+    """`{assertion}`: a fresh assertion of an active sign-in passkey of the caller (KOR-01). An agent with full access
+    sends `{}` and gets the challenge of its own proof (`auth.approval_agent`)."""
 
-    assertion: RecoveryAssertion
+    assertion: RecoveryAssertion | None = None
 
 
 class ApprovalFinish(Strict):
-    """`{ceremony_id, credential}` of an `add_approval_passkey` ceremony."""
+    """`{ceremony_id, credential}` of an `add_approval_passkey` ceremony, or `{proof_id, signature}` of an agent with
+    full access: the signature of its own key over the challenge of `begin` (`auth.approval_agent`)."""
 
-    ceremony_id: Uuid7
-    credential: AttestationCredential
+    ceremony_id: Uuid7 | None = None
+    credential: AttestationCredential | None = None
+    proof_id: Uuid7 | None = None
+    signature: B64u64 | None = None
+
+    @model_validator(mode="after")
+    def _one_way(self) -> ApprovalFinish:
+        passkey = (self.ceremony_id is not None, self.credential is not None)
+        own = (self.proof_id is not None, self.signature is not None)
+        if passkey not in ((True, True), (False, False)) or own != (not passkey[0], not passkey[0]):
+            raise ValueError("ceremony_id")
+        return self
 
 
 def _user(principal: Principal) -> uuid.UUID:
@@ -241,6 +258,8 @@ def listing(
                 values = {"user": user_id, "first": first if named is not None else b"", "at": at, "id": credential_id}
                 rows = connection.execute(_LISTED[read], values | {"rows": room + 1 - len(found)}).fetchall()
                 found += [(read, row) for row in rows]
+        # the keys of the person's active agents stand on the first page, beside its limit: one per agent
+        agent_keys = approval_agent.listed(connection, user_id, production.KEYS_MOST) if after is None else []
     kept, more = found[:room], len(found) > room
     if kept:
         place = (kept[-1][0], kept[-1][1][3], bytes(kept[-1][1][0]))
@@ -252,6 +271,7 @@ def listing(
         "approval_passkeys": [_key(row) for read, row in page if read == DEDICATED],
         "sign_in_passkeys": [_key(row) for read, row in page if read == SIGN_IN],
         "sign_in_unusable": signs_in[0] - signs_in[1],
+        "agent_keys": agent_keys,
         "next_after": encode_cursor(place) if more else None,
     }
 
@@ -270,9 +290,19 @@ def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dic
     One commit (ADR-1191 section 4, V38 of `docs/platform/hub-call-inventory.md`): the consumed proof ceremony, the
     passkey's counter, the audit row and the new ceremony share it (`consumed`), so the request waits for one flush of
     the write-ahead log. A failed assertion still consumes the proof ceremony (one attempt per challenge): its
-    savepoint is rolled back and the consumption alone is committed."""
+    savepoint is rolled back and the consumption alone is committed.
+
+    An agent with full access has no authenticator and gives no assertion: it gets the challenge of its own proof
+    (`approval_agent.begin`, ADR-5312)."""
     user_id = _user(principal)
     now = context.clock()
+    if principal.kind == "agent":
+        if body.assertion is not None:
+            raise HubError("request_invalid", detail={"pointers": ["/assertion"]})
+        with transaction(context.pool) as connection:
+            return approval_agent.begin(connection, principal, now)
+    if body.assertion is None:
+        raise HubError("request_invalid", detail={"pointers": ["/assertion"]})
     proof_id, owned = body.assertion.ceremony_id, recovery_code.owned_by(user_id)
     with consumed(context.pool, proof_id, (recovery_code.ROTATE,), now, owned, user_id=user_id) as consumption:
         connection = consumption.connection
@@ -315,9 +345,23 @@ def finish(context: HubContext, principal: Principal, body: ApprovalFinish) -> d
 
     One commit (ADR-1191 section 4, V38 of `docs/platform/hub-call-inventory.md`): the consumed ceremony, the stored
     passkey and its audit row share it (`consumed`), so the request waits for one flush of the write-ahead log. A
-    refused registration still consumes the ceremony (one attempt per challenge) and stores nothing else."""
+    refused registration still consumes the ceremony (one attempt per challenge) and stores nothing else.
+
+    An agent with full access registers its own key on its signed proof (`approval_agent.finish`, ADR-5312); the
+    person is told after the commit."""
     user_id = _user(principal)
     now = context.clock()
+    if (principal.kind == "agent") != (body.proof_id is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/proof_id"]})
+    if body.proof_id is not None and body.signature is not None:
+        with transaction(context.pool) as connection:
+            answer, notices = approval_agent.finish(
+                connection, principal, uuid.UUID(body.proof_id), body.signature, now
+            )
+        publish_rows(notices, context.pool)
+        return answer
+    if body.ceremony_id is None or body.credential is None:
+        raise HubError("request_invalid", detail={"pointers": ["/ceremony_id"]})
     credential = body.credential
     check = _caller_check(principal)
     with consumed(context.pool, body.ceremony_id, (KIND,), now, check, user_id=user_id, user_lock=USER_UPDATE) as found:
@@ -373,7 +417,9 @@ def finish(context: HubContext, principal: Principal, body: ApprovalFinish) -> d
 
 
 def retire(context: HubContext, principal: Principal, credential_text: str) -> dict[str, Any]:
-    """`DELETE /v1/me/approval-passkeys/{credential_id}`: sets `retired_at`, deletes nothing (E-66)."""
+    """`DELETE /v1/me/approval-passkeys/{credential_id}`: sets `retired_at`, deletes nothing (E-66). The credential ID
+    of the approval key of an agent (`agents.production.key_id`) retires that key in the agent's row. An agent with full
+    access takes the step like its person (`agents.production.taken`), and the person is told after the commit."""
     user_id = _user(principal)
     credential_id = b64url_decode(credential_text)
     if credential_id is None or b64url_encode(credential_id) != credential_text:
@@ -386,7 +432,8 @@ def retire(context: HubContext, principal: Principal, credential_text: str) -> d
             " AND retired_at IS NULL RETURNING credential_id",
             (now, credential_id, user_id),
         ).fetchone()
-        if row is None:
+        _bound, notices = production.taken(connection, principal, production.KEY_REMOVE, reference, now)
+        if row is None and production.retire_key(connection, user_id, credential_id, now) is None:
             raise HubError("not_found")
         append_audit(
             connection,
@@ -401,4 +448,5 @@ def retire(context: HubContext, principal: Principal, credential_text: str) -> d
                 detail={"passkey_id": reference, "purpose": PURPOSE},
             ),
         )
+    publish_rows(notices, context.pool)
     return {}
