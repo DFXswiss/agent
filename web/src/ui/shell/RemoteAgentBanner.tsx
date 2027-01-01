@@ -31,7 +31,7 @@ export function RemoteAgentBanner() {
     setBusy(true);
     setFailure(null);
     try {
-      await revokeAgent(app.tasks, remote.agentId);
+      await revokeAgent({ ...app.tasks, prefs: app.prefs }, remote.agentId);
     } catch (caught) {
       setFailure(requestErrorCode(caught));
     } finally {

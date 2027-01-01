@@ -1,4 +1,9 @@
 {
+  "access_not_fresh": {
+    "title": "Zugriff des Agenten nicht erneuert",
+    "body": "Der volle Zugriff des Agenten wurde in den letzten 24 Stunden nicht erneuert.",
+    "action": "Öffne die Plattform angemeldet mit deinem Konto; sie erneuert den Zugriff von selbst. Versuche es dann erneut."
+  },
   "access_order_missing": {
     "title": "Kein Modellzugang zugewiesen",
     "body": "Die Plattform hat dem Gerät nicht mitgeteilt, auf welchem Modellzugang diese Session läuft.",

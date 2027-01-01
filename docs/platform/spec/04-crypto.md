@@ -2605,7 +2605,7 @@ outputs, scope keys, private keys, credential values, the handover secret of an 
 
 Crypto/format: `non_ascii`, `header_invalid`, `signature_invalid`, `decrypt_failed`, `prf_length`, `prf_missing`,
 `recovery_code_length`, `hpke_short`, `invite_code_length`, `invite_code_invalid`, `event_conflict`,
-`epoch_stale`, `kind_not_allowed`, `size_exceeded`, `wrap_unauthorized`, `platform_root_mismatch`, `account_code_invalid`.
+`epoch_stale`, `kind_not_allowed`, `size_exceeded`, `wrap_unauthorized`, `platform_root_mismatch`, `account_code_invalid`, `access_not_fresh`.
 Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log_admit`, `log_agent`, `log_signature`,
 `log_rights`, `log_epoch`, `log_type`, `log_rollback`, `log_fork`, `invite_not_in_log`, `invite_consumed`,
 `invite_expired`, `invite_revoked`, `author_not_writer`, `last_admin`, `rotation_required`.

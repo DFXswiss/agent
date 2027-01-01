@@ -69,6 +69,8 @@ export interface Row {
   readonly cert?: string | null;
   /** The orchestrator session of an agent on DFX hardware (ADR-082 section 6), else null. */
   readonly session_id?: string | null;
+  /** The newest renewal of the agent's full access the hub holds (ADR-4880); only `requireFresh` reads it. */
+  readonly renewal?: unknown;
 }
 
 const isPub = (value: unknown): boolean =>

@@ -434,6 +434,7 @@
         "mode_needs_instruction",
         "mode_stays_on",
         "account_code_invalid",
+        "access_not_fresh",
         "handover_required",
         "handover_unexpected",
         "client_outdated",

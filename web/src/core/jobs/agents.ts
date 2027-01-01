@@ -16,6 +16,9 @@
 //    every scope the user reads. An agent without a certificate from either, one this log ever removed other than with
 //    its user, or one whose generation equals another agent's of the user or is not above that of an agent added
 //    without `alongside` is left alone.
+// 3. Then the run renews the access of the user's agents with full access (ADR-4880, `renewAgents`): a statement of at
+//    most 24 hours signed with the user's identity, sent to the hub (`PUT /v1/me/agents/{id}/renewal`) once less than 20
+//    hours are left of the last one. Verifiers that do not trust the hub take an act of an agent only with it.
 // Pending rotations stay with the job `rotation`. The batch goes through `submitBatch` (rebuilt after `seq_conflict`);
 // a run that started before a sign-out sends nothing.
 // The work is in `agents/sync.ts`, imported when a run needs it (not part of the first load, 06-web.md section 12.2).

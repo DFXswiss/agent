@@ -114,6 +114,12 @@ packages that add them.
   - Why it is needed: a model cannot work on a conversation longer than its context window, and a conversation that its agent program could not compact within the grace stays too long for every later turn and for every start that restores it (ADR-064 §1a, 2026-12-10)
   - Handling: the step the platform starts (E-05): the hub ends the session by itself (`agent_hub.sessions.overflow`) and starts it again with the failed turn's instruction in a new conversation (ADR-371, at most three times in a row): no checkpoint of the overflowed session is restored (`overflowed_sessions`), the new session reads the task's messages and checks out its branch
   - Started by: hub (end, next attempt), runner (new conversation)
+- Code: `access_not_fresh`
+  - Where: request, and every check of an agent's act by a verifier that does not trust the hub
+  - Class: `technical`
+  - Why it is needed: only the hub tells of a revoked agent, so a hub that keeps a revocation back must not keep the agent's full access alive longer than 24 hours (ADR-4880)
+  - Handling: the step the platform starts (E-05): any signed-in client of the person renews the access by itself, without a question, as soon as it is open
+  - Started by: client
 - Code: `account_code_invalid`
   - Where: request
   - Class: `input`

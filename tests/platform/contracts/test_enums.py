@@ -33,6 +33,8 @@ SPEC_ERRORS: dict[int, str] = {
     " account_code_invalid log_admit"
     # ADR-082 (KOR-57)
     " log_agent"
+    # 04-crypto.md section 4.20 (ADR-4880): no renewal of an agent's full access, or one that is over
+    " access_not_fresh"
     # 11-agent-access.md section 4 (KOR-42, ADR-067)
     " handover_required handover_unexpected"
     # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md): a size that is no number of packages 1 to 12
@@ -91,8 +93,8 @@ SPEC_CLIENT_ONLY = (
 SPEC_CRYPTO = (
     "non_ascii header_invalid signature_invalid decrypt_failed prf_length prf_missing recovery_code_length hpke_short"
     " invite_code_length invite_code_invalid event_conflict epoch_stale kind_not_allowed size_exceeded"
-    " wrap_unauthorized platform_root_mismatch account_code_invalid seq_conflict log_empty log_chain log_genesis"
-    " log_accept log_admit log_agent log_signature"
+    " wrap_unauthorized platform_root_mismatch account_code_invalid access_not_fresh seq_conflict log_empty log_chain"
+    " log_genesis log_accept log_admit log_agent log_signature"
     " log_rights log_epoch log_type log_rollback log_fork invite_not_in_log invite_consumed invite_expired"
     " invite_revoked author_not_writer last_admin rotation_required"
 )

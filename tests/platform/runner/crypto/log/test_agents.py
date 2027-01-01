@@ -5,15 +5,17 @@ U-HUB-rights (ADR-082): agents as sub-principals of their users in the membershi
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import cast
 
 import pytest
 
-from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto import agent as agent_format
+from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log import catchup, platform, rotation, verify, wraps
 from agent_runner.crypto.log.batch import check_batch
-from agent_runner.crypto.log.state import ORG, WG
+from agent_runner.crypto.log.state import ORG, WG, OrgState
 from agent_runner.crypto.log.vectors import (
     AGENTS_COUNT,
     ALICE_CERT_SEQ,
@@ -23,13 +25,16 @@ from agent_runner.crypto.log.vectors import (
     W1,
     W2,
     LogBuilder,
+    access_builder,
     agent_member,
     agents_builder,
     alongside_builder,
     edge_builder,
+    identity,
     make_wrap,
     other_org_builder,
     pid,
+    pub,
     sig_pk,
     ts,
 )
@@ -407,3 +412,45 @@ def test_a_removal_records_whether_the_owner_revoked_the_agent() -> None:
     removed = _verify(log.entries).state
     assert not removed.principals[pid("bot4")].removed_by_owner
     assert pid("bot4") not in wraps.revoked_agents([removed])
+
+
+def test_a_full_agent_passes_only_with_the_renewal_of_its_user_and_while_no_log_revokes_it() -> None:
+    """ADR-4880: a verifier that does not trust the hub takes the kind of access from the log alone and needs a renewal
+    that is not over."""
+    log = _verify(access_builder().entries)
+    alice, start = pid("alice"), parse_time(ts(60))
+
+    def renewal(name: str, gen: int, signer: str = "alice") -> dict[str, str]:
+        key = b64u_decode(pub(name)["sig"])
+        return agent_format.sign_fresh(
+            identity(signer).sig, agent_id=pid(name), agent_sig=key, gen=gen, issued_at=start, user_id=alice
+        )
+
+    def refusal(state: OrgState, name: str, shown: object, later: int = 0, others: tuple[OrgState, ...] = ()) -> str:
+        with pytest.raises(CryptoError) as refused:
+            wraps.require_full_agent(state, alice, pid(name), shown, start + timedelta(hours=later), others)
+        return refused.value.code
+
+    final, before = log.state, log.state_at(4)
+    good = renewal("bot", 1)
+    assert wraps.require_full_agent(final, alice, pid("bot"), good, start).sig == pub("bot")["sig"]
+    assert wraps.require_full_agent(before, alice, pid("bot8"), renewal("bot8", 2), start).id == pid("bot8")
+    # no kind proven yet, the limits of a session, taken back to them, an agent of another person, an unknown one
+    assert refusal(before, "bot", good) == "log_rights"
+    assert refusal(final, "bot9", renewal("bot9", 3)) == "log_rights"
+    assert refusal(final, "bot8", renewal("bot8", 2)) == "log_rights"
+    assert refusal(final, "bot2", renewal("bot2", 1)) == "log_rights"
+    assert refusal(final, "bot11", renewal("bot11", 1)) == "log_rights"
+    # no renewal, one that is over, one of another identity, the renewal of another agent
+    assert refusal(final, "bot", None) == "access_not_fresh"
+    assert refusal(final, "bot", good, later=24) == "access_not_fresh"
+    assert refusal(final, "bot", renewal("bot", 1, signer="bob")) == "signature_invalid"
+    assert refusal(final, "bot", renewal("bot8", 2)) == "signature_invalid"
+    # revoked: in this log or in another one of its user, a renewal that still runs helps nothing
+    other = LogBuilder(pid("org/b"))
+    other.genesis(default_wg=pid("wg/b"), agent="bot")
+    other.add("remove", "alice", subject=pid("bot"))
+    assert refusal(final, "bot", good, others=(_verify(other.entries).state,)) == "log_rights"
+    removed = access_builder()
+    removed.add("remove", "alice", subject=pid("bot"))
+    assert refusal(_verify(removed.entries).state, "bot", good) == "log_rights"

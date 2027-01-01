@@ -57,6 +57,18 @@ describe('community preferences', () => {
     expect(prefs.confirmedAgents('u2')).toEqual({});
   });
 
+  it('remembers the agents the user disconnected here, per user and for good (ADR-4880)', () => {
+    const storage = new MemoryStorage();
+    const prefs = new Prefs(storage);
+    expect(prefs.revokedAgents('u1')).toEqual([]);
+    prefs.addRevokedAgents('u1', ['a1']);
+    prefs.addRevokedAgents('u1', ['a2', 'a1']);
+    expect(prefs.revokedAgents('u1')).toEqual(['a1', 'a2']);
+    expect(prefs.revokedAgents('u2')).toEqual([]);
+    storage.items.set('agent-platform.revoked-agents.u2', 'not json');
+    expect(prefs.revokedAgents('u2')).toEqual([]);
+  });
+
   it('remembers the handled credential-key losses per user and reads malformed data as none', () => {
     const storage = new MemoryStorage();
     const prefs = new Prefs(storage);
