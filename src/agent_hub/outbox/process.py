@@ -62,6 +62,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    earlier item took it. While another transaction holds it, the part is rolled back and runs again with the lock before
    its first item (`AuditFirst`, `audited`), unless another push stored its items meanwhile and only events are left
    (rule 2b). It happens only when a limit was written, so a part of measurements alone takes no lock of the hub.
+2d. **No wait for the audit lock without a turn.** A push whose items may append an audit row (`audits`) waits for its
+   turn before it takes a thread and a connection (`agent_hub.audit.turns`). That an item of any other push is refused
+   shows only while it runs: such a push takes the lock for the row `outbox.rejected` without waiting. While another
+   transaction holds it, the part is rolled back (`before_refusal`, `TurnFirst`), and the push gives its thread and
+   its connection back and goes on with that part in its turn.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
@@ -647,6 +652,8 @@ def _store_together(push: PushContext, phase: EventPhase, candidates: Candidates
     """The events stored in one `append_events` call in a savepoint; None when the call refuses one of them."""
     if not candidates:
         return []
+    if phase.rejected:
+        push.before_refusal()
     try:
         with push.connection.transaction():
             return append_events(
@@ -699,6 +706,7 @@ def _store_each(push: PushContext, phase: EventPhase, candidates: Candidates) ->
     of the part that contradict each other, a run of a `ci.check` bound meanwhile). The heads stay held from the first
     stored event on, so the audit lock is taken before it: one of the events will be refused, with an audit row. The
     organizations' rows are held since `_accepted`."""
+    push.before_refusal()
     push.connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     for seq, event in candidates:
         try:
@@ -1025,6 +1033,7 @@ def process(
     admin: bool = False,
     apart: bool = False,
     audited: bool = False,
+    turn: bool = True,
     limit: int | None = None,
     refused: Collection[int] = (),
     before: Outcome | None = None,
@@ -1036,8 +1045,9 @@ def process(
     `agent_hub.outbox.handlers_audit`), and `admin`, the switch `admin_private_accesses` (ADR-1907), to the `usage`
     items. It may raise `RowsRefused` (rule 5) and, without `apart`, `EventsFirst`: the caller rolls the part back and
     runs it again shorter. With `apart` no event shares its part with another item. Without `audited` it may raise
-    `AuditFirst` (rule 2c), only for a part without events, and the caller runs it again with it. `limit` is the most
-    new items the part takes (a resend does not count), and an item of `refused` is rejected without its handlers: the
+    `AuditFirst` (rule 2c), only for a part without events, and the caller runs it again with it. Without `turn` it may
+    raise `TurnFirst` (rule 2d): the caller goes on with the part in the turn of the push. `limit` is the most new
+    items the part takes (a resend does not count), and an item of `refused` is rejected without its handlers: the
     database refused the rows it left when it was the only new item of the part. `clock`: `PushContext.clock`."""
     begun = 0 if before is None or before.following is None else before.following
     rest = items[begun:]
@@ -1057,6 +1067,7 @@ def process(
         online_seconds=online_seconds,
         read_log=read_log,
         admin=admin,
+        turn=turn,
         reads=set() if before is None else set(before.reads),
         clock=clock,
     )
@@ -1100,6 +1111,8 @@ def process(
     handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged)
     outcome = handled.outcome
     settled = _settle(push, handled.kept)
+    if handled.rejected:
+        push.before_refusal()
     if handled.receipts:
         columns = [list(column) for column in zip(*handled.receipts, strict=True)]
         seqs, ready = ([], None) if checked is None else checked
