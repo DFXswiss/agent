@@ -552,8 +552,12 @@ A model that only DFX access runs - the DeepSeek models over OpenRouter, for exa
 `deepseek/deepseek-v4.1-flash-1214` - pins a new task to DFX access by itself, also when you have an own subscription:
 naming it is your choice of paid DFX access for that task, and the fallback settings do not bar it (ADR-1027,
 amendment of 2026-12-31).
-Such a task stays there: every session and subagent of it runs a model of DFX access, and a model of another access is
-refused with `combination_fixed`; create a new task for another model.
+Such a task stays there: its sessions and subagents run a model of DFX access, a change to a model of another access is
+refused with `combination_fixed`, and a subagent that names one is refused by the hub with `params_invalid`; create a
+new task for another model.
+The one exception is the Review 2 reviewer: a subagent with the profile `review` that names the preferred Review 2
+model runs that model on an access of its own, outside DFX access, as for a task on a subscription (ADR-1882).
+Where that model cannot be used, such a task gets no reviewer on the base's model either: the request is refused.
 A task without a combination (`task show`: no `combination`) is not pinned by a later `task model`: it walks its
 owner's settings, so give it such a model only while `models` names the model's `unpinned.selectable` as true.
 
