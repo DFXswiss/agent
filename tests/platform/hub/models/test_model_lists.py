@@ -80,8 +80,8 @@ def _settled(keys: Keys) -> lists.Pass:
 def test_the_job_is_registered() -> None:
     [job] = [job for job in jobs.JOBS if job.name == "models.lists"]
     assert isinstance(job.run, lists.Pass)
-    assert (job.interval_seconds, job.wakeable, job.spacing_seconds) == (10.0, True, 2.0)
-    assert (lists.EVERY, lists.STALE) == (timedelta(seconds=60), timedelta(minutes=5))
+    assert (job.wakeable, job.spacing_seconds) == (True, 2.0)
+    assert (job.interval_seconds, lists.EVERY, lists.STALE) == (10.0, timedelta(seconds=60), timedelta(minutes=5))
 
 
 def test_before_the_first_pass_the_answer_holds_the_stored_default_and_no_model(
@@ -130,9 +130,8 @@ def test_the_answer_is_the_stored_row_and_the_request_computes_nothing(
     _record(keys, writer.id, "claude_subscription")
     assert _answer(keys) == {**expected, "computed_at": computed}
     other = {**expected, "models": expected["models"][:1]}
-    keys.execute(
-        "UPDATE hub.org_model_list SET answer = %s WHERE org_id = %s AND user_id = %s", Jsonb(other), keys.org, writer.id
-    )
+    change = "UPDATE hub.org_model_list SET answer = %s WHERE org_id = %s AND user_id = %s"
+    keys.execute(change, Jsonb(other), keys.org, writer.id)
     assert _answer(keys) == {**other, "computed_at": computed}
 
 

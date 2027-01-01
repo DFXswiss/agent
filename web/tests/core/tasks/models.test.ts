@@ -116,7 +116,12 @@ describe('parseOrgModels', () => {
     expect('computedAt' in parseOrgModels(MODELS)).toBe(false);
     expect(parseOrgModels({ ...MODELS, computed_at: UNTIL }).computedAt).toBe(Date.parse(UNTIL));
     const none = parseOrgModels({ default: MODELS.default, models: [], withheld: [], computed_at: null });
-    expect(none).toEqual({ default: { access: 'subscription', modelId: null }, models: [], withheld: [], computedAt: null });
+    expect(none).toEqual({
+      default: { access: 'subscription', modelId: null },
+      models: [],
+      withheld: [],
+      computedAt: null,
+    });
   });
 
   it('refuses a malformed answer', () => {

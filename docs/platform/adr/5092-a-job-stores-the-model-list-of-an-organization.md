@@ -53,8 +53,10 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 - A client that changes a setting and reads the list in the same moment may still read the list from before; `computed_at` tells it.
   No frame of the event stream announces a new row yet.
 - After a deploy and after a restore the list of a person is empty until the first pass over that person.
-- A pass over 40 pairs takes about 3 s with its pauses where a pair takes 25 ms, so about 180 pairs are computed a minute.
+- An estimate, not a measurement: where a pair takes 25 ms, a pass over 40 pairs takes about 3 s with its pauses, so about 180 pairs are computed a minute.
   Above that number of pairs a row is renewed less often, and above about 900 a row would pass the five minutes; the constants then have to grow with the measured time of a pair.
+  No test measures a pass at a volume like production's yet.
+- A change the person made is found for five seconds after the row's time, so a change committed while the row was computed is not lost; the person's rows are computed by each pass in that time.
 - Changes a signal names reach only the job of the process that received it; another process finds them after 60 s.
 - The hub does not delete (E-66): the row of a person who left stays and is read by nobody.
 - The table is derived: no export carries it, and the job's first passes fill it.
