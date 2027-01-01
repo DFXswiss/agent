@@ -1,8 +1,8 @@
 """Signal subscribers of the operations area (ADR-027 section 4 `<area>/signals.py:SUBSCRIBERS`).
 
-- `operations.left` (`agent_hub.operations.waiting.LEFT_SIGNAL`, after the commit of a step in which the hub itself ended
-  operations no device had begun, for example those of a failed device): the backlog of their devices is counted again
-  soon (`agent_hub.operations.waiting.left`), so the open pages learn it (KONZEPT E-105)."""
+- `operations.left` (`agent_hub.operations.waiting.LEFT_SIGNAL`, after the commit of a step in which the hub itself
+  ended operations no device had begun, for example those of a failed device): the backlog of their devices is counted
+  again soon (`agent_hub.operations.waiting.left`), so the open pages learn it (KONZEPT E-105)."""
 
 from __future__ import annotations
 
