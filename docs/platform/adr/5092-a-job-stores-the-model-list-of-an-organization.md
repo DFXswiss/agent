@@ -126,7 +126,10 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 - The frame is delivered to connected streams only, as every frame: a page that was not connected reads the list when its stream is back.
 - An estimate, not a measurement: where a pair takes 25 ms, a pass over 40 pairs takes about 3 s with its pauses, so about 180 pairs are computed a minute.
   Above that number of pairs a row is renewed less often, and above about 900 a row would pass the five minutes; the constants then have to grow with the measured time of a pair.
-  No test measures a pass at a volume like production's yet.
+- Measured at a volume of 40,904 pairs in a test VM (`tests/platform/hub/models/test_model_lists_timing.py`): a pass over 40 pairs takes 0.15 to 0.3 s of work and 2 s of pauses, so a pair takes about 5 ms there.
+  After an entry of the log of an organization of 300 people who are each in three organizations, the last of 960 rows follows after 24 passes, 5 s of work and 48 s of pauses.
+- The reads of the pairs (`DUE`, `NAMED`) take every active human member and every stored row in each call: 16 ms and 44 ms at that volume, growing with the members of the hub.
+  The earliest time a row names and the organizations that show a record of a named one are read by the indexes of migration `20270101220501_model_list_indexes`.
 - A change the person made is found for five seconds after the row's time, so a change committed while the row was computed is not lost; the person's rows are computed by each pass in that time, and one pass follows 5.5 s after a pass that computed rows.
 - The hub does not delete (E-66): the row of a person who left stays and is read by nobody.
 - The table is derived: no export carries it, and the job's first passes fill it.
