@@ -13,7 +13,7 @@ import {
   signFresh,
 } from '../crypto/agent';
 import type { Identity } from '../crypto/keys';
-import { sessionEnd } from '../crypto/session-proof';
+import { sessionEnd } from '../crypto/sessionproof';
 import { b64uDecode } from '../encoding/b64u';
 import { fetchAgentRows, type Row } from './list';
 import { type OrgContext, type Planner, submitBatch } from '../org/batch';

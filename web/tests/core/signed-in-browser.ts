@@ -3,7 +3,7 @@
 import { copy, concat, utf8 } from '../../src/core/encoding/bytes';
 import { b64uEncode } from '../../src/core/encoding/b64u';
 import { generateSessionKey, p256SignRaw } from '../../src/core/crypto/keys';
-import type { Passkeys, SessionSigner } from '../../src/core/crypto/session-proof';
+import type { Passkeys, SessionSigner } from '../../src/core/crypto/sessionproof';
 import { random, sha256 } from '../../src/core/crypto/subtle';
 import { certificateJson } from '../../src/core/passkey/response';
 import { buildStatement, statementChallenge } from '../../src/core/passkey/statement';

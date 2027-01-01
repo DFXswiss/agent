@@ -20,7 +20,7 @@ import { parseTime } from '../encoding/time';
 import type { PlatformConfig } from '../config/check';
 import { CryptoError, fail } from '../crypto/errors';
 import type { Identity } from '../crypto/keys';
-import type { SessionSigner } from '../crypto/session-proof';
+import type { SessionSigner } from '../crypto/sessionproof';
 import { isLocale, type Locale } from '../i18n/locale';
 import { backgroundJobs, JobRunner, type JobRegistration } from '../jobs';
 import { INTERVAL_MS } from '../jobs/catch-up';

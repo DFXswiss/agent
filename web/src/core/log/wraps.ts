@@ -23,7 +23,7 @@ import { b64uDecode } from '../encoding/b64u';
 import { requireFresh } from '../crypto/agent';
 import { fail } from '../crypto/errors';
 import * as F from '../crypto/fields';
-import type { Passkeys } from '../crypto/session-proof';
+import type { Passkeys } from '../crypto/sessionproof';
 import { verifyWrap } from '../crypto/wrap';
 import { refusalCode } from './entries';
 import {

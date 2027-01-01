@@ -35,7 +35,7 @@ import * as opaque from '../../../src/core/crypto/opaque';
 import * as recovery from '../../../src/core/crypto/recovery';
 import * as request from '../../../src/core/crypto/request';
 import { Secret } from '../../../src/core/crypto/secret';
-import type { Passkeys } from '../../../src/core/crypto/session-proof';
+import type { Passkeys } from '../../../src/core/crypto/sessionproof';
 import { subtle } from '../../../src/core/crypto/subtle';
 import * as vault from '../../../src/core/crypto/vault';
 import * as wrap from '../../../src/core/crypto/wrap';

@@ -1852,7 +1852,7 @@ Reference
 
 The statement of a user that its agent still has full access, for a verifier that does not trust the hub to name a revoked agent.
 Reference `agent_hub.crypto.agent` (`fresh_text`, `sign_fresh`, `require_fresh`) and `agent_hub.crypto.sessionproof` (`require_session_proof`).
-The runner has copies of both in `agent_runner.crypto`; the web twins are `web/src/core/crypto/agent.ts` and `session-proof.ts`.
+The runner has copies of both in `agent_runner.crypto`; the web twins are `web/src/core/crypto/agent.ts` and `sessionproof.ts`.
 
 ```json
 {"fresh_until":"<time>","issued_at":"<time>",

@@ -49,7 +49,7 @@
 //   "fresh_until","gen","issued_at","sig","user","v"})`, signed by the user's identity without a question while its agent
 //   is active (job "agents"): this agent still has full access until `fresh_until`, at most `FRESH_MS` later. Whoever
 //   checks an act without trusting the hub asks for it, because only the hub would tell it of a revocation. The identity
-//   alone does not make one: `client` is the proof of a signed-in browser over the same text (`session-proof.ts`), which
+//   alone does not make one: `client` is the proof of a signed-in browser over the same text (`sessionproof.ts`), which
 //   no agent can give, and a browser renews for `FRESH_SIGN_IN_MS` after the session of its passkey sign-in.
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { concat, equalBytes } from '../encoding/bytes';
@@ -77,7 +77,7 @@ import {
   type SessionProof,
   type SessionSigner,
   signSessionProof,
-} from './session-proof';
+} from './sessionproof';
 import { sha256 } from './subtle';
 
 export const FINGERPRINT_BYTES = 16;

@@ -8,7 +8,7 @@
 // succeeds, the org is blocked, a sign-out or `stop()`: a network failure at sign-in must not leave an org "being
 // checked" (KOR-05).
 import { CryptoError } from '../crypto/errors';
-import type { SessionSigner } from '../crypto/session-proof';
+import type { SessionSigner } from '../crypto/sessionproof';
 import type { SignedClient } from '../net/signedFetch';
 import { HubError } from '../net/signedFetch';
 import { backoff, SYSTEM_TIMERS, type Timers } from '../net/sse';

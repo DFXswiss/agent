@@ -16,7 +16,7 @@ import {
   signCert,
   signFresh,
 } from '../../../src/core/crypto/agent';
-import type { SessionSigner } from '../../../src/core/crypto/session-proof';
+import type { SessionSigner } from '../../../src/core/crypto/sessionproof';
 import type { JobContext } from '../../../src/core/jobs';
 import {
   agentAddOf,
@@ -107,6 +107,13 @@ async function setup(options: { member?: boolean } = {}) {
     }));
   };
   serve(t.world);
+  t.client.on('GET /v1/platform/log', async (_body, target) => ({
+    entries: t.platform.entries
+      .map((entry, seq) => ({ seq, entry }))
+      .filter((item) => item.seq > Number(new URL(target, 'https://hub.example').searchParams.get('after') ?? -1)),
+    head: { seq: t.platform.entries.length - 1, hash: await entryHash(t.platform.entries.at(-1)!) },
+    next_after: null,
+  }));
   t.client.on('GET /v1/me/agents', () => ({ agents: rows }));
   const addOrg = async () => {
     const world = await secondOrg(t.me);
@@ -319,13 +326,6 @@ describe('the agents job', () => {
     rows[0] = row(bot.id, 'active', { pub, cert: genuine });
     // another client appended first: the log is read again and the batch rebuilt
     await t.world.batch(t.me, [{ type: 'rotate', scope: 'org', scope_id: t.org, epoch: 2 }]);
-    t.client.on('GET /v1/platform/log', async (_body, target) => ({
-      entries: t.platform.entries
-        .map((entry, seq) => ({ seq, entry }))
-        .filter((item) => item.seq > Number(new URL(target, 'https://hub.example').searchParams.get('after') ?? -1)),
-      head: { seq: t.platform.entries.length - 1, hash: await entryHash(t.platform.entries.at(-1)!) },
-      next_after: null,
-    }));
     expect(await syncAgents(context, runOf(t))).toBe(true);
     expect(types(t, t.world)).toEqual([['agent_add'], ['agent_add']]);
     const after = orgEntry(t.store.getState().orgs, t.org).log!.state;
