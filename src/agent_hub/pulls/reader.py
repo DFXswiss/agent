@@ -193,14 +193,18 @@ class Reconciling:
     keys: set[Key]
 
 
+Expected = tuple[str, int, str | None, datetime | None]
+"""A run that is waited for: its kind and ID, its result and when it ended."""
+
+
 @dataclass(frozen=True)
 class Answer:
     """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
     give (none and None before the first one). `awaited` are the stored runs a read was ordered for, until one answer
-    settles all of them (`_awaiting`, `_left`), `missed` the answers since the last of them came that left one out or
-    gave another CI than the stored one, `at` when the read of the answer began, `ended` every check run of the
-    head with its latest known result (`_known`), `unordered` whether a run of the head was seen with two results whose
-    ends have no order (`_unordered`)."""
+    settles all of them (`_awaiting`, `_left`), `missed` the answers since one came that was never awaited before that
+    left one out or gave another CI than the stored one, `at` when the read of the answer began, `ended` every check
+    run of the head with its latest known result (`_known`), `unordered` whether a run of the head was seen with two
+    results whose ends have no order (`_unordered`), `expected` all that was ever awaited on the head (`_expected`)."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
@@ -210,6 +214,7 @@ class Answer:
     at: datetime | None = None
     ended: frozenset[derive.CheckRow] = frozenset()
     unordered: bool = False
+    expected: frozenset[Expected] = frozenset()
 
 
 def _row(check: Check) -> derive.CheckRow:
@@ -303,10 +308,11 @@ def _unordered(known: Collection[derive.CheckRow], rows: Collection[derive.Check
     )
 
 
-def _news(awaited: Collection[derive.CheckRow], before: Collection[derive.CheckRow]) -> bool:
-    """Whether a run or a result is awaited that was not `before`: only then the answers without it count from the start
-    (`TRIES`). The result awaited of a run changes only to one of a later end, so this ends."""
-    return not {_said(run) for run in awaited} <= {_said(run) for run in before}
+def _expected(awaited: Collection[derive.CheckRow]) -> frozenset[Expected]:
+    """What the `awaited` runs are waited for with. Once all of it was waited for on the head (`Answer.expected`), the
+    answers without it no longer count from the start (`TRIES`): an answer may drop a run that the next one brings
+    back, so what was awaited just before does not say it. A head has only so many runs and ends, so the count ends."""
+    return frozenset((*_said(run), run.completed_at) for run in awaited)
 
 
 def _settled(awaited: Collection[derive.CheckRow], checks: Collection[Check]) -> bool:
@@ -888,8 +894,9 @@ class Reader:
         shown = runs or (rows if stored.miscounted else [])
         awaited = _awaiting(last.awaited, [row for row in shown if _said(row) not in last.checks])
         if awaited != last.awaited:
-            missed = 0 if _news(awaited, last.awaited) else last.missed
-            last = self.answers[key] = replace(last, awaited=awaited, missed=missed)
+            expected = last.expected | _expected(awaited)
+            missed = 0 if expected != last.expected else last.missed
+            last = self.answers[key] = replace(last, awaited=awaited, missed=missed, expected=expected)
         open_run = bool(awaited) or (bool(runs) and last.ci != stored.ci)
         old = last.at is not None and now - last.at >= timedelta(seconds=AGAIN_SECONDS)
         ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(runs) or last.unordered))
@@ -906,14 +913,15 @@ class Reader:
             rows = [_row(check) for check in pull.checks if check.kind == "check_run"]
             known = _known(last.ended, last.awaited)
             awaited = _left(_awaiting(last.awaited, _taken_back(known, pull.checks)), pull.checks)
-            news = _news(awaited, last.awaited)
+            expected = last.expected | _expected(awaited)
+            news = expected != last.expected
             # an answer that first names the result now awaited did not leave it out
             left_out = bool(awaited) and not (news and _settled(awaited, pull.checks))
             missed = (0 if news else last.missed) + (left_out or given != ci)
             checks = frozenset(map(_said, pull.checks))
             ended = _known(known, rows)
             unordered = last.unordered or _unordered(last.awaited | last.ended, rows)
-            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began, ended, unordered)
+            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began, ended, unordered, expected)
 
     def _find(self, repo: store.Repo, number: int, found: Found) -> Key:
         """Queue a pull request the reconciliation found, due at once: the pass that found it reads it."""

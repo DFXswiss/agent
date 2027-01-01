@@ -957,6 +957,74 @@ def test_answers_that_alternate_order_no_read_without_end(first: bool) -> None:
         found.loop.close()
 
 
+def crossed(*said: str) -> list[Listed]:
+    """One answer on the checks `test` and `lint`, all on the second page. X lists the older run without a workflow
+    beside the newer one of `CI`, Y the newer one alone, without a workflow; X2 and Y2 with the failures in which both
+    ended last, X1 and Y1 with their earlier passes."""
+    runs = []
+    for at, (name, word) in enumerate(zip(("test", "lint"), said, strict=True)):
+        older, newer, ended = 22 + 4 * at, 23 + 4 * at, int(word[1])
+        result = {1: "success", 2: "failure"}[ended]
+        if word[0] == "X":
+            runs.append(run_of(older, "", result, name, ended=ended))
+        runs.append(run_of(newer, "CI" if word[0] == "X" else "", result, name, ended=ended))
+    return [(run, False) for run in runs]
+
+
+def test_a_run_one_answer_drops_and_the_next_brings_back_begins_no_count_anew() -> None:
+    """Review 2 of #5296 at its last head: all failures are known, then GitHub names the earlier passes and in turn
+    leaves one of the older runs out. Each one dropped and brought back began the count of the tries anew."""
+    found = reader.Reader(None)
+    try:
+        model = Model(crossed("X2", "X2"))
+        model.remember(found)
+        model.answer(crossed("Y1", "X1"))
+        model.read()
+        model.remember(found)
+        ordered = []
+        for turn in range(30):
+            model.answer(crossed(*(("X1", "X1"), ("X1", "Y1"), ("Y1", "X1"))[turn % 3]))
+            ordered.append(model.reconcile(found))
+        assert ordered.count(True) <= 4 * reader.TRIES, "each of the four failures begins the count once"
+        assert ordered == sorted(ordered, reverse=True), "no read follows once one was not ordered"
+        assert {run.conclusion for run in found.answers[KEY].awaited} == {"failure"}
+        assert model.reconcile(found, reader.AGAIN_SECONDS), "the read after ten minutes stays"
+        model.answer(crossed("X2", "X2"))
+        assert model.reconcile(found, reader.AGAIN_SECONDS)
+        assert model.ci == "failure"
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("length", [1, 2, 3])
+def test_no_answers_in_turn_order_reads_without_end(length: int) -> None:
+    """Every turn of up to three answers of `crossed`, for ever: from some reconciliation on, no read is ordered but by
+    develop's rule."""
+    found = reader.Reader(None)
+    endless, played = [], 0
+    try:
+        for turns in product(product(("X2", "X1", "Y2", "Y1"), repeat=2), repeat=length):
+            found.answers.clear()
+            model = Model(crossed("X2", "X2"))
+            model.remember(found)
+            model.answer(crossed(*turns[-1]))
+            model.read()
+            model.remember(found)
+            late = 0
+            for turn in range(48):
+                model.answer(crossed(*turns[turn % length]))
+                ruled = model.miscounted()
+                late += model.reconcile(found) and not ruled and turn >= 24
+            played += 1
+            if late:
+                endless.append((turns, late))
+    finally:
+        found.loop.close()
+    assert not endless, (len(endless), endless[:5])
+    assert played == 16**length
+
+
 @pytest.mark.parametrize("between", ["unfinished", "missing"])
 def test_a_known_result_lasts_across_an_answer_without_it(between: str) -> None:
     """Review 1 of #5296: 22 failed, the next answer listed it as unfinished or not at all, and the one after named its
