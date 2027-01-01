@@ -12715,7 +12715,7 @@
     },
     "merge_release_task": {
       "type": "object",
-      "description": "ADR-1153, amendment of 2026-12-30: whether an admin released the task, so that every pull request the task wrote to merges after a clean Review 1 and Review 2 follows the merge.",
+      "description": "ADR-1153, amendment of 2026-12-30: whether an admin released the task, so that every pull request the task created or adopted merges after a clean Review 1 and Review 2 follows the merge.",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"

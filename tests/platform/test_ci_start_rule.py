@@ -158,9 +158,9 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "075c63ef24d07aeedd43554b1f045c1c9239006fd8364173d131f68e0f63a854",
-    "scripts/heavy_tests.py": "d78681529f85fd2fa65d5f0668e75a473808f99994a52caa9cd8f2d3bd9f4f34",
-    "scripts/last_test_results.py": "229a41e1d7bcdf2cb0bcc994ef08612675634aa6b3dd918065666651f686ea36",
+    "scripts/heavy_results_check.py": "098fb95d146fbbe7baad2ab7dbdd29c02806a5c1a1a4c84e05e12647bf08abea",
+    "scripts/heavy_tests.py": "8d217b8cf60b3ce0b0d15f4530b4599fed7fa66dd3dc1eea808eccf81fb8b4b6",
+    "scripts/last_test_results.py": "41cb61cc200f45f8cde4d04f023bd814baec8fa75c49f1a8ee1a825df47336d7",
     "scripts/list_entries.py": "669ce725f693d4e0b9052d23d904f9253c7abb2a07cbb6cf136487e5d45f2930",
     "scripts/measure_response_time.py": "a39aa51c4f3354bc2f17e093ba49404488f7eb122c9c26194bbc8dcfc33ae1b2",
     "scripts/response_times.py": "8dc8b5e772b354bf50cb743c29afb8c199628f4e86b572a388ac5922b8b84829",

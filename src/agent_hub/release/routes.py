@@ -2,7 +2,9 @@
 
 - `GET /v1/orgs/{org}/release-reviews?repo=&number=` (`org:member`): `review_page.view`, the state of its release review
   and its security review and what the next start of each reviews; a person starts one with `release_review` of
-  `POST /v1/tasks`.
+  `POST /v1/tasks`;
+- `GET /v1/me/release-reviews?repo=&number=&part=&before=&limit=` (`user`): `review_page.across`, the same of every
+  organization of the caller that keeps the release, and the workgroups of their grants for it, page by page;
 
 and the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`):
 
@@ -50,6 +52,7 @@ router = HubRouter()
 APPROVALS = "/v1/workgroups/{wg}/release-approvals"
 OVERVIEW = "/v1/workgroups/{wg}/release-overview"
 REVIEWS = "/v1/orgs/{org}/release-reviews"
+MY_REVIEWS = "/v1/me/release-reviews"
 UPDATE = "/v1/device/release-update"
 Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
 Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
@@ -130,6 +133,27 @@ async def get_release_reviews(
     context: Context, principal: CurrentPrincipal, org: str, repo: Repo, number: Number
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_reviews, context, cast(UUID, principal.principal_id), path_id(org), repo, number)
+
+
+def _my_reviews(context: HubContext, user: UUID, repo: str, number: int, page: review_page.Page) -> dict[str, Any]:
+    now, switches = context.clock(), context.config.features
+    with context.pool.connection() as connection:
+        return review_page.across(connection, user, repo=repo, number=number, page=page, now=now, switches=switches)
+
+
+@router.get(MY_REVIEWS, auth="browser", right="user", read_resource="me.release_reviews")
+async def get_my_release_reviews(
+    context: Context,
+    principal: CurrentPrincipal,
+    repo: Repo,
+    number: Number,
+    *,
+    part: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
+    page, user = review_page.asked_page(part, before, limit), cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_my_reviews, context, user, repo, number, page)
 
 
 def _approve(context: HubContext, principal: Principal, wg: UUID, body: ApprovalBody) -> dict[str, Any]:

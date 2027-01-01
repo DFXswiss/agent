@@ -1557,8 +1557,8 @@ class Estate:
             ),
             (
                 # a core pull request an admin released to merge after Review 1 (ADR-1153, amendment of 2026-12-30)
-                "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)"
-                " VALUES (%s, 1, %s, true, %s, %s)",
+                "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at,"
+                " pull_node_id) VALUES (%s, 1, %s, true, %s, %s, 'PR_1')",
                 (core_repo, org, writer.id, now),
             ),
             (

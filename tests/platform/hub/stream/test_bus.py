@@ -19,6 +19,7 @@ from agent_hub.db.pool import open_pool
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended
 from agent_hub.http import timing
+from agent_hub.jobs import wakes
 from agent_hub.stream import bus as bus_module
 from agent_hub.stream.bus import NOTIFY_ALL, NOTIFY_LIMIT, STREAM_CHANNEL, Bus, BusMessage, decode, encode
 from agent_hub.stream.publish import Audience, Published
@@ -273,10 +274,12 @@ def test_a_broken_listener_reconnects_and_reports_the_gap(
         return psycopg.connect(**kwargs)
 
     with running_bus(migrated_db, recorder, connect=connect) as bus:
-        first = bus.listener_pid
+        first, woken = bus.listener_pid, wakes(bus_module.TOTALS_JOB)
         with migrated_db.admin() as admin:
             admin.execute("SELECT pg_terminate_backend(%s)", (first,))
         assert recorder.next() == ("gap", None)
+        # the job the database wakes looks again: the wake of a commit may be among what was lost
+        assert wait_for(lambda: wakes(bus_module.TOTALS_JOB) == woken + 1)
         assert wait_for(lambda: bus.listener_pid not in (None, first))
         item = Published(Audience("org", ORG), "log", {})
         bus.send(encode("other", item))

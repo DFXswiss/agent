@@ -478,6 +478,29 @@ def test_the_kept_facts_answer_only_what_cannot_go_out_of_date(
     assert moved.unchanged is False
 
 
+def test_the_kept_facts_of_a_head_of_result_rows_alone_owe_no_review(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """`start.kept`: a head whose whole change is result rows of test runs reads as reviewed without a record, so its
+    light checks start; only by the facts of exactly that head."""
+    rows_only = "UPDATE hub.core_pull_facts SET facts = facts || '{\"rows_only\": true}'::jsonb WHERE repo_id = %s"
+    scene = _scene(writer, owner, AGENT)
+    lead(owner, scene)
+    _facts(owner, scene)
+    owed = start.kept(owner, _pull(owner, scene))
+    assert owed is not None
+    assert owed.review1 == "missing"
+    owner.execute(rows_only, (scene.repo,))
+    found = start.kept(owner, _pull(owner, scene))
+    assert found is not None
+    assert (found.review1, found.review2) == ("clean", "clean")
+    _facts(owner, scene, "moved")
+    owner.execute(rows_only, (scene.repo,))
+    earlier = start.kept(owner, _pull(owner, scene))
+    assert earlier is not None
+    assert earlier.review1 == "missing"
+
+
 @pytest.mark.parametrize(
     ("policy", "light"),
     [

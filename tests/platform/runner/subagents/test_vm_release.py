@@ -526,7 +526,8 @@ class _Vms:
 
         self.session: dict[str, Any] = {}  # session ID -> its session VM
         self.task: Any = None  # the task VM
-        self.answers: dict[str, Any] = {}  # VM ID -> its jobs, an error to raise, or None: it never answers
+        # VM ID -> its jobs, a coroutine function that answers them, an error to raise, or None: it never answers
+        self.answers: dict[str, Any] = {}
         self.asked: list[str] = []
         vms = object.__new__(WorkVms)
         vms.runs = {}
@@ -542,7 +543,7 @@ class _Vms:
                 await asyncio.sleep(3600)
             if isinstance(answer, Exception):
                 raise answer
-            return list(answer)
+            return list(await answer() if callable(answer) else answer)
 
         monkeypatch.setattr(workvm_records, "for_scope", for_scope)
         vms._jobs = jobs  # type: ignore[method-assign]
@@ -659,6 +660,100 @@ def test_only_a_job_the_end_of_the_child_would_end_keeps_it(
         assert (await found.stored(child)).state == ("suspended" if kept else "stopped")
         if case in ("task_vm_shared", "other_session", "stopped_vm", "no_vm", "daemon_job"):
             assert work.asked == []
+
+    run(rig, body)
+
+
+async def teardown(found: SKit, work: _Vms, sid: str) -> list[str]:
+    """The real teardown of an ended session (`WorkVms.session_ended`): the IDs of the VMs it deletes."""
+    deleted: list[str] = []
+    vms: Any = work.vms
+
+    async def delete(vm: Any, *, reason: str) -> None:
+        deleted.append(vm.id)
+
+    async def leave(_session: Any) -> None:
+        return None
+
+    vms.starting, vms.start_failed = {}, {}
+    vms._leave_own_scope, vms.forget_places, vms.delete = leave, lambda *_ids: None, delete
+    await vms.session_ended(await found.stored(sid))
+    return deleted
+
+
+@pytest.mark.parametrize("when", ["before_the_question", "while_the_work_vm_answers"])
+def test_a_child_that_becomes_the_last_session_of_the_task_keeps_a_job_in_the_task_vm(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """The other session of the task is `stopping` when the child is judged, or ends while the child's own work VM
+    answers. The task VM then goes with the child's end, so it is asked for its job as well, and no teardown deletes
+    it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        other, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        work = _Vms(env, monkeypatch)
+        work.task = work.vm("wvm-task", RUNNING)
+
+        async def other_ends() -> list[dict[str, Any]]:
+            await set_state(found, other, "stopped")
+            return ENDED
+
+        if when == "before_the_question":
+            await set_state(found, other, "stopping")
+        else:
+            work.session[child] = work.vm("wvm-own", other_ends)
+        released = await found.controller.turns.release(vm_id, [child])
+        await set_state(found, other, "stopped")
+        deleted = await teardown(found, work, other)
+        if (await found.stored(child)).state == "stopped":  # the teardown follows the end of a session
+            deleted += await teardown(found, work, child)
+        assert deleted == []  # the task VM stays with its job
+        assert released == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("where", ["own_vm", "task_vm", "daemon_job"])
+def test_a_job_below_a_child_seen_only_at_the_end_keeps_the_child_and_its_own(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """The job of the grandchild appears after the switch judged both (`rests`), and the release takes the child first.
+    Ending the child would end the grandchild at the next tick (`parent_ended`), whatever the release answers for it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        grand = await grandchild(found, child)
+        turns_of = found.controller.turns
+        work = _Vms(env, monkeypatch)
+        if where == "own_vm":
+            work.session[grand] = work.vm("wvm-job", ENDED)
+        elif where == "task_vm":
+            work.task = work.vm("wvm-job", ENDED)
+            await set_state(found, parent, "stopped")
+        assert await turns_of.rests(vm_id, [child, grand]) == {child: True, grand: True}
+
+        if where == "daemon_job":
+            work.vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=grand))}  # type: ignore[dict-item]
+        else:
+            work.answers["wvm-job"] = RUNNING
+        released = await turns_of.release(vm_id, [child, grand])
+        if where == "task_vm":  # the child that stays keeps the task VM, so the grandchild may go
+            assert released == {child: False, grand: True}
+            assert (await found.stored(child)).state == "suspended"
+        else:
+            await found.tick()
+            states = [(await found.stored(sid)).state for sid in (child, grand)]
+            assert states == ["suspended", "suspended"]
+            assert released == {child: False, grand: False}
+            assert not any("parent_ended" in line for line in found.lines)
+
+        work.vms.runs, work.answers["wvm-job"] = {}, ENDED
+        assert (await turns_of.release(vm_id, [child]))[child] is True
 
     run(rig, body)
 

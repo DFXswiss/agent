@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["person_id", "uuid"],
+    ["repo", "text"],
+    ["number", "integer"],
+    ["reviews", "integer"],
+    ["places", "integer"],
+    ["until", "timestamp with time zone"]
+  ],
+  "primary_key": ["person_id", "repo", "number"],
+  "indexes": ["(until) WHERE (until IS NOT NULL)"],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the totals of the reviews and of the grants of each release per person, counted by the job release.totals",
+      "(KONZEPT E-101, migration 20270101203000_release_total)"
+    ],
+    "plaintext_allowed": [
+      "the repository of a core pull request as in core_repo.full_name: `owner/name` in lower case, never content"
+    ]
+  }
+}
