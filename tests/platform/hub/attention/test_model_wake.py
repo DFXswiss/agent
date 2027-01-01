@@ -16,6 +16,7 @@ import psycopg
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention.derive import IDLE
 from agent_hub.audit.chain import BRIEF_WAIT, AuditRow, append_audit
 from agent_hub.db.pool import transaction
 from agent_hub.models import jobs, refusals, refused_login
@@ -196,7 +197,7 @@ def test_a_task_whose_pull_requests_moved_is_settled_at_its_time_as_well(
     situation.hub.clock.advance(30)
     assert _run(situation) == {"exhausted": 1}
     situation.hub.clock.advance(60)
-    moved = {UUID(task): attention_jobs.IDLE}
+    moved = {UUID(task): IDLE}
     monkeypatch.setattr(attention_jobs, "_moved", lambda _connection, _now: moved)
     attention_jobs.recheck(situation.hub.app.state.hub)
     found = situation.desk.rows("SELECT state, state_reason, waits FROM hub.task WHERE id = %s", task)
