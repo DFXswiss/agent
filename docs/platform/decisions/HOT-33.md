@@ -95,7 +95,8 @@ The App was used only where a session named it as `github_identity`.
     The device tells the hub where they wrote it last, on whichever device that was: where the session moved, also back to an earlier device, the later of its own rows and the signed results of the other device counts.
     When the hub does not name those operations, or a later result cannot be read, the place is unknown.
     Where the hub names an account that writes the repository, the operation is then refused as `upstream_error` and names that account for `github_identity`; where it names none, the fork is the only way and nothing is refused.
-    After such a move only the pushes count, because the result of a new branch does not name its repository.
+    After such a move the device knows only the pushes, because the result of a new branch does not name its repository.
+    In a listed core repository the hub therefore compares its own record: a write of the task in the repository that began after the fork's ended takes the branch there.
     The head of an open pull request from a fork stays there too when the acting account opened it and no task wrote a branch of that name in the repository.
     When that pull request is the task's own, only a later write of the task itself counts: a branch the task made again in the repository goes on there, also while its old pull request from the fork is open.
     Outside the core repositories the mirror of ADR-2032 names the repository of the head of an open pull request, so the branch goes on exactly there; while the mirror does not know it, the operation is refused.
@@ -103,9 +104,12 @@ The App was used only where a session named it as `github_identity`.
     A write of a task counts only until such a deletion, so a name that is used again in a fork alone is not taken for the repository's.
     The device names the event of the task's last write of the branch (`wrote`), so the hub compares its time with the deletion too.
     Both are compared with GitHub's time of the deletion, so one delivered late takes no later write away.
+    A write in the hub's record counts from the time its operation began.
+    When the hub hears of a write only after a deletion it may have come before, the place is unknown.
     GitHub names that time in whole seconds.
     When a push and a deletion of the same second arrive, or one without a time, nothing proves which was later: the place is unknown until the next push, and only a write since then counts.
     After a push that GitHub lists and the hub never stored the place is unknown, because that push may have made or deleted the branch.
+    A write from before that push proves nothing any more, only one since then does.
     Deletions delivered before migration `20270101060000_core_branch_place` are not known.
     Another account's pull request comes from another fork and decides nothing, also one the task took over.
     A fork copies the branches of its repository, so a branch of the same name alone says nothing.
@@ -135,6 +139,7 @@ The App was used only where a session named it as `github_identity`.
     `GET /v1/device/core-writer/{owner}/{name}` (`agent_hub.pulls.device_writer`, `contracts/changes/CORE-WRITER.md`) names the account from the hub's database alone, by the rules of points 11, 12 and 15.
     The account that writes a branch is a GitHub App of the task's organization, enabled for the session's workgroup, in every repository, coordinated or not.
     It is the platform's own App, where its installation reaches the repository as the hub keeps it.
+    An installation that may not write contents and pull requests there counts as none: a branch whose pull request the App may not open would be the next dead end.
     The hub keeps no installation of another App or of another organization (E-93), so it does not name such a record by itself: the operation is refused and the session names that account as `github_identity`.
     The device takes an account only with `installed` true: a hub of before could name an App whose installation it had not verified, and such an answer is refused like `unread`.
     The App's identity is read and checked once, when the hub starts.
