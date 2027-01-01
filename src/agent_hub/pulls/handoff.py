@@ -19,11 +19,12 @@ push of the base reads no field of the pull request, so its write keeps the mark
 bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.facts`) never take it for a read:
 
 - `pull_request`: number, title (cut to 300 characters), author, draft, labels, state (`merged` when GitHub says it was
-  merged), base and head branch, head SHA, who merged it and GitHub's four times - when the payload's `updated_at` is
-  not older than the stored one. A new head or base, or a reopen, makes the merge state not current, and the CI of the
-  new head is computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their
-  defaults (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a
-  changed title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
+  merged), base and head branch, head SHA, who merged it, GitHub's four times and its two immutable IDs of the pull
+  request (`IDENTITY`, which prove the release of an admin, ADR-1153) - when the payload's `updated_at` is not older
+  than the stored one. A new head or base, or a reopen, makes the merge state not current, and the CI of the new head
+  is computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their defaults
+  (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
+  title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
   repository's claim lock taken before the row's (`tasks.lock_claims`). A payload that takes the pull request out of
   draft and changes nothing else is noted with the row's `changed_at` before and after it (`Read.readied`, ADR-3487).
 - `check_run`, `check_suite`, `status`: one row of `hub.core_check` per run, suite or status context of a head that is
@@ -116,6 +117,7 @@ from agent_hub.coordinator import light
 from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, locks, moves, tasks, told
+from agent_hub.pulls.graphql import node_id_in
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.redbranch import heads as red_heads
 from agent_hub.pulls.redbranch import told as red_told
@@ -167,8 +169,14 @@ PULL_COLUMNS = (
     "release",
     "review1_on_head",
     "review2_on_head",
+    "node_id",
+    "github_id",
 )
+IDENTITY = ("node_id", "github_id")
+"""GitHub's two immutable IDs of the pull request, which tell it from another one of its number. They always are those
+of the payload: one of a payload that names none, which GitHub never sends, is null, never the one from before."""
 WRITTEN = (
+    *IDENTITY,
     "title",
     "author",
     "draft",
@@ -240,6 +248,8 @@ NEW_PULL = {
     "review2_head_sha": None,
     "class": None,
     "merge_ready": None,
+    "node_id": None,
+    "github_id": None,
 }
 
 
@@ -368,6 +378,8 @@ def pull_fields(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     found["merged_by"] = _login(pull.get("merged_by"))
     found["merged_at"] = merged_at
     found["closed_at"] = _time(pull.get("closed_at"))
+    found["node_id"] = node_id_in(pull, "node_id")  # the same `IDENTITY` the reader takes from GitHub's answer
+    found["github_id"] = _int(pull.get("id"), GITHUB_ID_MAX)
     return found
 
 
@@ -538,10 +550,12 @@ def _changed_at(connection: Any, repo: Repo, number: int) -> datetime | None:
 
 
 def _only_readied(old: Mapping[str, Any] | None, fields: Mapping[str, Any]) -> bool:
-    """Whether the payload takes the open pull request out of draft and names nothing else anew but GitHub's time."""
+    """Whether the payload takes the open pull request out of draft and names nothing else anew but GitHub's time. An ID
+    (`IDENTITY`) the row did not hold yet is nothing new of the pull request; another one is."""
     if old is None or old["state"] != "open" or old["draft"] is not True or fields["draft"] is not False:
         return False
-    return all(old[name] == value for name, value in fields.items() if name not in ("draft", "updated_at"))
+    learned = {name for name in IDENTITY if old[name] is None}
+    return all(old[name] == value for name, value in fields.items() if name not in {"draft", "updated_at", *learned})
 
 
 def write_pull(

@@ -15,18 +15,22 @@ tool made for this one connection.
    `subagents.turns.Turns.wake_child`), and its pane is awaited for at most `wake_wait`. While a terminal is attached,
    the session is never suspended for idleness, and its idle time restarts when it leaves (`terminal.attached`).
 2. The VM's host key for these connections (`agent-guest-attach.sh hostkey`, `agent_guest.attach`) and a fresh tunnel
-   key go to the requester: `{step: "terminal", key, host_key}` (sealed to the requester like every response, never
-   logged). A host key that cannot be read is `failed` `upstream_error`. Before that answer the terminal of a main
-   session is counted in the device's store (`hold`, `contexts.store.terminal_attached`, ADR-4681 section 8); when that
-   fails no terminal is granted.
+   key go to the requester once the hub holds the task (3): `{step: "terminal", key, host_key}` (sealed to the
+   requester like every response, never logged). A host key that cannot be read is `failed` `upstream_error`. Before
+   that answer the terminal of a main session is counted in the device's store (`hold`,
+   `contexts.store.terminal_attached`, ADR-4681 section 8); when that fails no terminal is granted.
 3. The device joins the tunnel at the hub (`GET /v1/device/terminal/{request}`, signed like the device WebSocket) and
    waits up to `pair_wait` for the window. The header `ATTACH_HEADER` names the session and the number of this terminal:
    the hub holds the session's task open from then on, before it pairs anybody, until a report of the session at rest
-   names that number. An older hub ignores the header.
-   The hub pairs it only after its own check of the person's right on the
-   session's task and names both in its first message, `{"type":"paired","session","access"}`: `write` for a person
-   who may write the task, else `read`. A message of another session, or no or a broken message, ends the connection
-   (`refused`); nothing is started in the VM before it.
+   names that number. Its answer to the join names the number too (`HELD_HEADER`): the task is held. Only then is the
+   answer of step 2 sent, and the window can join. Without that header it is `failed` `flow_unavailable`, whatever else
+   the device knows: the hub is of an older release, which may close the task while the person types, or is updated
+   while the terminal is open and then knows nothing of it. A hub that cannot be reached is `upstream_unreachable`. The
+   window names the reason and asks again. The release brings the hub before the runners, so this is rare and short.
+   The hub pairs it only after its own check of the person's right on the session's task and names both in its first
+   message, `{"type":"paired","session","access"}`: `write` for a person who may write the task, else `read`. A message
+   of another session, or no or a broken message, ends the connection (`refused`); nothing is started in the VM before
+   it.
 4. Then one `sshd -i` in the VM for this connection (`agent-guest-attach.sh sshd SESSION ACCESS KEY` over the VM's
    `limactl shell`, the one sudo rule of the Lima user for it) is joined with the tunnel (`agent_runner.vnc.tunnel`,
    the records of ADR-106: the hub relays what it cannot open). SSH runs end to end between the person's `ssh` and
@@ -34,7 +38,7 @@ tool made for this one connection.
    read-only for `read`).
 5. The connection ends when the person detaches or closes the window, the session's pane ends, the hub or the
    tunnel goes (`closed`), no window joined in time (`unpaired`), the request's time runs out (`timeout`, twelve
-   hours, `requests.service.EXPIRY_BY_KIND`), a record did not open (`broken`) or the hub could not be reached
+   hours, `requests.service.EXPIRY_BY_KIND`), a record did not open (`broken`) or the connection to the hub broke
    (`unreachable`). The `sshd` ends with its standard input; the final response `{step: "done", reason}` names why.
 6. Files into the window (ADR-544 section "Files into the window"): while the connection lasts, a follow-up
    `{session, files}` of the same person names files the window uploaded as prompt attachments of the session's
@@ -99,6 +103,8 @@ KIND = "terminal.attach"
 TARGET = "/v1/device/terminal/{request}"
 ATTACH_HEADER = "Agent-Terminal-Attach"
 """`<session>:<number>` of the terminal the device joins the tunnel for (module docstring, 3)."""
+HELD_HEADER = "Agent-Terminal-Held"
+"""That number in the hub's answer to the join: it holds the session's task open for this terminal."""
 HELPER = "/usr/local/sbin/agent-guest-attach.sh"
 PANE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 """Session states in which the agent's tmux pane exists (`agent_guest.tmux`)."""
@@ -326,6 +332,13 @@ async def _paired(socket: WsSocket) -> object:
         return None
 
 
+def _held(raw: Any) -> str | None:
+    """The number of the terminal the hub says it holds the task for, in its answer to the join (`HELD_HEADER`)."""
+    headers = getattr(getattr(raw, "response", None), "headers", None)
+    found = None if headers is None else headers.get(HELD_HEADER)
+    return found if isinstance(found, str) else None
+
+
 async def serve(
     flow: Flow,
     session: str,
@@ -335,9 +348,11 @@ async def serve(
     key: bytes,
     opts: TerminalOptions,
     number: int | None = None,
+    grant: Callable[[], Awaitable[None]] | None = None,
 ) -> str:
     """Join the tunnel, wait for the hub's pairing and then join one `sshd` of the VM with it (module docstring);
-    `number`: that of this terminal (`hold`)."""
+    `number`: that of this terminal (`hold`), which the hub must hold the task for (`unheld` otherwise); `grant` answers
+    the window once it does."""
     path = TARGET.format(request=flow.id)
     client = flow.service.sync.client
     headers = dict(client.signer.sign("GET", path, b"").headers)
@@ -345,6 +360,10 @@ async def serve(
         headers[ATTACH_HEADER] = f"{session}:{number}"
     try:
         async with opts.connect(client.origin.ws_base_url + path, headers) as raw:
+            if number is not None and _held(raw) != str(number):
+                return "unheld"
+            if grant is not None:
+                await grant()
             socket = WsSocket(raw)
             waiting = asyncio.ensure_future(_paired(socket))
             try:
@@ -353,11 +372,9 @@ async def serve(
                 waiting.cancel()
             if waiting not in done:
                 return "unpaired"
-            if waiting.result() is None:
-                return "closed"
             access = paired_access(waiting.result(), session)
             if access is None:
-                return "refused"
+                return "closed" if waiting.result() is None else "refused"
             tunnel = Tunnel(key, flow.id, DEVICE)
             return await _join(flow, opts, vm, args=[session, access, public_key], tunnel=tunnel, socket=socket)
     except TunnelBroken:
@@ -496,8 +513,18 @@ async def _attach(flow: Flow, session: str, public_key: str, opts: TerminalOptio
     number = await opts.hold(flow.context, session)
     _report_rest(flow)
     key = new_key()
-    await flow.respond({"step": "terminal", "key": b64u_encode(key), "host_key": host_key})
-    reason = await serve(flow, session, vm, public_key=public_key, key=key, opts=opts, number=number)
+    granted = asyncio.Event()
+
+    async def grant() -> None:
+        await flow.respond({"step": "terminal", "key": b64u_encode(key), "host_key": host_key})
+        granted.set()
+
+    reason = await serve(flow, session, vm, public_key=public_key, key=key, opts=opts, number=number, grant=grant)
+    if not granted.is_set():
+        # nobody got a key: the window says that the hub is of an older release or was not reached, and asks again
+        _line(flow, f"start_failed reason={reason}")
+        await _fail(flow, "flow_unavailable" if reason == "unheld" else "upstream_unreachable")
+        return
     _line(flow, f"closed reason={reason}")
     await flow.respond({"step": "done", "reason": reason}, final=True)
 

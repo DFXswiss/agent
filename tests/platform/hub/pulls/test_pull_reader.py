@@ -3056,10 +3056,11 @@ def test_a_pull_request_with_more_comments_than_one_page_is_stored(scene: Scene)
     assert scene.pull(11, "comments, review1_count, comment_id, ci_counts") == (101, 1, 1100, {"success": 2})
 
 
-def test_the_reader_keeps_the_node_id_of_every_pull_request_it_read(scene: Scene) -> None:
+def test_the_reader_keeps_the_ids_of_every_pull_request_it_read(scene: Scene) -> None:
     """WP-29b (E-93, Review 1 of #1939): the hub's Ready write takes the node ID from the reader's row; the reader
-    keeps it with every read of a pull request."""
+    keeps it with every read of a pull request, and with it the database ID a release of a task is compared by
+    (ADR-1153)."""
     scene.run()
-    rows = scene.writer.execute("SELECT number, node_id FROM hub.core_pull ORDER BY number").fetchall()
+    rows = scene.writer.execute("SELECT number, node_id, github_id FROM hub.core_pull ORDER BY number").fetchall()
     assert rows
-    assert all(node == f"PR_node{number}" for number, node in rows)
+    assert all(ids == (f"PR_node{number}", 900000 + number) for number, *ids_ in rows for ids in [tuple(ids_)])
