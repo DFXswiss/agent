@@ -277,6 +277,8 @@ def test_a_batch_the_builder_refuses_and_a_moved_log_retry(monkeypatch: pytest.M
     log.genesis()
     account = SimpleNamespace(
         identity=v.identity("alice"),
+        signer=v.identity("alice"),
+        actor=ALICE,
         user_id=ALICE,
         org_log=lambda org: verified(log),
         keys=lambda org: {},

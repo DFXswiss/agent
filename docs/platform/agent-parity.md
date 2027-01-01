@@ -1290,7 +1290,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: hosted-orchestrator-start
   - Screen: screens/orchestrator (opening it finds the user's one hosted orchestrator or creates its task in the private organization on first use - the hub refuses a second one - and approves its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-763)
-  - Command: `api POST /v1/tasks` with `orchestrator`, then `session orchestrator --session` for its session (ADR-5003 section 5)
+  - Command: `api POST /v1/tasks` with the field orchestrator, then `session orchestrator --session` for its session (ADR-5003 section 5)
   - State: done
 - Action: release-reviews
   - Screen: screens/github-pull (the release review and the security review of a release pull request, one button each; pull-request-records.md, "How a release is recorded")
@@ -2673,6 +2673,12 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
 - Step: next:not_own_account
   - Way without a person: `agents confirm` by an agent of its own identity with full access (ADR-5003); only the first agent of an account with a passkey needs the person's passkey approval, which gives it the full access (`pair --remote`; concept idea 34, E-49, ADR-432)
   - Kind: person
+- Step: next:access_unproven
+  - Way without a person: another agent of the account with full access connects this one again with `agents confirm` (ADR-5003 section 4)
+  - Kind: built
+- Step: next:agent_outdated
+  - Way without a person: the new agent's tool is updated and starts `pair --remote` again, then `agents confirm` (ADR-5003 section 4)
+  - Kind: built
 - Step: next:not_in_session
   - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, groups A and D, ADR-4749 A6 and D4
   - Kind: built
