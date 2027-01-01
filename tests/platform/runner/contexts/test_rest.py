@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import uuid
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
@@ -14,6 +13,7 @@ import pytest
 
 from agent_runner.contexts import rest, store
 from agent_runner.contexts.checkpoint import Checkpointer
+from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.subagents import guest_features
 from agent_runner.sync.outbox import open_item
@@ -260,7 +260,7 @@ def test_a_short_terminal_on_a_session_beyond_the_page_is_not_forgotten(rig: Rig
         await observe(ck, sid, state="idle", at=AT)
         await says(ck, sid, "git")
         for number in range(2, rest.LIMIT + 3):
-            other = await ck.pk.add_session(number, task=str(uuid.uuid4()))
+            other = await ck.pk.add_session(number, task=uuid7())
             async with env.pool.connection() as conn:
                 await conn.execute(
                     "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, last_at, turn_ended,"
@@ -296,7 +296,7 @@ def test_a_turn_that_begins_during_the_report_comes_after_it(rig: Rig, monkeypat
             await observe(ck, sid, state="idle", at=AT)
 
         async def enqueue(self: Any, conn: Any, kind: str, item: Any) -> int:
-            if kind == "audit" and item["action"] == rest.ACTION:
+            if kind == "audit" and item["action"] == rest.ACTION and not turns:  # only during the first report
                 turns.append(asyncio.ensure_future(turn()))
                 await asyncio.sleep(0.5)
                 assert not turns[0].done()  # it waits for the report

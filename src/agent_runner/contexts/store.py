@@ -195,11 +195,12 @@ async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int 
     for until a report names it (ADR-4681 section 8); None for a session that is never reported: a subagent's, or the
     orchestrator's."""
     cur = await conn.execute(
-        "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open)"
+        "INSERT INTO runner.context_session AS c"
+        " (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open)"
         " SELECT s.id, s.task_id, s.org_id, s.wg_id, 1, true FROM runner.session s"
         f" WHERE s.id = %s AND s.depth = 0 AND {_NOT_ORCHESTRATOR.format(column='s.id')}"
         " ON CONFLICT (session_id) DO UPDATE SET terminal_open = true,"
-        " terminal_attaches = runner.context_session.terminal_attaches + 1 RETURNING terminal_attaches",
+        " terminal_attaches = c.terminal_attaches + 1 RETURNING c.terminal_attaches",
         (session_id,),
     )
     row = await cur.fetchone()

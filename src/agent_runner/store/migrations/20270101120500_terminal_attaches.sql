@@ -1,8 +1,8 @@
 -- 20270101120500_terminal_attaches: the terminals of a session outlast a restart of the runner
 -- requires: 20261231150500_rest_reported
 --
--- `context_session.terminal_attaches` (ADR-4681 section 8, `agent_runner.contexts.store.terminal_attached`): how many
--- terminals of a person were granted on the session. The runner names the number to the hub when it joins the tunnel,
+-- `terminal_attaches` (ADR-4681 section 8, `agent_runner.contexts.store.terminal_attached`): how many terminals of a
+-- person were granted on the session. The runner names the number to the hub when it joins the tunnel,
 -- and again in the report of the rest that covers it. `terminal_open`: one was granted and the runner has not seen yet
 -- that it is gone. Never a person, a name or content.
 --

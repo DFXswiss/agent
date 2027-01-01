@@ -28,10 +28,10 @@ support release that ended), or the check itself fails, it closes the client end
 the tunnel. The window then asks again and gets what the user may do now.
 
 The device names in `ATTACH_HEADER` the main session it joins for and the number of this terminal (ADR-4681 section 8).
-The hub stores it (`hub.session.terminal_attaches`) under the lock of the session's task and commits it before the join
-reaches the relay, so before anybody is paired: from then on it closes the task by itself only after a report of the
-session at rest that covers this number (`agent_hub.tasks.pending.unsaved_sql`). A task that was closed first refuses
-the join. A runner that sends no header sends no such report either, so the hub closes none of its tasks on one.
+The hub stores it (the session's `terminal_attaches`) under the lock of the session's task and commits it before the
+join reaches the relay, so before anybody is paired: from then on it closes the task by itself only after a report of
+the session at rest that covers this number (`agent_hub.tasks.pending.unsaved_sql`). A task that was closed first
+refuses the join. A runner that sends no header sends no such report either, so the hub closes none of its tasks on one.
 
 Audit (metadata only, `agent_hub.vnc.relay`): `terminal.connect {session_id, access}` and `terminal.close {reason,
 seconds, bytes}`.

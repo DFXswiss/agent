@@ -15,7 +15,7 @@ audit `session.rest {workspace, terminal, attaches}` once per rest and again whe
   (`store.terminal_attached`), so neither a restart of the daemon nor a full round forgets one. An attached one is
   reported at once, also while a checkpoint is due (`workspace` is `unknown` then). When it is gone a new checkpoint is
   due, because the person may have changed files, and the report after it says so;
-- `attaches`: how many terminals the session had until this report (`context_session.terminal_attaches`). The hub got
+- `attaches`: how many terminals the session had until this report (the row's `terminal_attaches`). The hub got
   the number of each one before it was paired, and holds the task open until a report names it.
 
 **A report is about the rest it was read in.** Each session has its own transaction, which locks its row and then reads
@@ -38,8 +38,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
-
-from psycopg import AsyncConnection
 
 from agent_runner.contexts import store
 from agent_runner.contexts.env import ContextEnv, audit_body
