@@ -30,7 +30,9 @@ from agent_hub.openpulls import jobs, store, wakes
 from agent_hub.pulls import shown
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import TYPED_TURN
+from agent_hub.sessions.taskstate import read_task
 from agent_hub.supervision import facts, rules
+from tests.platform.hub import person_waits
 from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.openpulls.test_openpulls import (
     HEAD,
@@ -39,6 +41,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     NUMBER,
     REPO,
     _delivered,
+    _link,
     _main_sessions,
     _notices,
     _now,
@@ -1299,6 +1302,200 @@ def test_an_order_is_taken_back_while_a_step_of_the_task_runs(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s", at, running)
     assert _sweep(ops, at) == {"notice": 1}
     assert len(_notices(ops)) == 1
+
+
+def _titled(ops: Ops) -> Scene:
+    """An idle task whose own pull request names it by the title alone, so a task that works on it becomes the
+    responsible one."""
+    ended = _now(ops)
+    task, session = ops.session()
+    ops.desk.transition(session, "idle")
+    return Scene(task, session, _opened_by(ops, _pull(ops, task, role=None), APP), ended)
+
+
+def _adopted(ops: Ops, scene: Scene, wg: str | None = None) -> tuple[str, str]:
+    """A task (of the workgroup `wg`) that pushed the pull request's present head itself, with its working session."""
+    task, session = ops.scene.start_session(wg=wg)
+    _link(ops, scene.repo, task, "pushed")
+    return str(task), str(session)
+
+
+def _closed(ops: Ops, task: str) -> None:
+    """A person closes the task: the one its pull request names by the title is responsible again."""
+    answer = ops.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert answer.status_code == 200, answer.text
+
+
+def _second_workgroup(ops: Ops) -> str:
+    wg = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", wg, ops.desk.org
+    )
+    return wg
+
+
+def _audited(ops: Ops) -> list[tuple[Any, ...]]:
+    """Each audit row of the guard with a session: its step, its session, and whether its task and its workgroup are
+    the ones of that session."""
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT a.detail ->> 'step', s.id::text, a.task_id = s.task_id AND a.target_id = s.task_id::text,"
+        " a.wg_id = s.wg_id FROM hub.audit a JOIN hub.session s ON s.id = a.session_id WHERE a.action = %s"
+        " ORDER BY a.seq",
+        store.AUDIT,
+    )
+    return found
+
+
+@pytest.mark.parametrize("waits", [False, True])
+def test_an_order_is_taken_back_and_recorded_by_the_task_it_was_made_for(ops: Ops, *, waits: bool) -> None:
+    """Another task adopts the unchanged head and works, or the pull request waits for a person from then on. Red
+    before: the order was recorded for the adopting task, and stayed on offer when a rule left the pull request alone
+    earlier."""
+    scene = _titled(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    task, session = _adopted(ops, scene, _second_workgroup(ops))
+    if waits:
+        person_waits.wait(ops.desk, login="dev-one", repo_id=scene.repo)
+    _shown(ops, scene, "draft")
+    at += timedelta(minutes=1)
+    assert "notice" not in _sweep(ops, at)
+    assert _audited(ops) == [("notice", scene.session, True, True), ("retired", scene.session, True, True)]
+    assert _steps(ops, scene.task) == ["notice", "retired"]
+    assert "retired" not in _steps(ops, task)
+    assert _notices(ops) == []
+    person_waits.end(ops.desk, repo_id=scene.repo)
+    _session(ops, session, "idle", at)
+    assert _sweep(ops, at + LATER) == {"notice": 1}
+    assert [notice["session_id"] for notice in _notices(ops)] == [session]
+    assert _audited(ops)[2:] == [("notice", session, True, True)]
+
+
+def test_an_order_being_reported_is_left_to_its_report(ops: Ops) -> None:
+    """The report holds the order while it waits for the audit lock, which the pass has: the pass neither waits for it
+    nor takes the order back."""
+    scene = _titled(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    _adopted(ops, scene)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.core_pull_order WHERE session_id = %s FOR UPDATE", (scene.session,))
+        assert _sweep(ops, at) == {"left": 1}
+        assert _steps(ops, scene.task) == ["notice"]
+    assert _sweep(ops, at) == {"left": 1}
+    assert _steps(ops, scene.task) == ["notice", "retired"]
+
+
+def test_the_start_of_a_formerly_responsible_task_is_not_the_one_of_the_next(ops: Ops) -> None:
+    """Red before: the next task, whose session had ended, was recorded as given up at its first decision, because a
+    session had been started at this head for the task before it."""
+    scene = _titled(ops)
+    _shown(ops, scene, "draft")
+    _session(ops, scene.session, "stopped", scene.ended)
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"start": 1}
+    started = _main_sessions(ops, scene.task)[-1][0]
+    task, session = _adopted(ops, scene)
+    _session(ops, session, "stopped", scene.ended)
+    _shown(ops, scene, "draft")
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"start": 1}
+    assert _steps(ops, scene.task) == ["start", "retired"]
+    assert _steps(ops, task) == ["start"]
+    own = _main_sessions(ops, task)[-1][0]
+    places = [("start", started), ("retired", started), ("start", own)]
+    assert _audited(ops) == [(step, of, True, True) for step, of in places]
+
+
+def test_the_start_of_a_formerly_responsible_task_ends_for_a_pull_request_of_another_author(ops: Ops) -> None:
+    """Red before: only the orders of an own pull request were taken back, so the session started for the former task
+    was handed the same work as the one of the task that is responsible now."""
+    ended = _now(ops)
+    former, session = ops.session()
+    scene = Scene(former, session, _pull(ops, former, role=None), ended)
+    _session(ops, session, "stopped", ended)
+    at = ended + LATER
+    assert _sweep(ops, at) == {"start": 1}
+    assert _own(ops, scene.repo) is False
+    started = _main_sessions(ops, former)[-1][0]
+    task, adopting = _adopted(ops, scene)
+    _session(ops, adopting, "stopped", ended)
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"start": 1}
+    for one in (former, task):
+        new = _main_sessions(ops, one)[-1][0]
+        ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, new)
+        _session(ops, new, "idle", at)
+    assert [notice["session_id"] for notice in _notices(ops)] == [_main_sessions(ops, task)[-1][0]]
+    assert _steps(ops, former) == ["start", "retired"]
+    assert _steps(ops, task) == ["start"]
+    assert _audited(ops)[1] == ("retired", started, True, True)
+
+
+def _row_told_to_another_task(ops: Ops) -> tuple[Scene, str, datetime]:
+    """Two tasks at one unchanged head. The session the hub started for the first one ended again, then another task
+    adopted the head and was told of a refused row. The first task, the other one and the time. Any author's pull
+    request will do, so no stored next step is needed."""
+    ended = _now(ops)
+    task, session = ops.session()
+    scene = Scene(task, session, _pull(ops, task, role=None), ended)
+    _session(ops, session, "stopped", ended)
+    at = ended + LATER
+    assert _sweep(ops, at) == {"start": 1}
+    _session(ops, _main_sessions(ops, task)[-1][0], "stopped", ended)
+    at += LATER
+    assert _sweep(ops, at) == {"gave_up": 1}
+    other, adopting = _adopted(ops, scene)
+    _session(ops, adopting, "idle", ended)
+    _refused(ops, scene.repo, ("web", ignores.UNNAMED))
+    at += timedelta(minutes=1)
+    assert _sweep(ops, at) == {"notice": 1}
+    _delivered(ops, adopting, ended)
+    return scene, other, at + timedelta(minutes=1)
+
+
+def test_a_refused_row_another_task_was_told_of_still_starts_a_session(ops: Ops) -> None:
+    """Red without the task in the question of `store._takeover`: the row counted as told, so the task that is
+    responsible again waited for the hour of its own last start."""
+    scene, other, at = _row_told_to_another_task(ops)
+    _closed(ops, other)
+    assert _sweep(ops, at) == {"start": 1}
+    assert _steps(ops, scene.task) == ["start", "gave_up", "start"]
+
+
+def test_a_refused_row_is_owed_to_each_task_of_the_head(ops: Ops) -> None:
+    """Asked of `store._owes_row` itself: a pass asks it only for a head of the supervision the guard ordered nothing
+    for (`store._rule_5`), so no pass shows the difference between two tasks."""
+    scene, other, _at = _row_told_to_another_task(ops)
+    with ops.hub.pool.connection() as connection:
+        found = store.read_pull(connection, UUID(scene.repo), NUMBER)
+        assert found is not None
+        owed = []
+        for task in (scene.task, other):
+            row = read_task(connection, task)
+            assert row is not None
+            owed.append(store._owes_row(connection, found, row, None))
+    assert owed == [True, False]
+
+
+def test_a_start_that_was_taken_back_still_counts_as_a_wake(ops: Ops) -> None:
+    """Its session ran, whether its notice was handed or not. A notice nobody took that was taken back does not."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft", "review1_missing")
+    _session(ops, scene.session, "stopped", scene.ended)
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"start": 1}
+    session = _main_sessions(ops, scene.task)[-1][0]
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, session)
+    _session(ops, session, "idle", at)
+    _shown(ops, scene, "draft", "review2_missing")
+    at += LATER
+    assert _sweep(ops, at) == {"notice": 1}  # the start is taken back: its step was done
+    _shown(ops, scene, "draft", "review1_missing")
+    assert _sweep(ops, at) == {"notice": 1}  # and so is the notice for Review 2
+    assert _steps(ops, scene.task) == ["start", "retired", "notice", "retired", "notice"]
+    _delivered(ops, session, at)
+    assert _sweep(ops, at + AGAIN) == {"limit": 1}  # the start and this notice were the two wakes for the step
 
 
 def test_a_pass_reads_nothing_of_a_pull_request_another_one_decides(ops: Ops) -> None:
