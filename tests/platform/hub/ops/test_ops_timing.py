@@ -29,11 +29,18 @@ from tests.platform.hub.opssources.test_ops_sources import add
 from tests.platform.hub.quiet import quiet
 
 PATH = "/v1/platform/operations"
+SEARCH = "/v1/platform/operations/search"
 WORK = "ops.collect"
 SOURCES_WORK = "ops.sources"
 ALERTS_WORK = "ops.alerts"
 RETIRED = 60
 """Retired sources, whose rows stay (E-66)."""
+OWN = (
+    "INSERT INTO hub.alert_state (rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at)"
+    " SELECT DISTINCT ON (rule) rule, '{}'::jsonb, state, rank, false, since, value, reason, evaluated_at, stale_at"
+    " FROM hub.alert_state"
+)
+"""The own row of every rule, which the evaluation keeps beside those of its series."""
 DEVICES = 1000
 RUNS = 30
 COPIES = """
@@ -79,13 +86,20 @@ def test_the_page_and_the_collection_at_volume(
             found = reader.get(PATH, params={"order": order}).json()
             assert (len(found["items"]), found["truncated"]) == (store.LISTED_MAX, True)
             assert found["summary"]["total"] > DEVICES
-    (route,) = [found for found in fresh.snapshot().routes if found.route == PATH]
-    assert route.count == RUNS * len(store.ORDERS)
-    print(f"{PATH}: the slowest of {route.count} requests {route.largest * 1000:.2f} ms, {route.over} over the bound")
+        for _run in range(RUNS):  # a text many names hold, and one none does: every row is looked at
+            for text, hits in (("device-", store.LISTED_MAX), ("no such name", 0)):
+                found = reader.post(SEARCH, json={"q": text, "order": order}).json()
+                assert len(found["items"]) == hits
+    for path, count in ((PATH, RUNS * len(store.ORDERS)), (SEARCH, 2 * RUNS * len(store.ORDERS))):
+        (route,) = [found for found in fresh.snapshot().routes if found.route == path]
+        assert route.count == count
+        print(f"{path}: the slowest of {count} requests {route.largest * 1000:.2f} ms, {route.over} over the bound")
 
 
 @pytest.mark.timing
-def test_the_sources_at_their_bound(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_sources_at_their_bound(
+    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The work `ops.sources`: as many live sources as the hub takes beside retired ones, every result renewed before
     each pass, so each pass writes every item."""
     for kind in limits.PER_MINUTE:
@@ -96,6 +110,7 @@ def test_the_sources_at_their_bound(watch: Watch, monkeypatch: pytest.MonkeyPatc
         assert operator.browser.post(f"{SOURCES_PATH}/{source['id']}/retire", json={}).status_code == 200
     for number in range(registered.MAX_LIVE):
         add(operator, f"hub-env-{number}")
+    quiet(migrated_db, "hub.ops_source", "hub.ops_report")
     context = watch.hub.app.state.hub
     fresh = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", fresh)
@@ -117,10 +132,12 @@ def test_the_sources_at_their_bound(watch: Watch, monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.timing
-def test_the_alerts_at_their_bound(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_alerts_at_their_bound(watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
     """The work `ops.alerts`: every rule fires with as many series as the hub lists one by one, and every evaluation is
     a new one, so each pass writes every item."""
     watch.desk.execute(LISTED, [rule.id for rule in rules.RULES], SERIES_MAX)
+    watch.desk.execute(OWN)
+    quiet(migrated_db, "hub.alert_state")
     context = watch.hub.app.state.hub
     fresh = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", fresh)

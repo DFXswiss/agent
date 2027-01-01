@@ -1512,6 +1512,9 @@
   "src/agent_hub/ops/collect.py": {
    "NAME_MAX": "size"
   },
+  "src/agent_hub/ops/routes.py": {
+   "CODES_MAX": "answer"
+  },
   "src/agent_hub/ops/store.py": {
    "LISTED_MAX": "page"
   },
@@ -5804,6 +5807,15 @@
   },
   "contracts/api/platform-log-get.response.json": {
    "/properties/entries/maxItems": "answer"
+  },
+  "contracts/api/platform-operations-search.request.json": {
+   "/properties/kinds/maxItems": "answer",
+   "/properties/limit/maximum": "page",
+   "/properties/rules/maxItems": "answer",
+   "/properties/states/maxItems": "answer"
+  },
+  "contracts/api/platform-operations-search.response.json": {
+   "/properties/items/maxItems": "page"
   },
   "contracts/api/platform-operations.response.json": {
    "/$defs/value_device/properties/reasons/maxItems": "answer",

@@ -3772,7 +3772,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the state of every item of the operations page (hub migration `20261231113500_ops_item`, KONZEPT E-101, ADR-4753), one row per item and the row `summary` with the number of items per colour; the row contract is in [08-monitoring.md](08-monitoring.md) §8.
     A CHECK refuses a green, yellow or red row without a measurement and a later end of it, so missing data is always grey.
     `kind` and `state` are bound by their form alone, so a further writer needs no migration for a new kind.
-    Every writer writes through `agent_hub.ops.store.write`; the jobs `ops.collect` and `ops.log_access` write what the hub itself knows, `ops.sources` one row per live source of `ops_source` from `ops_report`, `ops.alerts` one row per firing series of `alert_state` and one for the evaluation itself, `GET /v1/platform/operations` reads it.
+    Every writer writes through `agent_hub.ops.store.write`; the jobs `ops.collect` and `ops.log_access` write what the hub itself knows, `ops.sources` one row per live source of `ops_source` from `ops_report`, `ops.alerts` one row per firing series of `alert_state` and one for the evaluation itself, `GET /v1/platform/operations` and its search read it.
     Derived, in no export; the row of an item that is gone is removed, and the jobs' next passes fill the table again.
     What the rows are derived from keeps its own history; whether the log store answers the hub stands only here, so each change of it is the audit row `ops.log_access`.
 - Table: `alert_state`

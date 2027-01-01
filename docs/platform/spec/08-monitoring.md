@@ -1654,7 +1654,10 @@ Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), 
 - `colour`: `green` only for fresh good data, `yellow` for a state that limits, `red` for a bad one, `grey` for missing or old data
 - `value`: the few figures shown beside the state; they stay the same while nothing changed, so they hold no duration and no time of the measurement
 - `measured_at` and `stale_at`: when the state was measured and until when it holds; both are required for every colour but grey
-- `changed_at`: since when the item has this state and colour; `write` keeps it
+- `changed_at`: since when the item has this state and colour without a gap; `write` keeps it, and begins anew after the row had ended
+
+Every writer reads what its items say in its turn (`agent_hub.ops.store.turn`): it takes the one lock of the writers first, so a pass that waited stores nothing older than the row it replaces.
+Figures found before the turn - the backup and the subscriptions in the memory of a hub process, the answer of the log store - never replace a newer stored measurement that still holds.
 
 A writer hands over all items of its kinds in every pass: an owned row that is not among them is removed.
 Which items exist lives only in the database.
@@ -1694,9 +1697,10 @@ The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows 
 
 - `ref` is the rule and `name` its title in the hub's catalogue; the page puts both into the reader's language.
 - The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
-- `alerts` is green only while the last evaluation holds, judged every rule the hub measures and found nothing that fires.
-  It is `unknown` when the hub never evaluated and when the last evaluation has ended.
-  It is `not_judged` while the evaluation holds and a rule the hub measures has a listed row that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
+- `alerts` is green only while the evaluation of every rule the hub measures holds, each was judged and nothing fires.
+  Each of these rules counts by its own row, and the line is as old as the oldest of them: one rule evaluated again never makes the others look current.
+  It is `unknown` when the hub never evaluated and when one of these rows has ended or is dated in the future.
+  It is `not_judged` while they hold and a rule the hub measures has no row yet or a listed one that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
   Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many measured rules that are (`not_judged`, `rules`).
   A rule whose missing series means that all is well by its expression is stored as in order by the evaluation and is none of them.
   While an alert fires and every measured rule was judged, the row is absent: the alerts speak for themselves.
@@ -1713,6 +1717,7 @@ The page shows a kind or a state it has no word for with a neutral word, never t
 
 - Every pass turns each expired row of any writer grey and counts it as grey, and a pass is due at the moment the next row expires.
 - Every reader of the table applies `stale_at`.
+  A measurement dated in the future, as after a clock that was set back, counts like one that has ended, for writers and readers alike.
   The route serves a row whose `stale_at` has passed grey, orders it among the grey ones, and leaves the summary out once it is old, so also a stopped job leaves no green behind.
 - The page turns a row it shows grey at its `stale_at` on the hub's clock; the agent tool prints the answer of the moment.
 
@@ -1720,7 +1725,7 @@ Comparing a stored time with the clock is no computation of a state at request t
 
 ### 8.4 The event
 
-A pass that wrote anything sends the frame `platform_operations` without content to every person with a live platform role, after the commit, once per pass and person.
+A pass that wrote anything sends the frame `platform_operations` without content to every platform admin, the people who may read the page, after the commit, once per pass and person.
 It wrote something when an item appeared, left or changed its name, state, colour or figures, and when it renewed a measurement, which moves its `stale_at`.
 So new times reach an open page by the event as well, and the page never asks at an interval.
 A row that says the same as before and would hold less than ten seconds longer stays as it is, so passes that follow each other quickly send nothing.
@@ -1728,6 +1733,8 @@ A row that says the same as before and would hold less than ten seconds longer s
 A change the hub learns of wakes the collection after its own commit, so it reaches an open page in under a second (KONZEPT E-105):
 
 - a device that connects, closes its connection or reports another capacity (the signals `device.presence` and `device.capacity`)
+- a device that connects anew while it is still online, perhaps with another runner version or name (the signal `device.renewed`)
+  - it wakes the job of the alerts as well, as `device.presence` does: the line of an alert shows the name of its device
 - a device whose newest sample says for the first time that it is not reachable, or that it is again (the signal `device.reachable`)
 - an operator's change of a device and an enrolment
 - a device that a production release closes or opens again: the command runs outside the hub's process and tells every hub process by a notification of its own transaction on the channel `hub_job_wake` (`agent_hub.stream.bus.wake_job`)
@@ -1745,6 +1752,11 @@ How fast an alert itself is noticed is the matter of the evaluation, once a minu
 
 Wakes that follow each other closely are one pass: two passes of the count, two of the collection, two of the sources and two of the alerts begin at least 0.4 seconds apart.
 So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
+
+The timed pass of the three woken jobs is the safety net of these events.
+A change it finds that no event told is stored and logged as a defect of the event path, with the job and the key of the item (`agent_hub.ops.watch`).
+It is judged when the next pass begins, so an event that was still on its way counts.
+What no event can tell is left out: the sampled data volume, the version of the hub, a renewed measurement and a state the clock alone brings.
 
 How many frames a person gets follows from that:
 

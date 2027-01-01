@@ -1,7 +1,9 @@
 """U-HUB-ops (store): the stored items of the operations page (`agent_hub.ops.store`, 08-monitoring.md section 8,
 ADR-4753). Missing or old data is never green - refused by the writer and by the table, turned grey by the next pass of
-any writer and served and ordered as grey before it -, the kept numbers per colour follow every write, and the frame
-goes once to each of the people of the platform when a pass wrote a change or a renewed measurement, and never else."""
+any writer and served and ordered as grey before it -, and neither is a measurement of the future. A figure found before
+the turn of its writer replaces no newer one. The kept numbers per colour follow every write, a search selects among all
+items, and the frame goes once to each platform admin when a pass wrote a change or a renewed measurement, and never
+else."""
 
 from __future__ import annotations
 
@@ -186,7 +188,9 @@ def test_a_renewed_measurement_is_told_once_a_pass(hub: HubHarness, published: M
     hub.clock.advance(31)
     assert renew(5)
     assert told(published) == [operator]
-    assert stored(hub) == {"a": (GREEN, began), "b": (GREEN, began)}
+    # nobody knows what was in the second between the end and this measurement: the state begins anew
+    assert stored(hub) == {"a": (GREEN, hub.clock()), "b": (GREEN, hub.clock())}
+    assert hub.clock() > began
 
 
 def test_items_without_an_end_still_renew_the_summary(hub: HubHarness, published: MemoryPublisher) -> None:
@@ -215,6 +219,7 @@ def test_the_stored_state_of_an_item(hub: HubHarness) -> None:
 def test_a_changed_item_is_told_once(hub: HubHarness, published: MemoryPublisher, fields: dict[str, Any]) -> None:
     operator, inviter = person(hub), person(hub, "inviter")
     person(hub, revoked=2)  # a former operator is told nothing
+    person(hub, "support")  # nor is somebody who may not read the page
     write(hub, [item("a", GREEN, hub.clock())])
     assert sorted(told(published)) == sorted([operator, inviter])
     for changed in (True, False):
@@ -233,6 +238,89 @@ def test_changed_at_is_the_time_of_the_state_and_its_colour(hub: HubHarness) -> 
     hub.clock.advance(10)
     write(hub, [item("a", YELLOW, hub.clock(), state="warning")])
     assert stored(hub)["a"] == (YELLOW, hub.clock())
+
+
+def test_the_time_without_a_measurement_ends_a_state(hub: HubHarness) -> None:
+    """The writer stopped and came back with the same state: it is not said to last since before the gap."""
+    began = hub.clock()
+    write(hub, [item("a", GREEN, began)])
+    hub.clock.advance(59)
+    write(hub, [item("a", GREEN, hub.clock())])
+    assert stored(hub)["a"] == (GREEN, began)
+    hub.clock.advance(60)
+    write(hub, [item("a", GREEN, hub.clock())])
+    assert stored(hub)["a"] == (GREEN, hub.clock())
+
+
+def test_a_measurement_of_the_future_is_never_a_colour(hub: HubHarness) -> None:
+    """The clock was set back: until it passes the time of the measurement again, every reader and writer shows grey."""
+    write(hub, [item("a", GREEN, hub.clock()), item("b", RED, hub.clock())])
+    hub.clock.advance(-30)
+    now = hub.clock()
+    assert (colours(hub), read(hub)["summary"]) == ({"a": GREY, "b": GREY}, None)
+    assert [row["key"] for row in read(hub)["items"]] == ["a", "b"]  # both stand among the grey ones
+    write(hub, [item("x", YELLOW, now, kind="second")], owns={"second"})
+    assert [(row["key"], row["colour"]) for row in read(hub)["items"]] == [("x", YELLOW), ("a", GREY), ("b", GREY)]
+    assert stored(hub)["a"] == (GREY, now)
+    assert read(hub)["summary"]["green"] == 0
+    write(hub, [item("a", GREEN, now + ONE_SECOND), item("b", GREEN, now)])
+    assert colours(hub) == {"a": GREY, "b": GREEN, "x": YELLOW}
+
+
+def test_a_figure_from_outside_the_turn_never_replaces_a_newer_one(hub: HubHarness) -> None:
+    """Its writer found it before it had its turn: it waits out what was measured later, also where it knows nothing."""
+    old = item("a", GREEN, hub.clock(), outside=True)
+    nothing = Item("a", PROBE, "unknown", GREY, outside=True)
+    hub.clock.advance(5)
+    write(hub, [item("a", RED, hub.clock(), outside=True)])
+    for found in (old, nothing):
+        written = write(hub, [found])
+        assert (written.changed, written.kept) == (False, {"a"})
+        assert colours(hub) == {"a": RED}
+    write(hub, [item("a", YELLOW, hub.clock(), outside=True)])  # measured at the same time: the last one counts
+    assert colours(hub) == {"a": YELLOW}
+    hub.clock.advance(60)
+    assert write(hub, [nothing]).kept == frozenset()
+    assert read(hub)["items"][0]["state"] == "unknown"
+
+
+def test_the_result_names_what_moved(hub: HubHarness) -> None:
+    """What `agent_hub.ops.watch` judges: new, changed and gone items, no renewed one and none that only came back."""
+
+    def moved(*items: Item) -> set[str]:
+        return {found.key for found in write(hub, items).moved}
+
+    assert moved(item("a", GREEN, hub.clock()), item("b", GREEN, hub.clock())) == {"a", "b"}
+    hub.clock.advance(15)
+    assert moved(item("a", GREEN, hub.clock()), item("b", RED, hub.clock())) == {"b"}
+    hub.clock.advance(61)
+    assert moved(item("a", GREEN, hub.clock()), item("b", YELLOW, hub.clock(), state="warning")) == {"b"}
+    assert moved(item("a", GREEN, hub.clock())) == {"b"}
+
+
+def test_a_search_selects_among_all_items_before_the_limit(hub: HubHarness) -> None:
+    now = hub.clock()
+    items = [item(f"bad-{n}", RED, now) for n in range(5)] + [item("needle", GREEN, now, name="Device-Needle")]
+    items += [
+        item("x", YELLOW, now, kind="alert", ref="rule-a", state="firing", name="A rule", value=value)
+        for value in [{"labels": {"route": "/v1/Needle", "device": "id-9"}, "device_name": "host-7"}]
+    ]
+    write(hub, items, owns={PROBE, "alert"})
+
+    def keys(text: str, limit: int = 2, **codes: list[str]) -> list[str]:
+        return [row["key"] for row in read(hub, limit=limit, search=store.Search(text, **codes))["items"]]
+
+    assert "needle" not in [row["key"] for row in read(hub, limit=2)["items"]]
+    assert keys("NEEDLE") == ["x", "needle"]  # the name and the label of an alert, whatever the case
+    assert keys("host-7") == ["x"]
+    assert keys("id-9") == []  # no page shows the ID
+    assert keys("no%thing_") == []  # no pattern
+    assert keys("nothing", kinds=["alert"]) == ["x"]
+    assert keys("nothing", states=["firing"]) == ["x"]
+    assert keys("nothing", rules=["rule-a"]) == ["x"]
+    assert keys("nothing", limit=9, kinds=[PROBE], rules=["rule-a"])[-1] == "needle"
+    found = read(hub, limit=2, search=store.Search("device-bad"))
+    assert (len(found["items"]), found["truncated"], found["summary"]["total"]) == (2, True, 7)
 
 
 def test_an_item_that_left_is_removed_by_its_writer_alone(hub: HubHarness, published: MemoryPublisher) -> None:

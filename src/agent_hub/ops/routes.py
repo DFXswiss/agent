@@ -27,10 +27,10 @@ from fastapi import Query
 from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
+from agent_hub.auth.keys import Principal
 from agent_hub.db import snapshot
 from agent_hub.events import views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
-from agent_hub.http.pipeline import Principal
 from agent_hub.http.routing import HubRouter
 from agent_hub.ops import store
 from agent_hub.platform.fleet import require_admin
