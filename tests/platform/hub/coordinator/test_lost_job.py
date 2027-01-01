@@ -277,6 +277,10 @@ def test_a_lost_review_2_comes_again_beside_the_review_1_that_runs_on(ops: Ops, 
     reviewer = _helper(ops, session, now - 10 * MINUTE)
     _wrote(ops, task, reviewer, repo, number=NUMBER, at=now - 9 * MINUTE, role="read")
     if tests:
+        ops.desk.execute(
+            "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
+            *(session, reviewer),
+        )
         _test_run(ops, reviewer, now - 5 * MINUTE)
     _review(ops, repo, 1, "no_defect", comment=None, at=now - MINUTE, record=(task, reviewer))
     _checks(ops, repo, "success", built=now)
