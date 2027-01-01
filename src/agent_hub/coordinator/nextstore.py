@@ -160,6 +160,11 @@ def _written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection
     raise AssertionError  # every attempt returned or raised
 
 
+def written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection], T]) -> T:
+    """`_written` for the other writer of these figures (`agent_hub.coordinator.readers`)."""
+    return _written(context, orgs, work)
+
+
 def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown.CORE) -> Kept:
     """One page of `source` in a transaction of its own (module docstring): `pulls` are the organization of each of its
     pull requests, by their ID. What `keep` or `keep_covered` answers of those that could be worked out."""
