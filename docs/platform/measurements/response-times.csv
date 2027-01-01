@@ -1901,6 +1901,10 @@ WORK review_carry.statements,0,0,,500,
 
 WORK run_placements.beside_audit_lock,0,0,,500,
 
+WORK step_wake.attention,0,0,,500,
+
+WORK step_wake.missed,0,0,,500,
+
 WORK subscriptions.overview,0,0,,500,
 
 WORK tasks.counts_backlog,0,0,,500,
