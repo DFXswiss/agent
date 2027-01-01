@@ -1,6 +1,7 @@
 """MIG-01 for migration 20270101133500_core_branch_notice_place (follow-up of ADR-4979): it applies on the previous
-schema with data. The notices there are get their places in the order the hub sent them in before, the red one of a phase
-ahead of its green one; a notice written without naming the column, as the previous hub code does, comes behind them."""
+schema with data. The notices there are get their places in the order the hub sent them in before, the red one of a
+phase ahead of its green one; a notice written without naming the column, as the previous hub code does, comes behind
+them."""
 
 from __future__ import annotations
 

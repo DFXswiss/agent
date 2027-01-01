@@ -66,9 +66,10 @@ A notice per commit would be no help either, because a red branch gets many comm
 - Without work management a person cannot change the preference; a choice stored before still holds.
 - A try counts as sent once the frames are published; a browser that is closed reads the row from the list.
 - The list holds a notice once; a browser may get its frame twice when the hub stops between publishing it and writing that down, because a lost notice would be worse than a repeated one.
-- A notice whose hub stopped before sending it comes with the next sweep of a running hub: about 70 s after it was written at the latest, or about 90 s when its try was counted already.
+- A notice whose hub stopped before sending it comes with the next sweep of a running hub.
+  Two sweeps lie one to two minutes apart, because a pass an event woke begins the wait anew: so it comes about 130 s after it was written at the latest, or about 150 s when its try was counted already.
   Where no other hub runs, it comes with the first pass after the restart, which an event brings at once and the sweep within its first minute and a short offset.
-- A notice that cannot be sent holds back the later ones of its branch until it has failed, about four minutes at the most.
+- A notice that cannot be sent holds back the later ones of its branch until it has failed: five tries one to two minutes apart, so about four to eight minutes.
 - Load, calculated from the code: one statement more per sweep, so one per minute, and one more after each notice that was tried.
   A red phase costs about six statements and one insert per person when it opens, and about five and one count per person to send; its end costs the same.
   No model takes part.

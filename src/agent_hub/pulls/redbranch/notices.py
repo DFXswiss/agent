@@ -21,8 +21,8 @@ green again, each once per phase.
   Then the row stays locked from the look whether the try is still this one (`_MINE`) until its end is written. A hub
   that was held up in between finds its try taken over and neither sends nor writes anything.
 - **Left behind**: a pass leaves a notice nobody tried that was written before the pass began for `OWN`, because its
-  writer sends it at once. One that is there longer is a defect of that way and is logged, but not one that only waited for an earlier
-  notice of its branch: that is sent in the same round that ended the earlier one.
+  writer sends it at once. One that is there longer is a defect of that way and is logged, but not one that only waited
+  for an earlier notice of its branch: that is sent in the same round that ended the earlier one.
 
 `store` calls the three before it writes its own audit row: the first audit row of a transaction takes the lock of the
 whole chain, and no read for a notice runs while it is held.
