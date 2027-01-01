@@ -464,7 +464,7 @@ def _write_checks(
     runs = head_rows(connection, repo.id, head_sha) if beside or displaced else []
     # these runs count like checks of the answer, so they supersede none that is left of it
     standing = _standing([row for row in runs if row.kind == "check_run" and row.github_id in displaced], held, now)
-    _counted(connection, repo.id, head_sha, [row.github_id for row in standing], now)
+    _mark_left_out(connection, repo.id, head_sha, [row.github_id for row in standing], now)
     if not beside and not displaced:
         return changed, *_ci(checks, heavy), False
     named = [
@@ -492,18 +492,18 @@ def _standing(rows: Sequence[derive.CheckRow], held: Mapping[int, Any], now: dat
     ]
 
 
-_COUNTED = (
+_MARK = (
     "UPDATE hub.core_check SET counted_at = %s WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run'"
     " AND github_id = ANY(%s::bigint[]) AND NOT starts_with(workflow, %s) AND (counted_at IS NULL OR counted_at < %s)"
 )
 
 
-def _counted(connection: Any, repo_id: UUID, head_sha: str, runs: Sequence[int], now: datetime) -> None:
+def _mark_left_out(connection: Any, repo_id: UUID, head_sha: str, runs: Sequence[int], now: datetime) -> None:
     """Mark the `runs` a read counted although its answer leaves them out; those of the answer take the mark with their
     row. The mark is a column of its own: `read_at` says how new the state of a run is (`_newest`), and a read that
     counts the run does not make its state newer."""
     if runs:
-        connection.execute(_COUNTED, (now, repo_id, head_sha, runs, derive.APART, now))
+        connection.execute(_MARK, (now, repo_id, head_sha, runs, derive.APART, now))
 
 
 def _mark(row: Any | None, now: datetime | None) -> datetime | None:
@@ -581,7 +581,7 @@ def _newest(
         at = again if at is None else max(at + TICK, again)
     seen = max([now, *(row[10] for row in rows)])
     for row in sorted(rows, key=itemgetter(10)):
-        name, status, conclusion, updated, started, completed, written = (*row[3:6], *row[7:11])
+        _, _, _, name, status, conclusion, _, updated, started, completed, written, _ = row
         kept = updated or completed or started
         if kept is None:
             continue
