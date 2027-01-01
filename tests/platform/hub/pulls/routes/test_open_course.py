@@ -614,12 +614,27 @@ def test_a_page_without_a_repository_and_a_refused_query(desk: Desk) -> None:
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[list[UUID]]:
     found: list[list[UUID]] = []
 
-    def send(orgs: Iterable[UUID]) -> list[UUID]:
+    def send(orgs: Iterable[UUID]) -> None:
         found.append(list(orgs))
-        return [UUID(str(org)) for org in found[-1]]
 
     monkeypatch.setattr(frames, "send", send)
     return found
+
+
+def test_a_changed_count_tells_the_course_whatever_the_frame_answers(
+    sent: list[list[UUID]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5221. Red before: the organizations told were those `send` answered, so a `send` without an answer
+    ended the writer's pass with a `TypeError`. Here they come from an iterator, as text and twice."""
+    woken: list[str] = []
+    monkeypatch.setattr(frames, "wake", woken.append)
+    frames.take()
+    org = UUID(int=5221)
+    frames.counted(iter([org, str(org)]))
+    assert sent == [[org, str(org)]]
+    assert set(frames.take()) == {org}
+    frames.counted([])
+    assert (woken, frames.take()) == ([frames.COURSE], {})
 
 
 def test_a_pass_tells_the_pages_only_of_another_course(story: Story, sent: list[list[UUID]]) -> None:
