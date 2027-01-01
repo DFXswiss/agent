@@ -260,8 +260,6 @@ def test_a_report_out_of_form_is_refused(watch: Watch) -> None:
         live(watch, tests=[single("a" * 121)]),
         live(watch, tests=[single("a", group="g" * 61)]),
         live(watch, tests=[single("a\x00b")]),
-        *(live(watch, tests=[single(f"a{control}b")]) for control in ("\x7f", "\x80", "\x85", "\x9f")),
-        *(live(watch, tests=[single("a", group=f"g{control}h")]) for control in ("\x1f", "\x80", "\x85", "\x9f")),
         live(watch, tests=[single("a", duration_ms=-1)]),
         live(watch, tests=[single("a", address="x")]),
         live(watch, tests=[single("a", "failed")]),  # more failed ones than the run counted
@@ -275,6 +273,17 @@ def test_a_report_out_of_form_is_refused(watch: Watch) -> None:
     big = send(watch, token, b" " * (routes.MAX_BODY + 1), checked=False)
     assert big.status_code == 413
     assert watch.desk.rows("SELECT kind FROM hub.ops_report WHERE measured_at IS NOT NULL") == []
+
+
+def test_a_single_test_with_a_control_character_is_refused(watch: Watch) -> None:
+    """Of a source that may send the report, so that nothing but the character refuses it."""
+    operator = admin(watch)
+    token = add(operator, "live-a", "live_tests")["token"]
+    for control in ("\x1f", "\x7f", "\x80", "\x85", "\x9f"):
+        for test in (single(f"a{control}b"), single("a", group=f"g{control}h")):
+            refused = send(watch, token, live(watch, tests=[test]), checked=False)
+            assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), test
+    assert items(operator)["live_tests"]["state"] == "not_reported"
 
 
 @pytest.mark.parametrize(
