@@ -10,7 +10,8 @@
 // - While the hub works out the past, for example after another repository began to count, the page says so and draws no
 //   line; the live frame `pulls` brings the line once it is there.
 // - The shared chart (`ui/charts/Chart`): the full width of its card (ADR-3670, ADR-3757), no legend, because the title
-//   names the one line, and "Data table" as the accessible alternative.
+//   names the one line, and "Data table" as the accessible alternative, in sight once it has the keyboard focus. It is
+//   the compact card of the start page, so the page keeps the height of calm rule C2 on a phone.
 import '../../../core/i18n/lazy/pulls';
 import '../../../core/i18n/lazy/repos';
 import { useMemo } from 'react';
@@ -127,6 +128,8 @@ export function OpenPullHistory({ org, age }: { readonly org: string; readonly a
           formatTick={units.tick}
           height={PLOT_HEIGHT}
           legend={false}
+          compact
+          quietTable
         />
       )}
     </section>

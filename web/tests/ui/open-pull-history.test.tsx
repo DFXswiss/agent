@@ -210,7 +210,10 @@ describe('the course of the open pull requests over time', () => {
       const t = await taskWorld();
       serve(t, (query) => course(query, LINE));
       mount(t, PAGES, `/o/${t.org}/pulls`);
-      expect(await screen.findByTestId('monitoring.chart.sparkline')).toBeInTheDocument();
+      // the compact drawing names the newest value, which is the total, beside the value range
+      const drawing = await screen.findByTestId('monitoring.chart.sparkline');
+      expect(drawing).toHaveAttribute('data-compact', 'true');
+      expect(within(drawing).getByTestId('monitoring.chart.scale.values')).toHaveTextContent(/^0–6\s*6$/);
     } finally {
       delete (window as { matchMedia?: unknown }).matchMedia;
     }

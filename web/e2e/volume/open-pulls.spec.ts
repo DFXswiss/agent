@@ -75,7 +75,8 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
   // the chart over time stands below the bars once the hub counted the past (section 17)
   const history = page.getByTestId('open-pulls.history');
   await expect(history).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
-  const plot = history.locator('.uplot').first();
+  // the chart library draws on a wide screen only, below it an SVG (`ui/charts/Chart.tsx`)
+  const plot = history.locator('.uplot, [data-testid="monitoring.chart.sparkline"] svg').first();
   await expect(plot).toBeVisible();
   // on a phone, a tablet and a desktop the bars span their card, each with its number inside it (ADR-3757)
   const before = page.viewportSize()!;
@@ -94,7 +95,7 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
       const line = (await plot.boundingBox())!;
       expect(line.y).toBeGreaterThan(card.y + card.height);
       expect(line.width).toBeGreaterThan(chart.width - 48);
-      expect(line.height).toBeGreaterThanOrEqual(width < 861 ? 120 : 80);
+      expect(line.height).toBeGreaterThanOrEqual(width < 861 ? 64 : 120);
     }).toPass();
     // the bell of the header alone is left out: with this seed it shows "99+" and names the exact number
     const found = await layoutProblems(page);

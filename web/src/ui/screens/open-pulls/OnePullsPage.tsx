@@ -86,7 +86,8 @@ const PAGE_FILTERS = [PERSON_KEY, AGE_KEY];
 const FORMER_EVERY = [...EVERY_FILTER_KEYS, EVERY_KEYS.next, EVERY_KEYS.sort];
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
-const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
+/** Closer together on a phone, where the page stands in one column and keeps the height of calm rule C2. */
+const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-3 md:gap-4';
 /** The link of a tile or a row that fills it. */
 const FILL =
   'after:absolute after:inset-0 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
@@ -522,7 +523,7 @@ function Figures({
       />
       <Bars org={org} read={read} age={age} to={(person) => list({ [PERSON_KEY]: person })} />
       <OpenPullHistory org={org} age={age} />
-      <div className="grid min-w-0 items-start gap-4 md:gap-6 lg:grid-cols-3">
+      <div className="grid min-w-0 items-start gap-3 md:gap-6 lg:grid-cols-3">
         <CountCard
           id="holds"
           title={t('pulls.one.holds.title')}
