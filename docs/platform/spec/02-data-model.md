@@ -1019,6 +1019,7 @@ A device that goes away, returns or is retired and a test that is placed, starts
 The subscriber derives the tasks of which a session on the device is being woken for the end of a step as well (ADR-4685): only the attention record of such a task depends on the device.
 After that the records of the tasks follow that depend on the device while no part of them does, for example for a waiting prompt or a due continuation of a resting session there (`agent_hub.attention.signals`, ADR-4783).
 The record of a task that waits for a place follows a change of the devices of its organization (`log.appended`, `device.retired`), and that of a continued turn its time (`attention.timed`, which wakes the job `attention.waits`).
+That job settles the state of the task in the same step as its record, so at the last time of a continuation both change together (`agent_hub.attention.signals.settle`).
 A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` as a connect does; only a connect through a hub process of an older release leaves such a time.
 The signal stores nothing itself: what follows it is the one derivation, so the heartbeat stores no state a connect of the same device would not store (ADR-4581 section 1).
 The job `operations.expire` compares beside that path every 30 seconds (`agent_hub.operations.jobs.settle_lagging`).

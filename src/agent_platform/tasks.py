@@ -646,12 +646,20 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _stop_class(answer: dict[str, Any]) -> str | None:
-    """The class of the stop behind a continuation, which the row of the `pending` task does not name: of the main
-    session's last turn (`main_stop`), else of the first session of the answer whose row carries one."""
-    named = answer.get("main_stop")
-    sessions = answer.get("sessions")
-    rows = [item.get("session") for item in sessions if isinstance(item, dict)] if isinstance(sessions, list) else []
-    classes = [named, *(row.get("state_reason") for row in rows if isinstance(row, dict))]
+    """The class of the stop behind a continuation, which the row of the `pending` task does not name: the one of the
+    session whose continuation decides the state, which the oldest wait `model_retry` of `task.waits` names. Of the main
+    session it is the hub's `main_stop`, read over its whole history, and else what the row of that session carries.
+    None where the wait names no session, the answer does not list that session or its row names no stop: the refusal
+    of another session is never reported for it."""
+    row = answer["task"]
+    waits = (wait.get("session_id") for wait in _objects(row.get("waits")) if wait.get("cause") == MODEL_RETRY)
+    owner = next(waits, None)
+    if not isinstance(owner, str):
+        return None
+    sessions = [item.get("session") for item in _objects(answer.get("sessions"))]
+    rows = [session for session in sessions if isinstance(session, dict) and session.get("session_id") == owner]
+    classes = [answer.get("main_stop") if owner == row.get("main_session_id") else None]
+    classes += [session.get("state_reason") for session in rows]
     return next((value for value in classes if isinstance(value, str) and value in MODEL_STOPS), None)
 
 

@@ -266,9 +266,16 @@ escalation never takes its place, and neither does a row of the other kind."""
 _RETRYING = f"(t.{RETRYING_TASK_SQL.replace(' AND ', ' AND t.')})"
 """SQL over a row `t` of `hub.task`: it waits for nothing but the continuation of a refused turn, and its record is
 the one of a task that stands still (`_standing`)."""
-_WORKS = "state = 'working' AND meaning ->> 'kind' = 'work'"
-"""SQL over a `hub.session` row: its turn runs, as `agent_hub.sessions.work` decided it from every part of its task
-(`hub.session.meaning`). One without a stored meaning is not known to work."""
+_WORKS = (
+    "{row}.state = 'working' AND {row}.meaning ->> 'kind' = 'work' AND NOT COALESCE("
+    "(SELECT v.offline_since IS NOT NULL OR v.retired_at IS NOT NULL FROM hub.device v WHERE v.id = {row}.device_id),"
+    " false)"
+)
+"""SQL over a `hub.session` row `{row}`: its turn runs, as `agent_hub.sessions.work` decided it from every part of its
+task (`hub.session.meaning`). One without a stored meaning is not known to work. Neither is one whose device is offline
+or retired, whatever its stored meaning says: the writer of a derivation skips the meaning of a session another
+transaction holds (`agent_hub.sessions.taskstate`), and `work` would stay on a session whose device went silent
+meanwhile. The device is read by its primary key, inside the statement of the inputs."""
 _INPUTS = (
     "SELECT t.state, t.state_reason, t.state_at, m.id, m.state, m.state_reason, m.wait_until, m.dfx_choice,"
     " t.model_consent, t.org_id,"
@@ -373,8 +380,8 @@ _INPUTS = (
     " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
     # the subagents that work now (ADR-4759): what the derivation of the task stored of each of them, not the waits the
-    # task shows, which are bounded; the GitHub quota holds an operation, not the turn
-    f" count(*) FILTER (WHERE depth > 0 AND {_WORKS}) AS subagents_active,"
+    # task shows, which are bounded, and none on a silent device; the GitHub quota holds an operation, not the turn
+    f" count(*) FILTER (WHERE depth > 0 AND {_WORKS.format(row='session')}) AS subagents_active,"
     # the earliest continuation of a turn a model error ended that is to come or starting (FIX-02 amendment 2026-12-11)
     f" {retry_until_sql('%(now)s')} AS retry_until,"
     # a subagent rests with a refused login, which the runner continues (`continuation_expected`); the row keeps the
@@ -619,7 +626,7 @@ def _standing(row: tuple[Any, ...]) -> tuple[Any, ...]:
 
 _CLOSED_INPUTS = (
     "SELECT t.id, t.state, t.state_reason, t.state_at, count(s.id) FILTER (WHERE s.depth > 0),"
-    f" count(s.id) FILTER (WHERE s.depth > 0 AND s.{_WORKS.replace(' AND ', ' AND s.')})"
+    f" count(s.id) FILTER (WHERE s.depth > 0 AND {_WORKS.format(row='s')})"
     " FROM hub.task t LEFT JOIN hub.session s ON s.task_id = t.id WHERE t.id = ANY(%b::uuid[]) GROUP BY t.id"
 )
 """Of each task what the record of a closed one needs: its state, its last state change and the counters of its
