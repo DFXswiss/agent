@@ -88,7 +88,7 @@ NO_JIT: LiteralString = overview.NO_JIT
 of `core_review_number` per pull request, over every open one for the summary's `merge_ready` and over a page of
 `PULLS_MAX` for the list) passes `jit_above_cost`, and compiling took 44 of the list's 61 ms in the database at 50
 repositories of 1,000 open pull requests on one core, which put both reads over 100 ms (ADR-1191; as
-`overview.NO_JIT`, `agent_hub.monitoring.capacity._no_jit` and `agent_hub.models.access.NO_JIT` found for theirs)."""
+`overview.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs)."""
 PREPARE = False
 """The statement of `summary` and of `pulls` is never prepared (as `agent_hub.scheduler.reach`): PostgreSQL plans it
 with its parameters each time, in less than 1 ms, and never keeps a generic plan. Prepared, a connection changed to the

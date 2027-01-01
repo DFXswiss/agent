@@ -16,6 +16,7 @@
 // The charges of a task are read page by page (ADR-086 section 2, `core/org/pages.ts`): newest session first, the
 // next page as the reader reaches the end; a hub without paging answers the whole list (cut at its cap with
 // `truncated`).
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { countedTotal, LIMIT, type ListPage, pageTotal, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
@@ -267,15 +268,32 @@ export async function loadOrgBilling(context: RequestsContext, org: string, limi
   return found;
 }
 
-/** One page of the list `part` below `before` (null: its first page), at most `limit` rows, with the hub's total. */
+/** One page of the list `part` below `before` (null: its first page), at most `limit` rows, with the hub's total; with
+ *  `view` in its order, where the hub takes one for the part (`core/lists/view.ts`). */
 export async function loadBillingPage<P extends BillingPart>(
   context: RequestsContext,
   org: string,
   part: P,
   before: string | null,
   limit: number,
+  view?: HubView,
+): Promise<ListPage<BillingParts[P]>> {
+  const list = billingTarget(org, new URLSearchParams({ part }));
+  return readViewed(context.client, list, view, before, (asked) =>
+    billingPage(context, org, part, before, limit, asked),
+  );
+}
+
+async function billingPage<P extends BillingPart>(
+  context: RequestsContext,
+  org: string,
+  part: P,
+  before: string | null,
+  limit: number,
+  view: HubView | null,
 ): Promise<ListPage<BillingParts[P]>> {
   const query = new URLSearchParams({ part, limit: String(limit) });
+  if (view !== null) query.set('sort', view.sort);
   if (before !== null) query.set('before', before);
   const body = await context.client.request('GET', billingTarget(org, query));
   if (!isRecord(body) || !Array.isArray(body[part])) throw new HubError('unavailable', 200);

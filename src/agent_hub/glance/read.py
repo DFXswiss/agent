@@ -6,8 +6,9 @@ waiting task waits on, the main session's model, and the pull requests of the co
 responsible for with their stages and reverts - a few statements over indexes, no call to GitHub.
 
 **The state word** (`state_word`): `done` for a closed task, `failed` for a failed one or one whose attention record
-says `failed`, `working` while the attention record's category is `working` (or, without a record, while the task is
-scheduled, starting or working), `waiting` for every other open task.
+says `failed`, `unknown` for one whose record says `unknown` (the computer of its agent is silent), `working` while the
+attention record's category is `working` (or, without a record, while the task is scheduled, starting or working),
+`waiting` for every other open task.
 
 **The task's pull requests** (ADR-1137 section 6): a pull request of a core repository belongs to the task when its
 responsible task (`agent_hub.pulls.tasks.responsible_join`, the rule the pull request reads answer) is this task: the
@@ -64,6 +65,8 @@ def state_word(task: Mapping[str, Any], attention: Mapping[str, Any] | None) -> 
         return "done"
     if task["state"] == "failed" or (attention is not None and attention.get("agent_state") == "failed"):
         return "failed"
+    if attention is not None and attention.get("agent_state") == "unknown":
+        return "unknown"
     if attention is not None:
         return "working" if attention["category"] == "working" else "waiting"
     return "working" if task["state"] in WORKING_STATES else "waiting"

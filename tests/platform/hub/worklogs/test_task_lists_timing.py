@@ -4,8 +4,10 @@ within 100 ms, each single request, and so does each of their statements, on a t
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
 scene's workgroup with `PER_TASK` voided logs and up to `LINKS_PER_TASK` links each, and the measured task with more
-voided logs than its total counts (`LOGS_TOTAL_MAX`) and as many links as a task may hold (`links.LIST_MAX`). Measured
-are the page of 10, the page after it, the largest page and, of the links, the answer without a limit. Every single
+voided logs than its total counts (`LOGS_TOTAL_MAX`), as many links as a task may hold (`links.LIST_MAX`) and as many
+watchers (`OPEN_MAX`; the others have `WATCHES_PER_TASK`), whose list `GET /v1/tasks/{task}/watchers` is measured too.
+Measured are the page of 10, the page after it, the largest page - of the logs and the watchers in both orders, the
+newest and the oldest first - and, of the links, the answer without a limit. Every single
 request is held to the bound - no percentile, no second round (ADR-1191 section 2) -, and the hub's own figures of
 every statement of those requests (`agent_hub.http.timing`) as well. The figures go to the job summary of the GitHub
 Actions run and are printed for `pytest -s`.
@@ -22,9 +24,11 @@ import pytest
 
 from agent_hub.http import timing
 from agent_hub.tasks import links
+from agent_hub.watchers.store import OPEN_MAX
 from agent_hub.worklogs import store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.whiteboards.support import Board
@@ -37,11 +41,13 @@ TASKS = 4_000
 PER_TASK = 50
 LINKS_PER_TASK = 10
 OWN_LOGS = store.LOGS_TOTAL_MAX + 2_000
-SEEDED = ("hub.task", "hub.work_log", "hub.task_link")
+WATCHES_PER_TASK = 5
+SEEDED = ("hub.task", "hub.work_log", "hub.task_link", "hub.task_watcher", "hub.org_member", "hub.wg_access")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 LOGS = "GET /v1/tasks/{task}/worklogs"
 LINKS = "GET /v1/tasks/{task}/links"
-OWNERS = frozenset({LOGS, LINKS})
+WATCHERS = "GET /v1/tasks/{task}/watchers"
+OWNERS = frozenset({LOGS, LINKS, WATCHERS})
 """The owners of the statements held to the bound: the routes of the measured requests."""
 V7 = (
     "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
@@ -75,12 +81,27 @@ _OWN_LINKS = (
     " CASE WHEN k %% 2 = 0 THEN %(task)s ELSE id END, 'blocks', %(owner)s, %(t0)s - make_interval(secs => k)"
     " FROM other WHERE k <= %(own_links)s"
 )
+_PEOPLE = (
+    "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq, removed_seq) SELECT org_id, p, kind,"
+    " role, joined_seq, NULL FROM hub.org_member, unnest(%(people)s::uuid[]) p"
+    " WHERE org_id = %(org)s AND principal_id = %(reader)s"
+)
+_ACCESS = (
+    "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq, revoked_seq) SELECT wg_id, p, access, granted_seq,"
+    " NULL FROM hub.wg_access, unnest(%(people)s::uuid[]) p WHERE wg_id = %(wg)s AND user_id = %(reader)s"
+)
+_WATCHES = (
+    f"INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source) SELECT {V7}, t.id, %(org)s, x.p,"
+    " %(t0)s - make_interval(secs => x.n), 'manual' FROM hub.task t, unnest(%(people)s::uuid[]) WITH ORDINALITY x(p, n)"
+    " WHERE t.wg_id = %(wg)s AND (t.id = %(task)s OR x.n <= %(few)s)"
+)
 
 
 @pytest.fixture
-def seeded(board: Board) -> str:
+def seeded(board: Board, migrated_db: HubDatabase) -> str:
     """The measured task with the volume of the module docstring: the bulk statements run as marked fixture setup, the
-    test's own SQL, not hub work."""
+    test's own SQL, not hub work; the watchers are copies of the reader's membership rows, written as the superuser
+    with the triggers off."""
     scene = board.scene
     task = capture(board, scene.writer)
     hub = scene.world.hub
@@ -95,10 +116,17 @@ def seeded(board: Board) -> str:
         "own": OWN_LOGS,
         "links": LINKS_PER_TASK,
         "own_links": links.LIST_MAX,
+        "reader": scene.reader.id,
+        "people": [new_id() for _ in range(OPEN_MAX - 1)],  # the creator of the task watches it already
+        "few": WATCHES_PER_TASK,
     }
     with statement_budget.fixture_setup("seeded"), hub.pool.connection() as connection, connection.transaction():
         for statement in (_TASKS, _LOGS, _LINKS, _OWN_LINKS):
             connection.execute(statement, values)
+    with migrated_db.admin(autocommit=False) as owner, owner.transaction():
+        owner.execute("SET LOCAL session_replication_role = replica")
+        for statement in (_PEOPLE, _ACCESS, _WATCHES):
+            owner.execute(statement, values)
     return task
 
 
@@ -121,7 +149,7 @@ def test_the_pages_and_totals_answer_within_100_ms_at_volume(
         assert len(answer[rows]) == int(params.get("limit", links.LIST_MAX))
         return answer
 
-    for route, rows in ((LOGS, "worklogs"), (LINKS, "links")):  # the warm-up, not measured
+    for route, rows in ((LOGS, "worklogs"), (LINKS, "links"), (WATCHERS, "watchers")):  # the warm-up, not measured
         read(route, rows, limit="10")
     ms.clear()
     figures = timing.Timings()
@@ -130,10 +158,15 @@ def test_the_pages_and_totals_answer_within_100_ms_at_volume(
         for route, rows, total in (
             (LOGS, "worklogs", store.LOGS_TOTAL_MAX + 1),
             (LINKS, "links", links.LIST_MAX),
+            (WATCHERS, "watchers", OPEN_MAX),
         ):
             first = read(route, rows, limit="10")
             after = read(route, rows, limit="10", before=first["next_before"])
             assert first["total"] == after["total"] == read(route, rows, limit="200")["total"] == total
+        for route, rows in ((LOGS, "worklogs"), (WATCHERS, "watchers")):
+            oldest = read(route, rows, limit="10", sort="oldest")
+            read(route, rows, limit="10", sort="oldest", before=oldest["next_before"])
+            read(route, rows, limit="200", sort="oldest")
         whole = read(LINKS, "links")
         assert (whole["next_before"], whole["total"]) == (None, links.LIST_MAX)
     _report(ms, figures)

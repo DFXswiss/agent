@@ -724,6 +724,14 @@ REASON_TEXTS: Mapping[str, str] = {
     "pr_text": "the title or text breaks the rule of CONTRIBUTING.md, section Pull request text",
     "merge_criteria": "the workgroup's merge criteria or separate duties do not hold for the merge account",
     "protected_path": "it changes a protected path of ADR-695 section 4, so a person merges it",
+    "rules_mixed": (
+        "it changes rules documents (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) together with other files, or the"
+        " hub could not read all its files; put the rules documents into a pull request of their own (ADR-4767)"
+    ),
+    "rules_release": (
+        "it changes rules documents, so it waits until an admin of the repository releases exactly this head"
+        " (ADR-4767); no session gives that release, so say in your last answer that it waits for it"
+    ),
     "merge_method": "GitHub allows neither a merge commit nor a squash on its base",
     NOT_ADMIN: "it comes from no admin of the organization",
 }

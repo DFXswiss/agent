@@ -1130,9 +1130,16 @@ def sequence_columns(connection: Connection, name: str) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
+TURNS = {"covered_pull": ("generation", "hub.covered_turn")}
+"""The tables with a column that keeps turns of a sequence of its own, which no column owns: the column and the
+sequence. `covered_pull.generation` is compared with a later turn of `hub.covered_turn` (`agent_hub.pulls.covered`,
+ADR-4518 section 5), so a sequence that began at 1 again would give marks and generations below the restored ones."""
+
+
 def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
     """Insert the merged rows in the order of `RULES`, each table in primary-key order, inside the database; the
-    number of rows. A numbered column keeps the exported numbers, and its sequence continues after the highest."""
+    number of rows. A numbered column keeps the exported numbers, and its sequence continues after the highest; so
+    does a sequence of turns a column keeps (`TURNS`)."""
     count = 0
     for rule in RULES:
         table = tables[rule.table]
@@ -1150,6 +1157,13 @@ def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
                 f"SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence(%s, %s), m) FROM"
                 f" (SELECT max({_quoted(column)}) AS m FROM hub.{table.name}) AS highest WHERE m IS NOT NULL",
                 (f"hub.{table.name}", column),
+            )
+        if table.name in TURNS:
+            column, sequence = TURNS[table.name]
+            connection.execute(
+                f"SELECT pg_catalog.setval(%s::regclass, m) FROM"
+                f" (SELECT max({_quoted(column)}) AS m FROM hub.{table.name}) AS highest WHERE m > 0",
+                (sequence,),
             )
     return count
 

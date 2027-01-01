@@ -6,7 +6,9 @@ the production one, `ORIGIN`), its GitHub App provider built by the hub's own jo
 to GitHub answered by the stand-in. `restart` ends that app, clears what a process keeps in memory (`memory.Memory`)
 and starts it anew on the same database.
 
-No request leaves the process: the transports of `httpx` that reach a network raise while a trial runs.
+No request leaves the process: the transports of `httpx` that reach a network raise while a trial runs. The trial makes
+roles and databases only on the throwaway server of `scripts/coordinator_trial_setup.sh` on this machine
+(`local_server`); any other address ends it before it connects.
 """
 
 from __future__ import annotations
@@ -15,9 +17,10 @@ import dataclasses
 import functools
 import io
 import logging
+import os
 import tarfile
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -27,6 +30,7 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import github_access, github_echo, signals
@@ -56,6 +60,7 @@ from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.stream import publish
 from tests.platform.hub.automerge.test_executor_handover import kept
 from tests.platform.hub.conftest import (
+    TEST_POSTGRES,
     HubHarness,
     copy_template,
     hub_environ,
@@ -109,8 +114,47 @@ GRANT SELECT, UPDATE ON trial.moment TO {writer};
 the pool find this function first (`_patched`)."""
 
 
+SERVER = {"host": "127.0.0.1", "port": "55432"}
+"""The throwaway PostgreSQL `scripts/coordinator_trial_setup.sh` starts, the only server a trial connects to."""
+NAMED = frozenset({*SERVER, "user", "password", "dbname"})
+"""What the connection string may name; everything else (`hostaddr`, `service`, `options`) could lead elsewhere."""
+OVERRIDES = (
+    "PGHOST",
+    "PGHOSTADDR",
+    "PGPORT",
+    "PGSERVICE",
+    "PGSERVICEFILE",
+    "PGSYSCONFDIR",
+    "PGOPTIONS",
+    "PGTARGETSESSIONATTRS",
+    "PGLOADBALANCEHOSTS",
+)
+"""The variables by which libpq takes another server or other settings than the connection string names."""
+
+
 class NoNetwork(AssertionError):
     """The hub tried to reach a network."""
+
+
+class NotLocal(AssertionError):
+    """The trial was given another PostgreSQL than the throwaway one of its machine."""
+
+
+def local_server(environ: Mapping[str, str]) -> None:
+    """Refuse every PostgreSQL but `SERVER`. It only reads the variables and never repeats the string, which holds a
+    password."""
+    overrides = [name for name in OVERRIDES if environ.get(name)]
+    if overrides:
+        raise NotLocal(f"a trial takes no {', '.join(overrides)}: they could name another server")
+    try:
+        found = conninfo_to_dict(environ.get(TEST_POSTGRES, ""))
+    except psycopg.ProgrammingError:
+        raise NotLocal(f"{TEST_POSTGRES} is no connection string") from None
+    others = sorted(found.keys() - NAMED)
+    if others:
+        raise NotLocal(f"{TEST_POSTGRES} names {', '.join(others)}, which could lead to another server")
+    if {name: str(found.get(name)) for name in SERVER} != SERVER:
+        raise NotLocal(f"{TEST_POSTGRES} must name {SERVER['host']}:{SERVER['port']} (coordinator_trial_setup.sh)")
 
 
 def _no_files() -> bytes:
@@ -119,6 +163,23 @@ def _no_files() -> bytes:
     with tarfile.open(fileobj=data, mode="w:gz"):
         pass
     return data.getvalue()
+
+
+SLOW_STATEMENT = "hub.statement "
+"""The begin of the hub's line of a statement over its maximum. Its other line, `hub.slow`, is of a whole request, which
+the trial judges by the route's own maximum (`invariants.slow`)."""
+CAUSES = 4
+"""How many exceptions behind the logged one an error names."""
+
+
+def _raised(error: BaseException) -> str:
+    """The exception and those it came from: a package may wrap the refusal of GitHub in an error of its own."""
+    found: list[str] = []
+    one: BaseException | None = error
+    while one is not None and len(found) <= CAUSES:
+        found.append(f"{one!r}"[:120])
+        one = one.__cause__ or one.__context__
+    return " from ".join(found)
 
 
 class Notes(logging.Handler):
@@ -135,16 +196,17 @@ class Notes(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         line = record.getMessage()
-        if record.name == timing.LOGGER:
+        if record.name == timing.LOGGER and line.startswith(SLOW_STATEMENT):
             self.slow.append(line[:400])
             return
         key = f"{record.name} {record.msg}"[:120]
         self.counts[key] = self.counts.get(key, 0) + 1
-        text = f"{line} {record.exc_info[1]!r}" if record.exc_info else line
+        error = record.exc_info[1] if record.exc_info else None
+        text = line[:200] if error is None else f"{line[:200]} {_raised(error)}"
         if key not in self.first:
             self.first[key] = f"{self._clock.elapsed():.0f}s {text[:600]}"
         if record.levelno >= logging.ERROR:
-            self.errors.append((self._clock.elapsed(), f"{record.name} {text[:300]}"))
+            self.errors.append((self._clock.elapsed(), f"{record.name} {text[:600]}"))
 
 
 class HubProcess:
@@ -177,6 +239,7 @@ class HubProcess:
     # --- begin and end ---
 
     def open(self) -> None:
+        local_server(os.environ)  # before anything connects
         logging.getLogger("agent_hub").addHandler(self.notes)
         self._ends.append(lambda: logging.getLogger("agent_hub").removeHandler(self.notes))
         self._patched()
@@ -201,9 +264,14 @@ class HubProcess:
         self.config = dataclasses.replace(self.config, core_repos_org=self.desk.org, dfx_app=delivery)
         self._start()
         self._rebind()
-        # the figures of the statements begin with the hub under trial, without what built the scene
+        self._measured()
+
+    def _measured(self) -> None:
+        """The figures of the statements begin with the hub under trial, without what built the scene."""
         self._patch.setattr(timing, "TIMINGS", timing.Timings())
         self._patch.setattr(timing, "statement_done", self.audit_lock.done)
+        self._patch.setattr(timing.TimedCursor, "fetchone", self.audit_lock.reading(timing.TimedCursor.fetchone))
+        self.notes.slow.clear()
 
     def close(self) -> None:
         self.driver.close()

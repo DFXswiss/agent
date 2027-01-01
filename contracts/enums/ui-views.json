@@ -50,6 +50,8 @@
     "settings",
     "platform-invites",
     "platform-fleet",
+    "platform-alerts",
+    "platform-ops-sources",
     "security",
     "invite",
     "login",
@@ -195,6 +197,8 @@
       "/platform/fleet/:device/vms",
       "/platform/fleet/:device/orgs"
     ],
+    "platform-alerts": ["/platform/alerts"],
+    "platform-ops-sources": ["/platform/operations/sources"],
     "security": ["/security"],
     "invite": ["/invite"],
     "login": ["/login"],

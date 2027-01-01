@@ -56,6 +56,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.notifications import steps
 from agent_hub.operations import dedupe, reviews
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
@@ -239,6 +240,8 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
         reviews.release_ended(connection, ref.id, now)  # its dedupe slot and its review claim (ADR-1145)
         audit_step(connection, ref, "failed", now, actor_kind="hub", actor_id=None, error_code=DEVICE_FAILED)
         effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
+        # no runner tells this end: the task's main session learns it from the hub (ADR-4685)
+        steps.operation_ended(connection, ref.id, now, effects, told=False)
         effects.signal(
             FINISHED_SIGNAL,
             operation_id=ref.id,

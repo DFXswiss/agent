@@ -299,4 +299,12 @@ describe('the live counter', () => {
     countChange(t.store, t.org);
     expect(t.store.getState().repos.changes).toEqual({ [t.org]: 2 });
   });
+
+  it('counts a frame of a measuring run for the page of the runs alone', async () => {
+    const t = await taskWorld();
+    frames.pulls(t.store, { org_id: t.org, measuring: true });
+    expect(t.store.getState().repos).toEqual({ changes: {}, measuring: { [t.org]: 1 } });
+    frames.pulls(t.store, { org_id: t.org });
+    expect(t.store.getState().repos).toEqual({ changes: { [t.org]: 1 }, measuring: { [t.org]: 1 } });
+  });
 });

@@ -10,11 +10,12 @@ session must run on the device (`device:session`; a `task_id` given as well must
 (`device:wg`); org, workgroup and task are copied from those rows.
 `ping.delivered` needs `session_id` (05-runner.md section 9). A hub ping (`whiteboard.entry`) additionally marks the
 durable `session_ping` row of the session delivered (an unknown ping or one of another session or kind is
-`404 not_found`; a ping delivered before keeps its first time). The runner's own pings (`subagent.finished`,
-`operation.finished`, created by the runner, never by the hub) have no `session_ping` row: their delivery is audited
-without marking anything, unless the ID is one of the hub's pings of that session (`404 not_found`, a hub ping is never
-a runner ping; other sessions' pings are not looked at, so a device learns nothing about them). The device is trusted
-for its own sessions here as for every runner-side audit row: nothing ties a runner ping ID to a ping the hub knows.
+`404 not_found`; a ping delivered before keeps its first time). So does the ping of an ended step (`subagent.finished`,
+`operation.finished`) the hub wrote (`agent_hub.notifications.steps`, ADR-4685), whose delivery the hub then follows no
+further; the attention record of a task whose main session rests is refreshed, since it no longer waits for it. One
+the runner made alone has no `session_ping` row: its delivery is audited without marking anything, unless the ID
+is a hub ping of that session of another kind (`404 not_found`; other sessions' pings are not looked at, so a device
+learns nothing about them). The device is trusted for its own sessions here as for every runner-side audit row.
 
 A read row (`read.*`, a session's read of the platform such as `read.session.get_operation`) goes through the read
 windows of ADR-063 section 3 like a read over HTTP (`agent_hub.http.readlog`): the first read of a key in its window
@@ -28,8 +29,9 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from agent_hub.attention import store as attention
 from agent_hub.audit.agents import session_actor
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.http.readlog import read_key
@@ -62,23 +64,38 @@ def _scope(item: ItemContext, body: AuditBody) -> tuple[UUID | None, UUID | None
     return row[0], row[1], row[2], None
 
 
+def _follow_wake(item: ItemContext, session: UUID) -> None:
+    """A resting main session was told the end of its step: its task no longer waits for that wake (ADR-4685), so its
+    attention record follows. A session at work shows its turn, whatever was delivered in it."""
+    row = item.connection.execute(
+        "SELECT task_id FROM hub.session WHERE id = %s AND depth = 0 AND state IN ('idle', 'suspended')", (session,)
+    ).fetchone()
+    if row is not None:
+        attention.refresh(item.connection, row[0], item.now, item.effects)
+
+
 def _mark_ping(item: ItemContext, body: AuditBody, session: UUID | None) -> None:
     if session is None:
         raise HubError("request_invalid")
+    # before the ping's row, as every other writer of it (`agent_hub.notifications.steps`, "Lock order"); the audit row
+    # of the delivery needs the lock in any case
+    wait_audit_lock(item.connection)
+    marked = item.connection.execute(
+        "UPDATE hub.session_ping SET delivered_at = COALESCE(delivered_at, %s), next_at = NULL"
+        " WHERE id = %s AND session_id = %s AND kind = %s RETURNING id",
+        (item.now, body.detail["ping_id"], session, body.detail["kind"]),
+    ).fetchone()
+    if marked is not None:
+        if body.detail["kind"] in RUNNER_PING_KINDS:
+            _follow_wake(item, session)
+        return
     if body.detail["kind"] in RUNNER_PING_KINDS:
         hub_ping = item.connection.execute(
             "SELECT 1 FROM hub.session_ping WHERE id = %s AND session_id = %s", (body.detail["ping_id"], session)
         ).fetchone()
-        if hub_ping is not None:
-            raise HubError("not_found")
-        return
-    marked = item.connection.execute(
-        "UPDATE hub.session_ping SET delivered_at = COALESCE(delivered_at, %s) WHERE id = %s AND session_id = %s"
-        " AND kind = %s RETURNING id",
-        (item.now, body.detail["ping_id"], session, body.detail["kind"]),
-    ).fetchone()
-    if marked is None:
-        raise HubError("not_found")
+        if hub_ping is None:
+            return
+    raise HubError("not_found")
 
 
 def handle(item: ItemContext, body: AuditBody) -> None:

@@ -138,18 +138,28 @@ def branch_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[
 
 END_APART = (
     "UPDATE hub.core_check k SET status = g.status, conclusion = g.conclusion, completed_at = g.as_of,"
-    " updated_at = GREATEST(k.updated_at, g.as_of), read_at = GREATEST(k.read_at, %(now)s)"
+    " updated_at = GREATEST(k.updated_at, g.as_of), read_at = GREATEST(k.read_at, %(now)s), name = g.name"
     " FROM hub.core_repo r JOIN hub.gh_check_run g ON g.repository_id = r.github_id"
     " AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s AND k.repo_id = r.id"
     " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
     " AND k.status <> 'completed' AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
     " AND k.github_id <> ALL(%(besides)s::bigint[]) AND (k.updated_at <= g.as_of OR"
     " ((k.updated_at IS NULL OR k.updated_at = k.started_at) AND g.written_at > k.read_at))"
-    " RETURNING k.id, g.app_id, g.app_slug, k.name, g.suite_id"
+    " RETURNING k.id, k.github_id, g.app_id, g.app_slug, g.name, g.suite_id"
 )
 """End the unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
 `besides`. An end from before GitHub opened the run again ends nothing: the row's time then lies after it (`Ended`).
-Where the row has no time but the start's, an end that came after the row was written counts, whatever its time."""
+Where the row has no time but the start's, an end that came after the row was written counts, whatever its time. The row
+takes the name the end gives the run; no other row can have that key after `SPARE`, since the workflow is the run's."""
+SPARE = (
+    "DELETE FROM hub.core_check k WHERE k.repo_id = %(repo)s AND k.head_sha = %(sha)s AND k.kind = 'check_run'"
+    " AND starts_with(k.workflow, %(apart)s) AND k.github_id <> ALL(%(besides)s::bigint[]) AND EXISTS (SELECT 1"
+    " FROM hub.core_check o WHERE o.repo_id = k.repo_id AND o.head_sha = k.head_sha AND o.kind = k.kind"
+    " AND o.workflow = k.workflow AND (o.status <> 'completed', COALESCE(o.updated_at, '-infinity'), o.id)"
+    " > (k.status <> 'completed', COALESCE(k.updated_at, '-infinity'), k.id)) RETURNING k.github_id"
+)
+"""Leave one row of each run that stands apart, where an earlier version of the hub left it a second one under an old
+name: an unfinished one, which its end in the mirror then ends, else the newest."""
 TICK = timedelta(microseconds=1)
 """How far the time of a run GitHub opened again lies after its last end: every later end is newer, that one is not."""
 ENDED = (
@@ -210,25 +220,30 @@ PROVE = (
 not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` stores one)."""
 
 
-def end_apart(connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, besides: Collection[int]) -> bool:
+def end_apart(
+    connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, besides: Collection[int]
+) -> dict[int, bool]:
     """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
-    (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; True where a row changed. GitHub's
-    lists may leave such a run out, and its start may be handed over after its end, so no answer and no delivery would
-    end it. The runs `besides` stay: the answer decides over them, and GitHub may open an ended run again, which then
-    ends by a later end alone (`END_APART`). The end decides what the run is: one that proves its App moves to the row
-    of a proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row."""
+    (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; the runs it changed, each with
+    whether its end proved it a check. A second row of a run goes first (`SPARE`). GitHub's lists may leave such a run
+    out, and its start may be handed over after its end, so no answer and no delivery would end it. The runs `besides`
+    stay: the answer decides over them, and GitHub may open an ended run again, which then ends by a later end alone
+    (`END_APART`). The end decides what the run is and what it is called: one that proves its App moves to the row of a
+    proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
-    ended = connection.execute(END_APART, asked).fetchall()
+    ended = {run: False for (run,) in connection.execute(SPARE, asked).fetchall()}
     gone = []
-    for row_id, app_id, slug, name, suite in ended:
+    for row_id, run, app_id, slug, name, suite in connection.execute(END_APART, asked).fetchall():
+        ended[run] = False
         if display.unproven(app_id, slug):
             continue
         if not display.shown(app_id, slug, name):
             connection.execute(PROVE, {"id": new_id(now), "row": row_id, "suite": suite})
+            ended[run] = True
         gone.append(row_id)
     if gone:
         connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
-    return bool(ended)
+    return ended
 
 
 def _row_key(pair: Pair) -> str:
@@ -334,6 +349,11 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
             connection.execute("UPDATE hub.core_branch SET unlisted_at = %s WHERE id = %s", (now, row_id))
 
 
+_LOCK_REPOS = "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY listed_at, id FOR NO KEY UPDATE"
+"""Lock the organization's repository rows, those of its list and the unlisted ones, in the order in which the reader's
+pass writes their states (`store.listed`) and in a mode that lets the foreign keys of other rows pass."""
+
+
 def _lock_claims(connection: Any, org_id: str, coordinated: Mapping[Pair, bool]) -> None:
     """Take the claim locks (`agent_hub.pulls.tasks.lock_claims`) of every repository row of the organization whose
     `coordinated` this pass may change - a listed or unlisted row of a pair with the other value - in the order of
@@ -341,7 +361,12 @@ def _lock_claims(connection: Any, org_id: str, coordinated: Mapping[Pair, bool])
     of a change of `coordinated` takes the repository's lock, and the close, the reopen and the creation of a task take
     the locks of several repositories in the order of their keys, so a pass that took them in the order of the list
     could hold one while it waits for another that such a writer holds, and that writer for the one it holds. A row
-    that keeps its value takes no lock; the trigger's own lock is reentrant."""
+    that keeps its value takes no lock; the trigger's own lock is reentrant.
+
+    Before the claim locks it locks the repository rows the pass may write (`_LOCK_REPOS`): the reader's first page
+    holds such a row while it waits for the repository's heads, and the read of a pull request holds the heads while it
+    waits for the claim lock, so a pass that held a claim lock and then asked for the row would close the circle
+    (`agent_hub.pulls.locks`)."""
     rows = connection.execute(
         "SELECT id, alias, full_name, coordinated FROM hub.core_repo WHERE org_id = %s", (org_id,)
     ).fetchall()
@@ -352,6 +377,7 @@ def _lock_claims(connection: Any, org_id: str, coordinated: Mapping[Pair, bool])
     ]
     if not changing:
         return
+    connection.execute(_LOCK_REPOS, (org_id,))
     keys = connection.execute(
         "SELECT k FROM (SELECT DISTINCT pg_catalog.hashtextextended('core_pull_claimed:' || id, 0) AS k"
         " FROM hub.core_repo WHERE id = ANY(%s::uuid[])) keys ORDER BY k",

@@ -55,9 +55,12 @@ them:
   with the detail `NO_RUN`, and only once facts proven until `runs.KNOWN_AFTER` after the start
   (`Assessment.proven_at`) show a light workflow without a run: nothing ran, so it is no retry, and it starts the
   workflows without a run alone (`live._ran`). The question after it needs the same proof about the recovery. That wait
-  ends with the next build: facts older than `hubfacts.MAX_AGE_S` are no assessment, so while there is one, its time
-  passes the start. Without usable facts nothing is planned, and the job of the coordinator ends the wait of a head the
-  hub leads (`coordinator.machine.LIGHT_WAIT`). A run that ended with `startup_failure` ran no job and counts as none
+  ends with the first facts whose proof reaches the time of the start plus `runs.KNOWN_AFTER`, not with the next fresh
+  build as such: a build that asked GitHub for the workflow runs proves up to its own time, but one the mirror answered
+  only as far as the delivery ledger had compared, so while a long comparison goes on several builds may prove too
+  little. Without usable facts (older than `hubfacts.MAX_AGE_S`) nothing is planned. In both cases the job of the
+  coordinator ends the wait of a head the hub leads (`coordinator.machine.LIGHT_WAIT`).
+  A run that ended with `startup_failure` ran no job and counts as none
   (`automerge.rules.checks.not_run`).
   While the hub leads the pull request (`Done.leads`, the setting of its workgroup) and the records decide, a red head
   that only the time limit of its light jobs or a proven failure of a runner or of GitHub ended
@@ -82,7 +85,8 @@ them:
   `Assessment.light_rerunnable`); `fix_checks` (the coordinator's job) follows only for a red attempt newer than that
   re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
   (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `failed` as soon as one of
-  its jobs is red; the re-run is then carried out once the light runs have ended (`runs.going`).
+  its jobs is red; the re-run is then planned once that run has ended (`Assessment.light_rerun_waits`), and carried out
+  once every light run has (`runs.going`).
   Review 2 waits for green light checks, as today. Once they are green and only the check of the rows of the heavy
   runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
   without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. The same
@@ -259,7 +263,11 @@ class Assessment:
     explanation: str = ""
     light_rerunnable: bool = True
     """A red light run of the head may be re-run (ADR-1467 §3: below its third attempt, not held, not the failure of an
-    older head); for a run still going the live job waits (`runs.going`)."""
+    older head, not cancelled by somebody); the facts say so only where their triage names runs to re-run
+    (`facts.assessment_of`). For a run still going the live job waits (`runs.going`)."""
+    light_rerun_waits: bool = False
+    """A red run of the head is still going, so its triage names no run to re-run yet (`coordinator.checks`, "Going"):
+    neither a re-run nor the fix is planned before it ended."""
     light_read: bool = True
     """Whether the light checks of the head ran was read when the facts were built (`hubfacts.LIGHT_UNREAD`); False
     makes `light` unknown for their start (`agent_hub.prflow.start.settled`), whatever it says."""
@@ -716,12 +724,14 @@ def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _W
         want("fix_checks")
         return
     if rerun not in done.keys:
-        want("ci_rerun" if assessment.light_rerunnable else "fix_checks")
+        if not assessment.light_rerun_waits:
+            want("ci_rerun" if assessment.light_rerunnable else "fix_checks")
         return
-    if done.rerun_at is None and assessment.light_rerunnable:
+    open_ = assessment.light_rerunnable or assessment.light_rerun_waits
+    if done.rerun_at is None and open_:
         return
     waited = done.rerun_at is not None and now - done.rerun_at >= timedelta(seconds=RERUN_WAIT_SECONDS)
-    if assessment.light_red_after_rerun or waited or not assessment.light_rerunnable:
+    if assessment.light_red_after_rerun or waited or not open_:
         want("fix_checks")
 
 

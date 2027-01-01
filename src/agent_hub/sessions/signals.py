@@ -5,7 +5,9 @@
   session counts for its task depends on that device (`agent_hub.sessions.derive.works_sql`), and neither a session
   nor an operation of the task is written then. So the states of the tasks with a running operation of a session on
   the device follow now (`agent_hub.sessions.taskstate.settle_all`), with their `task` frames and attention records,
-  and no reader waits for an interval.
+  and no reader waits for an interval. The same holds for a task whose session on the device is being woken for the end
+  of a step (ADR-4685): its record says whether that device can be asked at all (`blocked/wake_pending` or
+  `blocked/wake_unknown`).
 
 The work runs on the notification worker with the hub context it is bound to (`agent_hub.notifications.signals`), so a
 failure is logged and never reaches the emitter. One statement reads the tasks, from the running operations (the
@@ -43,24 +45,26 @@ LOG = logging.getLogger("agent_hub.sessions")
 BATCH = 10
 """Tasks per transaction: every audited writer waits while their states follow under the audit lock."""
 DEVICE_TASKS = (
-    "WITH running AS MATERIALIZED (SELECT DISTINCT o.task_id, o.session_id FROM hub.operation o"
-    " WHERE o.state IN ('accepted', 'executing'))"
-    " SELECT DISTINCT running.task_id FROM running JOIN hub.session r ON r.id = running.session_id"
-    " WHERE r.device_id = %s ORDER BY running.task_id"
+    "WITH waited AS MATERIALIZED (SELECT o.session_id FROM hub.operation o"
+    " WHERE o.state IN ('accepted', 'executing')"
+    " UNION SELECT p.session_id FROM hub.session_ping p WHERE p.next_at < 'infinity')"
+    " SELECT DISTINCT r.task_id FROM waited JOIN hub.session r ON r.id = waited.session_id"
+    " WHERE r.device_id = %s ORDER BY r.task_id"
 )
-"""The tasks with a running operation of a session on the device. The statement starts from the running operations,
-read once by the partial index `operation_task_running`, whose predicate names the same literal states, and reaches
-each of their sessions by its primary key: the materialized part keeps the planner from starting at every session that
-was ever placed on the device (`session_device`), which grows with the device's history
-(`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""
+"""The tasks with a running operation of a session on the device, and those of which a session on the device is being
+woken for the end of a step (ADR-4685). The statement starts from the running operations, read once by the partial index
+`operation_task_running`, whose predicate names the same literal states, and from the open wakes, read once by the
+partial index `session_ping_due`, and reaches each of their sessions by its primary key: the materialized part keeps the
+planner from starting at every session that was ever placed on the device (`session_device`), which grows with the
+device's history (`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""
 _lock = threading.Lock()
 _pending: set[UUID] = set()
 """The devices whose tasks a queued piece of work has yet to read (module docstring)."""
 
 
 def follow_device(context: Any, device_id: UUID) -> int:
-    """Derive again the tasks with a running operation of a session on the device; how many tasks it looked at. A
-    batch that fails is logged with its tasks and does not end the batches after it (module docstring)."""
+    """Derive again the tasks that depend on the device (`DEVICE_TASKS`); how many tasks it looked at. A batch that
+    fails is logged with its tasks and does not end the batches after it (module docstring)."""
     with context.pool.connection() as connection:
         tasks = [row[0] for row in connection.execute(DEVICE_TASKS, (device_id,)).fetchall()]
     for start in range(0, len(tasks), BATCH):
