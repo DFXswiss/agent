@@ -614,6 +614,7 @@ final class MenuBarStoreTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
             var started = await [client.checks, client.pages]
             XCTAssertEqual(started, [2, 0], "\(moment)")
+            try await client.began(2)
 
             await reads.release()
             for _ in 0..<400 where await client.checks < 3 { try await Task.sleep(for: .milliseconds(5)) }
@@ -635,6 +636,81 @@ final class MenuBarStoreTests: XCTestCase {
             XCTAssertEqual(store.counts.value?.questions, 3, "\(moment)")
             XCTAssertFalse(store.offline, "\(moment)")
         }
+    }
+
+    /// A store whose second refresh failed, while its early reads are on their way until `reads` opens.
+    private func failing(_ client: Numbered, reads: Gate, error: ReadError? = nil) async throws -> MenuBarStore {
+        let store = store(client)
+        store.start()
+        for _ in 0..<400 where store.questions.value == nil { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let check = Gate()
+        await client.pair(nil, answering: check, turns: [.init(read: .summary, gate: reads, error: error),
+                                                         .init(read: .counts, gate: reads)])
+        store.opened()
+        try await client.began(2)
+        await check.release()
+        for _ in 0..<400 where !store.offline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(store.offline)
+        return store
+    }
+
+    /// The next refresh began before the former one ended, and both fail.
+    func testEveryFailedRefreshCountsAlsoWhenTheNextOneBegan() async throws {
+        let client = Numbered()
+        let reads = Gate(), again = Gate()
+        let store = try await failing(client, reads: reads)
+        defer { store.stop() }
+        XCTAssertEqual(store.failures, 0)
+        await client.pair(nil, answering: again)
+        store.opened()
+        await reads.release()
+        for _ in 0..<400 where await client.checks < 3 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(store.failures, 1)
+        await again.release()
+        for _ in 0..<400 where store.failures != 2 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(store.failures, 2)
+        await client.pair("first", answering: again)
+        store.opened()
+        for _ in 0..<400 where store.failures != 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(store.failures, 0)
+        XCTAssertFalse(store.offline)
+    }
+
+    /// An early read of the former refresh says it while the next one waits. That one asks anew and is not ended by it.
+    func testALateEndOfThePairingDoesNotEndTheNextRefresh() async throws {
+        let client = Numbered()
+        let reads = Gate(), again = Gate()
+        let store = try await failing(client, reads: reads, error: .unpaired)
+        defer { store.stop() }
+        await client.pair("first", answering: again)
+        store.opened()
+        await reads.release()
+        for _ in 0..<400 where await client.checks < 3 { try await Task.sleep(for: .milliseconds(5)) }
+        try await client.began(2)
+        XCTAssertTrue(store.unpaired)
+        XCTAssertNil(store.summary.value)
+        await again.release()
+        for _ in 0..<400 where store.unpaired { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(store.unpaired)
+        XCTAssertEqual(store.summary.value?.free, 3)
+        XCTAssertEqual(store.counts.value?.questions, 3)
+    }
+
+    func testAStopWhileTheNextRefreshWaitsStartsNothing() async throws {
+        let client = Numbered()
+        let reads = Gate(), again = Gate()
+        let store = try await failing(client, reads: reads)
+        await again.release()
+        await client.pair("first", answering: again)
+        store.opened()
+        store.stop()
+        await reads.release()
+        try await Task.sleep(for: .milliseconds(50))
+        let started = await [client.checks, client.summaries, client.counters]
+        XCTAssertEqual(started, [2, 2, 2])
+        XCTAssertEqual(store.summary.value?.free, 1)
     }
 
     /// The lists of an open page hold all three slots, so the early reads still wait for one when the check fails.

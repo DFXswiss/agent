@@ -278,7 +278,8 @@ def _tell(context: Any, orgs: list[UUID]) -> None:
         BEHIND.clear()
         BEHIND.update({**dict.fromkeys(failed, False), **dict.fromkeys(held, True)})
     try:
-        frames.send([org for org in orgs if org in told or org not in failed])
+        # what the page counts changed, so its chart over time follows by the same event (ADR-1516 section 17)
+        frames.counted([org for org in orgs if org in told or org not in failed])
     except Exception as error:
         LOG.warning("webhooks.relay frame of a repository delivery failed (%s)", type(error).__name__)
 

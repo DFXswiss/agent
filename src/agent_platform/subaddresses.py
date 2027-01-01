@@ -63,6 +63,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple
 
+from agent_platform import refusals
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_runner.crypto.errors import CryptoError
@@ -392,7 +393,8 @@ class OwnAddresses:
                 self.entries = {}
                 self.entries = stored_entries(sublist.mine(self.account), "own_addresses")
             owner = Owner(str(self.account.user_id), self.account.cred_keys())
-        except PlatformError:
+        except PlatformError as error:
+            refusals.not_read("address", error, subscription_id=str(header["id"]))
             return None
         return stored_address(self.opener, owner, self.entries.get(str(header["id"])), int(str(header["version"])))
 
@@ -620,6 +622,7 @@ def _put(
         try:
             account.call("PUT", f"/v1/subscriptions/{segment(record_id)}/addresses", body)
         except PlatformError as error:
+            refusals.settled(error)  # returned below: every caller writes again, names it or fails with it
             code = _refusal(error)
             rest = [item["org_id"] for item in items[start:]]
             if code == "version_conflict":
@@ -799,6 +802,10 @@ def _to_write(
     return (None, "needs_login") if email is None else ((version, sig, email), None)
 
 
+REFUSED_FIELDS = {"code": "cause", "org": "org_id", "orgs": "orgs"}
+"""What an entry of `skipped` names beside its reason, and the field of `refused` that says the same."""
+
+
 def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     """`subscriptions addresses [--org <org_id>]` (module docstring): `written` names each record with the
     organizations it stored the address in (`orgs`) and whether it stored the owner's own one (`own`), `skipped` each
@@ -807,7 +814,8 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     organization it is due in, `no_log` the log of an organization it is due in cannot be read or verified here - one
     entry per such organization (`org`) with the `code` (`_epoch`), its other organizations written -, `unsealed` its
     address could not be sealed (`code`), `stale` a login stored a newer version, `failed` the hub refused or did not
-    answer (`code`, `_refusal`)); a refused record or organization never stops the others.
+    answer (`code`, `_refusal`)); a refused record or organization never stops the others, and each one stands in
+    `refused` as well (step `address`).
     Each write names the version and the signature of the record the command opened and verified, never the `version`
     of the entry beside it.
     A record due in more than `MAX_WRITE` organizations is written in several requests: when a later one is refused,
@@ -842,6 +850,10 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
         item["provider"] = providers[item["id"]]
         if item["id"] in emails:
             item.update(fallback_field(emails[item["id"]][3]))
+    for item in skipped:
+        named = {name: item[key] for key, name in REFUSED_FIELDS.items() if key in item}
+        refusal = PlatformError("hub_refused", reason=item["reason"], next=item["next"], **named)
+        (refusals.refuse if written else refusals.not_done)("address", refusal, subscription_id=item["id"])
     return {"org_id": org, "written": written, "skipped": skipped}
 
 

@@ -173,6 +173,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         served=_placed_served,
         cancel_placement=_placement_cancel(context),
         close_ticket=_ticket_close(context),
+        report=TestVmSaid(context),
         files=resultfiles.Kept(
             directory=resultfiles.directory(context.config.tmp_dir),
             db=deps.db,
@@ -616,6 +617,21 @@ class WaitSaid:
         found = pipeline.existing(self.context)
         if found is not None:
             found.vm_wait(operation_id, said, end)
+
+
+class TestVmSaid:
+    """Hands to the pipeline whether the VM of a test runs its command, which it reports to the hub
+    (`testrun.TestRuns.report`, `Pipeline.test_vm`); without a pipeline nobody is told."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, operation_id: str, word: str) -> None:
+        from agent_runner.operations import pipeline  # noqa: PLC0415 - the pipeline imports the extension points
+
+        found = pipeline.existing(self.context)
+        if found is not None:
+            await found.test_vm(operation_id, word)
 
 
 class DeviceName:

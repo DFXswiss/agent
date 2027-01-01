@@ -8,13 +8,17 @@ admin (`agent_hub.orgs.append.append_batch`) write it again in their own transac
 changed holds after their commit (`agent_hub.records.outside_hold`). A setting that ends holds leaves `FOLLOW` to
 `settle`, so that it stays within its maximum response time.
 
-What else changes it, or ends the hold `held:opt_out` (`agent_hub.merging.requests.RELEASE`) - a name of a link, a mark,
-a task that worked on the pull request, a merged or removed link - is written by `settle` right after: each of these
-writers wakes the job `outside_hold.FOLLOW_JOB` after its commit (`outside_hold.wake`), so the open page shows it
-within a second (KONZEPT E-105) and no request waits for it. `settle` goes on until nothing is left, one transaction of
-at most `FOLLOW_ROWS` and `requests.RELEASE_ROWS` rows after the other, so what a setting or a role left beyond these
-follows at once as well. Each pass of `records.outside_merge` begins with it too, for a wake a restart lost and for a
-row another transaction held.
+What else changes it, or ends the hold `held:opt_out` (`agent_hub.merging.requests.RELEASE`) or `held:not_admin`
+(`ADMIT`) - a name of a link, a mark, a task that worked on the pull request, a merged or removed link, a person who
+became an admin - is written by `settle` right after: each of these writers wakes the job `outside_hold.FOLLOW_JOB`
+after its commit (`outside_hold.wake`), and so do every setting and every change of the admins, whether or not they
+moved a hold themselves. So the open page shows it within a second (KONZEPT E-105) and no request waits for it. `settle`
+goes on until nothing is left, one transaction of at most `FOLLOW_ROWS` and `requests.RELEASE_ROWS` rows after the
+other, so what a setting or a role left beyond these follows at once as well.
+
+No statement here waits for a row another transaction holds (`SKIP LOCKED`). `settle` says whether such a row is left
+(`LEFT`), and the job looks again until it is free (`agent_hub.records.outside_merge.follow`). Its timed pass is only
+the safety net for a wake a stopped hub lost, and what it corrects is logged as a defect of the event path.
 
 The module stands apart from `outside_hold`, which the merging area's own modules import: it takes the `off` of a link
 from `agent_hub.merging.requests`, and both writers above load it when they run.
@@ -22,43 +26,96 @@ from `agent_hub.merging.requests`, and both writers above load it when they run.
 
 from __future__ import annotations
 
-from typing import Any, LiteralString
+from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
 from agent_hub.automerge import admins, owners
+from agent_hub.db.pool import transaction
 from agent_hub.merging import requests
 from agent_hub.records import outside_hold
 
 FOLLOW_ROWS = 50
 """The most rows one `FOLLOW` writes: it runs in a person's request under the global audit lock as well."""
+_OURS: LiteralString = f"({admins.OUTSIDE} OR {owners.OUTSIDE})"
+_OTHER: LiteralString = (
+    "p.org_id = %(org)s AND p.hold IS NOT NULL AND (p.merge_by = 'hub' OR p.refused_by = 'hub')"
+    f" AND p.by_person <> ({requests.OFF_AMONG} OR NOT {_OURS})"
+)
 FOLLOW: LiteralString = (
     requests.OFFS
-    + ", other AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.hold IS NOT NULL"
-    " AND (p.merge_by = 'hub' OR p.refused_by = 'hub')"
-    f" AND p.by_person <> ({requests.OFF_AMONG} OR NOT ({admins.OUTSIDE} OR {owners.OUTSIDE}))"
-    f" ORDER BY p.id LIMIT {FOLLOW_ROWS} FOR NO KEY UPDATE OF p SKIP LOCKED)"
-    " UPDATE hub.pull_record_pull u SET by_person = NOT u.by_person FROM other WHERE u.id = other.id"
+    + ", other AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE "
+    + _OTHER
+    + f" ORDER BY p.id LIMIT {FOLLOW_ROWS} FOR NO KEY UPDATE OF p SKIP LOCKED)"
+    " UPDATE hub.pull_record_pull u SET by_person = NOT u.by_person FROM other WHERE u.id = other.id RETURNING u.id"
 )
 """Write `by_person` of the organization's held rows again where a setting, a name or a role says something else now
 (`requests.OUTSIDE_OFF`, `admins.OUTSIDE`, `owners.OUTSIDE`). One range of `pull_record_pull_hub_merges`: a row a person
-merges for another reason never changes, so it is not read. What is beyond `FOLLOW_ROWS` follows in the next transaction
-of `settle`, what another transaction holds with its next pass."""
+merges for another reason never changes, so it is not read. A hidden hold follows once a write shows it again, which
+wakes the job (`outside_hold.announced`). What is beyond `FOLLOW_ROWS` follows in the next transaction of `settle`."""
+_ADMITTED: LiteralString = f"p.org_id = %(org)s AND p.state = 'open' AND p.merge_failure = 'held:not_admin' AND {_OURS}"
+ADMIT: LiteralString = (
+    "WITH free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE " + _ADMITTED + requests.ENDS
+)
+"""End the hold `held:not_admin` of the organization's rows whose person is an admin or a merge owner now, as
+`requests.RELEASE` ends `held:opt_out`: the role was the whole reason, and a build that is still fresh is judged by the
+next pass of `records.outside_merge`. One range of `pull_record_pull_not_admin`."""
+UNJUDGED: LiteralString = (
+    "p.org_id = %(org)s AND p.hold IS NOT NULL"
+    " AND (CASE WHEN p.hold IN ('held:ready_refused', 'held:light_refused') THEN p.refused_by ELSE p.merge_by END)"
+    " IS NULL"
+)
+"""The held rows `p` without the part of who can merge that only a judgement says, as migration
+`20270101062000_pull_record_pull_judged_again` leaves the holds from before `by_person` (one range of
+`pull_record_pull_unjudged`); such a hold shows a person until `outside_merge.judge_again` has judged it."""
+LEFT: LiteralString = (
+    requests.OFFS
+    + " SELECT EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + requests.RELEASED
+    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + _ADMITTED
+    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + _OTHER
+    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + UNJUDGED
+    + ")"
+)
+"""Whether a row still has to follow: one another transaction held while the statements above passed over it, or one
+changed since. The same conditions in the same ranges, without a lock."""
 
 
-def follow(connection: Any, org: UUID | None) -> int:
+class Settled(NamedTuple):
+    """What one `settle` did."""
+
+    ended: list[UUID]
+    """The rows whose hold it ended."""
+    followed: list[UUID]
+    """The rows whose `by_person` it wrote again."""
+    left: bool
+    """Whether a row still has to follow (`LEFT`)."""
+
+
+def follow(connection: Any, org: UUID | None) -> list[UUID]:
     """Let who can merge the held pull requests of `org` follow its settings and roles in this transaction (`FOLLOW`);
-    the number of rows changed. The caller announces it after its commit."""
-    return int(connection.execute(FOLLOW, {"org": org}).rowcount)
+    the rows changed. The caller announces it after its commit."""
+    return [row[0] for row in connection.execute(FOLLOW, {"org": org}).fetchall()]
 
 
-def settle(pool: Any, org: UUID) -> int:
-    """End the holds of `org` no `off` holds any more and let who can merge the others follow, each transaction
-    announced after its commit, until one leaves nothing beyond its limits; the number of holds ended."""
-    ended = 0
+def settle(pool: Any, org: UUID) -> Settled:
+    """End the holds of `org` whose reason is gone and let who can merge the others follow, each transaction announced
+    after its commit, until one leaves nothing beyond its limits."""
+    ended: list[UUID] = []
+    followed: list[UUID] = []
     while True:
-        with outside_hold.announced(pool) as connection:
-            released = int(connection.execute(requests.RELEASE, {"org": org}).rowcount)
-            followed = follow(connection, org)
-        ended += released
-        if released < requests.RELEASE_ROWS and followed < FOLLOW_ROWS:
-            return ended
+        with outside_hold.announced(pool, follow=False) as connection:
+            released = [
+                [row[0] for row in connection.execute(statement, {"org": org}).fetchall()]
+                for statement in (requests.RELEASE, ADMIT)
+            ]
+            other = follow(connection, org)
+        ended += [row for rows in released for row in rows]
+        followed += other
+        if all(len(rows) < requests.RELEASE_ROWS for rows in released) and len(other) < FOLLOW_ROWS:
+            break
+    with transaction(pool) as connection:
+        [(left,)] = connection.execute(LEFT, {"org": org}).fetchall()
+    return Settled(ended, followed, bool(left))

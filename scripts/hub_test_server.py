@@ -43,6 +43,9 @@ listed repository back to `not_configured`, once a second, over the state a test
 (`web/e2e/helpers/release-gate.ts`, `scripts/hub_test_glance.py`, `scripts/hub_test_volume.py`): since the release page
 locks an approval while the reader does not read (`checks_unread`), a release could never be approved. The test hub
 therefore runs without that job; the hub's own suite tests it (`tests/platform/hub/pulls/test_pull_reader.py`).
+Without the App it has no merge executor either, so the job `evaluation.hold` would hold every pull request a test
+seeded as ready to merge with `executor_unavailable`: it runs without that job as well
+(`tests/platform/hub/evaluation/test_hold.py` tests it).
 
     python scripts/hub_test_server.py --port 20262 --root-key <b64u> [--director-port 20264] [--volume-cache DIR]
         [--ready-within SECONDS] [--release-trust-fixture-dir DIR]
@@ -85,7 +88,7 @@ hub itself does not use (its locks 742180100 and up are taken in the lane's own 
 # `python -m agent_hub serve` with the anonymous limit of the test hub (see the module docstring) and every feature on:
 # the test hub never reads the shipped switches of `src/agent_hub/features.json`, so switching a feature on or off is a
 # change of that file's line only (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), and without
-# the pull reader's job (module docstring)
+# the pull reader's job and the job of the merge holds (module docstring)
 LAUNCH = (
     "import runpy, sys\n"
     "import agent_hub.features as features\n"
@@ -99,6 +102,8 @@ LAUNCH = (
     "recovery.SourceLimit = functools.partial(recovery.SourceLimit, limit=int(sys.argv[2]))\n"
     "import agent_hub.pulls.jobs as pull_jobs\n"
     "pull_jobs.JOBS = tuple(job for job in pull_jobs.JOBS if job.name != 'pulls.read')\n"
+    "import agent_hub.evaluation.jobs as evaluation_jobs\n"
+    "evaluation_jobs.JOBS = tuple(job for job in evaluation_jobs.JOBS if job.name != 'evaluation.hold')\n"
     "sys.argv = ['agent_hub', 'serve']\n"
     "runpy.run_module('agent_hub', run_name='__main__', alter_sys=True)\n"
 )

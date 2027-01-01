@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["org_id", "uuid"],
+    ["reach", "uuid"],
+    ["who", "text"],
+    ["age", "text"],
+    ["points", "ARRAY"],
+    ["stored_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "indexes": ["(org_id, reach, who, age)"],
+  "closed": [
+    ["age", ["all", "24h", "3d", "7d"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the line of one filter of the page Pull Requests (ADR-1516 section 17, KONZEPT E-101, migration",
+      "20261231104300_pull_course)"
+    ]
+  }
+}

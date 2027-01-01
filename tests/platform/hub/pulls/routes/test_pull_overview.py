@@ -23,7 +23,7 @@ from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import every, overview, sync, tasks
+from agent_hub.pulls import course, every, overview, sync, tasks
 from agent_hub.pulls.shown import Contended
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -390,7 +390,7 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     )
     assert refused.status_code == 404
     with desk.hub.pool.connection() as connection:
-        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)), now=seed.now)
+        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)))
         # the title match itself, also where a read reaches the row of such a repository directly
         title_task = connection.execute(
             "SELECT t.id FROM hub.core_pull p"
@@ -475,6 +475,10 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     count(desk)
     page = open_list(desk, repo="DFXswiss/agent")
     assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
+    # its past counts as read, so the chart over time has its line without a reader of GitHub (ADR-1516 section 17)
+    assert course.run_job(desk.hub.app.state.hub) == 1
+    chart = get(desk, f"/v1/orgs/{desk.scene.org}/pulls/open-history?days=1&form=3")
+    assert (chart["state"], chart["points"][-1]["open"]) == ("ready", 6)
 
     calls: list[str] = []
     clock = [5.0]  # a process that starts within a minute of the boot still reads in its first round
@@ -830,8 +834,8 @@ def test_a_page_from_before_gets_no_other_figures_of_a_person(desk: Desk, seed: 
             for scope in ({}, {"wg": str(desk.scene.wg)}):
                 assert asked(route, person=person, **scope) == (409, "client_outdated"), (route, person)
                 assert asked(route, person=person, form=every.FORM_WG, **scope) == (200, None), (route, person)
-                # the history is stored per workgroup, so it takes no person of the form that means every workgroup
-                present = (400, "request_invalid") if route == "open-history" else (200, None)
+                # the course over time counts a person over every workgroup and takes none (ADR-1516 section 17)
+                present = (400, "request_invalid") if route == "open-history" and scope else (200, None)
                 assert asked(route, person=person, form=every.FORM, **scope) == present, (route, person)
         assert asked(route) == (200, None), route
         # what is no value of a query is refused as before

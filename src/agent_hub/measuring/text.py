@@ -26,12 +26,16 @@ WHY_ENTER = {
     rules.TOO_LATE: f"not entered within {rules.ENTERED_WITHIN // timedelta(hours=1)} hours after the start",
 }
 """The same for a row that was measured, by the reason of the job that enters it."""
+UNREADABLE = "a line of develop with this name in it, or the header of its list, cannot be read and needs repair"
+"""What the text says of a row such a line or header holds back (`agent_hub.measuring.rows`)."""
+GONE = "the row is no longer in the list on develop"
+"""What the text says of a row that left its list while the run went on (`agent_hub.measuring.rows`)."""
 
 
 @dataclass(frozen=True)
 class Row:
     """A row of the run. `value` is what the text shows of it: the duration of an endpoint, why the hub ended the wait
-    for its VM (`WHY`, `WHY_ENTER`), else nothing."""
+    for its VM (`WHY`, `WHY_ENTER`) or entered no line (`UNREADABLE`, `GONE`), else nothing."""
 
     entry: str
     value: str = ""
@@ -133,7 +137,7 @@ def body(facts: Facts, newer: Sequence[str]) -> str:
         ),
         *_table(
             "Not finished",
-            "The platform gave no result or could not enter it: the row is as before.",
+            "The platform gave no result or could not enter it: this run changes nothing of the row.",
             facts.unfinished,
             "Why",
         ),

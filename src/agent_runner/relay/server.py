@@ -3,7 +3,9 @@
 `POST <relay>/<wire>/<path>` from the gateway of a session's guest, with `Authorization: Bearer <grant token>`:
 
 1. **Grant** - the bearer token's SHA-256 names a grant of this executor that is the hub's newest for a session the
-   hub still lists (`book.Book.find`): else `401` (`grant_unknown`, `grant_ended`) in the wire's error shape.
+   hub still lists (`book.Book.find`): else `401` (`grant_unknown`, `grant_ended`) in the wire's error shape. While
+   the book is not loaded, a token it does not name is answered `503` (`not_loaded`), which a client tries again: a
+   client takes `401` as final, and after a restart the grant may well be known. Without a bearer token it is `401`.
 2. **Wire and route** - `<wire>` is the wire of the session's family and `<path>` one of its routes: else `404`.
 3. **Order** - the session's current access order names an access whose credential the executor opened
    (`book.Served`): else `503` with the reason (an order without an access or with a wait, a check that refused it;
@@ -81,6 +83,12 @@ DROPPED = frozenset(
     }
 )
 """Response headers the relay does not pass on (it frames the body itself; the record is only ever its own word)."""
+GRANT_REFUSALS = {
+    books.GRANT_UNKNOWN: (401, "authentication_error"),
+    books.GRANT_ENDED: (401, "authentication_error"),
+    books.NOT_LOADED: (503, "api_error"),
+}
+"""The answer to a token the book names no session for (`book.Book.find`): only `NOT_LOADED` is worth another try."""
 RUN_REFUSALS = {
     runs.NOT_LISTED: (400, "invalid_request_error"),
     runs.USED_UP: (403, "permission_error"),
@@ -134,7 +142,7 @@ class Relay:
         token = grants.bearer(handler.headers.get("Authorization"))
         found = self.book.find(token)
         if isinstance(found, str):
-            self._refuse(handler, wire, 401, "authentication_error", found, served=None)
+            self._refuse(handler, wire, *GRANT_REFUSALS[found], found, served=None)
             return
         if wire_name != found.family.wire.name or not wire.route(handler.command, path):
             self._refuse(handler, wire, 404, "not_found_error", "relay_route", served=found)
@@ -163,7 +171,7 @@ class Relay:
         withdrawn meanwhile."""
         found = self.book.find(token)
         if isinstance(found, str):
-            raise _Refused(401, "authentication_error", found, None)
+            raise _Refused(*GRANT_REFUSALS[found], found, None)
         if found.secret is None or found.injection is None or found.upstream is None:
             raise _Refused(503, "api_error", found.refusal or books.NO_ACCESS, found)
         return found

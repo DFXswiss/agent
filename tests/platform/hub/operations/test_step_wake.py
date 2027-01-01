@@ -132,6 +132,17 @@ def record(ops: Ops, task: str) -> tuple[str, str]:
     return found[0], found[1]
 
 
+def waits(ops: Ops, task: str) -> tuple[str, str, Any]:
+    """The stored state of the task with its cause and its beginning."""
+    [found] = ops.desk.rows("SELECT state, state_reason, state_at FROM hub.task WHERE id = %s", task)
+    return found[0], found[1], found[2]
+
+
+def requested(ops: Ops, operation: str) -> Any:
+    """When the session requested the operation: the beginning of the wait for it."""
+    return ops.desk.rows("SELECT created_at FROM hub.operation WHERE id = %s", operation)[0][0]
+
+
 def delivered(ops: Ops, session: str, ping: UUID) -> None:
     """The device acknowledges the delivery of the ping."""
     detail = {"ping_id": str(ping), "kind": steps.OPERATION, "via": "hook"}
@@ -863,6 +874,36 @@ def test_a_rest_the_device_reports_late_decides_over_an_end_read_before(ops: Ops
     assert [row[:3] for row in pings(ops, session)] == ([("subagent.finished", child, 1)] if missed else [])
 
 
+@pytest.mark.parametrize("who", ["subagent", "parent", "both"])
+@pytest.mark.parametrize("after", [60, 210], ids=["before-the-pass", "after-the-pass"])
+def test_a_late_rest_tells_the_end_of_a_subagent_suspended_since(ops: Ops, who: str, after: int) -> None:
+    """The late report of the parent's rest brings back a subagent that ended hours ago. A session suspended a moment
+    later has a newer transition than the pass looks at, and the end is told all the same: once, whichever pass reads
+    it, also when every pass runs twice, as with two hub processes. All the job knows is in the database, so a hub that
+    starts again in between goes on alike."""
+    _task, session = main_of(ops)
+    child = child_of(ops, session)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.scene.other_device.id, child)
+    later(ops, 60)
+    before = ops.hub.clock()
+    later(ops, 60)
+    ops.desk.transition(child, "idle", device=ops.scene.other_device)
+    later(ops, 3 * steps.MISSED_WINDOW.total_seconds())
+    assert steps.wake_due(context(ops)) == 0  # the cursor is hours past the end of the subagent
+    ops.desk.transition(session, "idle", at=before)
+    for passed in range(30, 601, 30):  # every pass of the job for ten minutes
+        later(ops, 30)
+        if passed == after:
+            if who != "parent":
+                ops.desk.transition(child, "suspended", device=ops.scene.other_device)
+            if who != "subagent":
+                ops.desk.transition(session, "suspended")
+        steps.wake_due(context(ops))
+        steps.wake_due(context(ops))
+    assert [row[:2] for row in pings(ops, session)] == [("subagent.finished", child)]
+    assert [(step, cause) for step, cause, _attempt in wakes(ops)].count((child, "missed")) == 1
+
+
 def looks(ops: Ops) -> dict[str, Any]:
     """The parameters of the safety net for a pass now."""
     with ops.hub.pool.connection() as connection:
@@ -1000,7 +1041,8 @@ def test_a_full_batch_leaves_the_rest_to_the_next_pass(ops: Ops, monkeypatch: py
 
 def test_task_01a2c6b7_is_not_disturbed_while_its_run_executes_and_woken_by_its_end(ops: Ops) -> None:
     """The main session ended its turn 55 s after it started a test run, which ran 42 minutes. In between it was asked
-    why it stood still: its step really ran, so no wake was due. The end of the run woke it."""
+    why it stood still: its step really ran, so no wake was due. The end of the run woke it. The step here waits for
+    checks, so the task waits with it since its request (KONZEPT E-106), and that wait is woken like work."""
     task, session = main_of(ops)
     run = step_of(ops, session)
     later(ops, 55)
@@ -1008,10 +1050,12 @@ def test_task_01a2c6b7_is_not_disturbed_while_its_run_executes_and_woken_by_its_
     for _ in range(4):
         later(ops, 600)
         assert (steps.wake_due(context(ops)), jobs.expire(context(ops))) == (0, 0)
-    assert ops.desk.task(task)["state"] == "working"
+    assert waits(ops, task) == ("pending", "checks", requested(ops, run))
     assert pings(ops, session) == []
     ended(ops, run)
     assert [row[1:3] for row in pings(ops, session)] == [(run, 1)]
+    assert wakes(ops) == [(run, "ended", 1)]
+    assert record(ops, task) == ("blocked", "wake_pending")
 
 
 def stalls(ops: Ops, session: str) -> None:
@@ -1264,7 +1308,8 @@ def test_the_wait_for_the_wake_has_its_cause_and_beginning_and_notifies_nobody(
     task, session = main_of(ops)
     operation = step_of(ops, session)
     rest(ops, session)
-    assert record(ops, task)[0] == "working"  # the step runs
+    # until the step ends the task waits for it, since its request
+    assert (record(ops, task), since(ops, task)) == (("pending", "checks"), requested(ops, operation))
     ended(ops, operation)
     [(began,)] = ops.desk.rows("SELECT created_at FROM hub.session_ping WHERE session_id = %s", session)
     assert (record(ops, task), since(ops, task)) == (("blocked", "wake_pending"), began)

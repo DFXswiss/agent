@@ -157,7 +157,7 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
 }
 
 /** The one condition of the tree that holds a pull request whose reviews, checks and merge state are clean
- *  (`agent_hub.pulls.review_source.held_by`), as the lists of pull requests carry it (`merge_hold`). */
+ *  (`agent_hub.evaluation.hold`), as the lists of pull requests carry it (`merge_hold`). */
 export type MergeHold = Pick<Entry, 'kind' | 'found'>;
 
 /** The `merge_hold` of an answer: null while nothing holds the pull request and for a hub from before the field,

@@ -179,13 +179,32 @@ async def turn_ended(conn: AsyncConnection[Any], session_id: str, *, rests: bool
 
 
 async def forget_rest(conn: AsyncConnection[Any], session_id: str) -> None:
-    """A person's terminal was attached to the resting session: nothing known of its workspace holds any more, and a
-    session that could never be checkpointed is asked again as well (`_SETTLED`)."""
+    """A person's terminal was attached to the resting session and is gone (`terminal_open` ends): nothing known of its
+    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`)."""
     await conn.execute(
-        "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL"
-        " WHERE session_id = %s",
+        "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL,"
+        " terminal_open = false WHERE session_id = %s",
         (session_id,),
     )
+
+
+async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int | None:
+    """A person's terminal is about to be granted on the session: counts it (`terminal_attaches`) and keeps that one is
+    open (`terminal_open`) until `contexts.rest` saw that it is gone. In the store and not in memory, so neither a
+    restart of the daemon nor a full round forgets it. Returns its number, which the hub holds the session's task open
+    for until a report names it (ADR-4681 section 8); None for a session that is never reported: a subagent's, or the
+    orchestrator's."""
+    cur = await conn.execute(
+        "INSERT INTO runner.context_session AS c"
+        " (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, 1, true FROM runner.session s"
+        f" WHERE s.id = %s AND s.depth = 0 AND {_NOT_ORCHESTRATOR.format(column='s.id')}"
+        " ON CONFLICT (session_id) DO UPDATE SET terminal_open = true,"
+        " terminal_attaches = c.terminal_attaches + 1 RETURNING c.terminal_attaches",
+        (session_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
 
 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
@@ -876,8 +895,9 @@ class Touch:
 
 async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int = 50) -> list[Touch]:
     """Succeeded operations of the `INVOLVEMENT_TYPES` not registered yet (and due), oldest first - also those stored
-    before ADR-650 (the back-fill). A pull request found while another session may have opened it waits
-    `ADOPTED_WAIT_S` for the decision (`operations.creations`), as its link does (`pr_link_work`)."""
+    before ADR-650 (the back-fill). A pull request found while another session may have opened it is due at once, as
+    adopted, so the hub knows who works on it; the decision who opened it makes it due again
+    (`operations.creations.settle`)."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
@@ -887,9 +907,8 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
         " FROM runner.operation o LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
         " WHERE o.type = ANY(%s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
         " AND (i.operation_id IS NULL OR (i.state = 'pending' AND (i.next_at IS NULL OR i.next_at <= %s)))"
-        " AND NOT COALESCE(o.type = 'github.create_pull_request' AND o.result ? 'undecided_at'"
-        " AND o.updated_at > %s, false) ORDER BY o.created_at, o.id LIMIT %s",
-        (list(INVOLVEMENT_TYPES), at, at - timedelta(seconds=ADOPTED_WAIT_S), limit),
+        " ORDER BY o.created_at, o.id LIMIT %s",
+        (list(INVOLVEMENT_TYPES), at, limit),
     )
     return [Touch(**row) for row in await cursor.fetchall()]
 
@@ -1606,6 +1625,18 @@ async def own_creation(conn: AsyncConnection[Any], operation_id: str) -> bool:
     such an adoption is no involvement of its own, the creation's `created` row says it (`contexts.involvement`)."""
     cur = await conn.execute(f"SELECT 1 FROM runner.operation o WHERE o.id = %s AND {OWN_CREATION}", (operation_id,))
     return await cur.fetchone() is not None
+
+
+async def still_adopted(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Whether the operation a round registered as adopted is an adoption still; False once
+    `operations.creations.settle` made it its session's creation while the registration was on its way.
+    The row's share lock, held until the caller's transaction stored the registration's state, orders the two: `settle`
+    then finds that state and makes it due again, or this read finds what it decided."""
+    cur = await conn.execute(
+        f"SELECT {ADOPTED} FROM runner.operation o WHERE o.id = %s FOR SHARE OF o", (operation_id,)
+    )
+    row = await cur.fetchone()
+    return row is None or bool(row[0])
 
 
 async def involvement_state(

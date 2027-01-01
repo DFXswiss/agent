@@ -143,6 +143,16 @@ NEXT: dict[str, str] = {
         "of the account's own is created with @BotFather (`/newbot`); connect its token with `agent-platform telegram "
         'connect` (token on stdin) or in the web (settings "Telegram").'
     ),
+    # the two answers of a command that goes on after a refusal (`agent_platform.refusals`)
+    "partly_refused": (
+        "A part of the effect did not happen, the rest did and stands: `refused` names every step that is missing "
+        "(`step`), why (`error`, `hub_error`, `reason`) and its next step (`next`). Take those steps; do not run a "
+        "command that creates or sends something again as a whole, that would do its finished part twice."
+    ),
+    "not_done": (
+        "What the command was asked for did not happen: `refused` names the step, why (`error`, `hub_error`, `reason`) "
+        "and the next step (`next`); take it, then run the command again."
+    ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
     # VM packages (owner rule of 2026-12-14, `agent_platform.vmsize`): `message` is the fixed sentence of the package
     # catalogue (`contracts/vm/packages.json`) with the reason, `reason` names why
@@ -273,6 +283,35 @@ NEXT: dict[str, str] = {
     ),
 }
 CODES = frozenset(NEXT)
+# The next step of an organization whose log still holds an agent that just revoked itself (`agents revoke`, `left`).
+LEFT_TO_OTHERS = (
+    "The hub refuses the revoked agent already. Every other client of the account removes it from this organization's "
+    "log by itself; another agent of the account does it at once with `agent-platform status`."
+)
+# The next step of an act on a pull request or a run that did not come about (`personacts.named`): the hub refused it or
+# it ended without its effect, or nobody knows how it ended.
+ACT_BLOCKED = (
+    "`blockers` names each reason it did not happen in one line, `remediation` or `own_way` the command that goes on "
+    "where there is one: clear them, then run the command again."
+)
+ACT_UNCLEAR = (
+    "Whether it happened is unknown: look at the pull request with `agent-platform pr show <pull>`, and with "
+    "`agent-platform merge list --wg <wg_id>` for a request that still waits, before you run the command again."
+)
+REQUEST_ENDED = (
+    "The request ended already: `request` holds its state, its reason and its blockers. Read its decisions with "
+    "`agent-platform merge show <request_id> --wg <wg_id>`; a new merge needs `agent-platform merge request` with a "
+    "new key."
+)
+KAS_UNCHANGED = (
+    "The subscription got no mailbox and nothing changed at the provider: `reason` says why it is no candidate "
+    "(`agent-platform guide --topic subscriptions`). Clear that, or store a mailbox by hand with `agent-platform "
+    "subscriptions mailbox --id <subscription_id>`."
+)
+RUN_REFUSED = (
+    "The hub sent the request to GitHub without the effect asked for; `lines` says why. Look at the run with "
+    "`agent-platform workflow-run list --repo <owner>/<name>` before you ask again with a new key."
+)
 # The next step of a code for a failure of one organization's command (`org_id`, `for_org`): its own text with
 # `--org <org_id>` inside every command it names, so the command runs as printed once `<org_id>` is filled in
 # (`PlatformError.to_json`); a text of `NEXT_FOR_REASON` for the failure's reason still comes first. The reasons only an
@@ -328,6 +367,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "nothing for this workgroup while they are not. Do not save again: run `agent-platform wg settings publish "
         "--wg <wg_id>`, which publishes them and changes nothing when they are published already."
     ),
+    ("constraints_unpublished", "constraints_differ"): (
+        "The hub keeps other merge constraints for the stored workgroup settings (event `seq`) than these settings "
+        "hold, and this command could not have them contested (`cause`; with `changed` false it left the settings as "
+        "they were). Save the settings again, which needs write access to the workgroup, makes a new event and "
+        "publishes its constraints: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with "
+        "the present value changes nothing else."
+    ),
+    ("hub_refused", "settings_tool_outdated"): (
+        "The hub did not take this save of the workgroup settings (`hub_error` `client_outdated`): it takes the "
+        "settings event of a connected agent only in the form a newer `agent-platform` writes. Nothing was stored: "
+        "the settings, their merge constraints and the workgroup's merges are as they were. Update `agent-platform` "
+        "on this machine, then run the same command again."
+    ),
     ("constraints_unpublished", "settings_invalid"): (
         "The newest workgroup settings (event `seq`) do not fit their contract, so no merge constraints are published "
         "from them, and the hub merges nothing for this workgroup. Save the settings again with every value they are "
@@ -348,8 +400,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("pairing_failed", "claim_lost"): (
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
-        "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
-        "then pair again."
+        "connected although it kept nothing. Another agent of the account finds it with `agent-platform agents list` "
+        "and disconnects it with `agent-platform agents revoke --id <agent_id>`; without another agent the user "
+        "disconnects it in the settings (Connected agents). Then pair again."
     ),
     ("install_failed", "handler_osacompile"): (
         'The handler of the button "tmux starten" could not be built on this Mac (`osacompile` failed); run '
@@ -1190,7 +1243,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "ci_start_not_the_head"): (
         "This commit is not the head the hub keeps: the head moved, or the hub has not read the newest one yet; "
         "nothing was started. Run the command again with the pull request's current head (`agent-platform pr show "
-        "<pull>`); when that is the one you named, run it again in a few minutes."
+        "<pull>`); when that is the one you named, run it again in a few minutes. Outside the core repositories the "
+        "hub may read a quiet pull request only every half an hour, and one its GitHub App cannot read never: there a "
+        "session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of "
+        "that head (`review.verdict`), which makes it the head the hub keeps, and the command then starts the checks."
     ),
     ("hub_refused", "ci_start_review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "
@@ -1317,6 +1373,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "watcher_not_reader"): (
         "Only a member who reads the task can watch it, and this one has no access to the task's workgroup; nothing "
         "was changed. An admin gives the access with `agent-platform wg grant`."
+    ),
+    ("invalid_argument", "mention_not_reader"): (
+        "This member has no access to the task's workgroup, so nobody told them. An admin gives the access with "
+        "`agent-platform wg grant`; then mention them with `agent-platform task mention <task_id> --event <event_id>`."
     ),
     ("invalid_argument", "mention_event"): (
         "`--event` must be a text of this task that you wrote yourself - a prompt or a whiteboard entry of the task "
@@ -1654,6 +1714,26 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The command wrote more than the MCP tool `run` returns in one result (8 MiB): ask for less (a shorter "
         "`--seconds`, a window of a log with `--offset` and `--limit`) and call again."
     ),
+    ("not_found", "credential"): (
+        "The account holds no credential of this kind, so nothing was deleted: `agent-platform credentials list` shows "
+        "those it holds."
+    ),
+    ("not_found", "subscription"): (
+        "The account sees no subscription with this ID, so nothing was removed: `agent-platform subscriptions list` "
+        "lists them with their IDs."
+    ),
+    ("not_found", "provider_key"): (
+        "The hub holds no provider key of this kind, so nothing was removed: `agent-platform credentials provider "
+        "list` shows those it holds."
+    ),
+    ("not_found", "github_identity"): (
+        "The hub holds no GitHub account with this ID that you can see, so nothing was removed: `agent-platform github "
+        "accounts` lists them with their IDs."
+    ),
+    ("not_found", "mailbox"): (
+        "The account holds no mailbox with this ID, so nothing was deleted: `agent-platform mailbox list` lists them "
+        "with their IDs."
+    ),
     ("not_found", "account_not_linked"): (
         "This Telegram account is not linked to the bot: list the linked accounts with their Telegram IDs with "
         "`agent-platform telegram status`."
@@ -1663,9 +1743,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
 
 class PlatformError(Exception):
     """A failure with a code of `CODES` and extra fields, all of them printed (module docstring); `detail` keeps the
-    `detail` of a hub refusal for the code that handles it (never printed)."""
+    `detail` of a hub refusal for the code that handles it (never printed). A field may be called `code` as well (the
+    word of a device or of a cryptographic check)."""
 
-    def __init__(self, code: str, **fields: object) -> None:
+    def __init__(self, code: str, /, **fields: object) -> None:
         if code not in CODES:
             raise ValueError(f"unknown error code {code}")
         self.code = code

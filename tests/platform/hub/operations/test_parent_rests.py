@@ -159,6 +159,32 @@ def test_a_child_somebody_may_still_instruct_is_not_named(ops: Ops, keep: Callab
     assert _named(ops) == set()
 
 
+def test_a_child_with_a_job_running_in_its_work_vm_is_not_named(ops: Ops) -> None:
+    """Review 2 of #4761: the end of the child tears its work VM down, and a job running there with it. The device
+    reports the job with the child's state (`jobs`, ADR-631 section 5); the child is named again once it reports the
+    end, and a run that ended earlier keeps nothing."""
+    _task, _parent, child = _resting(ops)
+    other = ops.scene.other_device
+
+    def report(jobs: bool) -> None:
+        seq = ops.outbox.position(other) + 1
+        assert ops.outbox.statuses(ops.outbox.transition(seq, child, "suspended", jobs=jobs), device=other) == [
+            (seq, "ok", None)
+        ]
+
+    assert _named(ops) == {child}
+    report(True)
+    assert _named(ops) == set()
+    report(True)  # the same report again: still one open run
+    assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s AND ended_at IS NULL", child) == [
+        (1,)
+    ]
+    assert _named(ops) == set()
+    report(False)
+    assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s", child) == [(1,)]
+    assert _named(ops) == {child}  # the ended run stays stored (E-66) and keeps nothing
+
+
 def test_an_interruption_and_an_instruction_that_ended_keep_nothing(ops: Ops) -> None:
     _task, parent, child = _resting(ops)
     now = ops.hub.clock()

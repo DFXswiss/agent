@@ -22,7 +22,7 @@ from agent_hub.operations import limits
 from tests.platform.hub.automerge.test_merge_owners import named
 from tests.platform.hub.automerge.test_selfmerge import other_task
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_involvement import REPO, done, involve
+from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, done, involve
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -510,3 +510,49 @@ def test_only_a_creation_or_adoption_names_the_id(checkpoints: Checkpoints, ops:
         ("adopted", NEW_PULL)
     ]
     assert ops.desk.rows("SELECT count(*) FROM hub.core_pull_task WHERE repo_id = %s", repo_id) == [(1,)]
+
+
+def test_an_adoption_that_turns_out_to_be_the_creation_is_raised_once(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg
+) -> None:
+    """A device registers a find as adopted while it does not know yet which session opened the pull request, and the
+    same operation as created when it does: the row takes the role, one more task link names the creation, and the
+    creation counts from then on. The way back, and another pull request under the operation's ID, stay refused."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    incarnation(ops, repo_id, NEW_REPO, NEW_PULL, ops.hub.clock() - timedelta(seconds=10))
+    core_org(ops.scene.org)
+    found = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, found, "adopted", pull=pull(NEW_PULL)) == (200, {"replayed": False})
+    assert exempt(checkpoints, repo_id, owner)[0] is False  # taken over: nobody's creation yet
+    conflict = (409, {"error": "id_conflict"})
+    assert involve(ops, session, found, "created", tag=OTHER, pull=pull(NEW_PULL)) == conflict
+    assert involve(ops, session, found, "created", pull=pull(NEW_PULL)) == (200, {"replayed": False})
+    assert exempt(checkpoints, repo_id, owner) == OWNERS
+    assert involve(ops, session, found, "created", pull=pull(NEW_PULL)) == (200, {"replayed": True})
+    assert involve(ops, session, found, "adopted", pull=pull(NEW_PULL)) == conflict
+    assert ops.desk.rows("SELECT role FROM hub.pr_involvement WHERE id = %s", found) == [("created",)]
+    assert ops.desk.rows(
+        "SELECT role, pull_id, id = operation_id FROM hub.core_pull_task WHERE operation_id = %s ORDER BY role", found
+    ) == [("adopted", NEW_PULL, True), ("created", NEW_PULL, False)]
+
+
+def test_a_find_of_somebody_else_s_task_counts_before_it_is_decided_who_opened_it(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg
+) -> None:
+    """The owner's task created #544, and a member's task found it open without knowing who opened it: registered as
+    adopted at once, it is no merge owner's pull request from that row on; decided to be the member's creation, it is
+    nobody's."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    incarnation(ops, repo_id, NEW_REPO, NEW_PULL, ops.hub.clock() - timedelta(seconds=10))
+    core_org(ops.scene.org)
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull=pull(NEW_PULL)) == (200, {"replayed": False})
+    assert exempt(checkpoints, repo_id, owner) == OWNERS
+    task, other = ops.session()
+    found = done(ops, other, "github.create_pull_request")
+    for role, expected in (("adopted", ADMINS), ("created", NOBODY)):
+        # the scene's one device writes for its owner; the task is the member's while the exemption is read
+        ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", owner, task)
+        assert involve(ops, other, found, role, pull=pull(NEW_PULL)) == (200, {"replayed": False})
+        ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", ops.scene.reader.id, task)
+        assert exempt(checkpoints, repo_id, owner) == expected

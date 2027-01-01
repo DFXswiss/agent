@@ -11,7 +11,8 @@ empty, or the hub does not serve it, only the modes given are named.
 Every `task create` without `--no-coordinator` reads the setting first, also while it is empty: two requests to the hub,
 the organization of the workgroup (`orgs.find_org`) and its setting.
 A failed read never fails the creation: the task is created with the modes given, without the default, and the answer
-says so (`warning` `default_modes_unread` with the read's error code, and one line on stderr, `UNREAD`).
+says so (`warning` `default_modes_unread` with the read's error code, one line on stderr, `UNREAD`, and the step
+`default_modes` in `refused`, so it is no success: `agent_platform.refusals`).
 
 The default never makes a `task create` fail that succeeds without it (`optional`): an agent that acts as a platform
 session - a main orchestrator made from a session, ADR-082 section 6 - may not choose a mode, and the hub refuses the
@@ -19,8 +20,8 @@ whole creation with `mode_needs_instruction` (`agent_hub.modes.choice.person_cho
 agent's pairing belongs to a session (the user's hosted orchestrator, which runs in a session too, may choose). A
 `coordinator` only the default named is passed to `tasks.task_create` as its `optional_mode`: on that refusal the same
 request - its task ID, its sealed events and its files, sealed, uploaded and committed once before it - is sent once
-more without it; the refused request created no task. A `coordinator` the person named is the person's own and stays
-refused.
+more without it; the refused request created no task, and the answer names the mode left out (`refused`, step `mode`).
+A `coordinator` the person named is the person's own and stays refused.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-from agent_platform import handling
+from agent_platform import handling, refusals
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.orgs import find_org
@@ -61,6 +62,7 @@ def with_coordinator(account: Account, wg: str, modes: list[str] | None, decline
     try:
         defaults = handling.default_modes(account, find_org(account, wg))
     except PlatformError as error:
+        refusals.refuse("default_modes", error)  # the task is created without a mode its organization may name
         refused = error.fields.get("hub_error")  # the hub's code where it answered, else the tool's own
         return Named(modes, str(refused) if isinstance(refused, str) else error.code)
     if MODE not in defaults:

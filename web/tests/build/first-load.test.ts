@@ -72,6 +72,8 @@ const SIGNED_IN_ONLY = [
   'src/ui/responsive/BottomNav.tsx',
   'src/ui/shell/CategoryNav.tsx',
   'src/ui/shell/RemoteAgentBanner.tsx',
+  'src/ui/shell/FollowUps.tsx',
+  'src/core/i18n/lazy/followups.en.json',
   'src/ui/shell/HeaderSignedIn.tsx',
   'src/ui/shell/AccountMenu.tsx',
   'src/ui/registries/header-items.ts',

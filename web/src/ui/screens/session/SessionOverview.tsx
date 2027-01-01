@@ -14,6 +14,7 @@ import { sessionMeta } from '../../../core/sessions/tree';
 import type { SessionEntry } from '../../../core/store/slices/tasks';
 import { sessionVm } from '../../../core/tasks/placement';
 import { useNow } from '../../countdown/useNow';
+import { shownState } from '../../../core/sessions/shown';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
@@ -67,12 +68,13 @@ export function SessionOverview({
   const model = sessionMeta(entry).modelId;
   const reachable = row.device_id === null ? undefined : presence?.get(row.device_id);
   const vm = sessionVm(row);
+  const shown = shownState(row);
   return (
     <Card title={t('session.overview.title')} titleId={id} testId="session.overview">
       {/* six tiles in a row where they fit, three and three, two by two on a phone */}
       <div className="grid min-w-0 grid-cols-2 gap-4 px-4 pb-4 sm:grid-cols-3 [@container_(min-width:1014px)]:grid-cols-6">
         {/* the state's word; its ring stands once, beside the page's heading */}
-        <Tile label={t('session.overview.session')} value={t(`task.state.${row.state}`)} testId="state" />
+        <Tile label={t('session.overview.session')} value={t(`task.state.${shown}`)} testId="state" />
         <Tile
           label={t('session.overview.runs-on')}
           value={

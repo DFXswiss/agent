@@ -88,8 +88,8 @@ SELECT identity, resource, 6750, 3375, %(now)s::timestamptz + interval '30 minut
 FROM hub.github_quota_identity
 WHERE resource = 'core' AND last_hour >= date_trunc('hour', %(now)s::timestamptz) ON CONFLICT DO NOTHING
 """
-"""A live word of every identity of this hour, so a pass of the job adds up all of them and the free share is on every
-page."""
+"""A live word of every identity of this hour, so a pass of the job multiplies the shares of all of them and the free
+share is on every page."""
 MORE_ACCOUNTS = """
 INSERT INTO hub.github_budget_hour (identity, resource, hour, rate_limit, remaining_min)
 SELECT 'account:' || 1000 + n, 'core', date_trunc('hour', %(now)s::timestamptz), 6750, 3375
@@ -309,7 +309,8 @@ def test_every_request_of_every_period_holds_the_bound(
             # as many lines as a page has at most, each full: a day of minutes, 90 days of hours
             assert (len(found["lines"]), found["next_after"] is None) == (LISTED, False)
             assert any(value is not None for value in found["lines"][0]["values"])
-            assert (found["free"]["percent"], found["free"]["live"]) == (50, volume.BUDGETS + FRESH)
+            # the product of so many halves is next to nothing, and none of them is used up
+            assert (found["free"]["percent"], found["free"]["live"]) == (0.1, volume.BUDGETS + FRESH)
             assert (len(found["overview"]["identities"]), found["overview"]["more"]) == (quota.OVERVIEW, True)
         first = list(hub_time.seconds)
         hub_time.seconds.clear()

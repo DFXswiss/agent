@@ -15,8 +15,10 @@ from time import perf_counter
 from typing import Any
 from uuid import UUID
 
+import jsonschema
 import psycopg
 import pytest
+from pydantic import ValidationError
 
 from agent_hub import signals
 from agent_hub.attention import jobs as attention_jobs
@@ -28,12 +30,16 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.earlystop import jobs as early_jobs
 from agent_hub.earlystop import rule
 from agent_hub.earlystop import store as early_store
+from agent_hub.errors import HubError
 from agent_hub.notifications import signals as worker
+from agent_hub.outbox import bodies
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered, looks, pending
+from agent_hub.terminal import routes
 from agent_runner.pings import note, wake
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
+from tests.platform.hub.measuring.support import prompted
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, _added, _repo
 from tests.platform.hub.resting_sessions import unreported
@@ -501,8 +507,13 @@ def _offline(ops: Ops, _task: str, session: str) -> None:
 
 
 def _retired(ops: Ops, _task: str, session: str) -> None:
+    """An operator retired the device (ADR-1006): who, when and why, and its state `removed`, go together."""
     _turn(ops, session)
-    ops.desk.execute("UPDATE hub.device SET retired_at = %s WHERE id = %s", ops.hub.clock(), ops.device.id)
+    ops.desk.execute(
+        "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
+        " WHERE id = %s",
+        *(ops.hub.clock(), ops.scene.admin.id, ops.device.id),
+    )
 
 
 WAITS: dict[str, tuple[Callable[[Ops, str, str], None], str]] = {
@@ -856,6 +867,13 @@ def test_a_task_whose_turn_end_nobody_checked_stays_open_as_unknown(ops: Ops, ve
     assert _closed(ops, task)
 
 
+def _as_subagent(ops: Ops, session: str) -> None:
+    """The session counts as a subagent's: the hub keeps its depth, its parent and its agent path together."""
+    ops.desk.execute(
+        "UPDATE hub.session SET depth = 1, parent_session_id = id, agent_path = '1' WHERE id = %s", session
+    )
+
+
 def test_the_proof_of_a_checked_turn_binds_to_its_own_end_alone(ops: Ops) -> None:
     """The report proves the session's newest transition, and only when that one is the end of a turn; a version of the
     rule the hub never wrote and a subagent's session are refused."""
@@ -870,7 +888,8 @@ def test_the_proof_of_a_checked_turn_binds_to_its_own_end_alone(ops: Ops) -> Non
     assert checked(ops, session) == "ok"
     newest = "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s"
     assert ops.desk.rows(kept, session) == ops.desk.rows(newest, session)
-    ops.desk.execute("UPDATE hub.session SET depth = 1, checked_turn_seq = NULL WHERE id = %s", session)
+    _as_subagent(ops, session)
+    ops.desk.execute("UPDATE hub.session SET checked_turn_seq = NULL WHERE id = %s", session)
     assert checked(ops, session) == "rejected"
     assert ops.desk.rows(kept, session) == [(None,)]
 
@@ -881,7 +900,11 @@ def test_only_a_turn_checked_as_work_is_kept_as_the_end_of_work(ops: Ops) -> Non
     newest = "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s"
     ops.desk.transition(session, "working")
     ops.desk.transition(session, "idle")
-    assert checked(ops, session, scope="plan") == "rejected"
+    # an unknown scope never reaches the hub: the outbox contract refuses it, and the hub's own model names the same
+    with pytest.raises(jsonschema.ValidationError):
+        checked(ops, session, scope="plan")
+    with pytest.raises(ValidationError):
+        bodies.TurnChecked.model_validate({"rule": rule.VERSION, "scope": "plan"})
     assert ops.desk.rows(kept, session) == [(None, None)]
     assert checked(ops, session, scope="work") == "ok"
     [(worked,)] = ops.desk.rows(newest, session)
@@ -909,9 +932,14 @@ def test_an_unchecked_turn_keeps_no_task_of_ended_pull_requests_open(ops: Ops) -
 # ------------------------------------------------------------------------------------------ a close loses nothing
 
 
-def reported(ops: Ops, session: str, workspace: str = "git", *, terminal: bool = False) -> str:
-    """The runner's report of the session at rest (ADR-4681 section 8); the hub's answer to it."""
-    detail = {"workspace": workspace, "terminal": terminal}
+def reported(
+    ops: Ops, session: str, workspace: str = "git", *, terminal: bool = False, attaches: int | None = 0
+) -> str:
+    """The runner's report of the session at rest (ADR-4681 section 8); the hub's answer to it. `attaches`: how many
+    terminals it covers, None for a runner that does not count them."""
+    detail: dict[str, Any] = {"workspace": workspace, "terminal": terminal}
+    if attaches is not None:
+        detail["attaches"] = attaches
     item = ops.outbox.audit(ops.outbox.position() + 1, "session.rest", detail, session_id=session)
     [(_seq, status, _error)] = ops.outbox.statuses(item)
     return str(status)
@@ -939,6 +967,8 @@ def _helper(ops: Ops, task: str, session: str) -> None:
 UNSAVED: dict[str, tuple[Callable[[Ops, str, str], object], str]] = {
     "no_report": (lambda _ops, _task, _session: None, "files_unknown"),
     "device_cannot_say": (lambda ops, _task, session: reported(ops, session, "unknown"), "files_unknown"),
+    # nothing binds its report to this rest, and it names no terminal to the hub before a person types
+    "older_runner": (lambda ops, _task, session: reported(ops, session, attaches=None), "files_unknown"),
     "files": (lambda ops, _task, session: reported(ops, session, "git_unsaved"), "files_unsaved"),
     "terminal": (lambda ops, _task, session: reported(ops, session, terminal=True), "terminal_open"),
     "no_pull": (lambda ops, _task, session: _unpublished(ops, session), "pull_missing"),
@@ -995,8 +1025,46 @@ def test_a_report_counts_for_its_own_rest_alone(ops: Ops, owner: psycopg.Connect
     ops.desk.transition(session, "suspended")
     assert reported(ops, session) == "ok"
     assert _why(ops, task) != "files_unknown"
-    ops.desk.execute("UPDATE hub.session SET depth = 1 WHERE id = %s", session)
+    _as_subagent(ops, session)
     assert reported(ops, session) == "rejected"
+
+
+def _joined(ops: Ops, session: str, number: int) -> None:
+    """The session's device joins the tunnel of its terminal `number` (`GET /v1/device/terminal/{request}`)."""
+    [(device,)] = ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", session)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        routes.hold(connection, device, f"{session}:{number}")
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_a_report_on_its_way_closes_no_task_a_terminal_was_granted_on(
+    ops: Ops, owner: psycopg.Connection[Any], *, merged: bool
+) -> None:
+    """Red before: the hub heard of a terminal only through the same outbox, so the clean reports queued before it
+    closed the task while the person typed. Only a report that covers the terminal ends the hold."""
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    if merged:
+        _merged(ops, task, session)
+    assert reported(ops, session) == "ok"
+    _joined(ops, session, 1)
+    _wait(ops)
+    assert (_pass(ops), _why(ops, task)) == (0, "terminal_open")
+    for _ in range(2):  # the backlog of the device from before the terminal
+        assert reported(ops, session) == "ok"
+        assert (_pass(ops), _why(ops, task)) == (0, "terminal_open")
+    assert reported(ops, session, "unknown", terminal=True, attaches=1) == "ok"
+    assert (_pass(ops), _why(ops, task)) == (0, "terminal_open")
+    _joined(ops, session, 3)
+    _joined(ops, session, 2)  # two windows, the earlier one joined later
+    assert reported(ops, session, attaches=2) == "ok"
+    assert (_pass(ops), _why(ops, task)) == (0, "terminal_open")
+    assert reported(ops, session, attaches=3) == "ok"
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    with pytest.raises(HubError):  # the close came first: nobody gets a terminal on it
+        _joined(ops, session, 4)
 
 
 # ------------------------------------------------------------------------------------------ a result nobody read
@@ -1297,15 +1365,16 @@ EVENTS: dict[str, tuple[Callable[[Ops, str, str], None], Callable[[Ops, str, str
 def test_an_event_that_finishes_a_task_closes_it_in_the_next_pass(
     ops: Ops, caplog: pytest.LogCaptureFixture, case: str
 ) -> None:
-    """Red before: only the hourly look found it, so the task stayed open for up to an hour."""
+    """Red before: only the hourly look found it, so the task stayed open for up to an hour. The event names its tasks
+    on the notification worker, which only a hub that runs its jobs binds (`agent_hub.app._live_started`)."""
     hold, end = EVENTS[case]
     task, session = _asked(ops)
     hold(ops, task, session)
     _wait(ops)
     _unwatched(ops, task)
     assert (_pass(ops), _state(ops, task)[0]) == (0, "idle")
-    end(ops, task, session)
-    worker.wait()
+    with prompted(ops.hub.app.state.hub):
+        end(ops, task, session)
     assert _pass(ops) == 1
     assert _closed(ops, task)
     assert not [line for line in caplog.messages if "its event was lost" in line]

@@ -68,7 +68,7 @@
   "charts.about": "Was „{title}“ zeigt",
   "github.title": "GitHub-Kontingent",
   "github.info.title": "Freies GitHub-Kontingent",
-  "github.info": "Wie viel aller GitHub-Anfragen dieser Stunde jetzt noch frei ist: was allen GitHub-Zugängen der Plattform zusammen bleibt, gemessen an ihrem gemeinsamen Limit. Nutzbar ist ein Zugang, solange die Plattform Anfragen über ihn sendet und nicht wegen des Kontingents zurückhält; ein Zugang, dessen Stand GitHub gerade nicht meldet, zählt nicht mit.",
+  "github.info": "Die freien Anteile aller GitHub-Zugänge der Plattform miteinander multipliziert: Sind von zweien 50 % und 80 % frei, sind es 40 %. Jeder Zugang zählt gleich, unabhängig von seinem Limit; ist einer aufgebraucht, sind es 0 %. Nutzbar ist ein Zugang, solange die Plattform Anfragen über ihn sendet und nicht wegen des Kontingents zurückhält; ein Zugang, dessen Stand GitHub gerade nicht meldet, zählt nicht mit.",
   "github.chart": "Freies GitHub-Kontingent im Verlauf",
   "github.note": "Welcher Anteil der GitHub-Anfragen pro Stunde noch frei ist, je App-Installation und Konto. Jeder Punkt ist der tiefste Stand seines Abschnitts: 0 % heisst, das Kontingent war aufgebraucht. Eine Lücke heisst, dass in dieser Zeit keine Anfrage den Stand gemeldet hat. Zurückgehalten sind Anfragen, die die Plattform wegen des Kontingents warten liess.",
   "github.now": "{percent} frei",

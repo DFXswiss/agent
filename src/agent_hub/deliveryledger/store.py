@@ -18,7 +18,9 @@ them.
 - `signing_of`, `set_signing`: which hook of the hub signed the webhook, and when (`signing`), on the hook's row.
 - `open_gaps`: append the listed deliveries the hub does not hold, a settled refusal closed at once, with the attempt a
   redelivery names; a `failed` or `unstored` gap is due for its redelivery at once (`ask_at`), a `signature` gap not
-  yet; the reasons of the rows that were new.
+  yet; the reasons of the rows that were new. A refusal `owner` of a delivery the mirror may read (`OURS`) and keeps
+  that may carry a result (not `UNREAD`, no `check_suite` of `ASKED`) closes at once as a loss instead, `expired` with
+  the reason `failed` (`LOST`).
   A new `signature` gap clears the hook's `armed_through` in the same statement, so the next arm
   makes it due through an accepted delivery the hook already knows (a delivery GitHub lists late,
   sent before the arm's accepted delivery).
@@ -216,26 +218,58 @@ def set_signing(connection: Any, hook: str, runs: Sequence[signing.Run], now: da
     connection.execute(SET_SIGNING, (Jsonb(signing.dumped(runs)), now, hook))
 
 
+OURS = "({repository} IS NULL OR EXISTS (SELECT 1 FROM hub.gh_repo m WHERE m.id = {repository}))"
+"""Whether a delivery of the repository with GitHub's ID `repository` (an SQL expression) may be one the hub reads: the
+mirror holds the repository, by its primary key - a delivery of it was stored before -, or GitHub's list named none, so
+nobody knows whose it is. A refusal `owner` of such a delivery says nothing of whose it is (`open_gaps`,
+`settle_listed`)."""
+UNREAD = ("workflow_job",)
+"""The events nothing of the hub reads: the mirror skips them (`agent_hub.ghmirror.checks`), the hand-off of the pull
+requests has no part for them (`agent_hub.pulls.handoff`) and no reader of losses asks for them (every reader names its
+events: `ghmirror.losses.CHECK_EVENTS`, `ghmirror.sessionread.PULL_EVENTS`, `automerge.mirrored.EVENTS`). A delivery of
+one that the route refused says nothing anybody misses, so the refusal settles it as before (`open_gaps`)."""
+SUITE = "check_suite"
+ASKED = ("requested", "rerequested")
+"""The actions of a `check_suite` (`SUITE`) that carry no result: GitHub asks an App that may write checks to run its
+checks, whether the App subscribed or not, hundreds of times a day. Refused, such a delivery settles as before
+(`open_gaps`). A `check_suite` `completed` carries a conclusion, which the hand-off of the pull requests reads, and one
+whose action GitHub's list does not name may be one: both are a loss like every other event."""
+LOST = "lost"
+"""What `open_gaps` answers in place of a reason for a gap it closed at once as a loss (`OPEN_GAPS`): it was never
+open, so it moves no open count and is no missing delivery of a walk."""
 OPEN_GAPS = (
-    "WITH i AS (INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, action, http_status, reason,"
-    " delivered_at, listed_at, closed_at, closed_by, attempt_id, ask_at, repository_id)"
-    " SELECT %(hook)s, d, e, ac, s, re, da, %(now)s,"
-    " CASE WHEN re IN ('request', 'owner', 'size') THEN %(now)s::timestamptz END,"
-    " CASE WHEN re IN ('request', 'owner', 'size') THEN 'settled' END, at,"
-    " CASE WHEN re IN ('failed', 'unstored') THEN %(now)s::timestamptz END, rp"
-    " FROM unnest(%(ids)s::text[], %(events)s::text[], %(actions)s::text[], %(codes)s::integer[],"
+    "WITH t AS (SELECT u.*, u.re = 'owner' AND NOT COALESCE(u.e = ANY(%(unread)s::text[])"
+    " OR (u.e = %(suite)s AND u.ac = ANY(%(asked)s::text[])), false) AND "
+    + OURS.format(repository="u.rp")
+    + " AS ours FROM unnest(%(ids)s::text[], %(events)s::text[], %(actions)s::text[], %(codes)s::integer[],"
     " %(reasons)s::text[], %(ats)s::timestamptz[], %(attempts)s::bigint[], %(repositories)s::bigint[])"
-    " AS t(d, e, ac, s, re, da, at, rp)"
-    " ON CONFLICT (hook, delivery_id) DO NOTHING RETURNING reason),"
+    " AS u(d, e, ac, s, re, da, at, rp)),"
+    " i AS (INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, action, http_status, reason,"
+    " delivered_at, listed_at, closed_at, closed_by, attempt_id, ask_at, repository_id)"
+    " SELECT %(hook)s, d, e, ac, s, CASE WHEN ours THEN 'failed' ELSE re END, da, %(now)s,"
+    " CASE WHEN re IN ('request', 'owner', 'size') THEN %(now)s::timestamptz END,"
+    " CASE WHEN ours THEN 'expired' WHEN re IN ('request', 'owner', 'size') THEN 'settled' END, at,"
+    " CASE WHEN re IN ('failed', 'unstored') THEN %(now)s::timestamptz END, rp FROM t"
+    " ON CONFLICT (hook, delivery_id) DO NOTHING RETURNING reason, closed_by),"
     " a AS (UPDATE hub.gh_hook_health SET armed_through = NULL"
     " WHERE hook = %(hook)s AND armed_through IS NOT NULL"
     " AND EXISTS (SELECT 1 FROM i WHERE reason = 'signature'))"
-    " SELECT reason FROM i"
+    " SELECT CASE WHEN closed_by = 'expired' THEN '" + LOST + "' ELSE reason END FROM i"
 )
 
 
 def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], now: datetime) -> list[str]:
-    """Append `(attempt, reason)` for each listed delivery the hub does not hold (module docstring)."""
+    """Append `(attempt, reason)` for each listed delivery the hub does not hold (module docstring); the reasons of the
+    rows that were new, `LOST` for one closed at once as a loss.
+
+    A delivery first seen as refused `owner` is closed at once. Where the mirror holds its repository, or GitHub's list
+    named none (`OURS`), the refusal says nothing of whose it is, as in `settle_listed`: the gap closes `expired` with
+    the reason `failed`, the one a delivery the route did not take has while it is lost, so every reader of losses
+    counts it (`ghmirror.losses` leaves the reason `owner` out), one without a repository for every repository. The
+    answer `403` stays in `http_status`. As `owner` a lost failed check would be hidden behind a newer pass of its name.
+    A delivery of an event of `UNREAD`, and a `check_suite` with an action of `ASKED`, settles as `owner` all the same,
+    and so does one that names a repository the mirror does not hold. An event or an action the list does not name
+    exempts nothing."""
     found = list(gaps)
     if not found:
         return []
@@ -244,6 +278,9 @@ def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], n
         {
             "hook": hook,
             "now": now,
+            "unread": list(UNREAD),
+            "suite": SUITE,
+            "asked": list(ASKED),
             "ids": [a.delivery_id for a, _ in found],
             "events": [a.event for a, _ in found],
             "actions": [a.action for a, _ in found],
@@ -257,10 +294,6 @@ def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], n
     return [str(row[0]) for row in rows]
 
 
-OURS = "({repository} IS NULL OR EXISTS (SELECT 1 FROM hub.gh_repo m WHERE m.id = {repository}))"
-"""Whether a delivery of the repository with GitHub's ID `repository` (an SQL expression) may be one the hub reads: the
-mirror holds the repository, by its primary key - a delivery of it was stored before -, or GitHub's list named none, so
-nobody knows whose it is. A refusal `owner` of such a delivery says nothing of whose it is (`settle_listed`)."""
 SETTLE_LISTED = (
     "WITH o AS (SELECT g.id, g.reason AS was, t.re, t.re = 'owner' AND "
     + OURS.format(repository="g.repository_id")
