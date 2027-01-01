@@ -738,6 +738,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/platform/alerts`
   - Screen: every alert rule of the platform with its state, the most urgent first, with search, order and the filter by state (§7.6a, ADR-4754)
   - Right: platform:admin
+- Route: `/platform/operations`
+  - Screen: the state of every item in operation: the number per colour and the worst ones (§7.8, ADR-4753)
+  - Right: platform:admin
+- Route: `/platform/operations/all`
+  - Screen: its full list: every item, by kind or the worst first (§7.8, ADR-4753)
+  - Right: platform:admin
 - Route: `/security`
   - Screen: security page (§10.5)
   - Right: anon
@@ -1794,7 +1800,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
     - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
     - When (the hub's record): also `blocked/wake_pending` and `blocked/wake_unknown`, whose agent the hub is waking for the end of a step (ADR-4685).
-    - When (the hub's record): also `working/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22).
+    - When (the hub's record): also `blocked/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22, ADR-4686).
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen
@@ -1845,10 +1851,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
   quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
   waits for the GitHub account's quota) names the time of its next check ("Waiting for GitHub quota – checks again at
-  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
+  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `blocked` since ADR-4686, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
-  `model_refused` (category `blocked`, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
+  `model_refused` (category `needs_decision` since ADR-4686, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that no continuation is known; its "since" is the time of the stop, and it offers nothing but the link to its task.
   `ended_early` (category `blocked`, ADR-4681 section 7) says that the agent's last turn ended with a question in plain text, an announced step or open work and that nothing continued it for 15 minutes; its "since" is the end of that turn, and it offers nothing but the link to its task.
   `end_unchecked` (category `blocked`, the same section) says that nobody knows whether the work is finished, because the end of the agent's last turn was not checked.
   `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown` (category `blocked`, sections 2 and 8) say why the hub leaves a task open whose close may lose something, and what ends that.
@@ -5323,6 +5329,34 @@ The value of a backup is the age of the last good one, with the exact time on de
 A retired source is not on the page; `agent-platform platform source list` names it.
 Without a source the page says so.
 It has no form: a visible sentence says that sources are registered and retired with a command of the agent tool and links the guide (§12.3c C11, [hub-operation.md](../runbooks/hub-operation.md#27-the-operations-sources-adr-4755) section 2.7).
+
+### 7.8 Operations page (`/platform/operations`, `platform:admin`)
+
+The page shows at a glance what works and what does not: one row per item the hub stored (`GET /v1/platform/operations`, `08-monitoring.md` §8, ADR-4753).
+
+- **Figures**: how many items are red, yellow, green and grey, as the hub counted them (`summary`).
+  They show a dash while the hub holds no current count, and the page never counts itself.
+- **The ten worst items** follow, red first, and "Show all {n}" leads to the full list `/platform/operations/all` (`FullListPage`, list `platform-operations`).
+  The full list stands by kind, or with the worst first (`?sort=`); both orders are the hub's.
+  The hub answers at most 500 items; beyond them the page says that it shows the first 500 of all items, with the hub's number of them while that is current.
+- **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
+  A colour never stands alone.
+  A kind or a state the client does not know gets a neutral word, never the raw code.
+- **Old or missing data is grey, never green.**
+  A shown row turns grey at its `stale_at` on the hub's clock and then says "No current data" with the last known state; a source whose result has ended says "Out of date".
+- **Live without polling**: the page reads when it opens, on the frame `platform_operations` and after a reconnect.
+  The hub sends the frame for a change and for a renewed measurement (`08-monitoring.md` §8.4), so no timer of the page sends a request.
+  Its one timer turns a row grey at its `stale_at`.
+- **One place** (E-61): a device's name leads to its own page `/platform/fleet/:device`, where its values and the reasons of its state stand.
+  A registered operations source has one line with its worst state, the result that decided it in words and the age of the value; its name leads to `/platform/operations/sources` (§7.7), where every result stands.
+  A firing alert has one line with the name of its rule, what it is about in the words of the page of the rules, since when it fires and the age of the evaluation; where more of its rule fire than the hub lists, the line says so.
+  While none fires, the line "Alert rules" says that, and that nothing is known once the hub stopped evaluating.
+  In the state `not_judged` it is grey and says how many of the rules the hub measures have no data, so it gives no all-clear (`08-monitoring.md` §8.2).
+  In every state it carries a note with the number of further rules the hub does not measure itself, also when it is green; the note is no state and changes no colour.
+  Each of these lines leads to `/platform/alerts` (§7.6a), where every rule stands.
+  That these states stand here as well is the exception recorded at [E-61](../KONZEPT.md#e-61).
+- **Empty and refused**: without a row the page says that there is no item yet.
+  Anyone but a platform admin gets the neutral "not available" page (§12.6) and the client asks for nothing; a refusal of the hub drops what the page read before.
 
 ## 8. Integrations and settings
 

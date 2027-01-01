@@ -2522,6 +2522,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Geltungsbereich:** Solange der Schalter `start_device_capacity` (`src/agent_hub/features.json`) an ist, stehen das Diagramm „Netto frei im Verlauf“ der Geräte und die zwei Stunden-Diagramme auch auf der Startseite `/o/:org`, offen und je unter einer eigenen Überschrift („Abos: netto frei“, „Geräte: netto frei“).
     Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
   - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
+- **Exception of 2026-12-31 – the state of a runner device, of an operations source and of a firing alert on the operations page:**
+  - **Scope:** The operations page `/platform/operations` and its list page show one line of state per item of every kind, runner devices included; the state of a device therefore stands there and on the platform overview `/platform/fleet`.
+    The line shows the name, the state in words with its colour and the age of its value, for an offline device its last contact, and no other value of the device; it links to the page of the device, the one place of its other values.
+    Both states come from the same rule of the hub (`agent_hub.platform.fleet_state`).
+    The same holds for a registered operations source: one line with its worst stored state, which result that is and its age, from the same stored rows as the page `/platform/operations/sources`, to which it links and which alone shows every result with its values.
+    The same holds for a firing alert: one line with its rule, what it is about, since when it fires and the age of the evaluation, from the same stored rows as the page `/platform/alerts`, to which it links and which alone shows every rule.
+    One further line says that no alert fires, that this is not known, or how many of the rules the hub measures have no data and were not judged (`not_judged`), and notes how many further rules the hub does not measure itself.
+  - **Reason:** The page answers at a glance what works and what does not, as its order asks; without the devices, the sources and the alerts it would not.
+  - **Implementation:** [ADR-4753](adr/4753-an-operations-page-of-stored-items.md) decisions 8, 9 and 10; the check `web/tests/ui/one-place.test.tsx` names this exception at the page.
 - **Keine Ausnahme (2026-12-18) – Offene Pull Requests je Repository:**
   - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview“ · „Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls“
   - **Geltungsbereich:** Die Ausnahme vom 2026-12-17 (#1516) ist aufgehoben.
@@ -5297,21 +5306,21 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`, unless that session or the main session is interrupted or the session's device is offline or retired.
     Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
     The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
-    The category `working` also holds the reasons `queued`, `starting`, `github_wait` and `model_retry`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
+    The category `working` also holds the reasons `queued`, `starting` and `github_wait`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
+    `model_retry` left it for `blocked`, and `model_refused` is a wait for a person (`needs_decision`), with [ADR-4686](adr/4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md).
     The overview `working`, shown as "Running", counts all of them (`OVERVIEW`).
-    The state word is "starting" for `queued` and `starting` and "paused" for `model_retry`, but `working` for a waiting operation, a starting subagent and `github_wait` (`AGENT_STATES`).
+    The state word is "starting" for `queued` and `starting`, but `working` for a waiting operation, a starting subagent and `github_wait` (`AGENT_STATES`).
     The stored state of a task whose turn the platform will continue after a refusal of the model provider is `idle`, although it waits.
     The counter of active helpers takes every subagent that has not ended, a resting one included (`subagents_active` in `src/agent_hub/attention/store.py`).
     A session that was `working` when its device went offline keeps its task `working` until the device counts as failed, by default after 300 seconds (`agent_hub.failover.sweep`).
     `diagnose` answers `task_running` ("The task runs; nothing to do."), and `healthy` true when it finds nothing else, for a task that is `working` only because a subagent waits in `requested`, and also for one that is `starting` or `idle` (`agent_platform.diagnose._running`).
     It names a stuck start only of the newest session, only in `agent_starting` or `prompt_delivering`, and only after ten minutes.
     The following sections of the specification describe this built state and are corrected together with the code.
-    [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait` and a pending continuation `working/model_retry`.
+    [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait`.
     Its section 2.4.1 lets a task work for a subagent that starts or resumes and for every `accepted` or `executing` operation, a wait for checks included, and keeps a task `idle` that the runner will still continue.
-    [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` and `working/model_retry` as effects of the outbox item `session_wait` in section 6.1.
-    [spec/05-runner.md](spec/05-runner.md) section 10.7 has the task show `working/model_retry` while a continuation is due.
-    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` and `paused` on the records `working/queued`, `working/starting` and `working/model_retry`.
-    The same section describes the reasons `github_wait` and `model_retry` as category `working`.
+    [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` as an effect of the outbox item `session_wait` in section 6.1.
+    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` on the records `working/queued` and `working/starting`.
+    The same section describes the reason `github_wait` as category `working`.
     A count in production shows the extent (2026-12-31, around 09:00 UTC).
     The attention category `working` held 81 tasks, and 49 of them did have a session in the state `working`.
     For 18 of the other 32, a session still waiting for its start was all there was: the reason read `model_retry` for 4 and `operation` for 14.

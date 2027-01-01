@@ -694,12 +694,12 @@ class Stored:
     written while `agent/hub` still counted), or it is `failure` or `pending` by the status of a heavy check alone
     (written before the facts of the head named that check). It equals GitHub's rollup, so the reconciliation reads the
     pull request for this alone (`reader._differs`), once - the read writes `none`, or the checks that do count."""
-    superseded_by: int | None = None
+    superseded_by: frozenset[int] = frozenset()
     """On an open pull request's head with the status of a heavy check that did not pass, for a stored `ci` of `failure`
-    or `pending`: the highest GitHub ID among the runs that supersede every check behind it
-    (`derive.newest_superseding`), None when one of them is superseded by none. GitHub's rollup stays red by that
-    status, so it does not show that the stored `ci` is out of date; the reader reads the pull request until GitHub
-    lists that run (`reader.Reader._judged`)."""
+    or `pending`: the GitHub IDs of the runs that supersede the checks behind it (`derive.superseding`), none when one
+    of these checks is superseded by none. GitHub's rollup stays red by that status, so it does not show that the stored
+    `ci` is out of date; the reader reads the pull request until GitHub lists each of these runs
+    (`reader.Reader._judged`)."""
     judged: frozenset[derive.CheckRow] = frozenset()
     """The counted checks `superseded_by` was judged from; none for every other pull request."""
 
@@ -750,7 +750,7 @@ def _stored(records: bool) -> str:
     for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191). The checks
     are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`), and so are the heavy
     checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`).
-    The last column holds the counted checks of a head whose red CI `derive.newest_superseding` judges
+    The last column holds the counted checks of a head whose red CI `derive.superseding` judges
     (`Stored.superseded_by`), null for every other one."""
     return (
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
@@ -807,7 +807,7 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
         stored = Stored(*values)
         if checks is not None:
             judged = frozenset(derive.CheckRow(*check) for check in checks)
-            stored = replace(stored, superseded_by=derive.newest_superseding(stored.ci, judged), judged=judged)
+            stored = replace(stored, superseded_by=derive.superseding(stored.ci, judged), judged=judged)
         found[pull] = stored
     return found
 

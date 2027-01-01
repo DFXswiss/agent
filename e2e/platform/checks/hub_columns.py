@@ -928,6 +928,8 @@ host_release: operations | user_id:uuid wg_id:uuid org_id:uuid enabled:flag set_
 host_request: operations | operation_id:uuid attempt:number type:code org_id:uuid wg_id:uuid task_id:uuid
   session_id:uuid device_id:uuid owner_id:uuid agent_id:uuid state:code outcome:code sealed:json@ciphertext
   created_at:time take_by:time taken_at:time finished_at:time
+ops_item: metrics | key:code kind:code ref:code name:host state:code colour:code value:json measured_at:time
+  stale_at:time changed_at:time rank:number
 hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clean:flag oom_kill:number
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
@@ -1003,6 +1005,8 @@ milestone_transition: milestones | milestone_id:uuid seq:number state:code reaso
   notified:uuid
 model_retry_due: tasks | owner_id:uuid written_at:time done_at:time writes:number after_at:time after_id:uuid
   raised_ids:uuids failures:number due_at:time kinds:json
+model_wake: tasks | id:uuid wake_id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid stop_seq:number event:code
+  reason:code attempt:number first_at:time due_at:time device_id:uuid at:time
 monitor: monitors | task_id:uuid org_id:uuid wg_id:uuid state:code reason:code interval_s:number wakes_per_hour:number
   daily_cost_cap_micro_usd:number check_version:number last_started_at:time last_ok_at:time last_reported_at:time
   last_hit_at:time last_error_code:code paused_by:uuid cap_since:time cost_day:time cost_base_micro_usd:number

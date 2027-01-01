@@ -6875,6 +6875,10 @@
             "restore"
           ],
           "description": "ADR-1027: with the reason combination_unavailable, why the task's pinned combination cannot run"
+        },
+        "since": {
+          "$ref": "#/$defs/time",
+          "description": "ADR-4686: only for a subagent whose order names no access and waits: since when it waits without one for this reason; the renewals of the order keep it"
         }
       },
       "required": [
