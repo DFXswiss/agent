@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 
 from agent_runner.github import snapshot
-from agent_runner.store.migrate import migrate
 from agent_runner.terminal import attached
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.op_prechecks import PRECHECKS
@@ -28,9 +27,8 @@ PYTEST_PASS = b"collected 1 item\n.\n==== 1 passed in 0.10s ====\n"
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.workspace = {"repos/o/r/test_calc.py": b"assert 1 + 1 == 2\n"}
 
     async def guest_for(env: Any, local: Any) -> Any:
@@ -40,12 +38,12 @@ def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> W
     return created
 
 
-def test_a_typed_turn_runs_a_test_run_through_the_real_executor(world: World, runner_dsn: str) -> None:
+def test_a_typed_turn_runs_a_test_run_through_the_real_executor(world: World, migrated_dsn: str) -> None:
     world.scripts["pytest -q"] = (PYTEST_PASS, "exited", 0)
 
     async def body(vms: WorkVms) -> tuple[Any, list[dict[str, Any]], str]:
         runs = runs_for(vms)
-        async with Rig(runner_dsn).env(standard_world()) as env:
+        async with Rig(migrated_dsn).env(standard_world()) as env:
             kit = await setup(env, executors={"test.run": runs.execute}, prechecks=PRECHECKS)
             typed = Typed(kit, await kit.session(actor=None))
             with attached.writing(typed.sid, BOB):  # bob's window, paired with `write` by the hub

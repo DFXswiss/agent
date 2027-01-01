@@ -501,6 +501,8 @@ export const PUBLICATION_REASONS = [
   'settings_stale',
   'constraints_mismatch',
   'not_settings_author',
+  'constraints_not_of_event',
+  'settings_event_unbound',
   'settings_unread',
 ] as const;
 

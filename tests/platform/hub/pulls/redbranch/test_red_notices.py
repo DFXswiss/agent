@@ -436,6 +436,24 @@ def test_a_notice_goes_out_although_the_pass_fails_behind_its_phase(
     assert states(world) == [("red", "sent", 1)]
 
 
+def test_a_notice_goes_out_while_another_transaction_holds_the_repository(
+    world: World, context: Any, frames: MemoryPublisher, owner: psycopg.Connection[Any]
+) -> None:
+    """Red on the old state: the pass waited for the lock before it sent the notice of a committed phase."""
+    admin = member(world, "admin")
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("b", "a")
+    world.check("b", types="failure")
+    world.clock.advance(1)
+    told.announce([world.repo])
+    with ThreadPoolExecutor(max_workers=1) as threads, owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE", (world.repo,))
+        threads.submit(passes.run, context).result(20)
+        assert (states(world), sent(frames)) == ([("red", "sent", 1)], [(BRANCH_RED, admin)])
+
+
 @pytest.mark.parametrize("fails", [False, True])
 def test_a_slow_pass_sends_the_notice_it_wrote(
     world: World,

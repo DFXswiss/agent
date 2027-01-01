@@ -24,7 +24,6 @@ from agent_runner.crypto.storage import scope_key_context, seal_local
 from agent_runner.encoding import b64u_encode
 from agent_runner.host import Host
 from agent_runner.identity import Device, DeviceKeys, Identity, generate_keys
-from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.sync.runtime import SyncOptions, SyncRuntime, runtime
 
@@ -189,10 +188,9 @@ class Harness:
 
 
 @pytest.fixture
-def store_dsn(runner_dsn: str) -> str:
+def store_dsn(migrated_dsn: str) -> str:
     """A test database with the runner schema."""
-    assert migrate(runner_dsn).status == "applied"
-    return runner_dsn
+    return migrated_dsn
 
 
 @pytest.fixture

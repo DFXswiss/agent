@@ -20,7 +20,6 @@ import pytest
 from agent_runner.admission import CPU, SESSION, WORK, Admission, Demand, Device
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import accounts, manager, records
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -31,9 +30,8 @@ TASK_C = "0193000a-0000-7000-8000-0000000000c1"
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.settings = dataclasses.replace(created.settings, slots=2, queue_seconds=10)
 
     async def guest_for(env: Any, local: Any) -> Any:

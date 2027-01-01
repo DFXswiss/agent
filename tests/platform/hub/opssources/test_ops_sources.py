@@ -24,6 +24,7 @@ from agent_hub.opssources import jobs, probe, reports, routes, store
 from agent_hub.stream import publish
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
+from tests.platform.hub.ops.support import person
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -535,6 +536,7 @@ def test_the_pages_are_told_of_every_stored_result(
 ) -> None:
     operator, inviter = admin(watch), admin(watch, "inviter")
     readers = sorted([UUID(operator.id), UUID(inviter.id)])
+    person(watch.hub, "support")  # may not read the list, so is told nothing
     published.clear()
     source = add(operator)
     assert sorted(frames(published)) == readers

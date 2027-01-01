@@ -73,6 +73,7 @@ from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, overview, shown
 from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import store as covered_store
+from agent_hub.pulls.history import slot_of
 
 from . import nextstep
 
@@ -96,6 +97,10 @@ COVERED_MAX = 500
 """The covered pull requests of one pass: with a pass every `INTERVAL_SECONDS`, 6,000 within `shown.AGE_SECONDS`."""
 NOT_CORE = "not_core"
 """The next step of a pull request of no core repository (`nextstep.STEPS`)."""
+
+SLOT: list[datetime | None] = [None]
+"""The slot of the chart over time in which the last pass of this process ended; None before its first pass, when the
+job of the chart starts by itself."""
 
 
 Kept = tuple[dict[UUID, UUID], set[UUID]]
@@ -320,6 +325,9 @@ def run_job(context: Any) -> int:
     _note_worked(context, rows, worked)
     for org in orgs:
         _settle(context, org, worked[org])
+    before, SLOT[0] = SLOT[0], slot_of(context.clock())
+    if before is not None and before != SLOT[0]:
+        wake(frames.COURSE)  # the totals are of another slot now, and the course answers no line before it counted it
     return len(changed)
 
 

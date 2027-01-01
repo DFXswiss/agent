@@ -1831,6 +1831,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
             " back an hour",
         ),
+        "device_ping_turn": (
+            "cursor",
+            "one row per device whose page of pings once left some out: which of them its last part shows now"
+            " (20270101180000_device_ping_turn, ADR-4685 section 4), replaced by the next turn; not exported, so a"
+            " restored hub begins a round",
+        ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
         "org_member_span_fill": (

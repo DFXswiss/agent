@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import hashlib
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.contexts.watch import WORKING_ROLES
+from agent_hub.coordinator import noted
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
 from agent_hub.merging import policy, requests
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.device.support import Fleet
@@ -32,12 +35,13 @@ from tests.platform.hub.merging.support import (
     ask,
     grant,
     pull,
+    repo_id,
     requests_path,
     session_client,
     set_pull,
     switch_on,
 )
-from tests.platform.hub.merging.test_executor import run, state
+from tests.platform.hub.merging.test_executor import automatic, run, state
 from tests.platform.hub.operations.support import Ops
 
 FINISHED = 1893
@@ -137,6 +141,31 @@ def test_the_incident_a_session_asks_and_the_hub_merges_exactly_the_head(checkpo
     assert run(checkpoints, engine, written) == 0
     listed = error(writer.browser.get(requests_path(checkpoints)))[1]["requests"]
     assert [(item["id"], item["state"]) for item in listed] == [(request["id"], "merged")]
+
+
+def test_the_hubs_request_that_gives_way_to_a_session_is_noted(
+    checkpoints: Checkpoints, ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: nothing noted the end of the hub's request. A refusal puts that request back, so it notes nothing."""
+    notes = noted.Noted()
+    monkeypatch.setattr(noted, "NOTED", notes)
+    session = finished(checkpoints, ops)
+    assert grant(checkpoints, checkpoints.scene.writer.id)[0] == 200
+    hubs = automatic(checkpoints, FINISHED, Engine())
+
+    def refuse(_row: Any) -> dict[str, Any]:
+        raise HubError("conflict", detail={"reason": "duplicate"})
+
+    with monkeypatch.context() as patched:
+        patched.setattr(requests, "view", refuse)  # after the hub's request ended, before the savepoint is kept
+        _operation, answer = merge(ops, session)
+    assert answer["merge_request"] == {"error": "merge_outdated", "reason": "duplicate"}
+    assert state(checkpoints, hubs)[:2] == ("queued", None)
+    assert notes.take()[0] == []
+    _operation, answer = merge(ops, session)
+    assert answer["merge_request"]["merge_request"]["state"] == "queued"
+    assert state(checkpoints, hubs)[:2] == ("cancelled", "superseded")
+    assert notes.take()[0] == [(UUID(repo_id(checkpoints)), FINISHED)]
 
 
 def test_a_repeated_registration_answers_the_same_request(checkpoints: Checkpoints, ops: Ops) -> None:

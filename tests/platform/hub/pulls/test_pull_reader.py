@@ -670,8 +670,9 @@ def test_beside_a_hub_without_the_count_the_next_read_of_the_branch_writes_the_k
 ) -> None:
     """Follow-up of #5025: a rolling start, in both orders. The relay of the version before takes the push forward to
     the kept head and counts nothing (`handoff.LINEAR` without the count), or its reader writes the answer and compares
-    the other three values alone. Either way the row takes `ANCESTOR`, as it did before the count, and the next
-    reconciliation, which reads the branch as it is, writes the kept head again."""
+    the other three values alone. Either way the row takes `ANCESTOR`, as it did before the count, and the
+    reconciliation is not refused, since nothing shows that the branch moved (follow-up of #5265). The next one, which
+    reads the branch as it is, writes the kept head again."""
     scene.run()
     repo, branches = scene.repo(), scene.github.repos[NAME].branches
     with scene.writer.transaction():  # a delivered push left the kept head
@@ -703,6 +704,9 @@ def test_beside_a_hub_without_the_count_the_next_read_of_the_branch_writes_the_k
         meanwhile(scene, patch, forward_again)
         scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
     assert scene.one(head, repo.id) == (ANCESTOR,)
+    # marked at once, or with its start once the pull requests into the branch are read again: a refused one is neither
+    waits = scene.reader.reconciling.get(repo.id)
+    assert (_marks(scene)[1] if waits is None else waits.started) == scene.clock(), "the reconciliation was refused"
     scene.clock.advance(60)
     scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
     assert scene.one(head, repo.id) == (D_SHA,)
@@ -795,6 +799,35 @@ def test_a_branch_unlisted_pushed_and_listed_again_refuses_the_older_answer(
         scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
     found = scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id)
     assert found == (D_SHA,), "the older answer set the branch's head"
+    assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
+
+
+def test_a_branch_unlisted_and_pushed_before_the_write_refuses_the_older_answer(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5265: the branch is unlisted and pushed while GitHub is asked, and listed again only after the
+    answer was written. At the write its row is as it was but for `unlisted_at`. The answer names another head, the one
+    before the push: it writes neither the head nor the lists, and no reconciliation is marked. Red before: the row took
+    the older head, and the branch was listed again with it."""
+    scene.run()
+    repo = scene.repo()
+    others = [name for name in repo.branches if name != "develop"]
+    kept = "SELECT head_sha, lists_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    before = tuple(scene.one(kept, repo.id))
+    assert before[0] == D_SHA
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])
+    scene.clock.advance(60)
+    marked = _marks(scene)[1]
+
+    def unlisted_and_pushed() -> None:
+        _list_develop(scene, repo, *others)
+        hand(scene, push_to("develop", D_SHA, PUSHED))
+
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, unlisted_and_pushed)
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    _list_develop(scene, repo, *others, "develop")
+    assert tuple(scene.one(kept, repo.id)) == before, "the older answer set the branch's head"
     assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
 
 
@@ -1447,6 +1480,14 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
         scene.run(60)
         assert scene.pull(12, "state, draft") == (state.lower(), draft)
         assert woken == ([linkstates.JOB] if begun else []), (state, draft)
+    # a new title that names a task ties the pull request to it, one that names none does not (to-do of #5191)
+    for minute, task in ((5, None), (6, UUID(int=1))):
+        woken.clear()
+        monkeypatch.setattr("agent_hub.pulls.tasks.link_title", lambda *_args, task=task, **_named: task)
+        pull.title, pull.updated = f"A title of minute {minute}", f"2026-11-21T12:0{minute}:00Z"
+        scene.run(60)
+        assert scene.pull(12, "title") == (pull.title,)
+        assert woken == ([] if task is None else [linkstates.JOB]), task
 
 
 def test_a_pull_request_first_seen_ended_is_stored_with_its_state(scene: Scene) -> None:

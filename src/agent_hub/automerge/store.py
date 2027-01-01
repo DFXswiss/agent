@@ -84,8 +84,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   it stays, for example a pending check that fails) - never while a required light workflow has no run on the
   head and no check but the verdicts on A38 failed (`light_missing`, `red_checks`: the hub has the light checks started
   or waits for them), nor `checks` or the gate's verdict while a check still runs and none failed
-  (`checks_running`: the gate holds the head until they end). An outcome names the head of its attempt, a waiting
-  reason the head of the report's facts. The device hands the notice to the link's live session; the hub never sees
+  (`checks_running`: the gate holds the head until they end), no required workflow among them (`workflow_red`, which may
+  have no red check of its own). An outcome names the head of its attempt, a waiting reason the head of the report's
+  facts. The device hands the notice to the link's live session; the hub never sees
   its text. A closed task is told nothing. A reason of `FILE_HOLDS` is told only to a device that announced
   `hold.files`; until then it is not marked told.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
@@ -1230,14 +1231,16 @@ def _told(reason: str | None, facts: Facts | None, given: Conditions | None = No
     """A waiting reason of a finished head the task is told of (`TOLD`); none while a required light workflow has no
     run on the head and no check failed but the verdicts on A38 (`red_checks` false): the hub has the light checks
     started (`dispatch_wanted`) or waits for them, and the gate's verdict or the checks are red only for the missing
-    runs, which nobody has to act on. The same while a check still runs (`checks_running`): until it ends, the gate
+    runs, which nobody has to act on. The same while a check still runs (`checks_running`) and no required workflow
+    ended red (`workflow_red` exactly `False`: such a workflow may have no red check): until the check ends, the gate
     holds the head, which makes `checks` and its own verdict (`guard` of the source `approval`) `failure`. A state that
     is only waited for is never told: `checks`, `guard` and `migrations` only when they are `failure`."""
     if reason not in TOLD or not finished_reviews(facts, given):
         return False
     found = cast(Facts, facts)
     gated = reason == "checks" or (reason == "guard" and found.guard_source == "approval")
-    if found.red_checks is False and (found.light_missing is True or (gated and found.checks_running is True)):
+    only_running = gated and found.checks_running is True and found.workflow_red is False
+    if found.red_checks is False and (found.light_missing is True or only_running):
         return False
     states = {"checks": found.checks, "guard": found.guard, "migrations": found.migrations}
     return reason not in states or states[reason] == "failure"
@@ -2823,11 +2826,13 @@ def restarts(state: State | None) -> bool:
 
 _TAKE_BACK = (
     "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM hub.pr_link ol, hub.pr_link g CROSS JOIN LATERAL ("
+    " FROM (SELECT st.epoch, st.tag FROM hub.pr_link g CROSS JOIN LATERAL ("
     + merge_requests.TIE
-    + ") mp(repo_id, number) WHERE g.wg_id = %(wg)s AND g.epoch = %(epoch)s AND g.tag = %(tag)s"
-    " AND ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
-    " AND os.repo_id = mp.repo_id AND os.number = mp.number AND os.setting = 'off' AND os.wg_id = %(wg)s"
+    + ") mp(repo_id, number) CROSS JOIN LATERAL "
+    + merge_requests.settings_of("mp.repo_id", "mp.number")
+    + " st WHERE g.wg_id = %(wg)s AND g.epoch = %(epoch)s AND g.tag = %(tag)s AND st.wg_id = %(wg)s"
+    " AND st.setting = 'off') k JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
+    " WHERE os.wg_id = ol.wg_id AND os.epoch = ol.epoch AND os.tag = ol.tag AND os.setting = 'off'"
     " AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
     " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
 )
@@ -2836,8 +2841,9 @@ workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's new
 the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
 held. An `off` of a link of another workgroup stays, also for an admin, who may set that one as well: the setting names
 one workgroup. The pull request of the set link is the one it is tied to (`merging.requests.TIE`), also by its watch
-row alone, as the link shows the `off` it takes back. The other links are found by the pull request their setting row
-keeps (`merging.requests.off_at`), one probe of the partial index `pr_link_auto_merge_off`."""
+row alone, as the link shows the `off` it takes back. The other links are found by the pull request as the hold finds
+them (`merging.requests.settings_of`), so every `off` that holds it is taken back, also one of a link known by its
+watch row alone."""
 _TAKE_BACK_NAMED = (
     "WITH me AS MATERIALIZED (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
     # `pull`: the one pull request the link is, none where names or ties contradict each other
@@ -2874,8 +2880,9 @@ _TAKE_BACK_NAMED = (
     + ")"
     " UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
     " FROM (SELECT epoch, tag FROM named UNION SELECT tl.epoch, tl.tag FROM pull JOIN hub.core_repo tr"
-    " ON tr.org_id = pull.org_id AND tr.full_name = pull.repo JOIN hub.pr_link_auto_merge tl ON tl.repo_id = tr.id"
-    " AND tl.number = pull.number AND tl.setting = 'off' AND tl.wg_id = %(wg)s"
+    " ON tr.org_id = pull.org_id AND tr.full_name = pull.repo CROSS JOIN LATERAL "
+    + merge_requests.settings_of("tr.id", "pull.number")
+    + " tl WHERE tl.setting = 'off' AND tl.wg_id = %(wg)s"
     " UNION SELECT m.epoch, m.tag FROM members m WHERE m.repo IS NULL"
     " AND (m.root_epoch, m.root_tag) NOT IN (SELECT root_epoch, root_tag FROM other)) k"
     " JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
@@ -2889,7 +2896,7 @@ _TAKE_BACK_NAMED = (
 exactly this one from when the organization listed the repository (`merging.requests.tie_allows`, as it holds): those
 named as the same pull request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it
 agree on, by their names or else by their ties (`merging.requests.LINK_PULL`) -, those tied to it from that time, with
-or without a name (`pr_link_auto_merge_off`), and the unnamed ones marked same with the link or with one of those
+or without a name (`merging.requests.settings_of`), and the unnamed ones marked same with the link or with one of those
 (`pr_link_root`). Where the names of a group marked same contradict each other, or the hub's own records tie the group
 to another pull request or to more than one, the word for the link reaches no other pull request: a link without a name
 then names none, and the unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that
@@ -2943,7 +2950,8 @@ def set_link(
     that writes the rest at once (`records.outside_hold`). It ends the wait of the pull request for a person as well
     (`agent_hub.personwaits.end`), also when the setting stays as it is.
     The changed links go into `touched`: the caller stores what the lists show of them and the figures after the commit,
-    when the audit lock is not held any more (`agent_hub.contexts.linkstates.store_later`)."""
+    when the audit lock is not held any more (`agent_hub.contexts.linkstates.store_later`), and asks the job for the
+    other links of the pull request, which show its setting too (`agent_hub.contexts.linkstates.SETTINGS`)."""
     merge_grants.require_ask(connection, wg, user)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)

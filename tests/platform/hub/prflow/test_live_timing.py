@@ -404,12 +404,13 @@ def _branch_order(writer: psycopg.Connection[Any], repo: UUID, now: datetime) ->
     kept = pulls_store.Repo(repo, ORG, "invented-org/invented-volume", None, None, None, "ok", 60, None, (BRANCH,))
     again = {"after": "a" * 40, "before": None, "plain": True, "now": now, "repo": repo, "name": BRANCH}
     writer.execute(pulls_handoff.LINEAR, again)
-    counted = pulls_store.tips(writer, kept)[BRANCH]
+    # the first call of `tips` is the one measured: none before it may warm the statement (Review 2 of #5265)
+    counted = _from_the_first("what the hub knows of the branches", lambda: pulls_store.tips(writer, kept))
     _from_the_first("the same push again", lambda: writer.execute(pulls_handoff.LINEAR, again))
-    known = _from_the_first("what the hub knows of the branches", lambda: pulls_store.tips(writer, kept))
+    known = pulls_store.tips(writer, kept)
     assert len(known) == BRANCHES
-    assert known[BRANCH][:3] == counted[:3]
-    assert known[BRANCH][3] > counted[3]
+    assert known[BRANCH][:3] == counted[BRANCH][:3]
+    assert known[BRANCH][3] > counted[BRANCH][3]
     answer = Branch(BRANCH, "b" * 40, None, ())
 
     def refused() -> None:
