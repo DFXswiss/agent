@@ -6445,6 +6445,7 @@ After a lost delivery of a push the hub knows the head before it until the pull 
 The job `measuring.night` starts the runs of the night (`night` their date, `started_by` null).
 It also keeps the nights without one, which the read only shows.
 The job `measuring.renew` starts a run of the rows of develop that would soon be too old (`night` and `started_by` null), at most three per row and expiry, with the audit row `measuring_run.start` of the hub and the detail `{reason: "renewal", rows}`.
+From 04:45 on the night takes over from such a run, with the audit row `measuring_run.stop` of the hub and the detail `{reason: "night_began"}`.
 The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 The job `measuring.night` also keeps since when and why a run stands still, which the read only shows, and writes the audit rows `measuring_run.standstill` and `measuring_run.standstill_over`.
 The end of a standstill does not wait for that job: the hub judges it on its notification worker right after the commit of the event (signal `measuring.moved`), and both begin and end send the frame `pulls` with `measuring`.
@@ -6459,7 +6460,8 @@ The end of a standstill does not wait for that job: the hub judges it on its not
     `nights_sort` is `newest` (as without it) or `oldest`, the order of the nights and of their pages, any other value `400 request_invalid`;
     `reason` is `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved`, `start_failed` or `no_pass` (ADR-2852 point 2)
     `given_up:{total, rows:[{repo, alias, list, entry, due_at, tries, reason, number}]}` are the rows of develop within the lead time, or too old already, that need a person, as the hub stored them: how many, and ten per page, the first that is too old first; `due_at` is when the row is too old;
-    `reason` `to_merge` with `tries` 0: the new result waits in the open pull request `number`, to be merged by `due_at`; for every other row the hub starts no further run, and `number` is null unless the pull request with its last result is still open;
+    `reason` `to_merge` with `tries` 0: the new result waits in the open pull request `number`, to be merged by `due_at`; `lists_refused` and `lists_not_read`: no run can start, because the hub refused a list of develop or has not read them for 15 minutes since the row was due, `number` null;
+    for every other row the hub starts no further run, and `number` is null unless the pull request with its last result is still open;
     `given_from` is the `next_given_from` of the page before, a place in the stored rows (1 to 999999, any other value `400 request_invalid`); `next_given_from` is null on the last page;
     `reason` is else why the last run did not renew it: `no_room`, `too_late`, `not_finished`, `not_entered`, `not_merged`, `pull_closed`, `not_taken`, `stopped`, or the reason of the run or of its VM (ADR-2852, "The renewal between the nights")
 - Method and path: `POST /v1/orgs/{org}/measuring-runs`
@@ -6533,7 +6535,7 @@ A refused client waits the
   - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
 - Frame: `pulls`
   - Data: `{org_id}`: the hub's pull reader wrote a change of the stored pull requests of the organization's core repositories, their checks, reviews, branches or reader state (ADR-1137 sections 3 and 7), to the browsers of the organization; content-free, the client reads the pull requests again
-    With `measuring` true it says that the standstill of a measuring run began or ended (ADR-2852 point 20): the page of the measuring runs reads them again, and no pull request changed.
+    With `measuring` true it says that the standstill of a measuring run began or ended (ADR-2852 point 20), or that other rows of develop need a person (`given_up`, §4.22): the pages of the measuring runs read them again, and the frame says nothing of a pull request.
     The registration of a review record (check H3f of `POST /v1/device/operations`) sends it as well, after its commit, while the switch `records_decide` is on and the record changed the pull request's review columns (`agent_hub.operations.review_records`).
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;

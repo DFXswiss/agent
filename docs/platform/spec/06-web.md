@@ -4004,7 +4004,8 @@ Beside the repositories, on the phone below them, stand the three newest nights 
 Its orders are the newest first and the oldest first, both the hub's over every night, and each brings its own further pages (`nights_sort`, 03-api.md §4.22); a hub from before the second one offers none to choose.
 The page states no number of the nights, because the hub names none ([E-101](../KONZEPT.md#e-101)).
 Below them stand the values of develop that wait for a person (`given_up`), only while there are some: the three that are too old first, each with its list and its repository.
-One whose new value waits for its merge has the link to the pull request and the deadline of the merge, also once that has passed; one the hub starts no further run for has the time from which it is too old, the number of tries and why the last one failed.
+One whose new value waits for its merge has the link to the pull request and the deadline of the merge, also once that has passed; one the hub starts no further run for has the time from which it is too old, the number of tries and why the last one failed, or that no run can start because the hub refused a list of the repository or could not read them.
+The card and the list page read these rows again on the live frame `pulls` with `measuring` and after the live channel reconnected.
 The times are relative, and a click or tap shows the exact one.
 "Show all {n}" with the total of the hub leads to their list page `/o/:org/repos/measuring/given/all`, with the search, the filters repository and kind and the orders too old first and repository, all over the rows read so far; the next ten come while scrolling.
 A run of the hub between the nights says that it renews values soon too old, and the line of the setting names how many hours before that the hub measures a value again.
