@@ -1268,13 +1268,15 @@ def test_a_platform_prompt_keeps_the_persons_scope(context: ControlContext, mana
     prompted(context, "Go on?", PLATFORM)
     assert ended(context, "I will continue once the checks are green.")["early_stop"]["cause"] == "announced"
     prompted(context, "What is the state?")  # a person's question: an answer is all that is asked
-    assert ended(context, QUESTION) == CHECKED
+    assert ended(context, QUESTION) == ANSWERED
     prompted(context, "Continue the work, please?", PLATFORM)
-    assert ended(context, QUESTION) == CHECKED  # the platform's prompt changes nothing of that
+    assert ended(context, QUESTION) == ANSWERED  # the platform's prompt changes nothing of that
 
 
-CHECKED = {"state": "idle", "early_stop_checked": hub_rule.VERSION}
-"""The record of a turn end the rule was applied to without a finding (#4681)."""
+CHECKED = {"state": "idle", "early_stop_checked": hub_rule.VERSION, "early_stop_scope": "work"}
+"""The record of a turn end the rule was applied to without a finding (#4681), after an instruction to work."""
+ANSWERED = {**CHECKED, "early_stop_scope": "only"}
+"""The same after an instruction that asked only for an answer, a plan or a stop: the turn ended no work."""
 UNCHECKED = {"state": "idle"}
 """The record of a turn end nobody checked."""
 
@@ -1282,7 +1284,7 @@ UNCHECKED = {"state": "idle"}
 @pytest.mark.parametrize(
     "case",
     [
-        (0, hub_rule.RULE, "Make a plan only.", QUESTION, CHECKED),  # the person asked only for a plan
+        (0, hub_rule.RULE, "Make a plan only.", QUESTION, ANSWERED),  # the person asked only for a plan
         (0, hub_rule.RULE, "Fix it.", "All tests pass and both reviews are posted.", CHECKED),  # finished work
         (0, hub_rule.RULE, "Fix it.", None, UNCHECKED),  # no final text
         (0, hub_rule.RULE, "Fix it.", " \n", UNCHECKED),  # an empty one

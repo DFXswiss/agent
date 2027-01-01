@@ -1169,6 +1169,8 @@ The review gate requests the same `check` for a documentation-only change as for
 A task in the working mode `coordinator` has the same budget: its light jobs start after Review 1 as well (ADR-1478 as amended on 2026-12-24).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
+From the merge of #4983 on, one bounded re-run on `develop`, `staging` and `main` themselves is left to no person: when a light check there failed by the infrastructure, without a result of its own, the hub runs its failed jobs again, once per commit and workflow.
+Every other retry stays as this section says, and no retry starts a heavy check in the CI.
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform (**A person's own act** above).
 For such a failure it looks first whether the pull request's text names the same cause already.
 When it does not, the session writes the failed check, the full SHA of the failed head, the cause and the line of the log that proves it into the text, then brings the base in or, with nothing to bring in, makes one empty commit: at most one new head per cause, never a loop.

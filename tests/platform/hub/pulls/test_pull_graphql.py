@@ -699,14 +699,50 @@ def test_every_one_of_two_re_runs_is_awaited(says: tuple[str, str], pages: tuple
         model.write([run_of(run.github_id, "", "success", run.name) for run in passed])
         model.answer([(answers[said][at], pages[at]) for at, said in enumerate(says)])
         assert model.reconcile(found), "the re-runs of both order the read"
-        assert {row.github_id for row in found.answers[KEY].awaited} == {
-            run.github_id for run, said in zip(passed, says, strict=True) if said != "right"
-        }
+        both = {run.github_id for run in passed}
+        assert {row.github_id for row in found.answers[KEY].awaited} == (both if says != ("right", "right") else set())
         model.answer(list(zip(passed, pages, strict=True)))
         reads, _extra = model.reads(found)
         assert (model.ci, reads) == ("success", int(says != ("right", "right")))
     finally:
         found.loop.close()
+
+
+@pytest.mark.parametrize("pages", list(product((True, False), repeat=2)), ids=str)
+@pytest.mark.parametrize("first", [0, 1])
+def test_two_answers_that_cross_settle_no_re_run(first: int, pages: tuple[bool, bool]) -> None:
+    """Review 2 of #5018: an answer lists one re-run as passed and the other as unfinished, and the next one the other
+    way round. Each settled one run, none was awaited any more, and the CI stayed `pending` for good."""
+    names = ("test", "lint")
+    failed = [run_of(21 + 2 * at, "CI", "failure", name) for at, name in enumerate(names)]
+    passed = [run_of(22 + 2 * at, "CI", "success", name) for at, name in enumerate(names)]
+    found = reader.Reader(None)
+    try:
+        model = Model(list(zip(failed, pages, strict=True)))
+        model.remember(found)
+        model.write([run_of(run.github_id, "", "success", run.name) for run in passed])
+        for right in (first, 1 - first):
+            said = [run_of(run.github_id, "CI", None, run.name) for run in passed]
+            said[right] = passed[right]
+            model.answer(list(zip(said, pages, strict=True)))
+            assert model.reconcile(found)
+            assert model.ci == "pending"
+            assert found.answers[KEY].awaited == frozenset(map(row_of, passed)), "both, as they ended"
+        model.answer(list(zip(passed, pages, strict=True)))
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+def test_a_kept_run_is_awaited_under_the_workflow_the_answer_names() -> None:
+    awaited = frozenset(map(row_of, (run_of(22, "", "success"), run_of(24, "", "success", "lint"))))
+    unfinished = run_of(24, "CI", None, "lint")
+    kept = reader._left(awaited, [run_of(22, "CI", "success"), unfinished])
+    assert kept == frozenset(map(row_of, (run_of(22, "CI", "success"), run_of(24, "CI", "success", "lint"))))
+    assert reader._left(kept, [run_of(26, "CI", "failure"), unfinished]) == kept
+    assert not reader._left(kept, [run_of(26, "CI", "failure"), run_of(24, "CI", "success", "lint")])
 
 
 def test_the_runs_to_wait_for_are_the_newest_of_each_workflow_and_name_as_stored_last() -> None:
@@ -723,6 +759,8 @@ def test_the_runs_to_wait_for_are_the_newest_of_each_workflow_and_name_as_stored
         assert newer == rows(news, lint)
         assert reader._awaiting(newer, rows(news)) == newer
     assert reader._awaiting(awaited, rows(run_of(23, "CI", None))) == awaited | rows(run_of(23, "CI", None))
+    outdated = reader._awaiting(rows(run_of(22, "", "success"), lint), rows(run_of(22, "CI", None)))
+    assert outdated == rows(run_of(22, "CI", "success"), lint), "an outdated listing takes no result back"
 
 
 def test_develop_s_rule_orders_a_read_whatever_the_last_answer_listed() -> None:

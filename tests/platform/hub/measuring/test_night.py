@@ -184,10 +184,10 @@ def test_a_failure_of_one_repository_leaves_the_others_their_night(
     [found] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE alias = 'back'")
     whole = night._start
 
-    def broken(connection: Any, org_id: Any, repo_id: Any, *rest: Any) -> tuple[bool, str | None]:
+    def broken(connection: Any, org_id: Any, repo_id: Any, *rest: Any, **named: Any) -> tuple[bool, str | None]:
         if repo_id == found[0]:
             raise RuntimeError("invented")
-        return whole(connection, org_id, repo_id, *rest)
+        return whole(connection, org_id, repo_id, *rest, **named)
 
     monkeypatch.setattr(night, "_start", broken)
     assert begun(desk) == 1

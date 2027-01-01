@@ -42,6 +42,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import row as device_rows
@@ -68,6 +69,12 @@ class EventsFirst(Exception):
     """A part of a push cannot store its events beside its items (`agent_hub.outbox.process`, rule 2a): an item wrote a
     row other pushes write, an event is refused, or another call stored one of its events meanwhile. The caller rolls
     the part back and runs it again shorter, its events and its other items apart (`process(..., apart=True)`)."""
+
+
+class AuditFirst(Exception):
+    """A part without events holds a row other pushes write (`PushContext.took_shared_row`) and would now wait for the
+    audit lock, which another transaction holds that may wait for the row. The caller rolls the part back and runs it
+    again with the audit lock before its first item (`process(..., audited=True)`)."""
 
 
 @dataclass
@@ -117,15 +124,35 @@ class PushContext:
     clock: Clock | None = None
     """The hub's clock, for a session transition that judges which devices are online under its locks
     (`agent_hub.sessions.transitions.apply`): `now` is from before the push waited for any lock."""
+    ahead: bool = False
+    """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
+    audited: bool = False
+    """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
+    and 2c) or without waiting behind a shared row (`behind_shared_row`)."""
+    shared: bool = False
+    """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
     def took_shared_row(self) -> None:
         """A handler wrote a row that pushes of other devices write as well, before the end of the push: a part that
         takes its scope heads last must not wait for them while it holds that row, so it ends here and runs again with
-        its events apart (`EventsFirst`). Nothing to do in a part without an event."""
+        its events apart (`EventsFirst`). A part without an event goes on, but must not wait for the audit lock behind
+        that row any more (`behind_shared_row`)."""
+        self.shared = True
         if self.heads_last:
             raise EventsFirst
+
+    def behind_shared_row(self) -> None:
+        """What comes next may wait for the audit lock, which a part must not do while it holds a shared row. So the
+        part takes the lock here without waiting, or has it already from an earlier item, and goes on; only while
+        another transaction holds it the part ends and runs again with the lock first (`AuditFirst`)."""
+        if self.shared and not self.audited:
+            try:
+                try_audit_lock(self.connection)
+            except AuditHeld as held:
+                raise AuditFirst from held
+            self.audited = True
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs, in one
@@ -193,6 +220,14 @@ class ItemContext:
     settles: list[UUID] = field(default_factory=list)
     """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
     items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
+    taken: bool = False
+    """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
+    (`agent_hub.outbox.ahead`). It changed nothing now."""
+
+    @property
+    def status(self) -> str:
+        """The answer of an item that was not refused: `replayed` for one the hub took before (`taken`)."""
+        return "replayed" if self.taken else "ok"
 
     def together(self, write: Write, rows: list[Any]) -> None:
         """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the

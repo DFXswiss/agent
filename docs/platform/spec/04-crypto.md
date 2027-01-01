@@ -744,7 +744,7 @@ Requests from a user to one device (GitHub connect, Claude login, credential and
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
-A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
+A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and today only the person's own identity signs it, which is a defect to be opened for the person's agent with full access ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, C1).
 When an agent asks for the act, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set
@@ -2377,6 +2377,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The red phases of a listed branch of a core repository, also of a private one (ADR-4679, `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause`, `hub.core_branch_rule`):
   the commits the branch had, since when and why it is red, the names of its red checks and of the rows of its lists that do not pass, the numbers of the pull requests in question, and what its check names mean; never a log, a text or code
   - Purpose: the state of each branch with its cause on the page of the repositories
+- Data: The two notices of such a red phase (ADR-4979, `hub.core_branch_notice`, `hub.notification`): the names of the repository and the branch, the kinds of its causes, the IDs of the people told, and how far sending it is
+  - Purpose: each responsible person hears once that a branch is red and once that it is green again
 - Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_shown`; `hub.core_pull_next` of the release before): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
   - Purpose: the list of every open pull request, which reads the stored answer
 - Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, and since when the hub sees that; never a title or a text
@@ -2398,6 +2400,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: Of a night of a measured core repository (ADR-2852, `hub.measuring_night`): the repository, the date, the reason code when it passed without a measuring run, and since when the repository was not measured any more when it left before
   - Purpose: naming the nights without a run on the page of the runs and in `measure list`
+- Data: The test runs and endpoints of a measured core repository that need a person before they are too old (ADR-2852, `hub.measuring_setting.given_up`): their names, the repository, the time from which they are too old, the number of tries, the reason code and the number of the open pull request with the new result
+  - Purpose: naming them on the page of the runs and in `measure list`
 - Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)
   - Purpose: giving the links to the one device that started the VM without a request that waits for GitHub
 - Data: Of a note of a task about a pull request the hub keeps (ADR-2925, `hub.pull_note`): the pull request, the class, the head, the author's session and task, the time, the task it is told to and its delivery; never its text
@@ -2447,7 +2451,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Pull requests of the core repositories (ADR-1137 section 4, every column; rule E-83), only for the repositories `docs/a38.md` lists as core repositories: per repository its name (also of a private one), alias, GitHub's ID, whether it is private, its default branch, when it was listed and unlisted, the count of open issues, the time, error and reader state of its newest read;
   the details of its reader state: the reconciliation interval (`reconcile_seconds`) while `ok` and the reset time (`reader_reset_at`) while `throttled`;
   the newest failed read of the repository by the hub's reader until a reconciliation succeeds (`hub.core_repo.read_failure*`, ADR-1316 P5): GitHub's code, the HTTP status, GitHub's own message of at most 200 printable characters, the time, the points remaining and the reset of the App's budget then;
-  per link of auto-merge what the hub knows about a reason without facts of its head (`hub.auto_merge_state.reason_detail`, ADR-1316 P5): the source of the failed read, GitHub's code, HTTP status and message, the time, the points remaining, the reset and the period of the reader's reconciliation - flags, codes, counts, times and GitHub's message only, never a name, path or text of a repository;
+  per link of auto-merge what the hub knows about a reason without facts of its head (`hub.auto_merge_state.reason_detail`, ADR-1316 P5): the source of the failed read, GitHub's code, HTTP status and message, the time, the points remaining, the reset and the period of the reader's reconciliation,
+  or why the hub keeps no current merge constraints of the workgroup (ADR-1316 D-7) - flags, codes, counts, times and GitHub's message only, never a name, path or text of a repository;
   the GitHub logins of the one-review waiver of its `.github/pr-guard.json` (`one_review_authors`);
   per link of the conflict watch of the core organization the core pull request it opens to, as the watching device names it (`hub.pr_link_watch.repo_id` and `number`, ADR-1316 P3; the link's tag and sealed body stay as §4.11a says, and a link of any other repository or organization stays sealed);
   per tag a device of the core organization or a member named, whatever repository, the pull request it opens to (`hub.pr_link_pull`: repository in lower case and number, who named it and when; ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md)

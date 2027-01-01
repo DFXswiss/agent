@@ -339,10 +339,25 @@ def test_beside_entries_no_line_enters_with_an_ignore_the_row_does_not_have(
 
 @pytest.mark.parametrize(("until", "kept"), [("", ""), (SOON, f",{SOON}")])
 def test_a_line_from_before_the_ignore_keeps_its_columns_without_one(until: str, kept: str) -> None:
-    renewed = Change("response-times", "GET /a", f"GET /a,10.0,{OLD},", f"GET /a,130.0,{AT},{until}")
+    renewed = Change("response-times", "GET /a", f"GET /a,10.0,{OLD},", f"GET /a,630.0,{AT},{until}")
     ignored = {"GET /a": datetime.fromisoformat(SOON)}
     carried = carry(f"{TIME_HEAD}GET /a,10.0,{OLD}\n", [renewed], entries=True, ignored=ignored)
-    assert carried.text == f"{TIME_HEAD}GET /a,130.0,{AT}{kept}\n"
+    assert carried.text == f"{TIME_HEAD}GET /a,630.0,{AT}{kept}\n"
+
+
+@ENDS
+@pytest.mark.parametrize("entries", [True, False])
+@pytest.mark.parametrize(("maximum", "kept"), [("900,It waits.", ""), ("600,It waits.", SOON)])
+def test_the_maximum_develop_has_now_decides_whether_the_ignore_ends(
+    end: str, entries: bool, maximum: str, kept: str
+) -> None:
+    """A person changed it while the run went on, so the new line was judged by another one."""
+    old = f"GET /a,10.0,{OLD},{SOON},"
+    renewed = Change("response-times", "GET /a", f"{old}500,", f"GET /a,630.0,{AT},{SOON},500,")
+    text = end.join([FULL, old + maximum, ""])
+    carried = carry(text, [renewed], entries=entries, ignored={"GET /a": datetime.fromisoformat(SOON)})
+    assert carried.text == end.join([FULL, f"GET /a,630.0,{AT},{kept},{maximum}", ""])
+    assert (carried.newer, carried.refused, carried.unreadable) == ((), (), ())
 
 
 @ENDS

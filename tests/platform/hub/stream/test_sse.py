@@ -18,6 +18,7 @@ from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.stream.service import StreamService
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.events.support import Scene
+from tests.platform.hub.merging.test_merge_constraints import body as publication
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.stream.support import LiveHub, Refused, free_port, live_hub, signed_headers, wait_for
 
@@ -34,9 +35,10 @@ def _head(scene: Scene, scope: str) -> int:
 
 
 def _post_wg(scene: Scene, count: int = 1) -> list[int]:
+    """Events of a kind that sends no other frame than its `event` (a `settings.workgroup` sends one more)."""
     seqs = []
     for _ in range(count):
-        response = scene.post(scene.writer, scene.wg_event(scene.writer))
+        response = scene.post(scene.writer, scene.wg_event(scene.writer, "rules.workgroup"))
         assert response.status_code == 200, response.text
         seqs.append(response.json()["results"][0]["scope_seq"])
     return seqs
@@ -290,6 +292,33 @@ def test_session_and_operation_frames_follow_the_workgroup(scene: Scene, live: L
     publish(org, "log", _log_frame(scene))
     assert [item.event for item in reader.frames(3)] == ["session", "operation", "log"]
     assert outsider.frame().event == "log"  # type: ignore[union-attr]
+    assert outsider.quiet() == []
+
+
+def test_every_change_of_the_kept_merge_constraints_reaches_the_readers(scene: Scene, live: LiveHub) -> None:
+    """ADR-1316 D-7: the frame `merge_constraints` after a settings event was taken, a publication accepted and a
+    dispute recorded, to every reader of the workgroup and to nobody else; an unchanged publication sends none."""
+    outsider = live.stream(_key(_outsider(scene)), org=scene.org)
+    readers = [live.stream(_key(actor), org=scene.org) for actor in (scene.reader, scene.writer)]
+    for stream in (outsider, *readers):
+        assert stream.frame().event == "hello"  # type: ignore[union-attr]
+    data = {"org_id": scene.org, "wg_id": scene.wg}
+    taken = scene.post(scene.writer, scene.wg_event(scene.writer, "settings.workgroup"))
+    assert taken.status_code == 200, taken.text
+    [stored] = taken.json()["results"]
+    for stream in readers:
+        found = {item.event: item.data for item in stream.frames(2)}  # two channels: either may come first
+        assert set(found) == {"event", "merge_constraints"}
+        assert found["merge_constraints"] == data
+    path = f"/v1/workgroups/{scene.wg}/merge-constraints"
+    kept = publication(stored["scope_seq"], stored["id"])
+    disputing = publication(stored["scope_seq"], stored["id"], separate_duties=True)
+    for body, status, sent in ((kept, 200, 1), (kept, 200, 0), (disputing, 409, 1), (kept, 409, 0)):
+        answer = scene.writer.browser.put(path, json=body)
+        assert answer.status_code == status, answer.text
+        for stream in readers:
+            assert [(item.event, item.data) for item in stream.frames(sent)] == [("merge_constraints", data)] * sent
+            assert stream.quiet() == []
     assert outsider.quiet() == []
 
 

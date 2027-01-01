@@ -37,13 +37,16 @@ describe('the warning of what fills the disk', () => {
   it('names only the part the hub names, and the number alone while no size is measured', () => {
     const low = { need: 'start', free_bytes: 1024 ** 3, needed_bytes: 2 * 1024 ** 3 } as const;
     const start = show(<StorageWarning notice={{ held_vms: null, low_disk: low }} testId="storage" />);
-    expect(screen.getByTestId('storage')).toHaveTextContent(/^Disk too full for another VM1 GiB free, 2 GiB needed$/);
+    // a size below ten units keeps one decimal (`formatBytes`), as everywhere on the monitoring pages
+    expect(screen.getByTestId('storage')).toHaveTextContent(
+      /^Disk too full for another VM1\.0 GiB free, 2\.0 GiB needed$/,
+    );
     start.unmount();
     const build = show(
       <StorageWarning notice={{ held_vms: null, low_disk: { ...low, need: 'build' } }} testId="storage" />,
     );
     expect(screen.getByTestId('storage')).toHaveTextContent(
-      /^Disk too full for the next image build1 GiB free, 2 GiB needed$/,
+      /^Disk too full for the next image build1\.0 GiB free, 2\.0 GiB needed$/,
     );
     build.unmount();
     show(

@@ -13,6 +13,10 @@ its device and workgroup (`handlers_vm.link_session_vm`). `wait_until` and `dfx_
 `suspended` transition of reason `model_quota_exhausted` only. `jobs` (ADR-631 section 5) is stored for a child that
 runs on another device than its parent (`agent_hub.operations.remote.jobs`).
 
+The steps of a start may come ahead of the queue (`agent_hub.outbox.ahead`). The one that comes second - from the queue,
+or from such a push whose answer was lost - is found among the session's transitions and changes nothing
+(`ItemContext.taken`).
+
 ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name the cut turn's prompt
 (`prompt_event_id`, recorded by `apply`). Before the push takes the audit lock (`prepare`, called by
 `agent_hub.outbox.process`), the room of a task with `move_after_turn` whose session reports `idle` is computed
@@ -95,7 +99,11 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         after_turn=prepared,
         move_plan=planned,
         clock=item.push.clock,
+        ahead=item.push.ahead,
     )
+    if applied.taken:
+        item.taken = True  # everything it reports was stored when it came first
+        return
     # ADR-775 section 3: a transition the device wrote after its claim of a start outside the permitted access closes it
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
     if applied.changed:

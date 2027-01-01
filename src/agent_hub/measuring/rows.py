@@ -147,15 +147,17 @@ def _until(name: str, line: str | None) -> datetime | None:
 
 def _onto(held: str, change: Change, *, entries: bool) -> str:
     """Develop's line `held` of the row with the new values of the run. Everything else stays as develop has it: the
-    name, the maximum, its reason and the number of columns. A good result ends the ignore. With any other one it is
-    that of `held` in a list without entries. Beside entries `held` may say one that was taken back, so there it is that
-    of the new line, which was judged by the row with its entries (`agent_hub.measuring.publish.sound`)."""
+    name, the maximum, its reason and the number of columns. A good result ends the ignore, judged by the maximum the
+    line has on develop. With any other one it is that of `held` in a list without entries. Beside entries `held` may
+    say one that was taken back, so there it is that of the new line, which was judged by the row with its entries
+    (`agent_hub.measuring.publish.sound`)."""
     now, new = lists.written(held) or (), lists.written(change.becomes) or ()
     width = len(FORMS[change.list].header)
-    ended = good(lists.row_of(change.list, change.becomes))
+    run, fixed = (now[0], *new[1 : width - 1]), now[width:]
+    ended = good(lists.row_of(change.list, ",".join((*run, "", *fixed))))
     ignore = "" if ended else _ignore(new if entries else now, width)
-    kept = (ignore, *now[width:]) if ignore or len(now) >= width else ()
-    return ",".join((now[0], *new[1 : width - 1], *kept))
+    kept = (ignore, *fixed) if ignore or len(now) >= width else ()
+    return ",".join((*run, *kept))
 
 
 def _ignore(line: Sequence[str], width: int) -> str:

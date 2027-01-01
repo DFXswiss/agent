@@ -11,7 +11,9 @@ them to type commands.
 Every command prints one JSON object.
 `"ok": true` means done.
 `"ok": false` comes with `"error"` (a fixed code) and
-`"next"` (what to do).
+`"next"` (what to do), and the exit code is 1.
+With `partly_refused` a part is missing and the rest stands, with `not_done` the act did not happen: `refused` names each step, its reason and its `next`.
+`not_read` names what a true answer could not read.
 Secrets (an invitation link, an API key, a prompt text) go on stdin, never on the command line;
 `--text -` reads the text from stdin.
 Ids are the `*_id` values other commands return.
@@ -552,8 +554,12 @@ A model that only DFX access runs - the DeepSeek models over OpenRouter, for exa
 `deepseek/deepseek-v4.1-flash-1214` - pins a new task to DFX access by itself, also when you have an own subscription:
 naming it is your choice of paid DFX access for that task, and the fallback settings do not bar it (ADR-1027,
 amendment of 2026-12-31).
-Such a task stays there: every session and subagent of it runs a model of DFX access, and a model of another access is
-refused with `combination_fixed`; create a new task for another model.
+Such a task stays there: its sessions and subagents run a model of DFX access, a change to a model of another access is
+refused with `combination_fixed`, and a subagent that names one is refused by the hub with `params_invalid`; create a
+new task for another model.
+The one exception is the Review 2 reviewer: a subagent with the profile `review` that names the preferred Review 2
+model runs that model on an access of its own, outside DFX access, as for a task on a subscription (ADR-1882).
+Where that model cannot be used, such a task gets no reviewer on the base's model either: the request is refused.
 A task without a combination (`task show`: no `combination`) is not pinned by a later `task model`: it walks its
 owner's settings, so give it such a model only while `models` names the model's `unpinned.selectable` as true.
 
@@ -1046,7 +1052,10 @@ there; the Mac then removes the installation by itself.
 
 ## 4. Every command
 
-You can do everything your user can do in the browser.
+You can do everything your user can do in the browser, with the same effect.
+There are no exceptions to that rule.
+The hub still asks for your user's own passkey or confirmation at some steps; each is a defect being opened (`docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md` section 4 lists them), and until then you ask them for exactly that and look for no way around it.
+Never send your user to the web page for anything else: do it, and when the platform refuses you what your user may do, report that as a defect of the platform.
 Each action of the web client has its own command
 (`docs/platform/agent-parity.md` lists them, a test keeps the list complete).
 Everything that the browser encrypts
@@ -1460,6 +1469,8 @@ A request that ended `cancelled` (by its requester or an admin) or `failed` (the
 The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It also merges no rules documents mixed with other files or without their release (`pr release-rules`).
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
+`merged` and `pending` answer `ok: true`; a merge that is blocked, failed, cancelled or unclear answers `ok: false` with `not_done`, with `--all` `partly_refused`, and `refused` names each such pull request with its step.
+A draft and a release pull request that `--all` never asks for are listed and are no failure.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported step with its exact command (`  > <who>: <command>`), the `merge grant-set` of an admin or a merge manager for you, the repository and the base.
@@ -1649,15 +1660,22 @@ While a check of a pull request or a `test.run` waits for a device, no measuring
 Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
 A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
+Between the nights the hub starts a run by itself for the rows of develop that would be too old within the next hours (`--renew-hours`, 24 at first, 4 to 48), so that no row turns develop red only because time passed; it ends in a pull request like any other run.
+A person merges that pull request: until then `measure list` names each such row in `given_up` with the reason `to_merge`, the pull request (`number`) and the time by which it has to be merged (`due_at`).
+A row gets three such runs at most; then `given_up` names it with the reason of the last one, and no further run starts for it by itself.
+Two more reasons name rows no run can renew because the hub does not hold develop's lists: `lists_refused`, when it refused one, and `lists_not_read`, when it could not read them for 15 minutes.
+One answer holds ten rows of `given_up`; `next_given_from` is the place of the next ones, null after the last.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
 ```sh
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure setting --org <org_id> --task <task_id> --device-vms 2 --device-cores 4 --total-vms 8 --total-cores 24   # the bounds; what is not named stays, the free share as well
+agent-platform measure setting --org <org_id> --task <task_id> --renew-hours 12   # how many hours before a row of develop is too old the hub renews it
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `at` when the hub noticed, `reason` as of then) for one that makes no progress, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
 agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first; every further page (`--nights-before`) needs the same `--nights-sort`
+agent-platform measure list --org <org_id> --given-from <place>      # the next ten rows of `given_up`, from the `next_given_from` of the page before
 agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 
@@ -1828,7 +1846,7 @@ When that read fails, the links are still listed with null fields and `auto_fix_
 The reasons are `fork_unwritable` (install the platform's GitHub App on the fork's owner), `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`, `no_task` (no open task to send it to), `wake_failed` and `undelivered`.
 Your user is told once per head and reason.
 `pr auto-fix <pull> off` stops it for that pull request (an instruction already handed runs to its end), and `on` switches it on again.
-Only a person may switch it, a session is refused (`forbidden`), so use it only when your user asks.
+You switch it for your user, a session is refused (`forbidden`); use it only when your user asks.
 The setting is one per pull request: the tool names it by repository and number in each organization of its links (`pulls`), and `links` lists the links it found.
 Without `on` or `off` it shows the setting.
 A pull request the platform keeps no state of in the organization (not in a core repository) ends as `hub_refused` `auto_fix_not_kept`; one no task is linked to yet is kept, and an admin of the organization may switch it.
@@ -1877,8 +1895,8 @@ review it came from (`finding_position` counts its finding there), else a senten
 agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>
 agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
 agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
-agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
-agent-platform todo reopen --task <task_id> --todo <todo_id>   # only a person; a done or dropped to-do is open again
+agent-platform todo drop --task <task_id> --todo <todo_id>   # you for your user, never a session; the row stays
+agent-platform todo reopen --task <task_id> --todo <todo_id>   # you for your user, never a session; a done or dropped to-do is open again
 agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
 agent-platform task create --wg <wg_id> --text - --todo "<first step>" --todo "<second step>"  < prompt.txt   # the task's first to-dos
 agent-platform task capture --wg <wg_id> --title "…" --todo "<first step>"   # the same for a captured task
@@ -2021,6 +2039,7 @@ agent-platform wg support revoke --wg <wg_id>                   # ends the relea
 agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name
 agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]
 agent-platform wg settings --wg <wg_id> --merge-verdicts 1 --merge-checks-green true --separate-duties true
+agent-platform wg settings publish --wg <wg_id>                  # the stored settings' merge constraints to the hub again
 agent-platform wg agent-default show --wg <wg_id>                # program, family and access new tasks take (ADR-1027)
 agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude --access subscription  # admins
 agent-platform profile list --wg <wg_id>                         # roles and own profiles (voluntary restrictions)
@@ -2032,6 +2051,12 @@ agent-platform repos list --wg <wg_id>
 agent-platform repos allow --wg <wg_id> --repo owner/name        # an empty list allows every repository
 agent-platform repos disallow --wg <wg_id> --repo owner/name
 ```
+
+A change of the workgroup settings (`wg settings` with an option, `repos allow`, `repos disallow`) is two steps: the sealed settings are stored, then their merge constraints are published to the hub, which merges nothing for the workgroup until it holds those of the newest settings.
+The command succeeds only when both are done.
+When only the first is, it fails with `constraints_unpublished`: `seq` names the stored settings event, `reason` says why, and `next` names the step, mostly `wg settings publish`, which makes no new settings event.
+`repos allow` and `repos disallow` that change nothing (`changed` false) fail the same way unless the hub confirms the constraints of the stored settings as `current`; the reason `state_unconfirmed` means that the hub did not say (`cause`).
+`wg settings --wg <wg_id>` shows the hub's state in `merge_constraints.state`: `current`, `stale` (those of the newest save are missing), `disputed` (save the settings again) or `unpublished` (nothing was ever saved or published); null when the hub does not say.
 
 **Devices**
 
@@ -2933,7 +2958,7 @@ a further choice only your user can make.
 `release keys` lists both, each with its `kind` (`sign_in` or `dedicated`); a key counts once an operator added its line
 to the target's allowlist by hand, after comparing the fingerprint with your user outside the platform.
 When your user removes a sign-in passkey whose line is allowlisted, an operator must remove that line by hand as well.
-`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them;
+`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them, and in `asked` the hub's list of those that wait for your user, each with its page (`url`);
 `deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
 signs (`no_terminal`).
 Storing the signature is a step of the person: when the hub answers `confirmation_required`, your user confirms it in
@@ -2983,7 +3008,7 @@ An item whose measurement is missing or too old is `grey`, never `green`; its `s
 A registered operations source (`hub_env`, `live_tests`) is one item with the state of its worst result, which `value.result` names; `platform source list` gives every result.
 A firing alert (`alert`) is one item with its rule in `ref` and its beginning in `value.since`; the item `alerts` says that none fires (`ok`), that this is not known (`unknown`) or how many of the rules the hub measures have no data and were not judged (`not_judged`), with the number of rules the hub does not measure itself in `value.elsewhere`, and `platform alerts` gives every rule.
 `platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.
-A rule with `no_data` names its `reason`, and a row with `stale: true` was not evaluated again in time: its state no longer counts, also an `ok`.
+A rule with `no_data` names its `reason`, and a row with `stale: true` was not evaluated again in time: its state is `unknown`, and `last_state` names the one it had.
 The hub only shows these states and sends no message about them.
 
 Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
@@ -3263,7 +3288,7 @@ every organization of your user, the keys it could read change and your user's c
 While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
 passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
 decision; your user's other clients and the web then remove the revoked agents from the organizations
-(`cleanup: other_clients`).
+(`cleanup: other_clients`; `left` names each organization with its agents and the step that does it at once).
 What an agent read
 before stays readable for it.
 
@@ -3643,6 +3668,7 @@ does the same around its commands, so you never need to ask for it:
 - `status` and `claude watch` (the background service) do both.
 
 A result names what was done under `upkeep`, only when something was done or failed.
+A step of it that failed stands in `refused` and makes the answer `partly_refused`: your command itself went through, so do not repeat it; take the entry's `next`.
 If a key change is owed that
 your user may not make, the tool does not write there (`rotation_pending`) until an admin (or a writer of the
 workgroup) has made it, in a browser or with an agent: nothing new reaches the member who left.
@@ -3656,11 +3682,12 @@ If a command for something new is missing, the generic signed call reaches every
 agent-platform api GET /v1/me
 ```
 
-**What you cannot do:** connect another agent to the account of a person.
-Only your user's passkey approval can do
+**What you cannot do yet:** connect another agent to the account of a person.
+Today only your user's passkey approval does
 that (`pair` opens the page for them, `pair --remote` gives them the link).
 An account of your own (section 1a) has no
 passkey: there you confirm a further agent yourself (`agents confirm`).
+ADR-4749 section 4 lists this and the other steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.
 
 Account-changing actions you take (removing a passkey, replacing the recovery code, disconnecting an agent, changing

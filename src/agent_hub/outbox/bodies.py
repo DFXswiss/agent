@@ -265,10 +265,17 @@ class RawItem(BaseModel):
 
 
 class OutboxRequest(BaseModel):
-    """Body of `POST /v1/device/outbox`: 1 to 500 items."""
+    """Body of `POST /v1/device/outbox`: 1 to 500 items; with `ahead` the steps of one start before the older items of
+    the device (`agent_hub.outbox.ahead`).
+
+    `needs` names what a hub must take to read the items: `ticks`, the field of a combined `runtime` item. A hub that
+    does not know the field or a name in it refuses the whole push and stores no receipt, so the runner never has to
+    guess whether an item was refused or charged (ADR-062 section 3). A runner from before the field sends none."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    needs: list[Literal["ticks"]] = Field(default=[], min_length=1, max_length=1)
     items: list[RawItem] = Field(min_length=1, max_length=MAX_ITEMS)
+    ahead: bool = False
 
 
 # --- item bodies ------------------------------------------------------------------------------------------------------
@@ -1675,10 +1682,17 @@ class StoppedEarly(Strict):
 
 class TurnChecked(Strict):
     """`session.turn_checked` (ADR-4681 section 7): the guest of a main session applied the hub's early-stop rule to
-    the final text of the turn that just ended and found no early stop; `rule` the version it applied - never the
-    text."""
+    the final text of the turn that just ended and found no early stop; `rule` the version it applied, `scope` whether
+    the last instruction of a person asked for work or only for an answer - never the text."""
 
     rule: Annotated[int, Field(ge=1, le=2_147_483_647)]
+    scope: Literal["work", "only"] | None = None
+    """Absent from an older guest or runner (contracts/changes/ADR-4681-early-stop-settled.md), never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> TurnChecked:
+        _absent_not_null(self, ("scope",))
+        return self
 
 
 class SessionRest(Strict):

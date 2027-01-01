@@ -1,6 +1,6 @@
 {
   "title": "Alarme der Plattform",
-  "info.what": "Der Hub prüft jede Alarmregel der Plattform einmal pro Minute und zeigt hier das Ergebnis. Er benachrichtigt niemanden: Alarme verschickt die Überwachung des Betreibers.",
+  "info.what": "Der Hub prüft jede Alarmregel der Plattform einmal pro Minute, die Verbindung eines Geräts sofort bei jeder Änderung, und zeigt hier das Ergebnis. Er benachrichtigt niemanden: Alarme verschickt die Überwachung des Betreibers.",
   "info.no-data": "«Keine Daten» heisst, dass der Hub die Werte einer Regel nicht hat. Ob alles in Ordnung ist, ist dann nicht bekannt.",
   "info.stale": "Prüft der Hub nicht mehr, wird jeder Zustand auf dieser Seite grau.",
   "search": "Alarme durchsuchen",
@@ -12,7 +12,7 @@
   "loading": "Alarme werden geladen…",
   "failed": "Die Alarme konnten nicht geladen werden: {reason}",
   "empty": "Der Hub hat die Alarmregeln noch nicht geprüft.",
-  "since": "seit {time}",
+  "since": "Geändert {time}",
   "about": "{name}: {value}",
   "device.unnamed": "Gerät ohne lesbaren Namen",
   "state.firing": "Alarm",
