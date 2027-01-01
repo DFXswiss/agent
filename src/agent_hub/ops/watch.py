@@ -16,8 +16,8 @@ would learn of it.
   row had ended (`agent_hub.ops.store.Written.moved`), and a state that says itself that data is missing or has ended
   (`PASSED`), which the clock alone brings.
 
-The counts are those of this process. While two hub processes overlap in a rollout, a change whose event reached the other
-one may be logged here when this one's timed pass stores it first."""
+The counts are those of this process. While two hub processes overlap in a rollout, a change whose event reached the
+other one may be logged here when this one's timed pass stores it first."""
 
 from __future__ import annotations
 

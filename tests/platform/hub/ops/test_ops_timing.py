@@ -97,9 +97,7 @@ def test_the_page_and_the_collection_at_volume(
 
 
 @pytest.mark.timing
-def test_the_sources_at_their_bound(
-    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_sources_at_their_bound(watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
     """The work `ops.sources`: as many live sources as the hub takes beside retired ones, every result renewed before
     each pass, so each pass writes every item."""
     for kind in limits.PER_MINUTE:

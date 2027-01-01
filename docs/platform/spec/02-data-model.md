@@ -2680,7 +2680,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_branch_head` **(new, ADR-4679)**
   - Columns: `branch_id` → `core_branch`, `org_id`, `head_sha`, `before_sha` NULL (the head a plain push named before it; NULL where the hub does not know it), `seen_at`,
     `kinds` text[] NULL (the kinds of cause its last verdict named, empty for a green head, NULL until there is one), `green_at` NULL (when it was green first),
-    `unsure` text[] (the kinds that verdict left open: no proof that the head was free of them; `rows` is in both where it named rows of a list the hub could not read there)
+    `unsure` text[] (the kinds that verdict left open: no proof that the head was free of them; `rows` is in both where it named rows of a list the hub could not read there),
+    `green_kinds` text[] NULL (the kinds its green verdicts proved the head free of; NULL where none was green or the release before wrote it; hub migration `20270101043000_core_branch_green_kinds`)
   - Keys: PK (`branch_id`, `head_sha`)
   - Notes: a head the hub saw on a listed branch (hub migration `20261231070500_core_branch_red`), written by a delivered push (`agent_hub.pulls.redbranch.heads`) and by the judge.
     The hub deletes no row (E-66); every overwrite is kept by `hub.keep_row()`, as in the three tables below.
@@ -3778,9 +3779,10 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `alert_state`
   - Columns: (`rule`, `labels` jsonb) PK, `state` in `ok`, `pending`, `firing`, `no_data`, `rank` 0-4, `listed` bool, `since`, `value` null, `reason` null, `evaluated_at`, `stale_at`
   - Notes: the platform's alert rules as the hub evaluated them last (ADR-4754): one row per rule with the labels `{}` and one per series of a rule that was ever not in order; `listed` marks the rows `GET /v1/platform/alerts` shows and `rank` their place.
-    The job `alerts.evaluate` alone writes it, every 60 s; from `stale_at` on a row counts as unknown.
+    The job `alerts.evaluate` writes it every 60 s, and `alerts.connections` the rows of the rule `agent-runner-hub-disconnected` with each change of a connection; from `stale_at` on a row counts as unknown.
     A label `device` holds the ID of a device, never its name.
-    Derived, no history, in no export.
+    Derived, in no export.
+  - History trigger `alert_state_history` (hub migration `20270101001040_alert_state_history`, E-66): when a row that fired changes its state, its old `state` and `since` are kept in `row_history` with its rule and labels: the period in which it fired, from `since` until the time of that row; selected by nobody (`none`), so no export carries it.
 - Table: `alert_input`
   - Columns: (`metric`, `at`, `labels` jsonb) PK, `value` double precision
   - Notes: the measured values the rules of `alert_state` compare over time (ADR-4754), one per series and evaluation; the same job removes those older than the longest window of their metric (ten minutes to a day).

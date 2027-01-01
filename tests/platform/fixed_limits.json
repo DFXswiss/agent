@@ -1513,7 +1513,8 @@
    "NAME_MAX": "size"
   },
   "src/agent_hub/ops/routes.py": {
-   "CODES_MAX": "answer"
+   "CODES_MAX": "answer",
+   "limit": "page"
   },
   "src/agent_hub/ops/store.py": {
    "LISTED_MAX": "page"
@@ -2734,11 +2735,17 @@
    "PATH_MAX": "size",
    "TREES_MAX": "size"
   },
+  "src/agent_runner/github/gitmirror_facts.py": {
+   "TICKET_MAX": "size"
+  },
   "src/agent_runner/github/gitsend.py": {
    "CONTENT_LIMIT": "size",
    "OFFER_LIMIT": "size",
    "REPORT_LIMIT": "size",
    "STALE_MAX": "answer"
+  },
+  "src/agent_runner/github/gitwhole.py": {
+   "LIMIT": "size"
   },
   "src/agent_runner/github/gitwire.py": {
    "MAX_PKT": "external",

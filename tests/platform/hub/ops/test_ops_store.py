@@ -275,7 +275,7 @@ def test_a_figure_from_outside_the_turn_never_replaces_a_newer_one(hub: HubHarne
     write(hub, [item("a", RED, hub.clock(), outside=True)])
     for found in (old, nothing):
         written = write(hub, [found])
-        assert (written.changed, written.kept) == (False, {"a"})
+        assert (written.changed, written.kept) == (False, frozenset({"a"}))
         assert colours(hub) == {"a": RED}
     write(hub, [item("a", YELLOW, hub.clock(), outside=True)])  # measured at the same time: the last one counts
     assert colours(hub) == {"a": YELLOW}

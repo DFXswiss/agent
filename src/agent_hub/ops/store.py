@@ -25,17 +25,16 @@ quickly write and announce nothing new.
 
 **Reading.** A colour holds from `measured_at` until `stale_at`, and every writer and reader compares both with the
 clock: a measurement of the future, as after a clock that was set back, says as little about now as an old one. `read`
-serves a row outside that time grey and orders it among the grey ones, and the summary not at all. That compares a stored
-time with the clock, as the fleet does for its stored answer (`outdated`); it derives no state. `stale_at` is part of
-the answer, so a page that stays open turns grey at the same moment without asking. A search (`Search`) selects among all
-stored rows before the limit cuts them. The summary and the items are two statements: the caller reads both from one
+serves a row outside that time grey and orders it among the grey ones, and the summary not at all. That compares a
+stored time with the clock, as the fleet does for its stored answer (`outdated`); it derives no state. `stale_at` is
+part of the answer, so a page that stays open turns grey at the same moment without asking. A search (`Search`) selects
+among all stored rows before the limit cuts them. The summary and the items are two statements: the caller reads both from one
 snapshot (`agent_hub.db.snapshot.read`).
 
 **The event.** `announce` sends the content-free frame `platform_operations` to every platform admin, the people who may
 read the page (`agent_hub.platform.fleet.ADMIN_ROLES`), when the pass wrote anything: an item appeared, left or changed,
-or its measurement was renewed, which moves its end. So
-an open page learns of both by the event and never asks at an interval (KONZEPT E-105). A pass sends each person at most
-one frame, whatever it wrote; how many passes there are is bounded by the spacing of the jobs
+or its measurement was renewed, which moves its end. So an open page learns of both by the event and never asks at an
+interval (KONZEPT E-105). A pass sends each person at most one frame, whatever it wrote; how many passes there are is bounded by the spacing of the jobs
 (`agent_hub.ops.SPACING_SECONDS`), and what only renews a row by `RENEW_SECONDS`.
 """
 
@@ -107,8 +106,8 @@ class Item:
 
 @dataclass(frozen=True)
 class Search:
-    """What a search asks for: the items whose shown texts hold `text`, whatever its case - the name, and of an alert the
-    device and the labels it names -, or whose kind, state or alert rule is among those the client found the text in:
+    """What a search asks for: the items whose shown texts hold `text`, whatever its case - the name, and of an alert
+    the device and the labels it names -, or whose kind, state or alert rule is among those the client found the text in:
     the words for them are the client's, in the reader's language."""
 
     text: str
@@ -163,8 +162,8 @@ class Written:
 
 @contextmanager
 def turn(context: Any) -> Iterator[tuple[Connection, datetime]]:
-    """The turn of a writer (module docstring): its transaction, which holds the lock of the writers, and the time, taken
-    once it holds it. Everything a writer stores it reads in here; what it cannot, it marks (`Item.outside`)."""
+    """The turn of a writer (module docstring): its transaction, which holds the lock of the writers, and the time,
+    taken once it holds it. Everything a writer stores it reads in here; what it cannot, it marks (`Item.outside`)."""
     with context.pool.connection() as connection, connection.transaction():
         connection.execute(LOCK_SQL, (WRITE_LOCK,))
         yield connection, context.clock()

@@ -32,9 +32,7 @@ def write(hub: HubHarness, items: Collection[Item], *, owns: Collection[str] = (
     return written
 
 
-def read(
-    hub: HubHarness, order: str = "state", limit: int = 500, search: store.Search | None = None
-) -> dict[str, Any]:
+def read(hub: HubHarness, order: str = "state", limit: int = 500, search: store.Search | None = None) -> dict[str, Any]:
     """The answer of the route, or of its search, at the hub's clock."""
     with hub.pool.connection() as connection:
         return store.read(connection, hub.clock(), order=order, limit=limit, search=search)

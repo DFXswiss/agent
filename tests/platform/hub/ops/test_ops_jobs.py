@@ -29,7 +29,8 @@ from agent_hub.health import jobs as health_jobs
 from agent_hub.health import signals as health_signals
 from agent_hub.health.backup import BackupState
 from agent_hub.health.subscriptions import SubscriptionState, Waiting
-from agent_hub.jobs import wake, wakes
+from agent_hub.jobs import wake
+from agent_hub.jobs import wakes as wakes_of
 from agent_hub.loki import client
 from agent_hub.models import candidate_rows, pending
 from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
@@ -41,7 +42,7 @@ from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, discover
 from agent_hub.storage import textfile
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.usage.outbox import REPORTED
-from tests.platform.hub.alerts.test_alerts import FAILING, USED, VOLUME, evaluate, figures
+from tests.platform.hub.alerts.test_alerts import FAILING, USED, VOLUME, connections, evaluate, figures
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.device.support import new_device
 from tests.platform.hub.loki.support import PASSWORD, URL, USER, LogStore, streams_body
@@ -190,12 +191,12 @@ def test_the_log_access_is_stored_by_its_own_job(
     assert rows[2][0] == failed_at
 
 
-# --- what waited stores nothing old ------------------------------------------------------------------------------------
+# --- what waited stores nothing old -----------------------------------------------------------------------------------
 
 
 def test_a_pass_that_waited_stores_what_is_true_when_its_turn_comes(watch: Watch) -> None:
-    """The pass begins while the device is online, waits for another writer, and the device goes meanwhile: the page says
-    offline, never green from what the pass would have read before."""
+    """The pass begins while the device is online, waits for another writer, and the device goes meanwhile: the page
+    says offline, never green from what the pass would have read before."""
     context, key = context_of(watch.hub), f"device:{watch.own.id}"
     jobs.collect_items(context)
     assert colours(watch.hub)[key] != RED
@@ -237,9 +238,7 @@ def test_a_slow_query_of_the_log_store_stores_and_audits_nothing_old(
     found = {name: collect.log_access_item(None, began) for name in ("slow", "fast")}
     for name, state_, colour, at in (("slow", "ok", GREEN, began), ("fast", "failed", RED, hub.clock.advance(5))):
         end = at + timedelta(seconds=collect.LOG_ACCESS_FRESH_SECONDS)
-        found[name] = replace(
-            found[name], state=state_, colour=colour, measured_at=at, stale_at=end, outside=True
-        )
+        found[name] = replace(found[name], state=state_, colour=colour, measured_at=at, stale_at=end, outside=True)
     for name, shown in (("fast", "failed"), ("slow", "ok")):
         monkeypatch.setattr(collect, "log_access_item", lambda *_args, answer=found[name]: answer)
         assert jobs.check_log_access(context) == shown
@@ -567,9 +566,7 @@ def test_a_rule_that_was_not_judged_is_no_all_clear(watch: Watch, reason: str) -
     ],
     ids=["ended", "of-the-future", "no-row"],
 )
-def test_one_measured_rule_without_a_current_row_is_no_all_clear(
-    watch: Watch, missing: str | None, shown: str
-) -> None:
+def test_one_measured_rule_without_a_current_row_is_no_all_clear(watch: Watch, missing: str | None, shown: str) -> None:
     """Every other rule was just judged and is in order: the one nobody looked at still keeps the line from green, and
     the line names the last time it was looked at."""
     judged(watch)
@@ -653,6 +650,41 @@ def test_every_evaluation_wakes_their_job(
     assert ("alert", VOLUME, "firing", RED) in alerts(watch)
 
 
+def test_a_pass_over_the_connections_wakes_their_job_on_a_change_and_prolongs_no_evaluation(
+    watch: Watch, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, woken: list[tuple[str, float]]
+) -> None:
+    """`alerts.connections` judges one rule alone: what it changed reaches the page at once, and the line of the
+    evaluation still ends with the last pass over every rule."""
+    monkeypatch.setitem(textfile.LATEST, "text", "")  # the figures belong to the process
+    context = context_of(watch.hub)
+    figures(watch, f"{USED} 0.4")
+    evaluate(watch, tmp_path)
+    begun = watch.now()
+    watch.hub.clock.advance(STALE_SECONDS - 10)
+    watch.desk.offline(watch.shared)
+    woken.clear()
+    assert connections(watch, tmp_path) is True
+    assert woken == [(ALERTS_JOB, 0.0)]
+    assert connections(watch, tmp_path) is False
+    assert woken == [(ALERTS_JOB, 0.0)]  # nothing new to show
+    jobs.store_alerts(context)
+    (line,) = [found for found in read(watch.hub)["items"] if found["kind"] == "alerts"]
+    assert line["measured_at"] == format_time(begun)
+    assert line["stale_at"] == format_time(begun + timedelta(seconds=STALE_SECONDS))
+    watch.hub.clock.advance(10)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alerts", None, "unknown", GREY)]  # though the rule about the connections is current
+
+
+def test_a_label_that_is_no_device_keeps_no_alert_from_the_page(watch: Watch) -> None:
+    judged(watch)
+    state(watch, FAILING, {"device": "device-a"}, "firing", 1)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    assert jobs.store_alerts(context_of(watch.hub)) == 2
+    assert alerts(watch) == [("alert", VOLUME, "firing", RED), ("alert", FAILING, "firing", YELLOW)]
+    assert [line["value"]["device_name"] for line in read(watch.hub)["items"]] == [None, None]
+
+
 # --- what wakes the collection ---------------------------------------------------------------------------------------
 
 
@@ -696,9 +728,9 @@ def test_a_replaced_socket_shows_the_new_name_of_the_device(watch: Watch, publis
     watch.desk.execute("UPDATE hub.device SET host_name = 'device-new' WHERE id = %s", watch.shared.id)
     told(published)
     signals.configure({name: list(found) for name, found in ops_signals.SUBSCRIBERS.items()})
-    before = {name: wakes(name) for name in (COLLECT_JOB, ALERTS_JOB)}
+    before = {name: wakes_of(name) for name in (COLLECT_JOB, ALERTS_JOB)}
     signals.emit("device.renewed", device_id=UUID(watch.shared.id))
-    passes(*(name for name, count in before.items() if wakes(name) > count))
+    passes(*(name for name, count in before.items() if wakes_of(name) > count))
     assert names() == {"device-new"}
     assert told(published) == [operator, operator]  # one frame of each job
 

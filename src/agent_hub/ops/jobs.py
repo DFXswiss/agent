@@ -3,8 +3,8 @@
 - `ops.collect` (every `COLLECT_SECONDS`, and at once when it is woken): collects what the hub knows
   (`agent_hub.ops.collect.items`), stores it in one transaction and tells the platform's people when it wrote anything.
   A change the hub learns of wakes it after its commit (`agent_hub.jobs.wake`): a device that came or went, connected
-  anew, reported another capacity or changed whether it is reachable (`agent_hub.ops.signals`), an operator's change of a device, an
-  enrolment, a new state of the backup or of the waiting subscriptions, and, from a process of its own, a device a
+  anew, reported another capacity or changed whether it is reachable (`agent_hub.ops.signals`), an operator's change of
+  a device, an enrolment, a new state of the backup or of the waiting subscriptions, and, from a process of its own, a device a
   release closes or opens again (`agent_hub.release.rollout`, `agent_hub.stream.bus.wake_job`). So it reaches an open
   page in under a second (KONZEPT E-105). Wakes that follow each other closely are one pass: two passes begin at least
   `agent_hub.ops.SPACING_SECONDS` apart. The interval renews the measurements and samples the data volume, which
@@ -15,9 +15,9 @@
   one wakes it after the commit (`agent_hub.opssources.store.announce`), and a pass is due at the moment the first item
   ends. It asks no source itself. A job of its own, so a report reads no device again and neither holds up the other.
 - `ops.alerts` (every `ALERTS_SECONDS`, and at once when it is woken): stores the items of the firing alerts
-  (`agent_hub.ops.alerts`) from the states the job `alerts.evaluate` stored, which wakes it after its commit. It judges
-  no rule itself. When the evaluation stops, a pass is due at the moment the last one ends, so the lines turn grey in
-  time.
+  (`agent_hub.ops.alerts`) from the states the jobs `alerts.evaluate` and `alerts.connections` stored. The first wakes
+  it after every commit, the second after one that changed the list. It judges no rule itself. When the evaluation
+  stops, a pass is due at the moment the last one ends, so the lines turn grey in time.
 - `ops.log_access` (every `collect.LOG_ACCESS_SECONDS`): asks the log store once whether it answers the hub's login. A
   job of its own, so a slow log store never holds up the collection. The query runs before the transaction. The log
   store cannot announce that it no longer answers, so its state is as old as the last query. The row holds only the
@@ -53,8 +53,8 @@ WATCHES = {
     SOURCES_JOB: Watch(SOURCES_JOB),
     ALERTS_JOB: Watch(ALERTS_JOB),
 }
-"""How the passes of each wakeable job began, in this process. The version of the hub is what each process says of itself:
-while two of them overlap in a rollout, no event goes with it."""
+"""How the passes of each wakeable job began, in this process. The version of the hub is what each process says of
+itself: while two of them overlap in a rollout, no event goes with it."""
 
 
 def _wake_at(job: str, interval: float, end: datetime | None, now: datetime) -> None:
