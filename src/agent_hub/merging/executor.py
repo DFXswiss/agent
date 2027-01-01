@@ -286,7 +286,8 @@ _EXPIRED = (
     f"UPDATE hub.merge_request SET attempts = CASE WHEN reason IN ({_WAITING_REASONS}) THEN attempts"
     " ELSE least(attempts + 1, 10) END, lease_until = NULL, claim_id = NULL, updated_at = %(now)s, state = 'queued',"
     f" reason = CASE WHEN enqueued_at IS NOT NULL OR reason IN ({_WAITING_REASONS}) THEN reason"
-    f" WHEN {_STOPS} THEN '{MERGE_UNCONFIRMED}' ELSE 'lease_expired' END,"
+    f" WHEN {_STOPS} THEN '{MERGE_UNCONFIRMED}'"
+    f" WHEN reason IN ('{UNCLEAR}', '{READ_FAILED}') THEN reason ELSE 'lease_expired' END,"
     f" unconfirmed_at = CASE WHEN {_STOPS} THEN coalesce(unconfirmed_at, %(now)s) ELSE unconfirmed_at END"
     " WHERE state = 'running' AND lease_until < %(now)s"
 )
@@ -302,7 +303,12 @@ marked while it ran (`_STOPS`) is stopped as a cancel stops a queued request wit
 (`requests._STOP_TRIED`): it waits from now for the hub's facts with `MERGE_UNCONFIRMED` (`WAITING`), ends `merged`
 with them and `cancelled` after `CONFIRM_SECONDS`, with or without a writer, never read at GitHub; before, it went
 back with `lease_expired` and waited for a writer for ever, or a failed read ended it `cancelled` at once although its
-worker may have merged it (follow-up of #4452, point 2). By `merge_request_leased`."""
+worker may have merged it (follow-up of #4452, point 2). One that waited because GitHub gave no answer
+(`requests.PASSING_ENDS`) keeps that reason with its longer wait (`_LONGER`), as in `_unwritten`: the stop says nothing
+new, and at the last attempt the request ends with it (`_exhausted`), not `attempts_exhausted` for a stop of the hub.
+For every other one `lease_expired` is all that is known: the claim ended what it waited for before, and what the
+stopped worker met it recorded nowhere; the next claim asks GitHub only whether it merged (`_retried`). By
+`merge_request_leased`."""
 _WAIT_BEGAN = "SELECT coalesce(unconfirmed_at, updated_at) FROM hub.merge_request WHERE id = %s"
 """When the request began to wait after a refusal that may hide a merge (`unconfirmed_at`, set once by
 `_wait_unconfirmed`; one that waited from before migration `20261229183000_merge_request_unconfirmed_at` counts from its
@@ -1427,7 +1433,8 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
     head. The end keeps the reason the request waited with (the claim leaves it) where that says only that GitHub did
     not answer (`requests.PASSING_ENDS`): `UNCLEAR` after its last write, `READ_FAILED` where the reads before this one
     failed, so the automatic merge counts neither against the head. Else it is `attempts_exhausted`: a merge queue that
-    dropped it, or workers that stopped. The last counted attempt alone names the end: two drops of the merge queue and
+    dropped it, or workers that stopped; one that stopped after such an answer changes no reason (`_EXPIRED`). The last
+    counted attempt that learned something names the end: two drops of the merge queue and
     then one failed read (`_unread`) end `read_failed` and are not counted, although GitHub dropped the head twice.
     The cancel is read from the request as it stands now (`_fresh`), not from the claim, as in `_unread`: one that came
     while that read ran stops the request, which waits for the hub's facts (`_unsettled_end`: `merged` with them,

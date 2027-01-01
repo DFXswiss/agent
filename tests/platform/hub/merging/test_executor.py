@@ -156,6 +156,27 @@ def test_an_end_that_cannot_be_noted_breaks_nothing(checkpoints: Checkpoints, mo
     assert state(checkpoints, ident)[0] == "merged"
 
 
+def test_the_hubs_request_that_gives_way_to_a_person_is_noted(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the hub's request ended `superseded` and nothing noted it. A note that cannot be made never refuses
+    the person's request."""
+    notes = noted.Noted()
+    monkeypatch.setattr(noted, "NOTED", notes)
+    engine, writer = Engine(), checkpoints.scene.writer
+    assert grant(checkpoints, writer.id)[0] == 200
+    first = automatic(checkpoints, 67, engine)
+    assert ask(checkpoints, writer, 67)[0] == 200
+    assert state(checkpoints, first)[:2] == ("cancelled", "superseded")
+    assert notes.take()[0] == [(UUID(repo_id(checkpoints)), 67)]
+    second = automatic(checkpoints, 68, engine)
+    monkeypatch.setattr(requests, "_ENDED_PULL", "SELECT 1 / 0 WHERE %s IS NOT NULL")
+    status, body = ask(checkpoints, writer, 68)
+    assert (status, body["state"]) == (200, "queued")
+    assert state(checkpoints, second)[:2] == ("cancelled", "superseded")
+    assert notes.take()[0] == []
+
+
 def test_without_a_writer_nothing_is_claimed(checkpoints: Checkpoints) -> None:
     """The shipped state (ADR-1660 section 7): no write credential, so every request waits queued as it is."""
     ident = queued(checkpoints, 32)
@@ -1584,6 +1605,52 @@ def test_a_restart_during_an_outage_keeps_the_reason_a_request_ends_with(checkpo
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("failed", reason, executor.MAX_ATTEMPTS)
     assert len(writer.calls) == written
+
+
+@pytest.mark.parametrize("reason", sorted(requests.PASSING_ENDS))
+def test_a_stopped_worker_keeps_the_reason_a_request_waited_with(checkpoints: Checkpoints, reason: str) -> None:
+    """The hub stops twice while it runs a request GitHub gave no answer to. Red before: `lease_expired` took the place
+    of the reason, and the request ended `attempts_exhausted`, which counts against the head."""
+    clock = checkpoints.outbox.hub.clock
+    engine, writer = Engine(), Writer(answer="unclear")
+    ident = queued(checkpoints, 101, engine)
+    run(checkpoints, engine, writer)
+    attempts = 1
+    if reason == executor.READ_FAILED:
+        _fails(writer, "http_502")
+        clock.advance(executor.RECHECK_SECONDS + 1)
+        run(checkpoints, engine, writer)
+        attempts = 2
+    assert state(checkpoints, ident)[:3] == ("queued", reason, attempts)
+    for stopped in range(attempts + 1, executor.MAX_ATTEMPTS + 1):
+        running(checkpoints, ident, timedelta(seconds=-1))
+        assert run(checkpoints, engine, writer) == 1  # only taken back: it waits longer with every attempt
+        assert state(checkpoints, ident)[:3] == ("queued", reason, stopped)
+    audited = [row[3] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
+    expired = [row["reason"] for row in audited if row["event"] == "lease_expired"]
+    assert expired == [reason] * (executor.MAX_ATTEMPTS - attempts)
+    writer.merged_at = lambda request: None  # type: ignore[method-assign]
+    clock.advance(4 * executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("failed", reason, executor.MAX_ATTEMPTS)
+    assert len(writer.calls) == 1
+
+
+def test_a_stopped_worker_leaves_no_other_reason_behind(checkpoints: Checkpoints) -> None:
+    """What the request waited for before its claim is over, and what the worker met nobody recorded; a cancel that
+    marked it while it ran stops it, whatever it waited with."""
+    desk, engine = checkpoints.outbox.desk, Engine()
+    ident = queued(checkpoints, 102, engine)
+    for reason, cancelled, left in (
+        (executor.UNWRITTEN, False, "lease_expired"),
+        (executor.UNCLEAR, True, executor.MERGE_UNCONFIRMED),
+    ):
+        desk.execute(
+            "UPDATE hub.merge_request SET reason = %s, cancel_requested = %s WHERE id = %s", reason, cancelled, ident
+        )
+        running(checkpoints, ident, timedelta(seconds=-1))
+        run(checkpoints, engine, Writer(on=False))
+        assert state(checkpoints, ident)[:2] == ("queued", left)
 
 
 def test_an_unknown_scope_names_the_writer_where_no_missing_answer_came_before(checkpoints: Checkpoints) -> None:

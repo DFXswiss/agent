@@ -909,18 +909,43 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
         return True
     try:
         with pool.connection() as connection:
-            counts = {recipient: store.counted(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+            counted = _counted(connection, listed)
     except Exception:  # after the commit: a failing announcement never turns the request into an error
         LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
         return False
+    _publish(counted)
+    return True
+
+
+def publish_rows_on(rows: Iterable[Notification], connection: Connection) -> bool:
+    """`publish_rows` for a caller that holds a connection and committed the rows before its transaction on it began
+    (`agent_hub.push.store.counted`): the counts are read on that one, in a savepoint, so a count that cannot be read
+    leaves the caller's transaction whole."""
+    listed = list(rows)
+    try:
+        with connection.transaction():
+            counted = _counted(connection, listed)
+    except Exception:
+        LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
+        return False
+    _publish(counted)
+    return True
+
+
+def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
+    """The rows with the unread count of their recipient and when it was counted, read once per recipient."""
+    counts = {recipient: store.counted(connection, recipient) for recipient in {n.recipient_id for n in rows}}
     counted = []
-    for notification in listed:
+    for notification in rows:
         unread, at = counts[notification.recipient_id]
         counted.append(replace(notification, unread=unread, counted_at=at))
+    return counted
+
+
+def _publish(counted: list[Notification]) -> None:
     for notification in counted:
         publish(Audience("user", notification.recipient_id), FRAME, notification.frame())
     sender.deliver([notification for notification in counted if notification.read_at is None])
-    return True
 
 
 def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
