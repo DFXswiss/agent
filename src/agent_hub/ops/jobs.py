@@ -16,8 +16,8 @@
   ends. It asks no source itself. A job of its own, so a report reads no device again and neither holds up the other.
 - `ops.alerts` (every `ALERTS_SECONDS`, and at once when it is woken): stores the items of the firing alerts
   (`agent_hub.ops.alerts`) from the states the jobs `alerts.evaluate` and `alerts.connections` stored. The first wakes
-  it after every commit, the second after one that changed the list. It judges no rule itself. When the evaluation stops, a pass is due at the moment the last one ends, so the lines turn grey in
-  time.
+  it after every commit, the second after one that changed the list. It judges no rule itself. When the evaluation
+  stops, a pass is due at the moment the last one ends, so the lines turn grey in time.
 - `ops.log_access` (every `collect.LOG_ACCESS_SECONDS`): asks the log store once whether it answers the hub's login. A
   job of its own, so a slow log store never holds up the collection. The query runs before the transaction. The log
   store cannot announce that it no longer answers, so its state is as old as the last query. The row holds only the

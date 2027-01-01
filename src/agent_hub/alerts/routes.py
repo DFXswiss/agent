@@ -5,8 +5,8 @@
 | `GET /v1/platform/alerts` | `platform:admin`: every rule, with the series that are not in order first |
 
 The answer is the rows the jobs `alerts.evaluate` and `alerts.connections` stored (`hub.alert_state`), in their stored
-order; nothing is evaluated here. A row carries its identifiers of devices as labels, and `device_name` the name of the device `device` for display.
-A reader shows a row as unknown from `stale_at` on.
+order; nothing is evaluated here. A row carries its identifiers of devices as labels, and `device_name` the name of the
+device `device` for display. A reader shows a row as unknown from `stale_at` on.
 """
 
 from __future__ import annotations
