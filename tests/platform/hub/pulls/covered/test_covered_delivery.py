@@ -501,6 +501,48 @@ def test_a_registration_whose_head_a_read_alone_names_counts_by_its_own_time(
     assert walked() == (False, None)
 
 
+def test_an_ended_link_of_the_repository_before_holds_back_no_registration_in_the_one_that_has_the_name(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4914 (to-do 01a2d03b-ae3f-74f4-a612-80c67d66b27d): whether the platform knows a pull request as
+    ended was asked of every link that names the repository and the number, also of one from before another repository
+    took the name. Such an ended link alone kept a fresh registration in the repository that has the name now, which
+    has no link yet, from being taken in. A link counts from the time the name was taken on, as for the end a device
+    reports. Red before: the pull request stayed one the platform did not create."""
+    monkeypatch.setattr(created, "STATE", created._State())
+    monkeypatch.setattr(core_store, "review2_model", lambda repo, base: None)
+    covered.facts = {NAME: fact(github_id=71)}
+    covered.reach(HOME, NAME)
+    covered.pass_()
+    registered(covered, 12, covered.task(1), "b")
+    opened(covered)
+
+    def walked() -> Any:
+        """A hub that starts walks over every registration again."""
+        created.STATE.walks = created._State().walks
+        created.run_job(covered.context)
+        return covered.pull(12, "state, platform")
+
+    assert walked() == ("open", True)
+    # its link ends, and GitHub gives the name to another repository
+    ended = "UPDATE hub.pr_link SET outcome = 'closed', outcome_at = %s, outcome_seen_at = %s"
+    covered.writer.execute(ended, (covered.clock(), covered.clock()))
+    covered.facts = {NAME: fact(github_id=72)}
+    covered.reach(HOME, NAME)
+    covered.pass_(60)
+    other = Repo("Invented-Org", "Tool", 72, 70, "Organization", True, "main", None, 0)
+    other.refs |= {"refs/heads/feature": HEAD, "refs/heads/main": "d" * 40}
+    hand(covered, "pull_request", gh.pull_request(other, pull(), "opened", 1000))
+    assert walked() == ("open", False)
+    # the platform registers the pull request of that number in the repository that has the name: no link names it yet
+    covered.clock.advance(1)
+    later = covered.task(2)
+    covered.recorded_pull(NAME, 12, later)
+    noted = registered(covered, 12, later, "c", named=False)
+    covered.writer.execute("UPDATE hub.pull_record_pull SET noted_by = %s, head_at = %s", (noted, covered.clock()))
+    assert walked() == ("open", True)
+
+
 def test_an_older_list_of_the_installations_never_takes_back_the_repository_the_reader_learned(
     covered: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

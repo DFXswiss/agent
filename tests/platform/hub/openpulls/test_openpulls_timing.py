@@ -6,7 +6,7 @@ ended main sessions and 2,000 hosted orchestrators of other users) and `ENDED_OR
 that ended (they stay stored, E-66, and the listing must not read them), measured by the same timer around the hub
 app's whole ASGI stack. `delivered` is measured from an undelivered order each time: the reset sets it undelivered
 again outside the timer. The notice record the guard's sweep writes with an order or a count is measured per call
-(its own test)."""
+(its own test), and so are the two statements that find and take back the orders of formerly responsible tasks."""
 
 from __future__ import annotations
 
@@ -32,6 +32,8 @@ from tests.platform.hub.quiet import quiet
 
 ORDERS = 100
 ENDED_ORDERS = 20_000
+EARLIER = 1_000
+"""The handed orders of the measured head (one an hour: six weeks at one head), which the guard reads past."""
 CHANGES, CHECKS = 1_000, 50
 """The changes and the check runs of the head of each measured pull request, read by `wakes` beside its next step."""
 ORDERS_SEEDED = (
@@ -196,6 +198,68 @@ def test_the_reads_of_the_next_step_stay_below_their_maximum(
             started = time.perf_counter()
             call()
             spent.append(time.perf_counter() - started)
+        spent.sort()
+        print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
+        assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+
+
+@pytest.mark.timing
+def test_taking_back_the_orders_of_former_tasks_stays_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`store._FORMER`, which every pass asks once per own pull request, and `store._RETIRE` of everything it finds,
+    each in a transaction of its own with the wait for the pool's connection and the commit (ADR-1191 section 6). The
+    measured head has `EARLIER` handed orders of its task and one order on offer to the idle session of each of the
+    other `ORDERS` - 1 tasks, beside everything `_orders` seeds. The orders are put on offer again outside the timer."""
+    repo = _orders(ops, owner)
+    [(task, head)] = ops.desk.rows(
+        "SELECT task_id, head_sha FROM hub.core_pull_order WHERE repo_id = %s AND number = 1", repo
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+        " next_step) SELECT gen_random_uuid(), org_id, repo_id, 1, %s, task_id, 'notice', session_id, ordered_at,"
+        " next_step FROM hub.core_pull_order WHERE repo_id = %s AND number BETWEEN 2 AND %s",
+        (head, repo, ORDERS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+        " next_step, delivered_at, delivered_by) SELECT gen_random_uuid(), o.org_id, o.repo_id, 1, o.head_sha,"
+        " o.task_id, 'notice', o.session_id, o.ordered_at - make_interval(hours => n), o.next_step,"
+        " o.ordered_at - make_interval(hours => n), %s FROM hub.core_pull_order o, generate_series(1, %s) n"
+        " WHERE o.repo_id = %s AND o.number = 1 AND o.task_id = %s",
+        (ops.device.id, EARLIER, repo, task),
+    )
+    quiet(migrated_db, *(f"hub.{table}" for table in ORDERS_SEEDED))
+    pool, now = ops.hub.pool, _now(ops) + LATER
+    place = (list(store.ENDED), UUID(repo), 1, head, task)
+    found = ops.desk.rows(
+        "SELECT id FROM hub.core_pull_order WHERE repo_id = %s AND number = 1 AND task_id <> %s", repo, task
+    )
+    orders = [row[0] for row in found]
+    assert len(orders) == ORDERS - 1
+
+    def former() -> None:
+        with transaction(pool) as connection:
+            assert len(connection.execute(store._FORMER, place).fetchall()) == ORDERS - 1
+
+    def retire() -> None:
+        with transaction(pool) as connection:
+            assert len(connection.execute(store._RETIRE, (now, orders)).fetchall()) == ORDERS - 1
+
+    def offered() -> None:
+        ops.desk.execute("UPDATE hub.core_pull_order SET retired_at = NULL WHERE id = ANY(%s)", orders)
+
+    resets: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (
+        (f"_FORMER ({ORDERS - 1})", former, lambda: None),
+        (f"_RETIRE ({ORDERS - 1})", retire, offered),
+    )
+    for name, call, reset in resets:
+        spent: list[float] = []
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - started)
+            reset()
         spent.sort()
         print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
         assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
