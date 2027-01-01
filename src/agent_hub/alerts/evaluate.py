@@ -13,7 +13,10 @@ worst and of these the longest lasting; with more, the rule's own row is listed 
 before, so neither a change between two evaluations nor a gap can falsify it: the series is `pending` since that begin
 until the rule's `for` has passed, then `firing` since the evaluation that found it so. A firing period goes on while
 its begin is not before the one this violation gives; an earlier one belongs to a violation that is over, so it ends and
-the new one begins with this evaluation.
+the new one begins with this evaluation, at the very time the history keeps as the end of the old one (`follow`).
+
+**The time of an evaluation** never goes backwards (`time_of`): the clocks of two hub processes differ a little, and a
+violation that was found to have lasted its `for` must not be too short for it in the evaluation after.
 
 **No data is never in order.** A rule the hub does not evaluate, or whose input is missing or old, is `no_data` with its
 reason, and its series are listed no more. `stale_at` is `STALE_SECONDS` after the evaluation: a reader shows a row that
@@ -71,6 +74,12 @@ def rank(state: State, severity: rules.Severity) -> int:
     if state == "firing":
         return 0 if severity == "critical" else 1
     return {"pending": 2, "no_data": 3, "ok": 4}[state]
+
+
+def time_of(clock: datetime, before: Mapping[Key, Row]) -> datetime:
+    """The time of an evaluation that follows the rows `before`: the clock of this process, or the time they were
+    evaluated at when that is later (module docstring)."""
+    return max([clock, *(row.evaluated_at for row in before.values())])
 
 
 class _Pass:
@@ -228,6 +237,14 @@ STORE = (
     " evaluated_at = excluded.evaluated_at, stale_at = excluded.stale_at"
 )
 
+ENDS = (
+    "SELECT (SELECT h.changed_at FROM hub.row_history h WHERE h.table_name = 'alert_state'"
+    " AND h.xact = pg_catalog.txid_current() AND h.row_key = jsonb_build_object('rule', n.r, 'labels', n.l::jsonb)"
+    " ORDER BY h.changed_at DESC LIMIT 1)"
+    " FROM unnest(%s::text[], %s::text[]) WITH ORDINALITY AS n (r, l, i) ORDER BY n.i"
+)
+"""When the firing periods of these rows that ended in this transaction did, as the history keeps it."""
+
 
 def load(connection: Any) -> dict[Key, Row]:
     """The rules' own rows and the listed ones."""
@@ -240,3 +257,23 @@ def store(connection: Any, rows: Collection[Row]) -> None:
     if rows:
         columns = zip(*map(astuple, rows), strict=True)  # the fields of a row are in the order of `STORE`
         connection.execute(STORE, [list(column) for column in columns])
+
+
+def follow(connection: Any, before: Mapping[Key, Row], rows: Collection[Row]) -> list[Row]:
+    """The same rows; a firing period that takes the place of another begins at the time the history keeps as the end of
+    that one. Its trigger keeps the changed columns alone and dates them by PostgreSQL's clock, so the old period is
+    ended first, with its state and begin, and the new one begins at that date."""
+    over = [
+        row
+        for row in rows
+        if row.state == "firing"
+        and (last := before.get(row.key)) is not None
+        and last.state == "firing"
+        and last.since != row.since
+    ]
+    if not over:
+        return list(rows)
+    store(connection, [replace(row, state="ok", rank=rank("ok", "warning"), listed=False) for row in over])
+    keys = ([row.rule for row in over], [row.labels for row in over])
+    ends = dict(zip([row.key for row in over], connection.execute(ENDS, keys).fetchall(), strict=True))
+    return [replace(row, since=ends[row.key][0]) if row.key in ends else row for row in rows]

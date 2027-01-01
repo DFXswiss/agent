@@ -23,7 +23,8 @@ All a pass says about connections comes from one read (`inputs.presences`): a ch
 pass as a whole, whatever its stamp. The time of the pass is taken right before that read, by the hub's clock, which
 also stamps the presence rows: a heartbeat the read does not hold may be newer than that time, so its device is not
 taken for silent. PostgreSQL's clock would be a second one. A loss stamped between the two begins a moment after the
-pass. ADR-4754 lists every order of events with its result.
+pass. Where the stored rows were evaluated later than that time, by a hub process whose clock is ahead, the pass takes
+theirs (`evaluate.time_of`). ADR-4754 lists the orders of events with their results.
 
 A short pass that changes nothing in the list stores nothing: a page is told of no such pass, so the row it shows would
 end for it before the stored one. The whole pass renews every row and tells the new times. A row that had ended is news.
@@ -101,11 +102,12 @@ def run(context: Any) -> bool:
         if not _turn(connection, EVALUATE_LOCK):
             return False
         window = timedelta(seconds=context.config.device_online_seconds)
-        now = context.clock()  # before the read, never after it (module docstring)
+        clock = context.clock()  # before the read, never after it (module docstring)
         presences = inputs.presences(connection)
         before = evaluate.load(connection)
+        now = evaluate.time_of(clock, before)
         found = inputs.read(connection, now, context.config, inputs.connections(presences, now, window))
-        rows = evaluate.evaluate(rules.RULES, found, before, now)
+        rows = evaluate.follow(connection, before, evaluate.evaluate(rules.RULES, found, before, now))
         evaluate.store(connection, rows)
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall()
     wake(ALERTS_JOB)
@@ -124,19 +126,21 @@ def run_connections(context: Any) -> bool:
             wake(CONNECTIONS, after=BUSY_SECONDS)
             return False
         window = timedelta(seconds=context.config.device_online_seconds)
-        now = context.clock()  # before the read, never after it (module docstring)
+        clock = context.clock()  # before the read, never after it (module docstring)
         presences = inputs.presences(connection)
         before = evaluate.load(connection)
         if not before:
             others = [rule for rule in rules.RULES if rule is not rules.DISCONNECTED]
-            before = {row.key: row for row in evaluate.unknown(others, now)}
+            before = {row.key: row for row in evaluate.unknown(others, clock)}
             evaluate.store(connection, before.values())
         own = {key: row for key, row in before.items() if row.rule == rules.DISCONNECTED.id}
+        now = evaluate.time_of(clock, own)
         found = rules.Inputs(None, {}, rules.Devices(inputs.connections(presences, now, window)))
         rows = evaluate.evaluate([rules.DISCONNECTED], found, own, now)
         ended = any(row.listed and row.stale_at < now for row in own.values())  # the page shows these as unknown
         changed = ended or evaluate.changed(own, rows)
         if changed:
+            rows = evaluate.follow(connection, own, rows)
             evaluate.store(connection, rows)
             admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall()
     if changed:
@@ -191,7 +195,8 @@ def _missed(presences: Presences, before: Rows, now: datetime, window: timedelta
     """The devices that are lost, back or gone at `now` and were not so in the rows `before`, `SETTLES` or more after
     the event of that change: no pass of `alerts.connections` stored it. It counts less than was missed: changes between
     two passes that cancel each other leave no difference, a change a whole pass finds earlier is stored and differs no
-    more, and while the list is full nobody knows whether a device that is new to it was lost before."""
+    more, and with more than `evaluate.SERIES_MAX` lost devices one outside the list has no row: nobody knows whether
+    one that is new to the list was lost before, and one that is back or gone without having been listed is not seen."""
     last = before.get((rules.DISCONNECTED.id, evaluate.RULE_ROW))
     if last is None:
         return []

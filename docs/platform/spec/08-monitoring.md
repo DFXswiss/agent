@@ -1593,12 +1593,14 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   A device is lost since its connection ended or since its last heartbeat was older than 30 s, whichever was earlier, and never before its newest certification; every pass takes that from the stored times anew.
   It is pending for ten minutes from then on, and then firing.
   So a device that connects and is lost again between two passes waits for the whole `for` again, and the period in which it fired is kept until the pass that finds so.
-  After a stop of the hub for ten minutes or longer a device that is not back at the first pass fires at once.
-  A pass reads each connection once: what is committed after that read belongs to the next pass as a whole, whatever its stamp ([ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md) has the table of every order).
+  After a stop of the hub for ten minutes or longer a device that is not back at the first pass fires at once; after a crash, which stamps no end, up to 30 s later.
+  The time of a pass never goes backwards: it is the later one of its clock and the time the stored rows were evaluated at.
+  A firing period that takes the place of another begins at the very time that one ended.
+  A pass reads each connection once: what is committed after that read belongs to the next pass as a whole, whatever its stamp ([ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md) has the table of the orders).
   A pass of this job that changes nothing in the list stores and tells nothing; the pass once a minute renews every row.
   On an empty or restored database the first event is judged too; until the first pass over every rule the others are `no_data` and ended, so the evaluation counts as unknown, while the state of the device itself is shown.
 - The pass once a minute is the safety net for the connections: a device that was certified, left or changed its connection and that it finds 15 s or more later is logged as a defect, `metric agent_alert_connection_missed_total` with the ID of the device.
-  The count is a lower bound: changes between two passes that cancel each other, a change a whole pass finds within those 15 s and a loss while more than 20 devices are lost are not logged (ADR-4754 has the table).
+  The count is a lower bound: changes between two passes that cancel each other, a change a whole pass finds within those 15 s and, while more than 20 devices are lost, a loss and the return or leaving of a device outside the list are not logged (ADR-4754 has the table).
 
 **Inputs.**
 

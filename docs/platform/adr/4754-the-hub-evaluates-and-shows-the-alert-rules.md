@@ -66,11 +66,17 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
     Every pass takes that begin anew, and the state follows from it alone: pending until the rule's `for` has passed since then, firing from then on.
     A reconnect and a loss in between move the begin by themselves, so the violation is pending again.
     A firing period ends with the pass that stores so: when the device is connected or has left, when its loss is pending again, or when the period began before the present loss could fire; then the next one begins with that pass.
+    The end of the old one and the begin of that next one are one value: the time the history trigger gives the old one.
+    The trigger serves all tables, keeps the changed columns alone and takes PostgreSQL's clock, so the pass ends the old period first and begins the new one at the time it finds in `hub.row_history`.
+    Where that clock is behind the hub's by more than the new loss is over the `for`, the next pass splits the new period once more, again without a gap.
     The time it ends at is therefore that of this pass, not that of the reconnect.
     The state comes from one read, since two reads of one transaction may see different states, and the time of the pass is taken right before that read.
     It is the clock of the hub, which also stamps every connect, heartbeat and end; the time of a PostgreSQL statement beside them would compare two clocks.
     Where the clocks of two hub processes differ, the begin of a loss is off by that difference, as the window of the heartbeat is for every other reader of it.
+    The time of a pass never goes backwards: when the stored rows were evaluated later than its own clock says, it takes their time, so a violation that fired is not too short for the next pass.
+    After a process whose clock was ahead the time therefore stands still until the other clocks have reached it.
     After a stop of the hub for ten minutes or longer the first pass shows every device that is not back yet as firing at once: it was lost that long.
+    After a crash nobody stamped the end of the connections, so a loss begins 30 s after the last heartbeat and fires up to 30 s later than after an orderly stop.
     A table of transitions was the alternative; the stored times are enough for this rule.
     The first event of an empty or restored database is judged too; the other rules are then stored without data and already ended, so the evaluation is shown as unknown until its first pass, and the device with its fresh state.
     The signal and the wake stay in their process, so no message exists that a hub process of an older release could refuse; such a process leaves the rule to the pass once a minute.
@@ -80,7 +86,9 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 
 For both jobs alike: what is committed before the read of a pass belongs to it, what is committed later to the next one, whatever its stamp.
 "Lost" is a pending violation since the begin of the newest loss, "period kept" the end of a firing one.
+"In order" is the device: when the last active device left, the rule itself has nothing to judge and is `no_data`.
 `test_every_order_of_a_change_and_a_pass` runs each row with both jobs.
+An order without a row follows from the same two facts: what the read holds and the begin of the loss it gives.
 
 | Before the pass | Committed before the read | Committed after the read | This pass stores | The next pass stores |
 |---|---|---|---|---|
@@ -89,6 +97,10 @@ For both jobs alike: what is committed before the read of a pass belongs to it, 
 | connected, heartbeat too old | - | end of the silent connection | lost since it was too old | the same |
 | connected, heartbeat too old | - | heartbeat or connect, then end | lost since it was too old | lost since that end |
 | connected, heartbeat too old | - | a later heartbeat that is too old as well | lost since it was too old | lost since the later one was too old |
+| connected, heartbeat too old | heartbeat or connect | - | connected | connected |
+| connected, heartbeat too old | end of the silent connection | - | lost since it was too old | the same |
+| connected | the device leaves | - | in order | in order |
+| connected | - | the device leaves | connected | in order |
 | connected | end | - | lost since that end | the same |
 | connected | - | end, also stamped before the pass | connected | lost since that end |
 | connected | end, connect | - | connected | connected |
@@ -98,7 +110,10 @@ For both jobs alike: what is committed before the read of a pass belongs to it, 
 | pending, not due | - | - | as before | as before |
 | pending, not due | - | connect | as before | connected |
 | pending, not due | - | connect, end | as before | lost since that end |
-| pending | the device leaves | - | in order | in order |
+| pending, not due | connect | - | connected | connected |
+| pending, not due | connect, end | - | lost since that end | the same |
+| pending, not due | the device leaves | - | in order | in order |
+| pending, not due | - | the device leaves | as before | in order |
 | firing | connect | - | connected, period kept | connected |
 | firing | - | connect, also stamped before the pass | firing as before | connected, period kept |
 | firing | connect, end | - | lost since that end, period kept | the same |
@@ -108,6 +123,7 @@ For both jobs alike: what is committed before the read of a pass belongs to it, 
 | firing | connect, end ten minutes ago, no pass since; also stamped before the period began | - | firing since this pass, period kept | the same |
 | firing | the device leaves | - | in order, period kept | in order |
 | firing | - | the device leaves | firing as before | in order, period kept |
+| firing | the device leaves and is certified again | - | lost since that certification, period kept | the same |
 | firing, silent | end of the silent connection | - | firing as before | the same |
 | firing, silent | heartbeat | - | connected, period kept | connected |
 | firing, silent | - | heartbeat | firing as before | connected, period kept |
@@ -126,7 +142,9 @@ For both jobs alike: what is committed before the read of a pass belongs to it, 
 Three limits belong to it:
 
 - A heartbeat that is stored late with an old stamp moves the begin of a loss nobody ended yet by up to the time it waited.
-  A firing period goes on unless the loss is then shorter than the `for`; `stream.presence_expire` ends a silent connection within seconds, so that needs a hub whose expiry stood still for ten minutes.
+  A firing period goes on only when it began at the new begin plus the `for` or later.
+  One that began earlier ends with that pass, and if the loss is older than the `for` by then the next one begins there.
+  `stream.presence_expire` ends a silent connection within seconds, so that needs a hub whose expiry stood still for ten minutes.
 - With more than 20 lost devices one outside the list has no row, so it is not shown as firing and keeps no period until it moves up; its violation then counts since it was lost.
 - A silent device that is heard again before its connection is ended is told by no event; the pass once a minute finds it connected.
 
@@ -136,10 +154,11 @@ The count is a lower bound:
 
 | The pass of `alerts.evaluate` finds | Logged |
 |---|---|
-| a device that is lost, back or gone and was not so in the stored rows | yes, 15 s or more after the event, also when it was stamped before the last evaluation |
+| a device that is lost, back or gone and was not so in the stored rows, but for the two cases of a full list below | yes, 15 s or more after the event, also when it was stamped before the last evaluation |
 | the same less than 15 s after the event | no, and never later: the pass stores it |
 | a lost device that connected and was lost again since the last evaluation, or a connected one that was lost in between | no |
 | a lost device that is new to a list that was full at the last evaluation | no: nobody knows whether it was lost before |
+| a device that is back or gone and was lost outside a full list, with more than 20 lost devices | no: it had no row |
 | a silent device whose connection has not ended yet, or that is heard again before | no, its end is the event |
 | a change whose event is still on its way after 15 s, or was lost with a hub process that stopped | yes |
 
