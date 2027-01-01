@@ -205,7 +205,10 @@ REASON_TEXTS: dict[str, str] = {
         "The hub ordered the merge of the base into this pull request, but no new head came within 30 minutes; merge"
         " the base into the pull request."
     ),
-    "read_failed": "The hub could not read from GitHub whether the pull request merged.",
+    "read_failed": (
+        "One or more earlier reads from GitHub whether the pull request merged failed; the last one may have found no"
+        " merge."
+    ),
     "unclear": "GitHub gave no clear answer to the merge; one request waits and tries again at most three times.",
     "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",
     "act_no_access": "GitHub gives the person's account no right to merge here.",

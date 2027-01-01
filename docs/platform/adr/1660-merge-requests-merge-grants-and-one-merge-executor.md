@@ -165,6 +165,9 @@ What existed before this decision:
 - After an unclear answer the request waits longer with every attempt before it is taken again: 1, 2 and 4 minutes (`executor._LONGER`, amended by #4697), so an outage of some minutes does not use up its attempts within seconds.
 - After three attempts, and only after that read found no merge, the request ends `failed`: with `unclear` when GitHub gave the last write no clear answer, with `read_failed` when the reads after that write failed until the last one, else with `attempts_exhausted`.
 - When that read itself fails (GitHub does not answer, or the App cannot see the repository), the request is never written again: it returns to `queued` with the reason `read_failed` and is taken again after the same wait, a cancel ends it, and after three attempts it ends `failed` with `read_failed`.
+- When that read cannot begin because the hub does not know the repository scope yet (`scope_unknown`, after a restart), the request returns to `queued` without an attempt and keeps the reason `unclear` or `read_failed` it waited with; every other reason becomes `writer_unavailable`.
+  So a restart of the hub during an outage does not turn its end into `attempts_exhausted`, which counts against the head.
+- The last counted attempt names the end: two drops of the merge queue and then one failed read end with `read_failed`.
 - An end with `unclear` or `read_failed` says nothing about the head, so auto-merge does not count it and orders the head again (`requests.PASSING_ENDS`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10 point 6).
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
   Amended after Review 2 of #4187 at 515e2272 ([E-93](../KONZEPT.md#e-93) points 3 and 8): no refusal reads GitHub, neither where no write was sent nor after one.
@@ -231,6 +234,7 @@ What existed before this decision:
   | `L` | no writer is available, no cancel, no proof | waits like every ordinary request; the proof ends it `merged` (first row, note 12) |
   | `L` not marked, without proof | the claim's read of GitHub fails at the third attempt or later | `failed` with `read_failed` at once, no wait; at an earlier attempt back with `read_failed` |
   | `L` marked by a cancel, also while the read runs | the claim's read of GitHub fails, or the writer does not know the scope yet (`scope_unknown`) | `merged` where the proof is there; else `S`, from then (notes 12 and 16) |
+  | `L` marked by a cancel, also while the read runs | the claim's read of GitHub at the third attempt or later finds no merge | `merged` where the proof is there; else `S`, from then (note 19) |
   | `R` | the lease is taken back, with or without a writer | `S`: it waits from then for the facts, `merged` with them, `cancelled` after the wait, never read at GitHub (note 12) |
   | a request a cancel marked while it ran | the write's answer is unclear | `S` with one more attempt, from then; never written again (note 12) |
   | a request without an attempt that a cancel marked after the last check of its claim saw none | the claim stops before a send (check before the send fails, writer cannot begin, merge queue returns it unmerged) | `cancelled` at once, as that check would have ended it (note 18) |
@@ -332,14 +336,16 @@ What existed before this decision:
   The same holds where a check of the claim itself sees the cancel: the earlier write may land after the claim's read, and the hub's reader may learn of it only after that check (follow-up of #4907, point 1); before, GitHub's answer of that claim ended the request `cancelled` at once for good unless the reader's row showed the merge by then.
   The check of the base before the write (`executor._based`) settles a cancel that came after the second check in the same way, with or without an attempt, before it judges the base; before the review of #4997 (point 2), the request went back to wait for the base or as `facts_pending` with its mark, and without a writer no pass ended it.
   Before, the check right before the send (`_proof`, `_proof_lost`) put such a request back to `queued` with its mark when the kept facts moved or the merge owner's authority went, and so did `_out_of_queue` for a freeze, a gone authority or missing facts of a release that the look found; without a writer and without proof it never ended.
+  Note 19: new with Review 2 of #4825; before, `executor._exhausted` judged the claim's row from before the cancel and ended the request `failed`.
+  With `unclear` or `read_failed` auto-merge counts that end nowhere, so it ordered the head again although it was cancelled.
 
   Properties that hold for every order of these events:
 
   - a merge proven before the request ended is recorded `merged` on exactly one request of the pull request, at exactly its pinned head, also where the proof arrives before the settlement and the person approves again, and where the settlement and the approval run at the same moment;
   - without proof no request is ever recorded `merged`;
   - the uncertainty of a request ends only by the proof, by GitHub's own answer read at a claim (`executor._retried`), by its deadline or by the person's next own order, never at once by a cancel alone, also one that came while its worker ran, with or without a writer;
-    after GitHub's answer showed no merge, an `L` without a cancel mark goes on as an ordinary request and may end at once: `failed` with `attempts_exhausted` (or `unclear`) at its last attempt (`_exhausted`);
-    a cancel during that claim makes it `S` where a check of the claim sees the cancel or the claim stops before a send (note 18), but at the last attempt `_exhausted` ends it `failed` right after that read, before any check, also where a cancel marked it while the read ran;
+    after GitHub's answer showed no merge, an `L` without a cancel mark goes on as an ordinary request and may end at once: `failed` with `attempts_exhausted` (or `unclear` or `read_failed`) at its last attempt (`_exhausted`);
+    a cancel during that claim makes it `S` where a check of the claim sees the cancel, where the claim stops before a send (note 18) and, at the last attempt, where the cancel came while that read ran (note 19);
     without proof and without GitHub's answer, an `L` without a cancel mark whose claim's read of GitHub fails at its third attempt or later ends `failed` with `read_failed` at once, without a wait (`executor._unread`, the rule of `read_failed` above; Review 2 of #4464);
   - every state of `W`, `S`, `R`, `P`, `P+c` and `Pw`, and every marked `L`, may be ended once its wait passed, without a writer and through a freeze, once no lease that holds blocks it:
     from then a pass may end it, but the bounds and the order of note 17 decide which pass does;

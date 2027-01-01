@@ -40,6 +40,7 @@ class _Holder:
         self.lock = threading.Lock()
         self.provider: DfxAppProvider | None = None
         self.refusal: str | None = None
+        self.before_use: Callable[[DfxAppProvider], None] | None = None
 
 
 _HOLDER = _Holder()
@@ -79,8 +80,19 @@ def build(config: Any, pool: Any, *, fetch: Fetch = socket_key.fetch, **options:
     )
 
 
+def before_use(call: Callable[[DfxAppProvider], None] | None) -> None:
+    """Run `call` with each provider before the process may use it (`configure`); None ends that. The hub and the mirror
+    process give a new provider the quota the other one knows this way (`agent_hub.mirror.link`, ADR-4716)."""
+    with _HOLDER.lock:
+        _HOLDER.before_use = call
+
+
 def configure(provider: DfxAppProvider | None, refusal: str | None = None) -> None:
     """Set the provider of the process (the job, and tests); None removes it, with the reason of a failed build."""
+    with _HOLDER.lock:
+        call = _HOLDER.before_use
+    if provider is not None and call is not None:
+        call(provider)
     with _HOLDER.lock:
         _HOLDER.provider = provider
         _HOLDER.refusal = None if provider is not None else refusal

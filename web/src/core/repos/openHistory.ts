@@ -12,7 +12,7 @@
 import type { ChartData } from '../monitoring/series';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
-import { readFor, setPerson } from './openCounts';
+import { FORM_WG, readFor } from './openCounts';
 import { OverviewError } from './overview';
 
 /** The windows the hub answers, in days; 30 is the default. */
@@ -121,7 +121,12 @@ export function historyTarget(
   wg: string | null = null,
 ): string {
   const query = new URLSearchParams({ days: String(days) });
-  setPerson(query, person, wg);
+  // the points are stored per person and workgroup, so the workgroup goes with the person
+  if (person !== null) {
+    query.set('person', person);
+    query.set('form', FORM_WG);
+    if (wg !== null) query.set('wg', wg);
+  }
   if (age !== null) query.set('age', age);
   return `/v1/orgs/${encodeURIComponent(org)}/pulls/open-history?${query.toString()}`;
 }

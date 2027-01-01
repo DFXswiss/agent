@@ -350,6 +350,25 @@ describe('the chart of the open pull requests over time', () => {
     expect(screen.queryByTestId('monitoring.chart')).toBeNull();
   });
 
+  it.each(['none', 'hidden'])('shows and reads nothing for "%s", of whom the hub keeps no course', async (group) => {
+    const t = await taskWorld();
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { pulls_one_page: true } } as never,
+      })),
+    );
+    const queries = serve(t, () => SERIES);
+    mount(
+      t,
+      [{ path: '/o/:org/pulls', element: <OpenPullHistory org={t.org} /> }],
+      `/o/${t.org}/pulls?person=${group}`,
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByTestId('open-pulls.history')).toBeNull();
+    expect(queries).toEqual([]);
+  });
+
   it("shows the hub's own word on a stale snapshot, also against the clock of the page", async () => {
     const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
     for (const [latest, stale] of [
