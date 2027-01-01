@@ -69,7 +69,8 @@ _TAKE = (
 """The one right to tell a side of a phase: no row comes back where it was told before."""
 _CLAIM = (
     "UPDATE hub.core_branch_notice n SET attempts = least(n.attempts + 1, %(last)s), tried_at = %(now)s"
-    " FROM (SELECT o.red_id, o.side, e.branch_id FROM hub.core_branch_notice o JOIN hub.core_branch_red e ON e.id = o.red_id WHERE o.state = 'open'"
+    " FROM (SELECT o.red_id, o.side, e.branch_id FROM hub.core_branch_notice o"
+    " JOIN hub.core_branch_red e ON e.id = o.red_id WHERE o.state = 'open'"
     " AND (o.tried_at IS NULL OR o.tried_at <= %(before)s) FOR UPDATE OF o SKIP LOCKED) d"
     " WHERE n.red_id = d.red_id AND n.side = d.side"
     " RETURNING n.red_id, n.org_id, d.branch_id, n.side, n.ref, cardinality(n.told), n.attempts, n.at"

@@ -1,0 +1,74 @@
+# ADR-4979: The responsible people hear once of a red branch and once of a green one
+
+Status: Accepted (2027-01-01), under rule [E-105](../KONZEPT.md#e-105): an event brings the news, and a timer is only the net behind it.
+It builds on the red phases of [ADR-4679](4679-the-hub-names-a-red-branch-with-its-cause.md) and amends its point 11.
+
+- [KONZEPT](../KONZEPT.md): [E-105](../KONZEPT.md#e-105), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66)
+- Deviates from DESIGN.md: no
+- Summary: When a listed branch turns red, the admins of the organization and the people responsible for the pull requests in question get one notice, and one more when it is green again.
+  A key in the database keeps each of the two to one per red phase.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+Since ADR-4679 the hub knows since when a branch is red and why, and a page shows it.
+Nobody is told: a person learns of a red `develop` only by opening that page.
+A notice per commit would be no help either, because a red branch gets many commits before it is green.
+
+## Decision
+
+1. **Two notices per red phase**, `branch.red` and `branch.green`, for every listed branch of a listed core repository: `develop`, `staging` and `main` alike.
+   They name the branch, the repository and the kinds of cause, and open `/o/:org/repos/:owner/:name/branches`.
+2. **Once, by a key.**
+   `hub.core_branch_notice` has the key (red phase, side), and its row is written in the transaction that opens or ends the phase.
+   The rows of the people in `hub.notification` and the audit row come in the same transaction.
+   So neither a restart nor a second job tells it again.
+3. **Nothing in between.**
+   A new commit, another cause and a changed cause send nothing; the page shows them.
+   The green notice names every kind of cause the phase had.
+   A branch that turns red again is a new phase with two notices of its own.
+4. **A phase that is over before its first notice was sent sends both**, the red one first.
+   The rows of both are written by then, and a person who finds only the green one in the list would not know what it ends.
+5. **A cancelled run alone is told to nobody.**
+   Such a phase is `held`; when another cause joins, it is told then, once.
+   If none does, its end is told to nobody either.
+6. **The end goes only to those who heard of the begin.**
+   A branch the hub no longer follows is not green, so that end is told to nobody.
+   A phase that was red before this release has no row and sends nothing at all.
+7. **Who is responsible** follows from what the hub already stores:
+   every admin of the organization, and the responsible person of each pull request the causes name when the notice is written.
+   That person is the one of `hub.core_pull.responsible_task`: its assignee, else its owner, an agent standing for its user.
+   Only active user members of the organization are told, who are the people that may open the page.
+   No code names anybody, and the admins are changed in the organization and not by a release.
+8. **A person's own setting** is the preference `branches` of `work_notifications`, one for both notices.
+   The stored choice holds whether the feature `work_management` is on or not.
+   The switch itself is shown, answered and taken only while that feature is on, as for every key of that object, so an answer with the feature off stays as it was.
+9. **Sending** comes after the commit, by the pass of `pulls.red_branches` that judged the branch.
+   It publishes the rows as the frame `notification`, as every other kind does; neither kind is pushed to an installed app.
+   The sweep every minute sends what is left and logs a notice nobody had tried as a defect.
+   A job takes a notice with `SKIP LOCKED` and leaves it alone for 30 s after a try.
+   After five tries the notice is `failed`, with a second audit row and an error in the log; the row stays in each person's list.
+10. **Audit:** `branch.notice` with the side, the reason (`turned_red`, `cause_joined`, `checks_green`, `undelivered`), the kinds of cause and the number of people, also when that is zero.
+11. **Names from GitHub are plain data of a bounded form**: an owner and a name as GitHub allows them, and a branch of at most 255 printable ASCII characters.
+    With any other name the notice has the plain sentence without it, and opens the organization's home.
+
+## Consequences
+
+- The branches of the other covered repositories ([ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md)) send nothing, because the hub stores none of them (ADR-4679, point 2).
+- A pull request whose merge reaches the hub after the branch turned red is not named in time, so its person is not told; the admins are.
+  The same holds for the pull requests of a cause that joins later.
+- Without work management a person cannot change the preference; a choice stored before still holds.
+- A try counts as sent once the frames are published; a browser that is closed reads the row from the list.
+- Load, calculated from the code: one statement more per sweep, so one per minute.
+  A red phase costs about six statements and one insert per person when it opens, and about four and one count per person to send; its end costs the same.
+  No model takes part.
+
+## Alternatives
+
+- **A list of recipients per repository**: refused, the role of an admin and the responsible task already say who it is, and a second list would have to be kept beside them.
+- **Telling every member**: refused, most of them can do nothing about it.
+- **`agent_hub.notifications.work.notify`**: refused, it writes only for a task and only while work management is on.
+- **Looking for an earlier notice before sending**: refused, two jobs at once would both find none.
+- **Neither notice for a phase that was over early**: refused, a branch that was red for a minute may have let a broken release through, and the audit would say that somebody was told.
+- **A push to the installed app**: left out, a red branch wakes nobody at night.
