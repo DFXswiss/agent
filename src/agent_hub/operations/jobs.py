@@ -1,7 +1,7 @@
 """The jobs of the operations area (03-api.md section 12, ADR-027 section 4 `<area>/jobs.py:JOBS`).
 
 `operations.waiting` counts and stores the operations of each device that wait for their start and sends each change to
-the open pages (`agent_hub.operations.waiting.store`). What changes the figures wakes it; every `INTERVAL_SECONDS` it
+the open pages (`agent_hub.operations.waiting.run`). What changes the figures wakes it; every `INTERVAL_SECONDS` it
 looks for the operations accepted since. It is a job of its own, so a failed pass of the other one never leaves a
 backlog unseen.
 
@@ -340,5 +340,5 @@ def expire(context: Any) -> int:
 
 JOBS = (
     Job("operations.expire", INTERVAL_SECONDS, expire, initial_delay_seconds=30.0),
-    Job(waiting.JOB, INTERVAL_SECONDS, waiting.store, initial_delay_seconds=15.0, wakeable=True),
+    Job(waiting.JOB, INTERVAL_SECONDS, waiting.run, initial_delay_seconds=15.0, wakeable=True),
 )

@@ -251,6 +251,36 @@ def test_the_passes_set_never_add_up(monkeypatch: pytest.MonkeyPatch) -> None:
     assert woken == [40, 0.5, 0.5, 0.5, 0.5]
 
 
+def test_the_job_makes_at_most_two_passes_a_second_whatever_wakes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #4842: operations accepted 50 ms apart pass the limit 50 ms apart, and each set a pass of its own.
+    Here every moment wakes the job, also one that an earlier one replaced, as the loop of the jobs does it."""
+    now, woken, passes = [0], list[int](), list[int]()
+    moments = list(range(1_000, 6_000, 50))  # milliseconds: 100 operations in five seconds
+
+    def wake(_name: str, after: float = 0.0) -> bool:
+        woken.append(now[0] + round(after * 1_000))
+        return True
+
+    def store(_context: Any) -> int:
+        passes.append(now[0])
+        coming = [moment for moment in moments if moment > now[0]]
+        if coming:
+            waiting._begin_in((coming[0] - now[0]) / 1_000)
+        return 1
+
+    monkeypatch.setattr(waiting, "wake", wake)
+    monkeypatch.setattr(waiting, "store", store)
+    monkeypatch.setattr(waiting, "_set_for", [])
+    monkeypatch.setattr(waiting, "_began", [])
+    monkeypatch.setattr(waiting, "_monotonic", lambda: now[0] / 1_000)
+    waiting.run(None)
+    while woken:
+        now[0] = min(woken)
+        woken[:] = [moment for moment in woken if moment > now[0]]
+        waiting.run(None)
+    assert passes == [0, *range(1_000, 6_001, 500)]  # the last operation is counted too
+
+
 def test_the_job_leaves_a_row_a_heartbeat_writes_to_a_pass_soon(ops: Ops, begun: list[float]) -> None:
     ops.decide(ops.session()[1])
     ops.hub.clock.advance(150)
@@ -266,7 +296,7 @@ def test_the_job_leaves_a_row_a_heartbeat_writes_to_a_pass_soon(ops: Ops, begun:
 
 def test_the_backlog_is_counted_by_a_job_of_its_own_that_events_wake() -> None:
     [job] = [job for job in jobs.JOBS if job.name == "operations.waiting"]
-    assert (job.run, job.interval_seconds, job.wakeable) == (waiting.store, 30, True)
+    assert (job.run, job.interval_seconds, job.wakeable) == (waiting.run, 30, True)
     # a pass sets the moment an operation counts, so one comes between its acceptance and that moment
     assert job.interval_seconds < waiting.WAITING_LIMIT.total_seconds()
 

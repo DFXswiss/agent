@@ -24,6 +24,9 @@ frame `device_waiting` to the organizations that list the device and to the peop
 - the moment an operation passes the limit or the oldest one gets a minute older: each pass sets the time of the next
   such moment (`_next_change`).
 
+Two passes never begin within `GATHER_SECONDS` of each other (`run`), so a backlog whose operations pass the limit one
+after the other costs two passes a second and no more, and a page learns each change well within a second.
+
 The interval of the job only sets that time for operations accepted since the last pass: it is far below the limit, so
 a pass knows every operation before it counts. The value carries the hub time it was stored at (`at`), so a page that
 read a list and got a frame shows the newer of the two.
@@ -96,6 +99,8 @@ _monotonic = time.monotonic
 _lock = threading.Lock()
 _set_for: list[float] = []
 """The monotonic time of the pass set last, while it is still to come (`_begin_in`)."""
+_began: list[float] = []
+"""The monotonic time the last pass began at (`run`)."""
 
 
 @dataclass(frozen=True)
@@ -166,8 +171,21 @@ def _figures(value: Mapping[str, Any] | None) -> dict[str, Any]:
     return {key: item for key, item in shown(value).items() if key != "at"}
 
 
+def run(context: Any) -> int:
+    """The job `operations.waiting`: one pass (`store`), at most one every `GATHER_SECONDS`, whatever woke it: a moment
+    that an earlier one replaced still wakes the job, and every operation has a moment of its own. What comes sooner
+    begins when that time is over."""
+    now = _monotonic()
+    wait = _began[0] + GATHER_SECONDS - now if _began else 0.0
+    if wait > 0:
+        _begin_in(wait)
+        return 0
+    _began[:] = [now]
+    return store(context)
+
+
 def store(context: Any) -> int:
-    """One pass of the job `operations.waiting`: count, store what changed, tell the open pages and set the next pass
+    """One pass of the job: count, store what changed, tell the open pages and set the next pass
     (module docstring); how many devices changed."""
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
