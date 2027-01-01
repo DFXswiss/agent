@@ -782,11 +782,16 @@ def test_an_end_whose_ping_id_could_not_be_kept_is_told_by_the_next_tick(
     run(rig, body)
 
 
+@pytest.mark.parametrize("kept_by", ["this runner", "a runner before the release was kept"])
 @pytest.mark.parametrize("told_as", ["a release", "its last turn"])
-def test_a_told_end_is_sent_as_kept_when_an_instruction_was_handed_over_since(rig: Rig, told_as: str) -> None:
+def test_a_told_end_is_sent_as_kept_when_an_instruction_was_handed_over_since(
+    rig: Rig, told_as: str, kept_by: str
+) -> None:
     """Review of #5244: the end was told and its ID kept. An instruction of the child is marked as handed over after
     that, so a daemon started since computes the IDs of the end from that instruction. It sends the kept ID all the
-    same, as a release or not as it was kept: the parent drops the repeat, and no second ping of the end wakes it."""
+    same, as a release or not as it was kept: the parent drops the repeat, and no second ping of the end wakes it.
+    Review 2 of #5338: an end a runner kept without its release (`end_release` NULL) is a release by its kept ID, which
+    is made of the instruction of then, not of the one handed over since."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -821,6 +826,8 @@ def test_a_told_end_is_sent_as_kept_when_an_instruction_was_handed_over_since(ri
         assert await env.rows(
             "SELECT end_ping::text, end_release FROM runner.remote_child WHERE session_id = %s", child
         ) == [(end[0], told_as == "a release")]
+        if kept_by != "this runner":
+            await sql(env, "UPDATE runner.remote_child SET end_release = NULL WHERE session_id = %s", child)
 
         later = uuid7()
         await sql(

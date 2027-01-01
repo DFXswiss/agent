@@ -271,6 +271,38 @@ def test_a_lost_event_is_named_also_where_a_new_slot_begins_with_its_change(
     assert lost(caplog) == {course.TASK}
 
 
+@pytest.mark.parametrize("access", ["the same", "another one"])
+def test_a_workgroup_that_leaves_the_window_hides_no_changed_access(
+    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, access: str
+) -> None:
+    """Its last pull request ended as long ago as the window is, which is the time's doing and nobody's event. An access
+    to another workgroup that changed with it and was not told is one."""
+    scene = story.desk.scene
+    leaving, reader = story.seed.id(), str(scene.reader.id)
+    add = "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%(id)s, %(org)s, false, 0)"
+    story.seed.run(add, {"id": leaving, "org": story.seed.org})
+    grant = (
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq, inherited)"
+        " VALUES (%(wg)s, %(user)s, 'read', 0, true)"
+    )
+    story.seed.run(grant, {"wg": leaving, "user": str(scene.admin.id)})
+    window = max(history.DAYS) * 24
+    story.add(CORE, (window + 10,), (window - 1,), whose=(leaving, str(scene.writer.id)), kept=False)
+    story.complete()
+    wgs = "SELECT wgs::text[] FROM hub.pull_course"
+    assert leaving in story.desk.fleet.rows(wgs)[0][0]
+    monkeypatch.setattr(course, "TELL_SECONDS", 0.0)
+    monkeypatch.setattr(frames, "tell", lambda *_asked: None)
+    if access == "another one":
+        revoke = "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s"
+        story.seed.run(revoke, {"wg": str(scene.wg), "user": reader})
+    story.later(2 * 3600)
+    assert story.count() == 1
+    assert leaving not in story.desk.fleet.rows(wgs)[0][0]
+    course.run_job(story.context)
+    assert lost(caplog) == ({frames.PAGE} if access == "another one" else set())
+
+
 @pytest.mark.parametrize("held", ["the organization", "a row, by a hub of the release before"])
 @pytest.mark.parametrize("job", ["course", "reader"])
 def test_the_course_and_the_reader_wait_for_each_other_in_no_statement(
@@ -399,6 +431,30 @@ def test_the_pass_that_moves_the_total_into_another_slot_begins_its_count(
     count(story.desk)
     assert woken == [frames.COURSE]
     assert (read(story)["state"], read(story)["points"]) == ("building", [])
+    course.run_job(story.context)
+    check_all(story, story.desk.scene.writer)
+
+
+def test_a_slot_that_begins_after_the_settlement_is_counted_with_the_next_pass(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The total is of the slot its settlement was in, not of the one the pass ended in: the pass that moves it begins
+    the count."""
+    story.complete()
+    woken: list[str] = []
+    monkeypatch.setattr(nextstore, "wake", woken.append)
+    settle = nextstore._settle
+
+    def late(*asked: Any) -> None:
+        settle(*asked)
+        story.later(history.SLOT_SECONDS)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(nextstore, "_settle", late)
+        count(story.desk)
+    assert (woken, read(story)["state"]) == ([], "ready")
+    count(story.desk)
+    assert (woken, read(story)["state"]) == ([frames.COURSE], "building")
     course.run_job(story.context)
     check_all(story, story.desk.scene.writer)
 
@@ -702,7 +758,7 @@ def test_a_changed_count_tells_the_course_whatever_the_frame_answers(
     named: list[UUID | str] = [org, str(org)]
     frames.counted(iter(named))
     assert sent == [named]
-    assert set(frames.take()) == {org}
+    assert set(frames.take()) == {(org, frames.PAGE)}
     frames.counted([])
     assert (woken, frames.take()) == ([frames.COURSE], {})
 

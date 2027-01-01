@@ -405,6 +405,42 @@ def test_what_rests_on_facts_nothing_is_decided_on_is_shown_with_their_time_and_
     assert entry(found, "fresh_facts")["state"] == "running"
 
 
+@pytest.mark.parametrize(
+    ("setting", "kind", "before"), [("off", "not_set_off", "met"), ("on", "extra_approvals", "not_needed")]
+)
+def test_a_link_known_by_its_watch_row_alone_counts_in_the_tree(
+    checkpoints: Checkpoints, setting: str, kind: str, before: str
+) -> None:
+    """Review 2 of #5264: no involvement row ties the link, only its watch row and the work of its task; its `off` and
+    its conditions stand in the tree as those of every other link (`merging.requests.settings_of`)."""
+    task = pull(checkpoints, NUMBER)
+    desk, link = checkpoints.outbox.desk, (checkpoints.outbox.desk.wg, "w" * 43)
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        *link,
+        task,
+        uuid7(),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, now())",
+        *link,
+        setting,
+        Jsonb({"github_approvals": 1} if setting == "on" else {}),
+        checkpoints.scene.writer.id,
+    )
+    assert entry(read(checkpoints), kind)["state"] == before
+    desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, 1, %s, 'clean', now(), now(), %s, %s)",
+        *link,
+        repo_id(checkpoints),
+        NUMBER,
+    )
+    assert entry(read(checkpoints), kind)["state"] not in ("met", "not_needed")
+
+
 @pytest.mark.parametrize("changes", [{"head": NEW_HEAD}, {"base": "staging"}], ids=["another head", "another base"])
 def test_facts_of_another_head_or_base_are_never_shown(checkpoints: Checkpoints, changes: dict[str, Any]) -> None:
     pull(checkpoints, NUMBER)
