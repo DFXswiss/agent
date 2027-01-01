@@ -875,7 +875,9 @@ def _stored(records: bool) -> str:
         + _BEHIND
         + " LIMIT 1) IS NULL ELSE false END,"
         " CASE WHEN p.state = 'open' AND s.stopped AND p.ci IN ('failure', 'pending') THEN (SELECT"
-        " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion))" + _COUNTED + ") END"
+        " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion, c.completed_at))"
+        + _COUNTED
+        + ") END"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT ARRAY(SELECT e.name FROM hub.core_pull_facts f"
         f" CROSS JOIN LATERAL jsonb_array_elements_text(f.facts -> '{leftovers.KEY}') e (name)"
         " WHERE p.state = 'open' AND f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
@@ -912,7 +914,10 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
         values[-2] = tuple(values[-2])  # own
         stored = Stored(*values)
         if checks is not None:
-            judged = frozenset(derive.CheckRow(*check) for check in checks)
+            judged = frozenset(
+                derive.CheckRow(kind, workflow, name, run, result, ended and datetime.fromisoformat(ended))
+                for kind, workflow, name, run, result, ended in checks
+            )
             stored = replace(stored, superseded_by=derive.superseding(stored.ci, judged), judged=judged)
         found[pull] = stored
     return found
