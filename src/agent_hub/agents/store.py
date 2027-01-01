@@ -50,7 +50,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import fullaccess, hosted, orchestrator, proofend
+from agent_hub.agents import fullaccess, hosted, lineage, orchestrator, proofend
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
@@ -384,7 +384,14 @@ def lock_user(connection: Connection, user: UUID) -> None:
 
 
 def confirm(
-    connection: Connection, user: UUID, key_id: str, body: Confirmation, now: datetime, *, by_agent: bool = False
+    connection: Connection,
+    user: UUID,
+    key_id: str,
+    body: Confirmation,
+    now: datetime,
+    *,
+    by_agent: bool = False,
+    confirming: UUID | None = None,
 ) -> Confirmed:
     """Confirm an open pairing for `user` by the browser session of the pairing-tagged login (the passkey gesture),
     or - `by_agent` - by the active agent of an account without a passkey (KOR-62: nobody's approval to ask; refused
@@ -393,8 +400,17 @@ def confirm(
     (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
     refuses it (`400 handover_unexpected`). The new form (`own`) is checked by `check_own`; the old form (`bundle_ct`)
     only from the agent of an account without a passkey (a browser gets `409 client_outdated`). The log batches of
-    the new form are the caller's (`agents.identity`)."""
-    if by_agent:
+    the new form are the caller's (`agents.identity`).
+
+    `confirming` is an own-identity agent with full access that confirms with its own key (ADR-5003): the caller checks
+    in this transaction that it is one (`agents.steps.taken`). It gives no gesture and never the old form; the
+    certificate is its own signature over the chain the hub's rows give (`check_own`), and the row names it
+    (`confirmed_by`), so the new agent ends with it (`revoke_tree`)."""
+    if confirming is not None:
+        if body.own is None:
+            raise HubError("client_outdated")
+        lock_user(connection, user)
+    elif by_agent:
         lock_user(connection, user)
         if has_passkey(connection, user):
             raise HubError("forbidden")
@@ -434,9 +450,9 @@ def confirm(
             unchanged()
             return Confirmed(changed=False, remote=remote, pub=pub)
         raise HubError("id_conflict")
-    _check_session(connection, user, session_id, by_agent=by_agent)
+    _check_session(connection, user, session_id, by_agent=by_agent and confirming is None)
     if body.own is not None:
-        check_own(connection, user, body.pairing_id, pub, body.own)
+        check_own(connection, user, body.pairing_id, pub, body.own, confirming=confirming)
     own = body.own
     # a loopback agent claims at once; a remote agent gets the longer claim deadline from the confirmation on, an
     # orchestrator session its own (the handover still goes through the browser, the hub and the runner)
@@ -444,7 +460,7 @@ def confirm(
     connection.execute(
         "UPDATE hub.agent SET state = 'confirmed', user_id = %s, bundle_ct = %s, label_ct = %s, claim_hash = %s,"
         " handover_ct = %s, confirmed_at = %s, source = NULL, source_net = NULL,"
-        " own_identity = %s, held_identity = %s, gen = %s, cert = %s, user_ct = %s,"
+        " own_identity = %s, held_identity = %s, gen = %s, cert = %s, user_ct = %s, confirmed_by = %s,"
         f" expires_at = {deadline} WHERE id = %s",
         (
             user,
@@ -458,6 +474,7 @@ def confirm(
             None if own is None else own.gen,
             None if own is None else own.cert,
             None if own is None else own.user_ct,
+            confirming,
             now + timedelta(seconds=_claim_seconds(remote=remote, session=session_id is not None)),
             body.pairing_id,
         ),
@@ -467,9 +484,9 @@ def confirm(
 
 
 def _check_session(connection: Connection, user: UUID, session_id: UUID | None, *, by_agent: bool) -> None:
-    """The confirmation of an orchestrator session's pairing (none for another pairing): only the person
-    (`403 forbidden` for an agent, ADR-082 section 6.4), only the task owner while the session may still become the
-    orchestrator."""
+    """The confirmation of an orchestrator session's pairing (none for another pairing): the person, or the person's
+    agent with full access (ADR-5003; `403 forbidden` for the agent of an account without a passkey, ADR-082 section
+    6.4), only the task owner while the session may still become the orchestrator."""
     if session_id is None:
         return
     if by_agent:
@@ -487,21 +504,57 @@ def _raw(value: object) -> bytes | None:
     return None if value is None else bytes(cast(bytes, value))
 
 
-def check_own(connection: Connection, user: UUID, agent_id: UUID, pub: tuple[bytes, bytes], own: OwnIdentity) -> None:
+def check_own(  # noqa: PLR0917 - a certificate and what it is checked against
+    connection: Connection,
+    user: UUID,
+    agent_id: UUID,
+    pub: tuple[bytes, bytes],
+    own: OwnIdentity,
+    *,
+    confirming: UUID | None = None,
+) -> None:
     """The generation is the next one of the user (`409 agent_gen_mismatch` with it in `detail.expected`) and the
     certificate verifies under the user's registered identity for exactly this agent, keys and generation, in the
     current form (`v: 2`, ADR-432: valid in a log only where the agent is added `alongside`) or in the form that names
     the kind of access (`v: 3`, ADR-4880), then exactly the kind the hub gives this agent (`fullaccess.kind_of`): a
     person never signs full access for an agent made from a session, nor the other way round (`401 signature_invalid`
-    otherwise). The caller holds the user's lock."""
+    otherwise). With `confirming` the certificate is that agent's (`v: 4`, ADR-5003): it always names the kind, and its
+    chain, read from the rows, leads over active agents with full access to one whose certificate of full access the
+    person signed. The caller holds the user's lock."""
     expected = next_gen(connection, user)
     if own.gen != expected:
         raise HubError("agent_gen_mismatch", detail={"expected": expected})
+    if confirming is not None:
+        _check_chained(connection, user, agent_id, pub, own, confirming)
+        return
     current = (agent_format.CERT_VERSION,)
     if cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current):
         return
     kind = fullaccess.kind_of(connection, agent_id)
     if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=(), access=(kind,)):
+        raise HubError("signature_invalid")
+
+
+def _check_chained(  # noqa: PLR0917 - a certificate and what it is checked against
+    connection: Connection, user: UUID, agent_id: UUID, pub: tuple[bytes, bytes], own: OwnIdentity, confirming: UUID
+) -> None:
+    """`check_own` for a certificate the agent `confirming` signed."""
+    row = connection.execute("SELECT sig_pub FROM hub.user_identity WHERE user_id = %s", (user,)).fetchone()
+    try:
+        if row is None or not lineage.active(connection, confirming):
+            raise CryptoError("signature_invalid")
+        access = agent_format.chained_access(
+            bytes(row[0]),
+            b64u_encode(own.cert),
+            lineage.chain_from(connection, confirming),
+            agent_id=str(agent_id),
+            pub=_public_json(pub),
+            user_id=str(user),
+            gen=own.gen,
+        )
+    except CryptoError:
+        raise HubError("signature_invalid") from None
+    if access != fullaccess.kind_of(connection, agent_id):
         raise HubError("signature_invalid")
 
 
@@ -539,14 +592,21 @@ def agent_author_key(connection: Connection, user: UUID, agent_id: UUID) -> byte
     """The Ed25519 key of the user's active own-identity agent whose certificate verifies under the user's registered
     identity (`403 forbidden` otherwise)."""
     row = connection.execute(
-        "SELECT kem_pub, sig_pub, gen, cert FROM hub.agent WHERE id = %s AND user_id = %s AND state = 'active'"
-        " AND own_identity",
+        "SELECT kem_pub, sig_pub, gen, cert, confirmed_by FROM hub.agent WHERE id = %s AND user_id = %s"
+        " AND state = 'active' AND own_identity",
         (agent_id, user),
     ).fetchone()
     if row is None:
         raise HubError("forbidden")
     pub = (bytes(row[0]), bytes(row[1]))
-    if not cert_valid(connection, user, agent_id, pub, gen=int(row[2]), cert=bytes(row[3])):
+    own = OwnIdentity(int(row[2]), bytes(row[3]), b"")
+    if row[4] is not None:
+        # confirmed by another agent (ADR-5003): its certificate is that agent's
+        try:
+            _check_chained(connection, user, agent_id, pub, own, row[4])
+        except HubError:
+            raise HubError("forbidden") from None
+    elif not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert):
         raise HubError("forbidden")
     return pub[1]
 
@@ -570,7 +630,7 @@ def agent_keys(connection: Connection, agent_id: UUID) -> tuple[bytes, bytes] | 
 def agent_authors(connection: Connection, agent_ids: list[UUID]) -> dict[str, dict[str, Any]]:
     """The public description of own-identity agents (also revoked ones, whose messages stay readable): the agent's
     keys, generation and certificate and its user with the user's signing key (readers check the certificate and
-    show "Agent of <user>", ADR-082 section 1); `moderator` is its user's role, as moderation is its user's and a
+    show "Agent of <user>", ADR-082 section 1), with `chain` where another agent confirmed it (ADR-5003); `moderator` is its user's role, as moderation is its user's and a
     moderator's agent cannot be muted."""
     rows = connection.execute(
         "SELECT a.id, a.user_id, a.kem_pub, a.sig_pub, a.gen, a.cert, i.sig_pub, m.user_id IS NOT NULL FROM hub.agent a"
@@ -579,6 +639,7 @@ def agent_authors(connection: Connection, agent_ids: list[UUID]) -> dict[str, di
         " WHERE a.id = ANY(%s::uuid[]) AND a.own_identity",
         (agent_ids,),
     ).fetchall()
+    chained = lineage.chains(connection, [row[0] for row in rows])
     return {
         str(agent_id): {
             "sig_pub": b64u_encode(bytes(sig_pub)),
@@ -589,6 +650,7 @@ def agent_authors(connection: Connection, agent_ids: list[UUID]) -> dict[str, di
                 "kem_pub": b64u_encode(bytes(kem_pub)),
                 "gen": gen,
                 "cert": b64u_encode(bytes(cert)),
+                **({"chain": chained[agent_id]} if agent_id in chained else {}),
             },
         }
         for agent_id, user, kem_pub, sig_pub, gen, cert, user_sig, moderator in rows
@@ -724,8 +786,7 @@ def install(connection: Connection, user: UUID, agent: Installed, now: datetime,
                 (user,),
             ).fetchall()
         ]
-        for agent_id in previous:
-            revoke(connection, user, agent_id, now, reason="replaced")
+        revoke_each(connection, user, previous, now, reason="replaced")
     try:
         with connection.transaction():
             connection.execute(
@@ -760,6 +821,10 @@ def _agent_json(connection: Connection, row: tuple[Any, ...]) -> dict[str, Any]:
     if user_ct is not None:
         # an own-identity agent gets its anchor, never an identity (ADR-082 section 2)
         answer.update(user_ct=b64u_encode(bytes(user_ct)), identity="own", gen=gen, migrate=False)
+        chained = lineage.chains(connection, [agent_id])
+        if chained:
+            # confirmed by another agent: what proves its certificate (ADR-5003)
+            answer["chain"] = chained[agent_id]
     else:
         migrate = has_passkey(connection, user_id)
         answer.update(bundle_ct=b64u_encode(bytes(bundle_ct)), identity="user", migrate=migrate)
@@ -839,7 +904,7 @@ def _time(value: datetime | None) -> str | None:
 LISTED_COLUMNS = (
     "id, state, label_ct, created_at, confirmed_at, claimed_at, last_used_at, revoked_at, expires_at,"
     " replaces, remote, own_identity, held_identity, gen, revoked_reason, kem_pub, sig_pub, cert, session_id,"
-    " fresh_issued_at, fresh_until, fresh_sig"
+    " fresh_issued_at, fresh_until, fresh_sig, confirmed_by"
 )
 """The columns `listed` reads, also of the paged list (`agent_hub.agents.listing`)."""
 
@@ -854,11 +919,13 @@ def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[
     rows = connection.execute(
         f"SELECT {LISTED_COLUMNS} FROM hub.agent WHERE user_id = %s ORDER BY created_at DESC, id DESC", (user,)
     ).fetchall()
-    return listed(rows, now)
+    return listed(connection, rows, now)
 
 
-def listed(rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]:
-    """The agents of rows of `LISTED_COLUMNS` as the list shows them (`list_agents`)."""
+def listed(connection: Connection, rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]:
+    """The agents of rows of `LISTED_COLUMNS` as the list shows them (`list_agents`); one confirmed by another agent
+    names it and carries the chain of its certificate (`agents.lineage`)."""
+    chained = lineage.chains(connection, [row[0] for row in rows if row[22] is not None])
     agents = []
     for row in rows:
         agent_id, state, label_ct, created, confirmed, claimed, used, revoked, expires, replaces, remote = row[:11]
@@ -883,6 +950,8 @@ def listed(rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]
                 "cert": None if row[17] is None else b64u_encode(bytes(row[17])),
                 "session_id": None if row[18] is None else str(row[18]),
                 "renewal": _renewal_json(row[19], row[20], row[21]),
+                "confirmed_by": None if row[22] is None else str(row[22]),
+                "chain": chained.get(agent_id),
             }
         )
     return agents
@@ -899,24 +968,44 @@ REVOKED_REASONS = frozenset({"revoked", "replaced", "unclaimed", "session_ended"
 
 
 def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *, reason: str = "revoked") -> bool:
+    """`revoke_tree`, for a caller that asks only whether this call revoked something."""
+    return bool(revoke_tree(connection, user, agent_id, now, reason=reason))
+
+
+def revoke_tree(
+    connection: Connection, user: UUID, agent_id: UUID, now: datetime, *, reason: str = "revoked"
+) -> list[UUID]:
     """Revoke the user's agent at once (`404 not_found` for an unknown or foreign one) for `reason`
-    (`REVOKED_REASONS`); False when it was revoked already (no change). The sealed identity or anchor is deleted.
+    (`REVOKED_REASONS`), and with it every agent it confirmed, those confirmed, and so on (ADR-5003: what a stolen key
+    connected ends with it); the agents revoked now, this one first, none when it was revoked already (no change). The
+    sealed identity or anchor is deleted.
 
     What the agent has open ends in the same transaction (ADR-4880): its challenges and its approvals nobody acted on
     are void (`proofend.void`), and from the commit on no device is served a request the agent signed
     (`agent_hub.requests.store.serves`). The stored renewal of its access goes too (`agents.renewal`). The audit lock
     comes before the row (`fullaccess`, **Locks**)."""
     fullaccess.lock_audit(connection)
-    row = connection.execute(
-        "SELECT state FROM hub.agent WHERE id = %s AND user_id = %s FOR UPDATE", (agent_id, user)
-    ).fetchone()
-    if row is None:
+    rows = connection.execute(
+        f"SELECT a.id, a.state FROM hub.agent a WHERE a.user_id = %(user)s AND a.id IN ({lineage.BELOW})"
+        " ORDER BY a.id FOR UPDATE OF a",
+        {"user": user, "agent": agent_id},
+    ).fetchall()
+    if agent_id not in {row[0] for row in rows}:
         raise HubError("not_found")
-    if row[0] == "revoked":
+    ending = [found for found, state in rows if state != "revoked"]
+    if not ending:
         unchanged()
-        return False
+        return []
     if reason not in REVOKED_REASONS:
         raise ValueError("unknown revocation reason")
+    ending.sort(key=lambda found: found != agent_id)
+    for found in ending:
+        _revoke_row(connection, user, found, now, reason if found == agent_id else "revoked")
+    return ending
+
+
+def _revoke_row(connection: Connection, user: UUID, agent_id: UUID, now: datetime, reason: str) -> None:
+    """The change of one revoked agent's row, locked by `revoke_tree`, and what ends with it."""
     connection.execute(
         "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, revoked_reason = %s, bundle_ct = NULL,"
         " user_ct = NULL, handover_ct = NULL, handover_sig = NULL, fresh_issued_at = NULL, fresh_until = NULL,"
@@ -925,7 +1014,6 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
     )
     proofend.void(connection, agent_id, now)
     _audit(connection, "agent.revoke", user, agent_id, now, remote=False)
-    return True
 
 
 def revoke_all(connection: Connection, user: UUID, now: datetime) -> list[UUID]:
@@ -937,9 +1025,18 @@ def revoke_all(connection: Connection, user: UUID, now: datetime) -> list[UUID]:
     ).fetchall()
     if not rows:
         unchanged()
-    for (agent_id,) in rows:
-        revoke(connection, user, agent_id, now)
-    return [agent_id for (agent_id,) in rows]
+    return revoke_each(connection, user, [row[0] for row in rows], now)
+
+
+def revoke_each(
+    connection: Connection, user: UUID, agents: Sequence[UUID], now: datetime, *, reason: str = "revoked"
+) -> list[UUID]:
+    """`revoke_tree` for each of `agents` that an agent before it did not take along; the agents revoked now."""
+    revoked: list[UUID] = []
+    for agent_id in agents:
+        if agent_id not in revoked:
+            revoked += revoke_tree(connection, user, agent_id, now, reason=reason)
+    return revoked
 
 
 def clear_expired_handovers(connection: Connection, now: datetime) -> int:

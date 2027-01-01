@@ -59,6 +59,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.PERSON_ACT in FULL  # ADR-3726
     assert features.CHILD_REFUSAL in FULL  # ADR-4487
     assert features.LOG_AGENT_ACCESS in runner_ws.FEATURES  # ADR-4880
+    assert features.LOG_AGENT_CHAIN in runner_ws.FEATURES  # ADR-5003
     assert features.IDLE_LIVE in runner_ws.FEATURES  # ADR-4588 as amended 2026-12-31
     assert features.RERUN_HEAVY in FULL  # RERUN-HEAVY
     assert features.PROGRAM_SESSIONS in FULL  # ADR-544

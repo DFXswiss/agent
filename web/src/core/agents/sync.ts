@@ -4,7 +4,7 @@ import type { LogFields } from '../log/entries';
 import type { OrgState } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { revokedAgents } from '../log/wraps';
-import { type AgentAccess, certAccess, requireFresh, signFresh } from '../crypto/agent';
+import { type AgentAccess, certAccess, type ChainLink, requireFresh, signFresh } from '../crypto/agent';
 import { b64uDecode } from '../encoding/b64u';
 import { fetchAgentRows, type Row } from './list';
 import { type OrgContext, type Planner, submitBatch } from '../org/batch';
@@ -37,6 +37,12 @@ export interface HubAgents {
  *  An entry without it would be refused, so it always goes with the certificate. */
 function named(access: unknown): { readonly access?: AgentAccess } {
   return access === null || access === undefined ? {} : { access: access as AgentAccess };
+}
+
+/** The chain of an agent another agent of the user confirmed (ADR-5003), as the verified entry carries it: its
+ *  certificate proves nothing without it. */
+function chained(chain: unknown): { readonly chain?: readonly ChainLink[] } {
+  return chain === undefined ? {} : { chain: chain as readonly ChainLink[] };
 }
 
 /**
@@ -97,7 +103,8 @@ export function agentAddOf(logs: readonly VerifiedLog[], user: string, id: strin
       const added = addedAgent(body);
       if (added?.id !== id || added.user !== user || added.gen !== gen) continue;
       const pub = added.pub as { kem: string; sig: string };
-      return { type: 'agent_add', subject: id, user, pub, gen, cert: added.cert as string, ...named(added.access) };
+      const proof = { cert: added.cert as string, ...named(added.access), ...chained(added.chain) };
+      return { type: 'agent_add', subject: id, user, pub, gen, ...proof };
     }
   }
   return null;

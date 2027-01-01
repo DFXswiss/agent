@@ -35,7 +35,9 @@
 //   2 (`CERT_VERSION`, ADR-432) for every certificate issued now, valid in a log only where its agent is added
 //   `alongside`; `v: 1` (`CERT_VERSION_REPLACING`, ADR-082) stays valid in both forms of the entry. `v: 3`
 //   (`CERT_VERSION_ACCESS`, ADR-4880) also names the kind of access, `"access": "full"|"session"` (`certAccess`); an
-//   older certificate names none and proves none.
+//   older certificate names none and proves none. `v: 4` (`CERT_VERSION_CHAINED`, ADR-5003) is signed by an agent with
+//   full access, named as `"via"`, for an agent it confirms; it counts only with the chain of certificates from the one
+//   the user signed to `via` (`chainedAccess`), and ends with any agent of it.
 // - `sealUser`/`openUser`: the agent's anchor, the user's public keys and the certificate, sealed like the identity
 //   (`k` from `r`, AES-GCM inner with AAD = info, HPKE outer) with `info = P || "agent-user\0" || ids` and the
 //   plaintext `canonical({"cert","kem","sig"})` (exact keys, canonical, else `header_invalid`).
@@ -422,6 +424,12 @@ export const CERT_VERSION_ACCESS = 3;
  *  keeps the limits of a session). */
 export const ACCESS = ['full', 'session'] as const;
 export type AgentAccess = (typeof ACCESS)[number];
+/** The form an agent with full access signs for an agent it confirms itself (ADR-5003, module comment). */
+export const CERT_VERSION_CHAINED = 4;
+/** The most agents between the user and a new agent (`checkChain`). */
+export const MAX_CHAIN = 8;
+const CHAIN_KEYS = ['cert', 'gen', 'id', 'pub'];
+const CERT_BYTES = 64;
 /** The highest certificate generation. */
 export const MAX_GEN = 2 ** 31 - 1;
 const PUB_KEYS = ['kem', 'sig'];
@@ -448,18 +456,20 @@ export interface CertFields {
 }
 
 /** The text the user's identity signs to make `pub` the keys of its agent, in the form `version` (`header_invalid` if
- *  malformed or of an unknown version). `access` is the kind `CERT_VERSION_ACCESS` names: required there, refused in
- *  every other version (`header_invalid`). */
+ *  malformed or of an unknown version). `access` is the kind `CERT_VERSION_ACCESS` and `CERT_VERSION_CHAINED` name:
+ *  required there, refused in every other version (`header_invalid`); so is `via`, the agent that signs
+ *  `CERT_VERSION_CHAINED`. */
 export function certText(
   f: CertFields,
   version: number = CERT_VERSION,
   access: string | null = null,
+  via: string | null = null,
 ): Uint8Array<ArrayBuffer> {
   const known =
-    version === CERT_VERSION_ACCESS
+    version === CERT_VERSION_ACCESS || version === CERT_VERSION_CHAINED
       ? (ACCESS as readonly (string | null)[]).includes(access)
       : CERT_VERSIONS.includes(version) && access === null;
-  if (!known) fail('header_invalid');
+  if (!known || (via !== null) !== (version === CERT_VERSION_CHAINED)) fail('header_invalid');
   const fields = {
     ...(access === null ? {} : { access }),
     agent: uuid(f.agent),
@@ -467,6 +477,7 @@ export function certText(
     pub: publicKeysOf(f.pub),
     user: uuid(f.user),
     v: version,
+    ...(via === null ? {} : { via: uuid(via) }),
   };
   return concat(L.label(L.LABEL_AGENT_CERT), canonical(fields));
 }
@@ -507,14 +518,74 @@ export async function certNames(
   f: CertFields,
   access: string,
 ): Promise<boolean> {
-  const text = certText(f, CERT_VERSION_ACCESS, access);
+  return signedBy(userSigPub, cert, certText(f, CERT_VERSION_ACCESS, access));
+}
+
+async function signedBy(sigPub: Uint8Array, cert: unknown, text: Uint8Array): Promise<boolean> {
   try {
-    await ed25519VerifyB64u(userSigPub, cert, text);
+    await ed25519VerifyB64u(sigPub, cert, text);
   } catch (error) {
     if (error instanceof CryptoError) return false;
     throw error;
   }
   return true;
+}
+
+/** One agent of a chain (`checkChain`), as a log entry carries it. */
+export interface ChainLink {
+  readonly cert: string;
+  readonly gen: number;
+  readonly id: string;
+  readonly pub: PublicKeys;
+}
+
+/** The chain of a certificate of `CERT_VERSION_CHAINED`: 1 to `MAX_CHAIN` agents `{cert, gen, id, pub}`, the one the
+ *  user confirmed first, the one that signed the certificate last, each once (`header_invalid` otherwise). */
+export function checkChain(chain: unknown): readonly ChainLink[] {
+  if (!Array.isArray(chain) || chain.length < 1 || chain.length > MAX_CHAIN) fail('header_invalid');
+  const ids = new Set<string>();
+  for (const item of chain) {
+    const link = requireKeys(item, CHAIN_KEYS);
+    ids.add(uuid(link.id));
+    publicKeysOf(link.pub);
+    requireInt(link.gen, 1, MAX_GEN);
+    b64uBytes(link.cert, CERT_BYTES);
+  }
+  if (ids.size !== chain.length) fail('header_invalid');
+  return chain as ChainLink[];
+}
+
+/** `certAccess` of an agent another agent confirmed (`chain`; null: the user signed `cert` itself). Every agent of the
+ *  chain must hold full access: the first by the user's certificate of that kind - or, `stated`, by what the caller
+ *  knows from the user's own `agent_access` beside an older certificate -, each further one by the signature of the one
+ *  before it. `signature_invalid` for everything else, `header_invalid` for a malformed chain. The chain says who gave
+ *  the access, not that they still may: the caller refuses an agent once one of its chain is revoked
+ *  (`revokedAgents`). */
+export async function chainedAccess(
+  userSigPub: Uint8Array,
+  cert: unknown,
+  chain: unknown,
+  f: CertFields,
+  stated = false,
+): Promise<AgentAccess | null> {
+  if (chain === null) return certAccess(userSigPub, cert, f);
+  const links = checkChain(chain);
+  if (links.some((link) => link.id === f.agent)) fail('header_invalid');
+  const fieldsOf = (link: ChainLink) => ({ agent: link.id, pub: link.pub, user: f.user, gen: link.gen });
+  const first = links[0]!;
+  const root = await certAccess(userSigPub, first.cert, fieldsOf(first));
+  if (root !== 'full' && !(root === null && stated)) fail('signature_invalid');
+  let signer = first;
+  for (const link of links.slice(1)) {
+    const text = certText(fieldsOf(link), CERT_VERSION_CHAINED, 'full', signer.id);
+    await ed25519VerifyB64u(b64uDecode(signer.pub.sig), link.cert, text);
+    signer = link;
+  }
+  for (const access of ACCESS) {
+    const text = certText(f, CERT_VERSION_CHAINED, access, signer.id);
+    if (await signedBy(b64uDecode(signer.pub.sig), cert, text)) return access;
+  }
+  return fail('signature_invalid');
 }
 
 /** The first of `versions` under whose `certText` `cert` is the user's signature (`userSigPub`, raw);

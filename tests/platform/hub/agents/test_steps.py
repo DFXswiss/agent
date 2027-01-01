@@ -34,6 +34,7 @@ from tests.platform.hub.orgs.appointing import APPOINTING, Appointment
 STEPS: Mapping[str, tuple[str, ...]] = {
     "admin_appoint": (org_routes.APPOINT,),
     "admin_invite": (org_routes.APPOINT,),
+    "agent_connect": ("agent_confirm",),
     "agent_revoke": ("agent_revoke", "agents_revoke"),
     "confirmation_settings": ("vault_vm", "vault_send", "mailbox_write"),
     "credentials_rotate": ("credentials_rotate",),

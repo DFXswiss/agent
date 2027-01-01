@@ -107,13 +107,8 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group A: agents, sign-in and keys
 
-ADR-5003 opened A2, A5, A8, A9, A11, A12 and the rotation of the credential key (A7).
+ADR-5003 opened A1, A2, A5, A8, A9, A11, A12 and the rotation of the credential key (A7).
 
-- **A1, confirming a further agent.**
-  Place: `agents/routes.py:246`, `agents/store.py:395` and `:473`, `agents/scope.py:81`; the commands `pair`, `agents confirm` and `recover`.
-  Blocks: `POST /v1/me/agents` for every agent of an account with a passkey, also after the confirmation.
-  In the session of the hosted orchestrator the tool refuses `pair`, `register` and `recover` altogether (`src/agent_platform/relay.py:68` to `:70`).
-  Set by: [ADR-056](056-delegated-agent-access.md) section 4a, [ADR-082](082-agent-own-identity.md) sections 6.4, 7 and 8, [ADR-563](563-one-account-model.md) section 10.4.
 - **A3, making a session the main orchestrator, its handover, and the first start of the hosted orchestrator.**
   Place: `agents/orchestrator.py:215` and `:503`, `agents/scope.py:111` and `:115`.
   Blocks: `POST /v1/sessions/{session}/orchestrator` and `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` for every agent, also after the confirmation.
@@ -130,13 +125,13 @@ ADR-5003 opened A2, A5, A8, A9, A11, A12 and the rotation of the credential key 
 - **A7, replacing the key bundle of a passkey or of the recovery code.**
   Place: `agents/scope.py:97`.
   Blocks: `PUT /v1/me/bundles/{slot}` until the confirmation.
-  Why it is not open yet, with the attack: [ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) section 5.
+  Why it is not open yet, with the attack: [ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) section 6.
   Set by: ADR-1528 section 3, ADR-1750 section 5.
 - **A10, the step confirmation itself.**
   Place: `agents/scope.py:67`, `stepconfirm/gate.py:255`.
   Blocks: `POST /v1/me/step-confirmations/{confirmation_id}/confirm` for every agent.
   Set by: ADR-1750 section 5.
-  It goes once no step is left behind it (ADR-5003 section 5).
+  It goes once no step is left behind it (ADR-5003 section 6).
 
 #### Group B: production
 

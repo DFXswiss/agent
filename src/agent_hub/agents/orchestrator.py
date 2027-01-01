@@ -609,9 +609,15 @@ class ClaimReport:
     at: datetime
 
 
-def report_claim(connection: Connection, device: UUID, report: ClaimReport, now: datetime) -> tuple[UUID, UUID] | None:
+def _revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime) -> list[tuple[UUID, UUID]]:
+    """End an orchestrator with its session, and the agents it confirmed with it (ADR-5003, `store.revoke_tree`); the
+    `(user, agent)` pairs revoked now."""
+    return [(user, ended) for ended in store.revoke_tree(connection, user, agent_id, now, reason="session_ended")]
+
+
+def report_claim(connection: Connection, device: UUID, report: ClaimReport, now: datetime) -> list[tuple[UUID, UUID]]:
     """Store what the session's device measured of the claim of its active orchestrator (module docstring, step 6);
-    `(user, agent)` when the claim is `lost` and the agent was revoked now, else None. The session must run on the
+    the `(user, agent)` pairs revoked now, none unless the claim is `lost`. The session must run on the
     device (`404 not_found`, `403 forbidden`). A report of a pairing that is not the session's active orchestrator (an
     older one, one revoked meanwhile) or one older than the stored report changes nothing. A `missing` claim keeps the
     hub's time of its first report (`vm_claim_missing_since`, cleared by `claimed`, restarted by `resumed`); one still
@@ -621,14 +627,14 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
     if found.state in ("stopped", "failed"):
         # a late report of an ended session (its outbox still held it): its orchestrator was revoked or parked at the
         # end, and a `claimed` must never take a parked one out of the takeover and its bound (step 7)
-        return None
+        return []
     row = connection.execute(
         "SELECT user_id, vm_claim_at, vm_claim, vm_claim_missing_since FROM hub.agent WHERE id = %s"
         " AND session_id = %s AND state = 'active' FOR UPDATE",
         (report.pairing_id, report.session_id),
     ).fetchone()
     if row is None or (row[1] is not None and row[1] > report.at):
-        return None
+        return []
     user = cast(UUID, row[0])
     value = CLAIMED if report.claim == CLAIMED else (MISSING if report.kept else LOST)
     since = row[3] if row[2] == MISSING else now  # a stored `missing` has its time (`agent_vm_claim_missing_check`)
@@ -641,9 +647,8 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
         (value, report.at, report.outcome, None if value == CLAIMED else since, report.pairing_id),
     )
     if value != LOST:
-        return None
-    store.revoke(connection, user, report.pairing_id, now, reason="session_ended")
-    return user, report.pairing_id
+        return []
+    return _revoke(connection, user, report.pairing_id, now)
 
 
 def expire_restores(connection: Connection, now: datetime) -> list[tuple[UUID, UUID]]:
@@ -669,8 +674,7 @@ def expire_restores(connection: Connection, now: datetime) -> list[tuple[UUID, U
     revoked = []
     for agent_id, user in rows:
         connection.execute("UPDATE hub.agent SET vm_claim = %s WHERE id = %s", (LOST, agent_id))
-        store.revoke(connection, user, agent_id, now, reason="session_ended")
-        revoked.append((user, agent_id))
+        revoked += _revoke(connection, user, agent_id, now)
     return revoked
 
 
@@ -703,8 +707,7 @@ def end_session(
         elif park and state == "active":
             _park(connection, agent_id, session_id, now)
         else:
-            store.revoke(connection, user, agent_id, now, reason="session_ended")
-            revoked.append((user, agent_id))
+            revoked += _revoke(connection, user, agent_id, now)
     return revoked
 
 
@@ -797,9 +800,8 @@ def take_over(connection: Connection, session_id: UUID, now: datetime) -> tuple[
             _takeover_audit(connection, agent_id, "taken", session_id, other=ended, now=now)
             continue
         # another one beside the taken one: never served again
-        store.revoke(connection, user, agent_id, now, reason="session_ended")
+        revoked += _revoke(connection, user, agent_id, now)
         _takeover_audit(connection, agent_id, "dropped", session_id, other=ended, now=now)
-        revoked.append((user, agent_id))
     return True, revoked
 
 
@@ -853,11 +855,11 @@ def drop_parked_of_tasks_sent(
     sent = connection.execute(_PARKED_OF_TASKS, (task_ids,))
 
     def revoke() -> list[tuple[UUID, UUID]]:
-        rows = sent.fetchall()
-        for agent_id, user, ended in rows:
-            store.revoke(connection, user, agent_id, now, reason="session_ended")
+        revoked = []
+        for agent_id, user, ended in sent.fetchall():
+            revoked += _revoke(connection, user, agent_id, now)
             _takeover_audit(connection, agent_id, "dropped", ended, other=None, now=now)
-        return [(user, agent_id) for agent_id, user, _ended in rows]
+        return revoked
 
     return revoke
 
@@ -882,8 +884,7 @@ def revoke_unfit(
     revoked = []
     for agent_id, user, session_id in rows:
         if reason(facts(connection, session_id)) in UNFIT:
-            store.revoke(connection, user, agent_id, now, reason="session_ended")
-            revoked.append((user, agent_id))
+            revoked += _revoke(connection, user, agent_id, now)
     return revoked
 
 

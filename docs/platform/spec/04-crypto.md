@@ -835,7 +835,13 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
     `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent`.
     ADR-432: with `alongside: true` `gen` only differs from every other agent's of the user and is above that of every agent added without it, and nobody is removed; `cert` with `v:2` (every certificate issued since ADR-432) is valid only with `alongside`, with `v:1` in both forms; written by the agent itself with `alongside`, `gen` is above that of every agent of the user in the log.
     [ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md): an optional `access` (`full` or `session`) states the kind of access, only together with `alongside`; `cert` is then the form `v:3`, whose text carries the same `access`, and that form is valid in no other entry (`log_agent` otherwise).
-    An agent that returns with its user keeps the kind the log states for it
+    An agent that returns with its user keeps the kind the log states for it.
+    [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md): an optional `chain`, only together with `access`, for an agent that another agent of the same user confirmed.
+    `cert` is then the signature of that agent, `Ed25519_agent(P‖"agent-cert\0"‖canonical({access,agent,gen,pub,user,v:4,via}))` with `via` its ID.
+    `chain` is a list of 1 to 8 agents `{cert,gen,id,pub}`: the first one has full access by the user's own certificate (`v:3`, or an older one and the user's `agent_access`), each further one by the signature of the one before it, and the last one is `via`.
+    Every agent of the chain is an active agent of the user in this log with the same keys and generation, or the entry is refused; `by` may also be that last agent.
+    Removing an agent, or stating a kind below `full` for it, takes every agent it confirmed with it at the same `seq`, and none of them comes back; `revoked_agents` follows the chain over all logs.
+    The hub also requires that every active device member announced `log.agent_chain` (`409 peer_outdated`)
 - Type: `agent_access` **(new, ADR-4880)**
   - Body fields: `subject` (agent ID), `access` full|session
   - Who may append (checked against the state before the entry): the user of the active agent `subject` with its own key only, never an agent and never an admin (`log_rights`); `access` differs from the kind the log states (`log_agent`); the hub also requires that every active device member announced `log.agent_access` (`409 peer_outdated`)

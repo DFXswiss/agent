@@ -181,6 +181,28 @@
               }
             ],
             "description": "the newest renewal of the agent's full access, signed by the user's identity (04-crypto.md section 4.20, ADR-4880), null without one; a hub before ADR-4880 leaves it out"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the agent of the user that confirmed this one (ADR-5003): it ends with that agent; null where the user confirmed it; a hub before ADR-5003 leaves it out"
+          },
+          "chain": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/agent_chain"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the chain that leads from the certificate of such an agent to the user's signature, else null; a hub before ADR-5003 leaves it out"
           }
         },
         "required": [

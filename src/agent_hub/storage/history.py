@@ -182,6 +182,7 @@ AGENT_WATCHED = (
     "fresh_issued_at",
     "fresh_until",
     "fresh_sig",
+    "confirmed_by",
 )
 """Every column of `agent` but its secrets and `last_used_at` (moved by every use)."""
 DEVICE_WATCHED = (

@@ -20,24 +20,14 @@ from agent_core.signing import b64url_encode
 from agent_hub.crypto.bundle import passkey_slot, seal_bundle
 from agent_hub.crypto.ids import uuid7
 from agent_hub.release import text
-from tests.platform.hub.agents import own
 from tests.platform.hub.agents import test_orchestrator as orchestrator_suite
-from tests.platform.hub.agents.route_parity_cases import case, lead
+from tests.platform.hub.agents.route_parity_cases import case, confirmation, lead
 from tests.platform.hub.agents.route_parity_stage import Stage
-from tests.platform.hub.agents.support import (
-    Handover,
-    TestAgent,
-    certificate,
-    gesture_client,
-    handover,
-    new_agent,
-    stored_agent,
-)
-from tests.platform.hub.conftest import SignedClient
+from tests.platform.hub.agents.support import gesture_client, new_agent, stored_agent
 from tests.platform.hub.deploy.support import Bench
 from tests.platform.hub.hostbridge import test_hostbridge as hostbridge_suite
 from tests.platform.hub.merging.support import VERSION, grant
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.personacts.support import Acts
 from tests.platform.hub.release import support as release_suite
 from tests.platform.hub.release.canary_support import Release
@@ -46,9 +36,6 @@ from tests.platform.hub.stream import test_vnc_tunnel as screen_suite
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
 from tests.platform.hub.tasks.support import Desk as Tasks
-
-GENERATION = 2
-"""The generation of a further agent: the stage's agent has the first."""
 
 
 class OwnSignature:
@@ -78,36 +65,8 @@ class OwnSignature:
         signer = release_suite.Authenticator(key.rp, key.origin) if self.stage.as_agent else key
         return signer.approve(release)
 
-    def signed_in(self, pairing: UUID) -> SignedClient:
-        """The client that confirms the pairing: the person's fresh sign-in for exactly it, or the agent's own key."""
-        if self.stage.as_agent:
-            return self.stage.client
-        return self.stage.also(gesture_client(self.stage.hub, UUID(self.stage.person.id), pairing))
-
 
 # --- group A: agents, sign-in and keys --------------------------------------------------------------------------------
-
-
-def _confirmation(stage: Stage, agent: TestAgent, by: Actor) -> Handover:
-    """The confirmation of a further agent of the person, signed by `by`: the agent enters the log of each organization
-    of the person, with its copies of the keys."""
-    person, recipient = stage.person, own.agent_actor(stage.hub, agent)
-    signed = certificate(agent, person.id, by.identity, GENERATION)
-    batches = []
-    for draft in (stage.scene.draft, stage.private):
-        batch = own.add_batch(draft, person, agent, gen=GENERATION, cert=signed, signer=by.identity)
-        batches.append({**batch, "wraps": [draft.wrap(by, *slot, recipient) for slot in own.readable(draft)]})
-    wraps = [stage.desk.wrap(by, person, 1, recipient)]
-    made = handover(agent, person.id, person.identity, gen=GENERATION, batches=batches, cred_wraps=wraps)
-    made.body["cert"] = signed
-    return made
-
-
-@case("writer", session_refused=True)
-def agent_connect(stage: Stage) -> None:
-    agent = own.paired(stage.hub)
-    made = _confirmation(stage, agent, stage.actor)
-    OwnSignature(stage).signed_in(agent.agent_id).post("/v1/me/agents", json=made.body)
 
 
 @case("writer", session_refused=True)
@@ -121,7 +80,7 @@ def orchestrator_make(stage: Stage) -> None:
     agent = new_agent(stage.hub)
     keys = scene.device_client().post("/v1/device/orchestrator-pairings", json=suite.registration(scene, agent))
     assert keys.status_code == 200, keys.text
-    made = _confirmation(stage, agent, person)
+    made = confirmation(stage, agent, person, "session")
     confirmed = gesture_client(stage.hub, UUID(person.id), agent.agent_id).post("/v1/me/agents", json=made.body)
     assert confirmed.status_code == 200, confirmed.text
     body = suite.handover_body(scene, agent, made.secret, signer=stage.actor.identity)

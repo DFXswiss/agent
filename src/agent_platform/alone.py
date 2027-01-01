@@ -24,10 +24,11 @@ browser at any step.
   the new agent (`bundle_ct`, ADR-082 section 7: the new agent holds it as well and can confirm pairings and make
   recovery codes without a person), seals label and handover and `POST /v1/me/agents` adds the new agent next to the
   account's other agents (ADR-432: this agent stays connected and keeps its state; it ends only by an explicit
-  revocation). An account that has a passkey by now would get the new form as a browser builds it
-  (`delegate.delegation`), which the hub refuses from an agent (`not_own_account`). The result names the return code
-  the new agent needs (`pair --wait --return-code`). On an account with a passkey the hub refuses (`not_own_account`):
-  there the person's passkey approval decides (concept idea 34).
+  revocation). An agent with its own identity and full access does the same on the account of a person (ADR-5003): it
+  signs the new agent's certificate with its own key (`delegate.delegation`), the person is told, and the new agent
+  ends with this one. The new agent's tool has to read such a certificate (`v` of the link), else nothing is confirmed
+  (`agent_outdated`). An agent that still holds the identity of a person is refused by the hub (`not_own_account`). The
+  result names the return code the new agent needs (`pair --wait --return-code`).
 
 Secrets never leave as program arguments or in outputs, except the recovery code in its `secret_fields`. Like `pair`,
 `register --own-account` and `recover` refuse on a computer that holds a pairing (`already_paired`) unless `--replace
@@ -38,6 +39,7 @@ unfinished registration without it - and the replaced state goes with the reason
 from __future__ import annotations
 
 import os
+import re
 import secrets as random
 from collections.abc import Mapping
 from typing import Any
@@ -375,8 +377,8 @@ def recover(
 
 
 def parse_connect_link(text: str, origin: str) -> dict[str, str]:
-    """The five parameters of a remote pairing link `<origin>/connect#p=…&f=…&m=remote&a=…&h=…` of this hub
-    (`invalid_argument` otherwise)."""
+    """The five parameters of a remote pairing link `<origin>/connect#p=…&f=…&m=remote&a=…&h=…` of this hub, and the
+    newest certificate form its tool reads where it names one (`v`, ADR-5003); `invalid_argument` otherwise."""
     parts = urlsplit(text.strip())
     if f"{parts.scheme}://{parts.netloc}" != origin or parts.path != "/connect" or parts.query:
         raise PlatformError("invalid_argument")
@@ -386,7 +388,9 @@ def parse_connect_link(text: str, origin: str) -> dict[str, str]:
         if key in fields:
             raise PlatformError("invalid_argument")
         fields[key] = unquote(value)
-    if set(fields) != {"p", "f", "m", "a", "h"} or fields["m"] != "remote" or not is_uuid7(fields["p"]):
+    if set(fields) - {"v"} != {"p", "f", "m", "a", "h"} or fields["m"] != "remote" or not is_uuid7(fields["p"]):
+        raise PlatformError("invalid_argument")
+    if re.fullmatch(r"[3-9]", fields.get("v", "3"), re.ASCII) is None:
         raise PlatformError("invalid_argument")
     _label(fields["a"], fields["h"])
     return fields
@@ -420,6 +424,8 @@ def confirm(account: Account, *, link: str, code: str) -> dict[str, Any]:
     root = account.platform_root
     if root is None:
         raise PlatformError("state_damaged")
+    if account.identity is None and int(fields.get("v", "0")) < agent_crypto.CERT_VERSION_CHAINED:
+        raise PlatformError("pairing_failed", reason="agent_outdated")
     secret = random.token_bytes(SECRET_BYTES)
     user = account.user_id
     label = {"name": fields["a"], "host": fields["h"]}
@@ -435,8 +441,8 @@ def confirm(account: Account, *, link: str, code: str) -> dict[str, Any]:
     account.home.check_journal()  # before every step at the hub that cannot be undone (ADR-082 section 9.14)
 
     def send() -> dict[str, Any]:
-        if alone:  # the account's identity goes to the successor (ADR-082 section 7)
-            identity = delegate.holder(account)
+        if alone and account.identity is not None:  # its identity goes to the successor (ADR-082 section 7)
+            identity = account.identity
             own = {"bundle_ct": agent_crypto.seal_identity(kem_pub, secret, pairing_id, user, identity)}
         else:
             own = delegate.delegation(account, agent_id=pairing_id, pub=pub, gen=gen, secret=secret)
@@ -507,7 +513,7 @@ def register(tree: Tree) -> None:
         group,
         "confirm",
         _confirm,
-        "add the agent of a remote pairing link as a further orchestrator of this account (no passkey)",
+        "add the agent of a remote pairing link as a further orchestrator of this account",
         example='agent-platform agents confirm --link "<connect_link>" --code XXXXX-XXXXX',
         words="weiteren agent bestätigen hinzufügen orchestrator confirm add another agent",
     )

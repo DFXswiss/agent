@@ -445,12 +445,12 @@ async function pair(env: HostedEnv, org: string, sessionId: string): Promise<voi
   const gen = await pairingGen(client, found.pairingId);
   await beforeExpiry(env, found.expiresAt, async ({ still, gate }) => {
     const label = sessionLabel(null, env.label);
-    const prepared = await preparePairing(found, label, env.userId, identity, env.rootKey, gen);
+    const prepared = await preparePairing(found, label, env.userId, identity, env.rootKey, gen, 'full');
     still();
     try {
-      await confirmPairing(env.confirm, prepared, gate);
+      const accepted = await confirmPairing(env.confirm, prepared, gate);
       still();
-      await handOver(client, prepared, found, sessionId, identity, env.rootKey);
+      await handOver(client, accepted, found, sessionId, identity, env.rootKey);
     } catch (caught) {
       // another tab or browser confirmed or handed over this pairing first: its claim is awaited like this one's
       if (!isTaken(caught)) throw caught;

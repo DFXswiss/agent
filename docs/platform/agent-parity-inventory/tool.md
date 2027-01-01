@@ -231,7 +231,7 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
 - D8, a further agent of an account with a passkey (`pair`, `agents confirm`, `recover`).
   Blocks: only the person approves it, on the approval page; the tool answers `not_own_account`.
   Decision: ADR-056 section 4a, ADR-082, KONZEPT E-49; it protects the account from agents its person never saw.
-  Opened: `agents confirm --link --code` works on every account; it already reads the pairing and sends `POST /v1/me/agents`.
+  Opened by [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md): `agents confirm --link --code` works on every account; it already reads the pairing and sends `POST /v1/me/agents`.
   The approving agent's signature takes the place of the user's identity, and `pair` names this command beside the page.
   Web client: `POST /v1/me/agents` with the certificate, the sealed keys and the wraps of the credential key.
   `recover` on an account with a passkey sends `POST /v1/recovery/begin` and `finish` as the web client does, with an agent's key as the new sign-in.

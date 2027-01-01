@@ -81,6 +81,7 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
 
 
 FULL_ACCESS_STEPS: Mapping[tuple[str, str], str] = {
+    ("POST", "/v1/me/agents"): "agent_confirm",
     ("DELETE", "/v1/me/agents"): "agents_revoke",
     ("DELETE", "/v1/me/agents/{agent_id}"): "agent_revoke",
     ("DELETE", "/v1/passkeys/{credential_id}"): "passkey_remove",
@@ -98,7 +99,6 @@ tells the person and audits the agent's own proof (`agent_hub.agents.steps.taken
 
 
 ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
-    ("POST", "/v1/me/agents"): "confirms a further agent of the account: the account's security stays with the person",
     ("POST", "/v1/me/approval-passkeys/register/begin"): "adds an approval key of the release of production: "
     "a WebAuthn ceremony of the person's authenticator",
     ("POST", "/v1/me/approval-passkeys/register/finish"): "finishes adding an approval key of the release of "

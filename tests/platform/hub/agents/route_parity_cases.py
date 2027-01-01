@@ -14,13 +14,22 @@ from datetime import timedelta
 from uuid import UUID
 
 from agent_core.signing import b64url_encode
+from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import LOG_POLICY
 from tests.platform.hub import subscription_addresses
+from tests.platform.hub.agents import own
 from tests.platform.hub.agents.route_parity_stage import Side, Stage
 from tests.platform.hub.agents.route_parity_table import Role
-from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.agents.support import (
+    Handover,
+    TestAgent,
+    certificate,
+    gesture_client,
+    handover,
+    stored_agent,
+)
 from tests.platform.hub.automation import support as automation
 from tests.platform.hub.cistart import support as checks
 from tests.platform.hub.community.conftest import Member
@@ -36,7 +45,7 @@ from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.model_credentials import test_store as model_credentials_suite
 from tests.platform.hub.orchestration.support import PATH as ORCHESTRATION
 from tests.platform.hub.orgs.appointing import Appointment
-from tests.platform.hub.orgs.support import SESSION_VM_CPUS, new_id
+from tests.platform.hub.orgs.support import SESSION_VM_CPUS, Actor, new_id
 from tests.platform.hub.personacts.support import Acts, right
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.release.test_release_reviews import Page
@@ -337,7 +346,8 @@ def organization_new(stage: Stage) -> None:
         for entry in stage.scene.draft.entries
         if entry["body"]["type"] == "agent_add" and entry["body"]["subject"] == actor.id
     ]
-    member = {"id": actor.id, "pub": joined["pub"], "gen": joined["gen"], "cert": joined["cert"], "alongside": True}
+    certified = {name: joined[name] for name in ("pub", "gen", "cert", "alongside", "access")}
+    member = {"id": actor.id, **certified}
     draft.add(
         "genesis",
         person,
@@ -532,12 +542,91 @@ def direct_messages(stage: Stage) -> None:
 # --- agents, sign-in and keys (ADR-5003) ------------------------------------------------------------------------------
 
 
+GENERATION = 2
+"""The generation of a further agent: the stage's agent has the first."""
+
+
+def confirmation(stage: Stage, agent: TestAgent, by: Actor, access: str = "full") -> Handover:
+    """The confirmation of a further agent of the person by `by`, the person or the person's agent with its own
+    certificate and chain (ADR-5003), for the kind of access the hub gives it: the agent enters the log of each organization of the person, with its copies of
+    the keys."""
+    person, recipient, acting = stage.person, own.agent_actor(stage.hub, agent), None
+    if by.kind == "agent":
+        [joined] = [
+            entry["body"]
+            for entry in stage.scene.draft.entries
+            if entry["body"]["type"] == "agent_add" and entry["body"]["subject"] == by.id
+        ]
+        link = {"cert": joined["cert"], "gen": joined["gen"], "id": by.id, "pub": by.pub}
+        acting = own.Confirming(by, [link])
+        cert = acting.certificate(agent, person.id, GENERATION, access)
+    else:
+        cert = certificate(agent, person.id, person.identity, GENERATION, access=access)
+    batches = [
+        own.add_batch(draft, person, agent, gen=GENERATION, cert=cert, access=access, by=acting)
+        for draft in (stage.scene.draft, stage.private)
+    ]
+    wraps = [stage.desk.wrap(by, person, 1, recipient)]
+    return handover(agent, person.id, person.identity, gen=GENERATION, cert=cert, batches=batches, cred_wraps=wraps)
+
+
+def everywhere(stage: Stage) -> None:
+    """The person's client adds the person's agent to the private organization as well, as it does by itself
+    (`web/src/core/jobs/agents.ts`): the scene's agent was confirmed before that organization existed."""
+    [joined] = [
+        {name: entry["body"][name] for name in ("subject", "user", "pub", "gen", "cert", "alongside", "access")}
+        for entry in stage.scene.draft.entries
+        if entry["body"]["type"] == "agent_add" and entry["body"]["subject"] == stage.agent.id
+    ]
+    draft = stage.private
+    draft.add("agent_add", stage.person, **joined)
+    wraps = [draft.wrap(stage.person, *slot, stage.agent) for slot in own.readable(draft)]
+    draft.append(stage.person, wraps)
+
+
+@case("writer", session_refused=True, apart=frozenset({"membership_entry"}))
+def agent_connect(stage: Stage) -> None:
+    """A further agent of the person. The entry of an agent that confirms it carries the chain to the person's
+    signature (`membership_entry`); everything else the hub keeps is the same."""
+    everywhere(stage)
+    agent = own.paired(stage.hub)
+    made = confirmation(stage, agent, stage.actor)
+    client = stage.client
+    if not stage.as_agent:
+        # the person's fresh sign-in for exactly this pairing; the agent signs with its own key
+        client = stage.also(gesture_client(stage.hub, UUID(stage.person.id), agent.agent_id))
+    client.post("/v1/me/agents", json=made.body)
+
+
 @case("writer", session_refused=True)
 def agent_revoke(stage: Stage) -> None:
     """One agent, then every agent of the person."""
     client = stage.actor.browser
     client.delete(victim(stage.hub, stage.person.id))
     client.delete("/v1/me/agents")
+
+
+@case("writer")
+def agent_renewal(stage: Stage) -> None:
+    """The renewal of an agent's full access as the person's identity signed it: no agent can sign one (ADR-4880), and
+    whoever of the person hands it over, the hub stores the same."""
+    agent, now, gen = stored_agent(stage.hub, UUID(stage.person.id)), stage.hub.clock(), 9
+    stage.desk.fleet.execute(
+        "UPDATE hub.agent SET own_identity = true, gen = %s, cert = %s, user_ct = %s, bundle_ct = NULL WHERE id = %s",
+        gen,
+        bytes(64),
+        bytes(140),
+        agent.agent_id,
+    )
+    signed = agent_format.sign_fresh(
+        stage.person.identity.sig,
+        agent_id=str(agent.agent_id),
+        agent_sig=agent.identity.sig_public(),
+        gen=gen,
+        issued_at=now,
+        user_id=stage.person.id,
+    )
+    stage.actor.browser.put(f"/v1/me/agents/{agent.agent_id}/renewal", json=signed)
 
 
 @case("writer", session_refused=True)

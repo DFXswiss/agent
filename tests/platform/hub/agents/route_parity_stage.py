@@ -353,7 +353,7 @@ def staged(by: Role, side: Side, *, others: bool = False) -> Iterator[Stage]:
         desk = Desk.build(World(hub))
         scene = desk.scene
         person: Actor = getattr(scene, by)
-        agent = _member_agent(desk, person)
+        agent = _member_agent(desk, person, access="full")
         private, platform = stored_org(desk.world, person, private=True), desk.world.device("platform")
         task, session = insert_session(hub, private, person, platform)
         execute(hub, "UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s", PROFILE, task)

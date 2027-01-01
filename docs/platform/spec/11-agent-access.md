@@ -365,8 +365,9 @@ The invitation and the limits of a registration apply as for a person.
    agent key – admitted without a gesture because the account has no passkey; then it gives the new agent the return
    code.
    Both stay active (ADR-432); the current one ends only when it is revoked (`agents revoke`).
-   For an account
-   with a passkey the hub answers `403 forbidden`: the person's approval stays (concept idea 34, E-49).
+   On an account with a passkey an agent of its own identity with full access confirms with its own key instead (ADR-5003):
+   the certificate has the form `v: 4` and names the confirming agent (`via`, `04-crypto.md` §4.7), and the new agent ends when the confirming one is revoked.
+   An agent that still holds a copy of the person's identity is refused there (`403 forbidden`).
 
 An account of an agent alone is a valid state everywhere: lists, members, settings, recovery, audit, usage and
 billing, leaving and removal work on users without regard to passkeys; the web client shows it as a member with its
@@ -391,7 +392,7 @@ A new pairing revokes nobody (ADR-432);
 the only flow that revokes without being asked to revoke is the recovery of an account without a passkey (§5.5).
 
 ### 5.6 Own identity, replacement and revocation (ADR-082)
-The confirming browser (or the agent of an account alone, `agents confirm`) sends instead of the sealed identity the
+The confirming browser (or an agent, `agents confirm`) sends instead of the sealed identity the
 certificate, `user_ct` and one append batch per organization of the user: `agent_add{by: user, alongside: true}` with
 the hub's generation (ADR-432: the user's other agents in that log stay; an entry without `alongside` is
 `409 client_outdated`) and wraps of every epoch it holds to the new agent, plus the `CK` wraps; the hub stores everything in one transaction
@@ -547,13 +548,13 @@ An event stays open meanwhile and goes with the first pass afterwards.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
 It is superseded by E-107: the groups of ADR-4749 open each of these steps to the agent's own signature, and [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened the first ones.
-**A step an agent with full access takes itself** (ADR-5003): revoking an agent or all of them, removing a passkey, rotating the credential key, the owner's confirmations of a held message, mail or session and their settings (`agents.scope.FULL_ACCESS_STEPS`), confirming an organization (`trust`) and making an admin.
+**A step an agent with full access takes itself** (ADR-5003): confirming an agent, revoking an agent or all of them, removing a passkey, rotating the credential key, the owner's confirmations of a held message, mail or session and their settings (`agents.scope.FULL_ACCESS_STEPS`), confirming an organization (`trust`) and making an admin.
 The agent's signed request is its proof: the signature binds the act, its target and its body, and its nonce is used once.
 The route asks `agents.fullaccess.require_active_full` again in its own transaction with the agent's row locked, so an agent revoked since the request came in takes no step; the audit holds `agent.proof` with `proof: agent_key`, the person and the agent, and the person is told after the commit (`agents.steps.taken`).
 An agent that acts as a session is refused them (`403 forbidden`).
 
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` only with the person's single-use confirmation of exactly that request.
-These steps are removing an approval key, confirming an agent, a key bundle, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
+These steps are removing an approval key, a key bundle, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
 The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
 Before confirming, the person sees the step, its target and the decisive fields of its body (`fields`: the top-level booleans, integers, nulls and UUIDs, for example `allow` or `confirm`, and the defaults the handler fills in for a field the body leaves out), because for several steps the body is the decision itself.
 For an act on GitHub the person sees the act whole (`act`), and the confirmation carries the request their browser signed for it, which only the hub uses.
@@ -1362,7 +1363,8 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: the user's notifications, subscription quotas (with `unreadable_since` when the subscription refuses the read; `quotas --org`: the model access of an organization – the own subscription with its next release, whether the organization may use the operator's pool, DFX access, ADR-081 §6), monitoring of devices, VMs, sessions and work VMs, account and org audit (with the chain check;
     `--on-behalf-of USER` and an `actor_text` "Main agent <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" for the actors `main_agent`/`subagent`, KOR-52, ADR-095 §4)
 - Command: `agents confirm --link <connect link> --code <agent code>`
-  - Effect: §5.5 step 5: an orchestrator of an account without a passkey confirms a remote pairing of a further one; returns `agent_id` and `return_code` for the new agent and keeps its own state (both stay active, ADR-432); `pairing_failed` (`pairing_mismatch`, `agent_code_mismatch`), `not_own_account`
+  - Effect: §5.5 step 5: an orchestrator confirms a remote pairing of a further one, on an account with a passkey with its own signature (ADR-5003);
+    returns `agent_id` and `return_code` for the new agent and keeps its own state (both stay active, ADR-432); `pairing_failed` (`pairing_mismatch`, `agent_code_mismatch`, `agent_outdated`), `not_own_account` (also `access_unproven`: its certificate names no full access)
 - Command: `passkey list|remove|add`, `recovery new`, `agents list|revoke`, `platform invite|list|revoke`, `security`
   - Effect: the account's security: passkeys (`add` opens the settings page), a new recovery code, the agents, platform invitations (inviters), the web build check
 - Command: `agents people|list --org|show|rename`, `task list --by-person`

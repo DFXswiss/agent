@@ -5936,7 +5936,7 @@
     },
     "log_agent_member": {
       "type": "object",
-      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v}); alongside (ADR-432, only true): the agent joins the user's other agents instead of replacing them; a certificate with v: 2 is valid only with alongside, one with v: 1 in both forms; the agent member (written by the agent itself) needs a gen above that of every agent of the user in the log; access (ADR-4880, only with alongside): the kind of access the user gave the agent, cert is then the user's signature over P||'agent-cert\\0'||canonical({access, agent, gen, pub, user, v: 3}), which is valid in no other entry",
+      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v}); alongside (ADR-432, only true): the agent joins the user's other agents instead of replacing them; a certificate with v: 2 is valid only with alongside, one with v: 1 in both forms; the agent member (written by the agent itself) needs a gen above that of every agent of the user in the log; access (ADR-4880, only with alongside): the kind of access the user gave the agent, cert is then the user's signature over P||'agent-cert\\0'||canonical({access, agent, gen, pub, user, v: 3}), which is valid in no other entry; chain (ADR-5003, only with access): another agent of the user confirmed this one, and cert is that agent's signature (agent_chain)",
       "properties": {
         "id": {
           "$ref": "#/$defs/uuid"
@@ -5956,6 +5956,9 @@
         },
         "access": {
           "$ref": "#/$defs/agent_access"
+        },
+        "chain": {
+          "$ref": "#/$defs/agent_chain"
         }
       },
       "required": [
@@ -5973,6 +5976,36 @@
         "full",
         "session"
       ]
+    },
+    "agent_chain": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "description": "the agents between the user and an agent that another agent of the same user confirmed (ADR-5003): first the agent the user confirmed, with full access by its own certificate (or by an older one and the user's entry agent_access), then each agent the one before it confirmed, last the agent that signed the certificate of the entry. Each cert after the first, and the certificate of the entry itself, is the signature of the agent before over P||'agent-cert\\0'||canonical({access, agent, gen, pub, user, v: 4, via}), via the ID of that agent",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cert": {
+            "$ref": "#/$defs/b64u_64"
+          },
+          "gen": {
+            "$ref": "#/$defs/agent_gen"
+          },
+          "id": {
+            "$ref": "#/$defs/uuid"
+          },
+          "pub": {
+            "$ref": "#/$defs/pub_keys"
+          }
+        },
+        "required": [
+          "cert",
+          "gen",
+          "id",
+          "pub"
+        ],
+        "additionalProperties": false
+      }
     },
     "log_body_agent_access": {
       "type": "object",
@@ -6031,7 +6064,7 @@
     },
     "log_body_agent_add": {
       "type": "object",
-      "description": "body of a agent_add entry (ADR-082): by is the user or the agent itself (subject); cert, alongside (ADR-432) and access (ADR-4880) as in log_agent_member",
+      "description": "body of a agent_add entry (ADR-082): by is the user or the agent itself (subject); cert, alongside (ADR-432), access (ADR-4880) and chain (ADR-5003) as in log_agent_member; with chain by may also be the last agent of the chain",
       "properties": {
         "org": {
           "$ref": "#/$defs/uuid"
@@ -6085,6 +6118,9 @@
         },
         "access": {
           "$ref": "#/$defs/agent_access"
+        },
+        "chain": {
+          "$ref": "#/$defs/agent_chain"
         }
       },
       "required": [

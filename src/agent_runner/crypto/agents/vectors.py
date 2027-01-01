@@ -99,6 +99,16 @@ OPS["verify_cert"] = lambda a: agent.verify_cert(
 OPS["cert_access"] = lambda a: agent.cert_access(
     _b(a["signer"]), a["cert"], agent_id=a["agent_id"], pub=a["pub"], user_id=a["user_id"], gen=a["gen"]
 )
+OPS["chained_access"] = lambda a: agent.chained_access(
+    _b(a["signer"]),
+    a["cert"],
+    a["chain"],
+    agent_id=a["agent_id"],
+    pub=a["pub"],
+    user_id=a["user_id"],
+    gen=a["gen"],
+    stated=a.get("stated", False),
+)
 OPS["verify_account"] = lambda a: agent.verify_text(_b(a["signer"]), a["signature"], _account_text(a))
 OPS["verify_recover"] = lambda a: agent.verify_text(_b(a["signer"]), a["signature"], _recover_text(a))
 OPS["verify_orchestrator_key"] = lambda a: agent.verify_text(
@@ -263,6 +273,77 @@ def build_own_account(bot: keys.Identity, alice: keys.Identity, user: str) -> tu
             "header_invalid",
         ),
         negative("recover_unknown_method", "verify_recover", {**recovered, "method": ""}, "header_invalid"),
+    ]
+    return section, invalid
+
+
+def build_chain(bot: keys.Identity, alice: keys.Identity, user: str) -> tuple[Json, list[Json]]:
+    """An agent that another agent with full access confirmed (ADR-5003): alice confirmed the first of two agents, the
+    first the second, and the second signs for `bot`; and the negatives, each a way to come by more than that."""
+    first, second = (identity(f"chain-{n}") for n in (1, 2))
+    ids = [f"01a1ee56-5e00-7{n}42-9e24-f87629ad2977" for n in (8, 9)]
+    named, by_agent = agent.CERT_VERSION_ACCESS, agent.CERT_VERSION_CHAINED
+
+    def link(at: int, signer: keys.Identity, holder: keys.Identity, **form: object) -> Json:
+        cert = agent.sign_cert(signer.sig, ids[at], holder.public(), user, at + 2, **form)  # type: ignore[arg-type]
+        return {"cert": cert, "gen": at + 2, "id": ids[at], "pub": holder.public()}
+
+    chain = [
+        link(0, alice, first, version=named, access="full"),
+        link(1, first, second, version=by_agent, access="full", via=ids[0]),
+    ]
+
+    def text(access: str, via: str = ids[1]) -> bytes:
+        return agent.cert_text(AGENT_ID, bot.public(), user, 4, by_agent, access, via)
+
+    def signed(access: str, via: str = ids[1], by: keys.Identity = second) -> str:
+        return agent.sign_text(by.sig, text(access, via))
+
+    good: Json = {"signer": alice.public()["sig"], "cert": signed("full"), "chain": chain, "agent_id": AGENT_ID}
+    good |= {"pub": bot.public(), "user_id": user, "gen": 4}
+    unnamed = [link(0, alice, first), chain[1]]
+    section = {
+        "chain": chain,
+        "certs": [
+            {"access": access, "text": b64u_encode(text(access)), "cert": signed(access), "v": by_agent}
+            for access in agent.ACCESS
+        ],
+        "args": good,
+        "stated": {**good, "chain": unnamed, "stated": True},
+    }
+
+    def bad(name: str, error: str = SIG, **changed: object) -> Json:
+        return negative(f"chain_{name}", "chained_access", {**good, **changed}, error)
+
+    weak = link(1, first, second, version=by_agent, access="session", via=ids[0])
+    invalid = [
+        bad("without_chain", chain=None),
+        bad("first_names_no_kind", chain=unnamed),
+        bad("first_of_a_session", chain=[link(0, alice, first, version=named, access="session"), chain[1]]),
+        bad(
+            "first_of_a_session_stated",
+            chain=[link(0, alice, first, version=named, access="session"), chain[1]],
+            stated=True,
+        ),
+        bad("first_signed_by_an_agent", chain=[link(0, second, first, version=named, access="full"), chain[1]]),
+        bad("link_of_a_session", chain=[chain[0], weak]),
+        bad("link_left_out", chain=chain[:1]),
+        bad("links_swapped", chain=chain[::-1]),
+        bad("other_user", user_id=ACTORS["bob"]),
+        bad("other_user_key", signer=identity("bob").public()["sig"]),
+        bad("other_agent", agent_id=OTHER_AGENT),
+        bad("other_generation", gen=5),
+        bad("other_keys", pub=identity("bob").public()),
+        bad("names_another_signer", cert=signed("full", via=ids[0])),
+        bad("signed_by_an_earlier_agent", cert=signed("full", by=first)),
+        bad("signed_by_itself", cert=signed("full", by=bot)),
+        bad("signed_by_the_user", cert=signed("full", by=alice)),
+        bad("empty", "header_invalid", chain=[]),
+        bad("too_long", "header_invalid", chain=chain * 5),
+        bad("twice", "header_invalid", chain=[chain[0], chain[0]]),
+        bad("holds_the_agent", "header_invalid", chain=[chain[0], {**chain[1], "id": AGENT_ID}]),
+        bad("further_field", "header_invalid", chain=[{**chain[0], "x": "y"}, chain[1]]),
+        bad("no_list", "header_invalid", chain={}),
     ]
     return section, invalid
 
@@ -543,12 +624,13 @@ def build_agent() -> Json:
     own, own_invalid = build_own_account(bot, alice, user)
     own_identity, own_identity_invalid = build_own_identity(bot, alice, user, secret)
     orchestrator, orchestrator_invalid = build_orchestrator(bot, alice, remote["handover"]["sealed"])
+    chain, chain_invalid = build_chain(bot, alice, user)
     act, act_invalid = build_act(bot, alice, user)
     fresh, fresh_invalid = build_fresh(bot, alice, user)
     return {
         "about": "Delegated agent access of 11-agent-access.md section 3 (ADR-056, remote pairing ADR-067, account "
         "of an agent alone KOR-62, own identity of the agent and the orchestrator on platform hardware ADR-082, "
-        "kind of access and the agent's own proof of an act ADR-4880).",
+        "kind of access and the agent's own proof of an act ADR-4880, agents confirmed by agents ADR-5003).",
         "agent": {"id": AGENT_ID, "kem_sk": agent_sk, "sig_sk": b64u_encode(fixed("agent/sig")), **bot.public()},
         "user": {"id": user, "kem_sk": alice_sk, **alice.public()},
         "fingerprint": agent.fingerprint(kem_pub, sig_pub),
@@ -575,6 +657,7 @@ def build_agent() -> Json:
         "remote": remote,
         "own_account": own,
         "own_identity": own_identity,
+        "chain": chain,
         "orchestrator": orchestrator,
         "act": act,
         "fresh": fresh,
@@ -630,6 +713,7 @@ def build_agent() -> Json:
             *remote_invalid,
             *own_invalid,
             *own_identity_invalid,
+            *chain_invalid,
             *orchestrator_invalid,
             *act_invalid,
             *fresh_invalid,

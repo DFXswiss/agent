@@ -54,13 +54,44 @@ It is never recorded as a gesture of the person.
 The person gets a notification after the commit: the step's own one where there is one (an agent disconnected, a passkey removed, a role changed), else `agent_act`.
 It neither delays nor stops the step.
 
-### 4. What protects the person from a stolen agent key
+### 4. An agent connects another agent
+
+Connecting an agent (A1) needs the person's passkey, because the person's identity key signs the new agent's certificate.
+An agent holds no copy of that key and gets none.
+It signs the certificate with its own key instead, in a form of its own (`v: 4`) that names it as the one the access comes from (`via`).
+
+- **Who signed what stays visible.**
+  The log entry carries the `chain`: the agents from the one the person confirmed to the one that signed.
+  The hub, the runner and the web client each check every signature of it by themselves, so the hub alone can add nobody.
+- **Only full access is passed on.**
+  The first agent of the chain has a certificate of full access the person signed.
+  The certificate names exactly the kind of access the hub gives the new agent: an agent made from a session is never named `full`, and it confirms nobody.
+- **Everybody below ends with an agent.**
+  Revoking an agent revokes each agent it confirmed, and those they confirmed, in the same transaction at the hub (`hub.agent.confirmed_by`) and at the same entry in the log.
+  None of them comes back, and no other organization lets one in again.
+  A thief with a stolen key can connect agents, and loses all of them with the one revocation.
+- **The pairing is the challenge.**
+  The hub issued its ID, it expires, and it is confirmed once; the certificate binds the new agent's keys, the person, the generation the hub counts, and the confirming agent.
+  A confirmation for another pairing, another person, another kind of access or other keys does not verify.
+
+Rejected: a certificate the person signs in advance for later agents.
+Whoever holds it could connect agents after the revocation.
+Rejected: agents that outlive the one that connected them, with a notice to the person instead.
+The person would have to find each of them while the thief connects the next.
+
+An agent connected before certificates named the kind of access proves no full access, so it connects nobody until the person connects it again once.
+An agent that holds a copy of the person's identity key (from before ADR-082) converts itself first.
+The chain holds eight agents, which bounds the size of an entry.
+Ending the hosted orchestrator also ends the agents it connected.
+
+### 5. What protects the person from a stolen agent key
 
 The key acts with full access until the person revokes the agent, which ADR-4880 names as its open point.
 For the steps opened here this means:
 
 - **Every agent of the person can be revoked.**
   The person can connect new ones; an agent cannot undo its own revocation.
+- **Further agents can be connected, and all of them end with the stolen one (section 4).**
 - **Passkeys can be removed, but never the last one.**
   The hub refuses it (`last_passkey`), for the agent as for the person, and the recovery code goes on working.
 - **The credential key can be rotated with copies nobody can open.**
@@ -71,7 +102,7 @@ For the steps opened here this means:
 - **Confirmations of messages, mails and sessions can be switched off or given.**
   The person is told of each.
 
-### 5. What is not opened, and why
+### 6. What is not opened, and why
 
 Each of these would let someone act after the person revoked the agent, or has no form an agent could use.
 They stay defects of ADR-4749 section 4.

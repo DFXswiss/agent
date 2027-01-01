@@ -66,6 +66,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.features import (
     LOG_AGENT_ACCESS,
+    LOG_AGENT_CHAIN,
     LOG_AGENTS_ALONGSIDE,
     LOG_ORG_ASSIGN,
     LOG_PLATFORM_JOIN,
@@ -470,6 +471,21 @@ def require_agent_access_feature(
     _require_feature_of(connection, before, after, bodies, holds=states_access, feature=LOG_AGENT_ACCESS)
 
 
+def holds_chain(body: Body) -> bool:
+    """An entry that adds an agent another agent of the same user confirmed (ADR-5003)."""
+    member = (
+        body if body["type"] == "agent_add" else body.get("agent") if body["type"] in ("genesis", "accept") else None
+    )
+    return isinstance(member, dict) and "chain" in member
+
+
+def require_agent_chain_feature(
+    connection: Connection, before: VerifiedLog | None, after: VerifiedLog, bodies: Sequence[Body]
+) -> None:
+    """ADR-5003: the same refusal (`409 peer_outdated`) for the chain of an agent and `log.agent_chain`."""
+    _require_feature_of(connection, before, after, bodies, holds=holds_chain, feature=LOG_AGENT_CHAIN)
+
+
 def _require_feature_of(
     connection: Connection,
     before: VerifiedLog | None,
@@ -568,6 +584,7 @@ def append_batch(
     require_support_feature(connection, log, after, bodies)
     require_alongside_feature(connection, log, after, bodies)
     require_agent_access_feature(connection, log, after, bodies)
+    require_agent_chain_feature(connection, log, after, bodies)
     require_platform_join_feature(connection, log, after)
     _accepts(connection, org_id, bodies, appender, now)
     excluded = frozenset() if platform is None else platform.excluded(after.state)

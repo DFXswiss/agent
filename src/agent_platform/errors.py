@@ -110,9 +110,9 @@ NEXT: dict[str, str] = {
         "client hands it over as soon as one is online. `failed` means the stored key does not open; tell your user."
     ),
     "not_own_account": (
-        "This account has a passkey: only its person approves a further orchestrator (with the passkey, "
-        "`agent-platform pair --remote` and the link and code given to the person). `recover` and `agents confirm` "
-        "work for an account of an agent alone."
+        "This account has a passkey: `recover` works for an account of an agent alone. A further agent of such an "
+        "account is connected with `agents confirm` by an agent of its own identity with full access, or by the "
+        "person (`agent-platform pair --remote` and the link and code given to the person)."
     ),
     "not_in_session": (
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
@@ -341,6 +341,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("state_damaged", "keychain_unreadable"): (
         "The agent's keys are in the login keychain, which this session cannot read (it is locked, for example over "
         "ssh): run `security unlock-keychain` in this session, then the command again."
+    ),
+    ("pairing_failed", "agent_outdated"): (
+        "The agent tool of the new agent is older and cannot read a confirmation by another agent, so nothing was "
+        "confirmed. Update it on its computer and start its `agent-platform pair --remote` again, or let the person "
+        "open the link."
+    ),
+    ("not_own_account", "access_unproven"): (
+        "This agent's certificate does not say that the person gave it full access: it was connected before "
+        "certificates named that, or it is the agent of a session. Nothing was confirmed. Ask the person to connect "
+        "this agent again once (`agent-platform pair --replace --reason <text>`); from then on it connects further "
+        "agents itself. Until then the person opens the link."
     ),
     ("pairing_failed", "claim_lost"): (
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "

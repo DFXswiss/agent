@@ -42,9 +42,10 @@ def entry_subject(body: Mapping[str, object]) -> str:
 def losers(before: OrgState, body: Mapping[str, object]) -> frozenset[str]:
     """The principals that may lose access by the entry: its subject and the active agents (in `before`) of the
     subject, or for `agent_add` of the agent's user (replaced unless the entry is `alongside`, ADR-432; an agent
-    that keeps its access adds nothing to R)."""
+    that keeps its access adds nothing to R), and the agents that the subject confirmed (ADR-5003)."""
     subject = entry_subject(body)
-    return frozenset({subject, *(agent.id for agent in before.agents_of(str(body.get("user", subject))))})
+    confirmed = (found.id for found in before.principals.values() if found.active and subject in found.via)
+    return frozenset({subject, *confirmed, *(agent.id for agent in before.agents_of(str(body.get("user", subject))))})
 
 
 def lost(before: OrgState, after: OrgState, body: Mapping[str, object]) -> frozenset[Scope]:

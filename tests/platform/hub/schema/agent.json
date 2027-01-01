@@ -37,12 +37,14 @@
     ["vm_claim_missing_since", "timestamp with time zone"],
     ["fresh_issued_at", "timestamp with time zone"],
     ["fresh_until", "timestamp with time zone"],
-    ["fresh_sig", "bytea"]
+    ["fresh_sig", "bytea"],
+    ["confirmed_by", "uuid"]
   ],
   "unique": [
     "user_id, gen) WHERE (gen IS NOT NULL"
   ],
   "indexes": [
+    "(confirmed_by) WHERE (confirmed_by IS NOT NULL)",
     "(device_id, revoked_at) WHERE ((state = 'revoked'::text) AND (session_id IS NOT NULL))",
     "(user_id, created_at DESC, id DESC) WHERE (state = ANY (ARRAY['confirmed'::text, 'active'::text]))"
   ],
@@ -54,7 +56,8 @@
       "KOR-57, migration 0026 (ADR-082)",
       "KOR-57, migration 0032 (ADR-082 section 6)",
       "ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim",
-      "ADR-4880, migration 20270101010000_agent_renewal"
+      "ADR-4880, migration 20270101010000_agent_renewal",
+      "ADR-5003, migration 20270101062213_agent_confirmed_by"
     ],
     "unique": [
       "ADR-432, migration 0087_agents_alongside"

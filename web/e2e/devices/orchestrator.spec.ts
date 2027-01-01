@@ -83,7 +83,7 @@ test('makes a running main session an orchestrator with the passkey next to the 
   await expect(dialog.getByTestId('orchestrator.session')).toHaveText('This session');
   await expect(dialog.getByTestId('orchestrator.device')).toHaveText(/without a name$/);
   await expect(dialog.getByTestId('orchestrator.access')).toHaveText(
-    'This session receives full access to your account and can do everything you can.',
+    'This session can work across your whole account but keeps the limits of a session: it cannot change your sign-in, your agents or your approvals.',
   );
   await expect(dialog.getByTestId('orchestrator.key')).toContainText('never leaves it');
 

@@ -54,7 +54,7 @@ from uuid import UUID
 from fastapi import Request
 from pydantic import Field, StrictInt, StringConstraints
 
-from agent_hub.agents import accounts, hosted, listing, orchestrator, renewal, store
+from agent_hub.agents import accounts, fullaccess, hosted, listing, orchestrator, renewal, steps, store
 from agent_hub.agents.identity import Batch, apply_batches
 from agent_hub.agents.notify import account_change, remote_notice
 from agent_hub.agents.revocation import revoke_agents
@@ -67,7 +67,8 @@ from agent_hub.events import paging, views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.pipeline import source_address
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.notifications.rules import publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.orgs import logs
 from agent_hub.orgs.append import AppendResult
 from agent_hub.orgs.routes import publish_append
 from agent_hub.stream.publish import hint
@@ -260,9 +261,9 @@ def _batches(form: OwnForm) -> list[Batch]:
 def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> dict[str, Any]:
     if principal.kind not in ("session", "agent") or principal.principal_id is None or principal.key_id is None:
         raise HubError("forbidden")
-    if principal.attributes.get("own_identity") is True:
-        # an own-identity agent holds no identity of its user that could sign a certificate (ADR-082 section 7)
-        raise HubError("forbidden")
+    # an own-identity agent holds no identity of its user (ADR-082 section 7): one with full access confirms with its own
+    # key, and the new agent ends with it (ADR-5003)
+    confirming = _agent_id(principal) if principal.attributes.get("own_identity") is True else None
     user = principal.principal_id
     form = body.own_form()
     confirmation = store.Confirmation(
@@ -275,9 +276,22 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
     )
     now = context.clock()
     appended: list[AppendResult] = []
+    notices: list[Notification] = []
     with transaction(context.pool) as connection:
+        if confirming is not None:
+            # the rows of the organizations, then the audit lock and the agent's row (`agents.fullaccess`, Locks)
+            store.lock_user(connection, user)
+            for batch in sorted(form.batches if form else [], key=lambda item: item.org):
+                logs.org_row(connection, UUID(batch.org), lock=True)
+            fullaccess.require_active_full(connection, principal)
         confirmed = store.confirm(
-            connection, user, principal.key_id, confirmation, now, by_agent=principal.kind == "agent"
+            connection,
+            user,
+            principal.key_id,
+            confirmation,
+            now,
+            by_agent=principal.kind == "agent",
+            confirming=confirming,
         )
         if confirmed.changed and form is not None and confirmation.own is not None:
             appended = apply_batches(
@@ -290,10 +304,13 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
                 cred_wraps=form.cred_wraps,
                 now=now,
                 root_key=context.config.platform_root_key,
+                confirming=confirming,
             )
         changed_remote = confirmed.changed and confirmed.remote
-        notices = []
-        if changed_remote and principal.kind == "agent":
+        if confirming is not None and confirmed.changed:
+            # the proof of this step is the agent's signature on the new agent's certificate beside its request
+            notices = steps.taken(connection, principal, "agent_confirm", confirmation.pairing_id, now)
+        elif changed_remote and principal.kind == "agent":
             # the agent of an account without a passkey confirmed its successor (KOR-62): the notice names it
             notices = account_change(connection, user, "agent_paired_remote", now, target=confirmation.pairing_id)
         elif changed_remote:

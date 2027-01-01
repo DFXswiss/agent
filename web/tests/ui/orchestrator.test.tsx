@@ -63,7 +63,7 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.signIn.mockResolvedValue({ userId: 'u', keyId: 'session.y' });
   mocks.pairingGen.mockResolvedValue(2);
-  mocks.confirmPairing.mockResolvedValue(undefined);
+  mocks.confirmPairing.mockImplementation(async (_context, prepared) => prepared);
 });
 
 interface Scene {
@@ -288,7 +288,7 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
     expect(s.t.client.of(`POST ${PATH}`)).toHaveLength(1);
     expect(screen.getByTestId('orchestrator.session')).toHaveTextContent('This session');
     expect(screen.getByTestId('orchestrator.device')).toBeInTheDocument();
-    expect(screen.getByTestId('orchestrator.access')).toHaveTextContent('full access');
+    expect(screen.getByTestId('orchestrator.access')).toHaveTextContent('keeps the limits of a session');
     expect(screen.getByTestId('orchestrator.key')).toHaveTextContent('never leaves it');
     expect(screen.getByTestId('orchestrator.main')).toHaveTextContent('Your other orchestrators stay connected.');
     expect(screen.queryByTestId('orchestrator.replaces')).toBeNull();

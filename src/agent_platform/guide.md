@@ -3636,12 +3636,11 @@ If a command for something new is missing, the generic signed call reaches every
 agent-platform api GET /v1/me
 ```
 
-**What you cannot do yet:** connect another agent to the account of a person.
-Today only your user's passkey approval does
-that (`pair` opens the page for them, `pair --remote` gives them the link).
-An account of your own (section 1a) has no
-passkey: there you confirm a further agent yourself (`agents confirm`).
-ADR-4749 section 4 lists this and the other steps the platform still keeps for your user, each as a defect to be opened.
+**Connect another agent for your user:** the new agent runs `pair --hub … --remote` and gives you its `connect_link` and `code`; you confirm with `agents confirm --link … --code …` and give it the return code.
+You sign for it with your own key, your user is told at once, and the new agent ends when you are disconnected.
+An agent connected before certificates named full access is refused (`access_unproven`): your user connects it again once.
+
+**What you cannot do yet:** ADR-4749 section 4 lists the steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.
 
 Account-changing actions you take (removing a passkey, replacing the recovery code, disconnecting an agent, changing

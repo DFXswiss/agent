@@ -145,11 +145,13 @@ class LogBuilder:
         cert: Json | None = None,
         alongside: bool = False,
         access: str | None = None,
+        chain: Sequence[Json] = (),
     ) -> Json:
         """`agent_add` of `agent` for `user` by `by` (the user or the agent itself); `cert` changes the arguments of
         the certificate (`signer`, `agent`, `pub`, `user`, `gen` as labels or values, `version`, `access`);
         `alongside` keeps the user's other agents (ADR-432) and certifies in the current form by default, without it in
-        the form of ADR-082; `access` states the kind of access and certifies it (ADR-4880)."""
+        the form of ADR-082; `access` states the kind of access and certifies it (ADR-4880); `chain` (`chain_of`) are
+        the agents between the user and this one, `cert` then names the last of them as `via` (ADR-5003)."""
         return self.add(
             "agent_add",
             by,
@@ -161,6 +163,7 @@ class LogBuilder:
             cert=certificate(agent, user, gen, **{**cert_form(alongside=alongside, access=access), **(cert or {})}),
             **({"alongside": True} if alongside else {}),
             **({} if access is None else {"access": access}),
+            **({"chain": list(chain)} if chain else {}),
         )
 
     def invite_user(self, by: str, label: str, role: str = "member", wgs: Mapping[str, str] | None = None) -> Json:
@@ -265,19 +268,40 @@ def certificate(
     gen_of: int | None = None,
     version: int = agent_format.CERT_VERSION_REPLACING,
     access: str | None = None,
+    via: str | None = None,
 ) -> str:
     """The delegation certificate of `agent` for `user` (ADR-082), signed by `signer` (default: the user); `pub_of`,
     `user_of` and `gen_of` certify other keys, another user or another generation; `version` the form (ADR-432),
-    `access` the kind of access the form of ADR-4880 names."""
+    `access` the kind of access the form of ADR-4880 names; `via` is the agent that signs it instead of the user, in
+    the form of ADR-5003."""
     return agent_format.sign_cert(
-        identity(signer or user).sig,
+        identity(signer or via or user).sig,
         pid(agent),
         pub(pub_of or agent),
         uid(user_of or user),
         gen if gen_of is None else gen_of,
-        version=version,
+        version=version if via is None else agent_format.CERT_VERSION_CHAINED,
         access=access,
+        via=None if via is None else pid(via),
     )
+
+
+def chain_of(user: str, *agents: tuple[str, int], **first: Any) -> list[Json]:
+    """The chain of an agent the last of `agents` (label, generation) confirmed (ADR-5003): the user confirmed the
+    first one with full access (`first` changes that certificate), each of them the next one."""
+    chain: list[Json] = []
+    via = None
+    for agent, gen in agents:
+        form = {"version": agent_format.CERT_VERSION_ACCESS, "access": "full", **first} if via is None else {}
+        cert = certificate(agent, user, gen, **form) if via is None else chained(agent, user, gen, via, "full")
+        chain.append({"cert": cert, "gen": gen, "id": pid(agent), "pub": pub(agent)})
+        via = agent
+    return chain
+
+
+def chained(agent: str, user: str, gen: int, via: str, access: str) -> str:
+    """The certificate `via` signs for `agent` (ADR-5003)."""
+    return certificate(agent, user, gen, access=access, via=via)
 
 
 def cert_form(*, alongside: bool, access: str | None = None) -> Json:
@@ -673,6 +697,47 @@ def access_builder() -> LogBuilder:
 
 
 ACCESS_COUNT = 10
+
+
+def chain_builder() -> LogBuilder:
+    """A log with agents that other agents confirmed (ADR-5003): alice founds the org through `bot`, whose certificate
+    names no kind, and adds `bot8` with full access; `bot8` adds `bot9` with full access, and `bot4`, which `bot9`
+    confirmed for a session, adds itself; alice states full access for `bot`, which then adds `bot6`; alice removes
+    `bot8`, and `bot9` and `bot4` end with it."""
+    log = LogBuilder()
+    log.genesis(agent="bot")  # 0 (no kind)
+    log.agent_add("alice", "bot8", "alice", 2, alongside=True, access="full")  # 1
+    log.agent_add(**_confirmed("bot8", "bot9", 3, "full", chain_of("alice", ("bot8", 2))))  # 2
+    both = chain_of("alice", ("bot8", 2), ("bot9", 3))
+    log.agent_add(**{**_confirmed("bot9", "bot4", 4, "session", both), "by": "bot4"})  # 3 (adds itself)
+    log.add("agent_access", "alice", subject=pid("bot"), access="full")  # 4
+    log.agent_add(**_confirmed("bot", "bot6", 5, "full", stated_chain()))  # 5
+    log.add("remove", "alice", subject=pid("bot8"))  # 6 (with bot9 and bot4)
+    return log
+
+
+CHAIN_COUNT = 7
+
+
+def stated_chain() -> list[Json]:
+    """The chain of an agent `bot` confirmed: its own certificate names no kind, alice stated it in the log."""
+    return chain_of("alice", ("bot", 1), version=agent_format.CERT_VERSION_REPLACING, access=None)
+
+
+def _confirmed(via: str, agent: str, gen: int, access: str, chain: Sequence[Json]) -> Json:  # noqa: PLR0917 - one entry
+    """The arguments of `LogBuilder.agent_add` for `agent` of alice, confirmed and added by `via`."""
+    fields = {"by": via, "agent": agent, "user": "alice", "gen": gen, "alongside": True, "access": access}
+    return {**fields, "cert": {"via": via, "access": access}, "chain": chain}
+
+
+def chain_other_builder() -> LogBuilder:
+    """A second org of alice that `bot9` founds for her, in which `bot8`, the agent that confirmed it, never was."""
+    log = LogBuilder(ORG_B)
+    chain = chain_of("alice", ("bot8", 2))
+    member = agent_member("bot9", "alice", 3, alongside=True, states="full", via="bot8")
+    joined: Json = {"subject": pid("alice"), "pub": pub("alice"), "agent": {**member, "chain": chain}}
+    log.add("genesis", "alice", signer="bot9", default_wg=WB, private=False, **joined)  # 0
+    return log
 
 
 def other_org_builder() -> LogBuilder:
@@ -1408,6 +1473,9 @@ def build_log() -> Json:
     ctx.logs["access"] = access_builder().entries
     access_valid, access_invalid = _access_log_part(ctx)
     invalid += access_invalid
+    ctx.logs["chain"], ctx.logs["chain_other"] = chain_builder().entries, chain_other_builder().entries
+    chain_valid, chain_invalid = _chain_log_part(ctx)
+    invalid += chain_invalid
     return {
         "about": "Membership log of 04-crypto.md section 4.7: a valid chain with every entry type, its states, and "
         "one broken variant per rule L1-L10 (06-1) with the expected code. See README.md, 'Log vectors'.",
@@ -1429,6 +1497,8 @@ def build_log() -> Json:
             "alongside_returning": ctx.logs["alongside_returning"],
             "alongside_rejoining": ctx.logs["alongside_rejoining"],
             "access": ctx.logs["access"],
+            "chain": ctx.logs["chain"],
+            "chain_other": ctx.logs["chain_other"],
         },
         "excluded": [
             {"platform": _platform_ref(), "log": _ref("main", 27), "excluded": []},
@@ -1477,6 +1547,7 @@ def build_log() -> Json:
         "support_valid": support_valid,
         "alongside_valid": alongside_valid,
         "access_valid": access_valid,
+        "chain_valid": chain_valid,
         "invalid": invalid,
     }
 
@@ -1667,6 +1738,67 @@ def _access_log_part(ctx: Context) -> tuple[Json, list[Json]]:
         "log": _ref("access", ACCESS_COUNT),
         "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
         "projections": [s.projection() for s in verified.states],
+    }
+    return section, invalid
+
+
+def _chain_log_part(ctx: Context) -> tuple[Json, list[Json]]:
+    """log.json, ADR-5003: the valid log with agents that other agents confirmed (heads, projections), the agents that
+    end with the one alice removes, also those of her other org, and the negatives: nobody but an agent with full
+    access confirms another one, nothing but its own signature counts, and an ended chain never works again."""
+    verified = verify.verify_log(ctx.logs["chain"], sig_pk("alice"))
+    other = verify.verify_log(ctx.logs["chain_other"], sig_pk("alice"))
+
+    def neg(name: str, count: int, build: Callable[[LogBuilder], object], error: str = "log_agent") -> Json:
+        prefix = LogBuilder(ORG, ctx.logs["chain"][:count])
+        build(prefix)
+        return ctx.negative(
+            "chain_" + name, "verify_log", _agents_args(count, "chain", entries=prefix.entries[count:]), error
+        )
+
+    def add(via: str, chain: Sequence[Json], **changed: Any) -> Callable[[LogBuilder], object]:
+        return lambda b: b.agent_add(**{**_confirmed(via, "bot6", 5, "full", chain), **changed})
+
+    one, both = chain_of("alice", ("bot8", 2)), chain_of("alice", ("bot8", 2), ("bot9", 3))
+    three = [*both, {"cert": chained("bot4", "alice", 4, "bot9", "session"), "gen": 4, "id": pid("bot4")}]
+    three[2]["pub"] = pub("bot4")
+    ended = _confirmed("bot8", "bot9", 3, "full", one)
+    invalid = [
+        # who confirms: an agent with full access of the same user, as the log or the user's own signature proves it
+        neg("by_an_agent_without_a_kind", 4, add("bot", stated_chain())),
+        neg("by_an_agent_of_a_session", 4, add("bot4", three)),
+        neg("by_an_agent_the_user_gave_less", 4, add("bot8", chain_of("alice", ("bot8", 2), access="session"))),
+        neg("signed_by_a_sibling", 4, add("bot8", one, cert={"via": "bot8", "access": "full", "signer": "bot9"})),
+        neg("signed_by_the_new_agent", 4, add("bot8", one, cert={"via": "bot8", "access": "full", "signer": "bot6"})),
+        neg("names_another_confirming_agent", 4, add("bot8", one, cert={"via": "bot9", "access": "full"})),
+        neg("entry_other_kind_than_cert", 4, add("bot8", one, cert={"via": "bot8", "access": "session"})),
+        neg("chain_cut_short", 4, add("bot9", both[1:])),
+        neg("chain_with_other_generation", 4, add("bot8", [{**one[0], "gen": 3}])),
+        neg("chain_with_other_keys", 4, add("bot8", [{**one[0], "pub": pub("bot9")}])),
+        neg("certificate_without_chain", 4, add("bot8", [])),
+        # who writes the entry: the user, the new agent or the one that confirmed it
+        neg("added_by_a_sibling", 4, add("bot9", one, cert={"via": "bot8", "access": "full"})),
+        # an ended chain: the removed agent, and every agent it confirmed
+        neg("removed_agent_confirms", 7, add("bot8", one, by="alice")),
+        neg("agent_of_a_removed_one_confirms", 7, add("bot9", both, by="alice")),
+        neg("agent_of_a_removed_one_returns", 7, lambda b: b.agent_add(**{**ended, "by": "alice"})),
+        neg("agent_of_a_removed_one_writes", 7, lambda b: b.add("trust", "bot9", subject=pid("alice")), "log_rights"),
+        # the form
+        neg("without_a_kind", 4, add("bot8", one, access=None), "header_invalid"),
+        neg("the_same_agent_twice", 4, add("bot8", [*one, *one]), "header_invalid"),
+        neg("too_long", 4, add("bot8", one * (agent_format.MAX_CHAIN + 1)), "header_invalid"),
+        neg("with_a_further_field", 4, add("bot8", [{**one[0], "x": "y"}]), "header_invalid"),
+    ]
+    section = {
+        "log": _ref("chain", CHAIN_COUNT),
+        "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
+        "projections": [s.projection() for s in verified.states],
+        "other": {
+            "log": _ref("chain_other", len(ctx.logs["chain_other"])),
+            "before": sorted(wraps.revoked_agents([verified.states[5], other.state])),
+            "after": sorted(wraps.revoked_agents([verified.state, other.state])),
+            "alone": sorted(wraps.revoked_agents([other.state])),
+        },
     }
     return section, invalid
 

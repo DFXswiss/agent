@@ -78,15 +78,15 @@ def revoked_agents(states: Iterable[OrgState]) -> frozenset[str]:
     """Agents that are no agent of their user any more (ADR-082 section 9.1), judged over the verified states of
     several logs: superseded (an agent of the same user with a higher generation that was added without `alongside`
     exists in any state; ADR-432: an agent added `alongside` supersedes nobody) or removed by its user, an agent of
-    its user or itself in any state. A removal by an admin only ends its membership in that org."""
+    its user or itself in any state. A removal by an admin only ends its membership in that org. An agent that another
+    agent confirmed (`Principal.via`, ADR-5003) ends with every agent between it and the user."""
     agents = [p for state in states for p in state.principals.values() if p.parent is not None]
     newest: dict[str, int] = {}
     for found in agents:
         if not found.alongside:
             newest[cast(str, found.parent)] = max(newest.get(cast(str, found.parent), 0), cast(int, found.gen))
-    return frozenset(
-        p.id for p in agents if cast(int, p.gen) < newest.get(cast(str, p.parent), 0) or p.removed_by_owner
-    )
+    ended = {p.id for p in agents if cast(int, p.gen) < newest.get(cast(str, p.parent), 0) or p.removed_by_owner}
+    return frozenset(ended | {p.id for p in agents if not ended.isdisjoint(p.via)})
 
 
 def require_full_agent(  # noqa: PLR0917 - whose act, by which agent, as of when

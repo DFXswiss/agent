@@ -31,6 +31,7 @@ from typing import cast
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto import fields
 from agent_hub.crypto.encoding import P, b64u_encode, canonical, require_int, require_keys
 from agent_hub.crypto.errors import CryptoError, fail
@@ -101,13 +102,16 @@ def _alongside(value: object) -> object:  # ADR-432: present only as `true`
 
 
 def _agent_extra(given: Mapping[str, object]) -> dict[str, Check]:
-    """The optional fields an entry adds its agent with: `alongside` (ADR-432) and `access` (ADR-4880), the kind of
-    access its certificate names; `access` never without `alongside`."""
+    """The optional fields an entry adds its agent with: `alongside` (ADR-432), `access` (ADR-4880), the kind of access
+    its certificate names, and `chain` (ADR-5003), the agents between the user and an agent that another agent
+    confirmed; `access` never without `alongside`, `chain` never without `access`."""
     extra: dict[str, Check] = {}
-    if "alongside" in given or "access" in given:
+    if given.keys() & {"alongside", "access", "chain"}:
         extra["alongside"] = _alongside
-    if "access" in given:
+    if "access" in given or "chain" in given:
         extra["access"] = _AGENT_ACCESS
+    if "chain" in given:
+        extra["chain"] = agent_format.check_chain
     return extra
 
 

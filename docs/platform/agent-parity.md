@@ -595,7 +595,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `pair` (the user's passkey approval adds a further orchestrator next to the others, ADR-432; `pair` opens the page)
   - State: done
 - Action: agents-confirm
-  - Screen: screens/connect (an orchestrator of an account without a passkey confirms a remote pairing of a further one itself, KOR-62, ADR-432)
+  - Screen: screens/connect (an orchestrator confirms a remote pairing of a further one itself: on an account without a passkey with the account's identity, KOR-62, ADR-432, on an account with one with its own signature, ADR-5003)
   - Command: `agents confirm --link --code`
   - State: done
 - Action: step-confirmations-list
@@ -2546,7 +2546,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `browser list`, `browser show`, `browser frames` (the platform browser of a session, KOR-44: the agent reads the record and the live picture with its own key; no person and no web browser of its own are needed)
   - Kind: built
 - Step: action:agents-pair
-  - Way without a person: `agents confirm` (an account without a passkey: an orchestrator confirms a further agent)
+  - Way without a person: `agents confirm` (an orchestrator with full access confirms a further agent, ADR-5003)
   - Kind: built
 - Step: action:recovery-new
   - Way without a person: `recovery new` (an account of an agent alone: its agent holds the account's identity and makes the code itself; only the agent of an account with a passkey opens the browser)
@@ -2659,10 +2659,10 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `pr ci-start --head` (a local agent of the user or the user's hosted orchestrator, outside a session), `pr ci-start --head --past-review` (those of an admin, past a missing Review 1); the agent of a task's session runs ended checks again with its operation ci.rerun (ADR-4463)
   - Kind: built
 - Step: next:not_own_account
-  - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote` – defect to be opened, group A, ADR-4749 A1
+  - Way without a person: `agents confirm` by an agent of its own identity with full access (ADR-5003); only the first agent of an account with a passkey needs the person's passkey approval, which gives it the full access (`pair --remote`; concept idea 34, E-49, ADR-432)
   - Kind: person
 - Step: next:not_in_session
-  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, groups A and D, ADR-4749 A1, A6, A11 and D4
+  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, groups A and D, ADR-4749 A6 and D4
   - Kind: built
 - Step: next:claim_held
   - Way without a person: `mission claim show` (who holds the passes and until when), `mission claim take` once the claim expired; the holder's own agent hands it over with `mission claim handover` (ADR-2807)
@@ -2680,7 +2680,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `confirmations list` (the person's decision stands until the confirmation expires; an account of an agent alone is never asked, ADR-1750 gap G1)
   - Kind: built
 - Step: next:remote.NEXT_WAITING
-  - Way without a person: `agents confirm` (an account of an agent alone)
+  - Way without a person: `agents confirm`
   - Kind: built
 - Step: next:remote.NEXT_CONFIRMED
   - Way without a person: `agents confirm`

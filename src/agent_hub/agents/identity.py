@@ -15,7 +15,9 @@
   adding exactly this agent with exactly this generation and certificate (`agent_add` by the user with
   `alongside: true`, ADR-432: the user's other agents stay, the older form is `409 client_outdated`), then the
   `cred_wraps` (the user's `CK` wrapped to the agent; the current epoch is required while the user has one and is in
-  an organization: else `agent_batches_incomplete` with the epoch in `detail.expected`). The verified logs after the
+  an organization: else `agent_batches_incomplete` with the epoch in `detail.expected`). The person's agent with full
+  access that confirms (ADR-5003) writes all of it itself: `agent_add` and wraps are `by` and `wrapped_by` the agent,
+  whose certificate the entry's chain leads to. The verified logs after the
   batches are handed to the wrap check, so nothing is cached before the commit (E-19).
 - `audience_of(connection, recipient)`: the live-channel audience of a wrap recipient (an agent receives on its
   user's channel).
@@ -125,8 +127,10 @@ def apply_batches(
     cred_wraps: Sequence[object],
     now: datetime,
     root_key: bytes,
+    confirming: UUID | None = None,
 ) -> list[AppendResult]:
-    """Append every batch and store the credential-key wraps (module docstring); the caller commits and publishes."""
+    """Append every batch and store the credential-key wraps (module docstring), as the user or as their agent
+    `confirming`; the caller commits and publishes."""
     given = [batch.org for batch in batches]
     if len(set(given)) != len(given):
         raise HubError("request_invalid", detail={"pointers": ["/batches"]})
@@ -142,6 +146,8 @@ def apply_batches(
     for batch in batches:
         require_alongside(batch.entries)  # ADR-432: the new agent joins the user's other agents
     appender = Appender(str(user), "user")
+    if confirming is not None:
+        appender = Appender(str(confirming), AGENT_APPENDER, str(user))
     public = {"kem": b64u_encode(pub[0]), "sig": b64u_encode(pub[1])}
     results = []
     for batch in sorted(batches, key=lambda item: item.org):  # org rows are locked in a fixed order
@@ -162,7 +168,7 @@ def apply_batches(
     _cred_shape(user, agent_id, cred_wraps)
     if cred_wraps:
         known = {result.org_id: result.log for result in results}
-        store_wraps(connection, cred_wraps, wrapper=str(user), now=now, root_key=root_key, known=known)
+        store_wraps(connection, cred_wraps, wrapper=appender.id, now=now, root_key=root_key, known=known)
     if results:
         # the agent is a credential reader once it is in one of its user's logs (`cred_readers`)
         _require_current_cred(connection, user, agent_id)

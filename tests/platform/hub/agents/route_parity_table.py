@@ -116,7 +116,6 @@ CONFIRM = "refused until the person confirms exactly this request"
 
 KEPT: tuple[Kept, ...] = (
     # A: agents, sign-in and keys
-    Kept("A1", "agent_connect", ("POST /v1/me/agents",), CONFIRM, UNCONFIRMED),
     Kept(
         "A3",
         "orchestrator_make",
@@ -329,6 +328,7 @@ CASES: Mapping[str, tuple[str, ...]] = {
     "admin_appoint": ("POST /v1/orgs/{org}/log",),
     "admin_invite": ("POST /v1/orgs/{org}/invites",),
     "agent_connect": ("POST /v1/me/agents",),
+    "agent_renewal": ("PUT /v1/me/agents/{agent_id}/renewal",),
     "agent_revoke": ("DELETE /v1/me/agents/{agent_id}", "DELETE /v1/me/agents"),
     "approval_passkey": (
         "POST /v1/me/approval-passkeys/register/begin",
