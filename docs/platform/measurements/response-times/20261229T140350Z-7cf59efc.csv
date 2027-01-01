@@ -1,6 +1,0 @@
-7cf59efc,2026-12-29T13:50:55.689Z,3.6,,GET /v1/device/state
-7cf59efc,2026-12-29T13:51:24.346Z,14.7,,POST /v1/device/renewal-claims
-7cf59efc,2026-12-29T13:51:05.995Z,7.4,,POST /v1/device/renewal-handovers
-7cf59efc,2026-12-29T13:51:14.635Z,5.1,,POST /v1/device/renewal-handovers/confirm
-7cf59efc,2026-12-29T14:01:58.490Z,29.1,,PUT /v1/device/subscriptions/{id}
-7cf59efc,2026-12-29T14:02:19.353Z,6.3,,PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}

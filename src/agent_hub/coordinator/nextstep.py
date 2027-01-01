@@ -696,7 +696,7 @@ _NOBODY = frozenset(
     }
 )
 """The steps that only say that nothing is known to happen. Every other idle step names what is missing: a job, a
-person, or checks nobody started."""
+person, or at least one required light workflow that still has no run."""
 
 
 def _awaited(pull: Pull, found: Next, now: datetime) -> Next:

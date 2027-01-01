@@ -698,6 +698,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the links to the other lists an older address named (at most the two of the closed set TITLES)',
   },
+  'src/ui/screens/open-pulls/PersonBars.tsx': {
+    count: 1,
+    reason:
+      'the bars of one chart, one per responsible person with an open pull request (the members of one organization): a ' +
+      'cut would make their sum another number than the total above them (ADR-1516 section 16)',
+  },
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',

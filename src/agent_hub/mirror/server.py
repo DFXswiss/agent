@@ -8,12 +8,15 @@ It serves no request of the Agent API; without it the hub runs the same jobs its
   `GET /health`.
 - **Health**: 200 while the duties were looked at within `LOOK_SECONDS` and no pass runs longer than its bound
   (`STUCK_SECONDS`), else 503; the JSON body names the state, the jobs this process runs and how long each pass has run.
-  The state is `active` with a duty, `standby` beside another mirror process, and `waiting` before the first
-  verification of the one App.
+  The state is `active` with a duty, `standby` beside another mirror process, and `waiting` while the one App is not
+  verified: before the first verification and after a refusal.
 - **When it takes over**: at once without the settings of the one App of DFX Agent, else once the App is verified in
-  this process (`ready`), so a process that cannot read GitHub never takes the jobs from the hub.
+  this process (`ready`), so a process that cannot read GitHub never takes the jobs from the hub; when the App is
+  refused later, it gives them back (`agent_hub.mirror.duty`).
 - **Its own work**: it verifies the one App (`keep_verified`), writes what its GitHub clients measured
-  (`github_budgets.jobs.flush_hub_meter`), and writes `agent_hub_mirror.prom` (`write_textfile`) beside the hub's file.
+  (`github_budgets.jobs.flush_hub_meter`), and writes `agent_hub_mirror.prom` (`write_textfile`) beside the hub's file,
+  the last one only while it has the duty of the reconciliation (`FILE_DUTY`): two processes overlap at a release, and
+  the one on standby would replace the counters of the one that works.
 - **Its end**: SIGTERM and SIGINT halt the lanes, wait up to `STOP_SECONDS` for the running passes and give the duties
   back; the exit code is 0. A pass beyond its bound cannot be ended from outside its thread, so the process ends itself
   with `EXIT_STUCK`: its locks fall free, the hub or a second mirror process takes over, and the container's restart
@@ -43,9 +46,9 @@ from agent_hub.db.pool import HubPool
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import boundary, shared, socket_key
 from agent_hub.dfx_app import jobs as app_jobs
-from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.github_budgets import hub_meter
 from agent_hub.github_budgets import jobs as budget_jobs
+from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import RateLimiter
 from agent_hub.http.readlog import ReadLog
@@ -82,19 +85,31 @@ VERIFY_LOOK_SECONDS = 20.0
 VERIFY_AGAIN_SECONDS = 480.0
 """How long a verification of the one App is kept before it is renewed: within `provider.VERIFY_SECONDS` (600), so no
 read of the jobs has to verify first, and less often than the hub's own job, which also decides on a new grant."""
+VERIFY_RETRY_SECONDS = app_jobs.INTERVAL_SECONDS
+"""The wait after a verification that failed, as the hub's own job waits: a refused App is not asked for more often."""
 TEXTFILE_SECONDS = 60.0
+LEARN_SECONDS = 5.0
+"""How long the first verification waits for the quota the others know: `link.ANSWER_SECONDS` and the connect; without a
+database it goes on, since a request to GitHub is then the smaller harm than a process that never gets ready."""
 FILE_NAME = "agent_hub_mirror.prom"
+FILE_DUTY = reconciler.NAME
+"""The job whose duty makes a process the writer of the file: the lane that sends most requests to GitHub."""
+REQUESTS = "agent_hub_request"
+"""The start of the names of every series about requests (`timing.prom_lines`)."""
 
 
 class _Verified:
-    """When this process verified the one App last (monotonic), None before."""
+    """When this process verified the one App last and when that failed since (monotonic), None without."""
 
     at: float | None = None
+    failed_at: float | None = None
 
 
 def keep_verified(context: Any, *, timer: Callable[[], float] = time.monotonic) -> bool:
     """One look at the one App of DFX Agent: build and verify its provider while it is not ready, and again after
-    `VERIFY_AGAIN_SECONDS`; whether it asked GitHub."""
+    `VERIFY_AGAIN_SECONDS`, but not within `VERIFY_RETRY_SECONDS` of a failure; whether it tried."""
+    if _Verified.failed_at is not None and timer() - _Verified.failed_at < VERIFY_RETRY_SECONDS:
+        return False
     provider = shared.current()
     if (
         provider is not None
@@ -103,8 +118,10 @@ def keep_verified(context: Any, *, timer: Callable[[], float] = time.monotonic) 
         and timer() - _Verified.at < VERIFY_AGAIN_SECONDS
     ):
         return False
-    if app_jobs.verified(context) is not None:
-        _Verified.at = timer()
+    if app_jobs.verified(context) is None:
+        _Verified.failed_at = timer()
+    else:
+        _Verified.at, _Verified.failed_at = timer(), None
     return True
 
 
@@ -117,10 +134,12 @@ def ready(config: Any) -> bool:
     return provider is not None and provider.ready()
 
 
-def render(wall: float, hooks: frozenset[str]) -> str:
-    """The body of `agent_hub_mirror.prom`: the counters this process keeps in its memory, each with the label
-    `process="mirror"`, so they stay apart from the hub's own series of the same names."""
+def render(wall: float, hooks: frozenset[str], found: timing.Snapshot) -> str:
+    """The body of `agent_hub_mirror.prom`: the counters this process keeps in its memory and the durations of its
+    statements by job (`found`), each with the label `process="mirror"`, so they stay apart from the hub's own series of
+    the same names. The series of requests are left out: this process answers none of the Agent API."""
     lines = [
+        *(line for line in timing.prom_lines(found) if REQUESTS not in line.partition("{")[0]),
         *github_calls.CALLS.lines(),
         *etag_figures.lines(github_app.kept_by_client()),
         *pull_metrics.READ_FAILURES.lines(),
@@ -150,17 +169,10 @@ def write_textfile(context: Any) -> bool:
     directory = context.config.textfile_dir
     if directory is None:
         return False
-    body = render(time.time(), ledger.current_hooks(context.config))
+    body = render(time.time(), ledger.current_hooks(context.config), timing.TIMINGS.snapshot(interval=True))
     textfile.write_atomic(directory, body, name=FILE_NAME)
+    timing.TIMINGS.written()  # as the hub's file (`textfile.write`): the longest durations begin anew
     return True
-
-
-OWN_JOBS = (
-    Job("mirror.verify", VERIFY_LOOK_SECONDS, keep_verified),
-    Job("mirror.hub_meter", hub_meter.FLUSH_SECONDS, budget_jobs.flush_hub_meter),
-    Job("mirror.textfile", TEXTFILE_SECONDS, write_textfile),
-)
-"""What this process does for itself, whoever holds the duties."""
 
 
 class Mirror:
@@ -169,6 +181,8 @@ class Mirror:
     def __init__(self, config: HubConfig, *, jobs: list[Job] | None = None, pool: HubPool | None = None) -> None:
         self.config = config
         self.pool = lane_pool(config, "agent-hub-mirror") if pool is None else pool
+        socket_key.resume()  # the App's key may be read, also after a stop of an earlier start in this process
+        # without `github_tokens`: this process merges nothing, so it holds no source of the merge writer's tokens
         self.context = HubContext(
             config=config,
             pool=self.pool,
@@ -177,11 +191,16 @@ class Mirror:
             resolvers={},
             limiter=RateLimiter(system_clock),
             read_log=ReadLog(self.pool),
-            github_tokens=dfx_tokens.install(config, self.pool),
         )
         lane_jobs = apart(check_jobs(concat_sequences(JOBS)))[1] if jobs is None else jobs
         self.link = Link(self.context, duty.MIRROR)
-        self.own = [Lane(job, self.context) for job in OWN_JOBS]
+        own = (
+            Job("mirror.verify", VERIFY_LOOK_SECONDS, self.verify),
+            Job("mirror.hub_meter", hub_meter.FLUSH_SECONDS, budget_jobs.flush_hub_meter),
+            Job("mirror.textfile", TEXTFILE_SECONDS, self.textfile),
+        )
+        self.own = [Lane(job, self.context) for job in own]
+        """What this process does for itself, whoever holds the duties."""
         self.duty = Duty(
             duty.MIRROR,
             [Lane(job, self.context) for job in lane_jobs],
@@ -191,6 +210,16 @@ class Mirror:
             on_connected=self.link.connected,
             on_tick=self.link.tick,
         )
+
+    def verify(self, context: Any) -> bool:
+        """`keep_verified`, the first time once the other processes named the quota they know (`Link.learned`)."""
+        self.link.learned.wait(LEARN_SECONDS)
+        return keep_verified(context)
+
+    def textfile(self, context: Any) -> bool:
+        """`write_textfile` while this process has the duty `FILE_DUTY`; whether it wrote. One session of the database
+        holds that duty at a time, so a standby never replaces the counters of the process that works."""
+        return FILE_DUTY in self.duty.held and write_textfile(context)
 
     def start(self) -> None:
         settings.bind(self.config)

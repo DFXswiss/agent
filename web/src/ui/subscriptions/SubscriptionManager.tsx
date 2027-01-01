@@ -25,6 +25,7 @@ import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../..
 import { byTitle, providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { ofWhole } from '../calm/orders';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { useQueryParam } from '../calm/useQuery';
 import { useStore } from '../hooks/useStore';
@@ -222,6 +223,9 @@ function OwnAll() {
   const items = own?.items;
   // a list some of which is not read shows its rows, but neither their number nor "no subscription"
   const whole = state.kind === 'ready' && state.found.whole;
+  // once it was whole its rows stay while it is read again, so the order by name stays as well
+  const [known, setKnown] = useState(false);
+  if (whole && !known) setKnown(true);
   // a row that could not be read stands in the list with its number; the way to try again stands above it
   const unread = own !== null && unreadCode(own) !== null;
   const { onOpen, held } = useFullList();
@@ -229,20 +233,16 @@ function OwnAll() {
     () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload, onOpen })),
     [items, reload, onOpen],
   );
-  const sorts = useMemo<readonly SortDef<Managed>[]>(
-    () => [
+  const sorts = useMemo<readonly SortDef<Managed>[]>(() => {
+    // titled by the address, as the rows are; over the whole list, which reads its parts by itself
+    const byName = (a: Managed, b: Managed): number => byTitle(a.item, b.item, locale);
+    return [
       { id: 'attention', label: t('subscription-login.sort.attention'), compare: (a, b) => attention(a.item, b.item) },
-      {
-        id: 'name',
-        label: t('subscription-login.sort.name'),
-        // titled by the address, as the rows are
-        compare: (a, b) => byTitle(a.item, b.item, locale),
-      },
+      { id: 'name', label: t('subscription-login.sort.name'), compare: known ? byName : ofWhole(byName) },
       // the order the list is read in: the most room of the week first
       { id: 'room', label: t('subscription-login.sort.room'), compare: () => 0 },
-    ],
-    [t, locale],
-  );
+    ];
+  }, [t, locale, known]);
   const filters = useMemo<readonly FilterDef[]>(
     () => [
       providerFilter(t('subscription-login.provider')),
@@ -334,7 +334,7 @@ function OrgAllList({ org }: { readonly org: string }) {
       {
         id: 'name',
         label: t('subscription-login.sort.name'),
-        // titled by the address, as the rows are
+        // titled by the address, as the rows are; the list comes in one answer, so its rows are always the whole one
         compare: (a, b) => byTitle(a.item, b.item, locale),
       },
     ],

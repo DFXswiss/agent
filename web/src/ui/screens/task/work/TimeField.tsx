@@ -95,7 +95,8 @@ export interface LogPages {
  * The logs of `task` in pages of `limit`: the first page at once, a further page (or the page whose read failed) on
  * `readOn`. A change the hub answered (`logWork`, `voidWorkLog`) is applied in place (`applyLogChange`): the pages read
  * stay, so a log of a later page and its focus stay where they are, and a failed read keeps what was read before. With
- * `asked` the logs come in the order of the page's view (`useHubView`), and a new log stands where that order has it.
+ * `asked` the logs come in the order of the page's view (`useHubView`), and a new log stands where the order the hub
+ * answered in has it: an older hub answers the newest first, whatever the address asks for.
  */
 export function useLogPages(task: string, limit: number, enabled = true, asked?: AskedView) {
   const { app } = useAppEnv();
@@ -104,17 +105,13 @@ export function useLogPages(task: string, limit: number, enabled = true, asked?:
     async (before: string | null) => {
       const page = await loadWorkLogs(app.tasks, task, before, limit, view);
       took?.(page);
-      return { items: page.logs, next: page.next };
+      return { items: page.logs, next: page.next, atEnd: view?.sort === OLDEST && page.viewed === true };
     },
     [app, task, limit, view, took],
   );
   const { pages: read, readOn, change } = useOrderedPages(load, logId, enabled);
-  const oldest = view?.sort === OLDEST;
   /** Applies a change the hub answered in place (module comment). */
-  const apply = useCallback(
-    (log: WorkLog) => change((logs) => applyLogChange(logs, log, oldest), oldest),
-    [change, oldest],
-  );
+  const apply = useCallback((log: WorkLog) => change((logs, atEnd) => applyLogChange(logs, log, atEnd)), [change]);
   const { status, code, items: logs, next } = read;
   const pages: LogPages = { status, code, logs, next };
   return { pages, readOn, apply };

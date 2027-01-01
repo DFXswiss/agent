@@ -9,7 +9,8 @@
   between the count and the mark or still holds the queue's row when the mark comes, and the job counts the oldest
   requests and nothing while the switch `task_todos` is off;
 - every enqueue point with the switch on and off: off, no row of `hub.release_todos_due` and not one statement more;
-  on, exactly one statement more, the last of its transaction but for `QUEUED_LAST`; the reader passes the switch of its job to its write.
+  on, exactly one statement more, the last of its transaction but for `QUEUED_LAST`; the reader passes the switch of
+  its job to its write.
 """
 
 from __future__ import annotations
