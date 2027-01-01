@@ -17,7 +17,7 @@ It supersedes every earlier decision that keeps a step of the platform for the p
 - A connected agent saved the settings of a workgroup for its person, and the command answered that it had succeeded.
   The hub stored the settings event but refused the merge rules that belong to it, because `agent_hub.mergepolicy.constraints` took them only from an event a user had signed.
   From then on every merge of the workgroup stopped, and only the person's browser could repair it.
-  Pull request #4743 repairs that one place.
+  Pull request #4743 repaired that one place and is merged.
 - Nothing had noticed it.
   The [parity matrix](../agent-parity.md) and its test compare whether a command exists, not what it achieves.
 - E-49 let a written note in the concept or the specification justify a difference.
@@ -90,7 +90,7 @@ The [inventory](../agent-parity-inventory/README.md) lists every place found whe
 - The web client shows a follow-up write that failed, with its reason and a way to try it again.
   It also takes the display name and the wrapped credential key an active agent of the person signed.
 
-Pull request #4743 repairs the merge rules of the workgroup settings, at the hub, in the tool and in the web client.
+Pull request #4743, merged before it, repaired the merge rules of the workgroup settings, at the hub, in the tool and in the web client.
 
 **The rule texts** of `CONTRIBUTING.md` and `REVIEW.md` come with pull request #4876, which merges after this one, because rules documents change only in a pull request of their own ([E-108](../KONZEPT.md#e-108)).
 
@@ -303,7 +303,7 @@ Until the pull request that opens the step lands, the code still behaves as the 
 - [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 2, that an approving review for a release needs the person's own passkey.
 - [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3; [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) section 5 and gap G1.
 - [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), amendment of 2026-12-22; [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md), that only a person sets a merge order.
-- [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), that the hub takes the merge constraints only from an event the person signed; #4743 repairs it.
+- [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), that the hub takes the merge constraints only from an event the person signed; #4743 repaired it.
 - [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) point 9; [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md), "The command line".
 - [ADR-106](106-vnc-when-a-human-is-needed.md) sections 3a and 3b; [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) section 4 and decisions 8 and 9.
 - [ADR-418](418-subscription-mailboxes-from-kas.md), "The password and the reveal" and "Never to a session"; [ADR-101](101-agent-vault.md) decision 5; [ADR-096](096-support-release.md) section 6.
