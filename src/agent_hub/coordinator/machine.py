@@ -2299,7 +2299,7 @@ def _cause_over(facts: Facts, state: State) -> bool:
         defects = any(found is not None and found.result == DEFECTS for found in (facts.review1, facts.review2))
         return now_held or waits or defects or facts.ci in ("failure", ROWS_OPEN)
     if order.reason == CHECKS_REASON:
-        # a job for checks nobody started, or held ones, is over as well once a check of the head runs
+        # a job for light checks that have no run yet, or for held ones, is over as well once a check of the head runs
         runs = state.stuck_since is not None and facts.wait[0] == CHECKS_PENDING
         return runs or facts.ci in ("success", "failure", ROWS_OPEN)
     review = {1: facts.review1, 2: facts.review2}.get(order.run or 0)
