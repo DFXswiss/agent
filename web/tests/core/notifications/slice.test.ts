@@ -114,6 +114,21 @@ describe('unread count', () => {
     expect(selectUnread(store.getState())).toBe(0);
   });
 
+  it('ends a notice the hub marked read by itself, with its toast and the count of the frame (ADR-4686)', () => {
+    const store = createStore();
+    setProfile(store, { unread_notifications: 0 });
+    const login = { kind: 'subscription.attention', org_id: null, target: { kind: 'subscriptions' } };
+    receive(store, frame('n1', 2, login));
+    receive(store, frame('n2', 2));
+    expect(store.getState().notifications.toasts).toEqual(['n1', 'n2']);
+    const ended = frame('n1', 1, { ...login, read_at: '2026-11-21T13:00:00.000Z' });
+    expect(applyFrame(store, 'notification', ended, 0)).toBeGreaterThan(0);
+    expect(store.getState().notifications.rows.n1!.read_at).toBe('2026-11-21T13:00:00.000Z');
+    expect(store.getState().notifications.rows.n2!.read_at).toBeNull();
+    expect(store.getState().notifications.toasts).toEqual(['n2']);
+    expect(selectUnread(store.getState())).toBe(1);
+  });
+
   it('takes the count of the read answer when rows are marked read, one by one or all', () => {
     const store = createStore();
     setProfile(store, { unread_notifications: 1 });

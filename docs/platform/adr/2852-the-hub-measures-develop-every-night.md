@@ -20,6 +20,7 @@ Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a 
 Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a row an unreadable line of develop holds back, or that left the list there, is named as not finished with this reason; below an unknown header nothing is entered, a CRLF is an ordinary line end, and only another run makes a row newer on develop (points 7 and 8).
 Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): the hub also starts a run of the rows that would soon be too old, so no row turns develop red only because time passed ("The renewal between the nights").
 Amended on 2027-01-01 ([#5052](https://github.com/DFXswiss/agent/pull/5052)): the VMs of a renewal whose row is soon too old go before waiting test runs, on one device per repository at a time, and a row whose VM no device takes is named (points 3 and 12, "The renewal between the nights").
+Amended on 2027-01-01 ([#4984](https://github.com/DFXswiss/agent/pull/4984)): a repository can name a command that says after a red test run whether the VM itself still works, and a failure of the VM is no red result (point 6).
 Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
@@ -66,6 +67,11 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
 6. A red test run and an endpoint over its maximum are results and are never repeated.
    A VM the platform lost gave no result for its open rows: its job is placed once more for them, and after a second loss they stay as they were and are named as not finished.
    A VM a device refused before it existed ran nothing, so it costs no repetition.
+   A test run can also end red because its VM failed, not the repository (amendment of 2027-01-01, [#4984](https://github.com/DFXswiss/agent/pull/4984)).
+   So `.agent/measuring.json` may name a command `ready`, which the VM runs once after a red test run, for at most 30 seconds.
+   When it fails or takes longer, the row gets no result and the VM counts as lost with the reason `setup_failed`, so the rule above for a lost VM holds, with no count of its own.
+   When it passes, or the repository names none, the red result stands; a green test run and an endpoint are never asked.
+   So a `ready` that always fails, or a test run that breaks its own VM every time, never gives a red row: the row stays as it was and is named as not finished.
 7. A run with at least one result opens a pull request; a run without any, or whose rows are all newer on develop by then or stay out (point 8), fails and opens none.
    The latter has one reason for all of these causes, `nothing_changed`, and the page's sentence for it names each of them.
    It is ready for the person who merges it from the start, and its text comes from a template that names rows and values of the two lists alone.
@@ -220,20 +226,24 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
     Without a setting there is no such person, and the page alone says it.
+    Whoever got that notice gets one more when the standstill is over, because the run moved again or ended, so nobody has to watch the page; it comes from the transaction that ends the standstill (amendment of 2027-01-01, [#5183](https://github.com/DFXswiss/agent/pull/5183)).
     A standstill ends once the run moves again, which the audit holds as its begin, or with the run, whose row keeps it; a second one is told again.
     The begin is a time that passed, so the job `measuring.night` finds it, once a minute as its last step.
     The end is an event the hub stores itself, so the hub judges the runs of the organization right after the commit of each such event, on its notification worker (signal `measuring.moved`), and the job is only the safety net.
     The job leaves a movement younger than 15 seconds to that look, which may still be about to run.
     Each end the job still finds after that is logged as a defect of the event path, with the ID of the run alone (`agent_measuring_standstill_missed_total`).
+    An event that commits while the job writes a begin finds no standstill to end, so the job judges the organization once more right after that commit.
     A device's request only sends that signal: it waits for no judgement and fails with none.
     A begin and an end go to the open pages as the frame `pulls` with `measuring` ([E-105](../KONZEPT.md#e-105)).
     The transaction that writes them sends this frame and that of the notice by `NOTIFY` (`agent_hub.stream.bus.tell`), also the one that ends a run that stands still.
     PostgreSQL delivers them with the commit to every hub process that listens, and a process that listens again after a gap has all its pages read anew; so nothing is left to send after the commit, also when the process stops there, and nothing has to be tried again.
+    The unread count of the notice is read anew by each hub process that delivers it, after the commit: the transaction itself sees neither a notice nor a marking that commits beside it.
     A change that cannot be told is not written: the next look does both again, and the error is at the run.
     A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.
     Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is tried again for half a second after an event, and is left to the next minute then.
     An error while the hub writes the standstill of one run is logged and holds no other run; the job looks at that run again a minute later.
     The run keeps the kind of the error and since when it happens (`stands_failed`), which the page and `measure list` show until a look works again; the text of the error stays in the log.
+    It is written before the page is told and without the notice, so it stands there also when the frames themselves fail; the first write that works tells the page then.
     It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
     The notice has no preference and no push variant, as the first step.
 

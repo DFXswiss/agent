@@ -8,7 +8,8 @@
 - preference key `branches`, one for both.
 
 The names of a repository and a branch come from GitHub: they are taken as plain data of a bounded form alone, and a
-reference of another form has no detail, so a client shows its plain sentence. The rows come from
+reference of another form has no detail and is not answered (`named`), so a client shows its plain sentence. The rows
+come from
 `agent_hub.pulls.redbranch.notices`; they tell of no task, so `agent_hub.notifications.work.notify` has no part in them.
 """
 
@@ -52,6 +53,6 @@ def _target(org: str, ref: str | None) -> Detail:
 
 
 KINDS = {
-    BRANCH_RED: NotificationKind(preference="branches", detail=_detail, target=_target),
-    BRANCH_GREEN: NotificationKind(preference="branches", detail=_detail, target=_target),
+    BRANCH_RED: NotificationKind(preference="branches", detail=_detail, target=_target, named=True),
+    BRANCH_GREEN: NotificationKind(preference="branches", detail=_detail, target=_target, named=True),
 }

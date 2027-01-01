@@ -811,6 +811,22 @@ describe('Manage subscriptions: the full list', () => {
     expect(cards('submanage.all.rows')).toEqual([id(1), id(0)]);
   });
 
+  it('puts new ones behind the list ordered by name until every one of them is read', async () => {
+    const { hub } = await page('/subscriptions/manage/all?sort=name', ownSessions('claude', false));
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1), id(0)]));
+    // two more begin meanwhile; both come first by name, and one of them is read late
+    await hub.add(id(2), body({ name: 'Alpha', email: 'alpha@example.com' }));
+    await hub.add(id(3), body({ name: 'Beta', email: 'beta@example.com' }));
+    const { until, release } = late();
+    hub.heldGet.set(id(3), until);
+    fireEvent.click(choose(0, 'edit').getByTestId('subcard.save'));
+    await screen.findByTestId(`subcard.${id(2)}`);
+    expect(screen.queryByTestId(`subcard.${id(3)}`)).toBeNull();
+    expect(cards('submanage.all.rows')).toEqual([id(1), id(0), id(2)]);
+    release();
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(2), id(3), id(1), id(0)]));
+  });
+
   it('works on a row as on the landing page: an action of its menu changes the subscription', async () => {
     const { hub } = await page('/subscriptions/manage/all?state=not_logged_in');
     const card = await screen.findByTestId(`subcard.${id(10)}`);

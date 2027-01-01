@@ -56,8 +56,8 @@ This page says what a row means where the row alone does not tell it; a note hol
 
 ## A slow value of production stays for a time
 
-[production-values.csv](production-values.csv) holds a value measured in production for each endpoint that was over its maximum there and whose value was entered with the script.
-It does not hold the 14 calls of [V-PR5135](../hub-call-inventory/V-PR5135.md): of these only the counts and the slowest request are known, not the time of that request.
+[production-values.csv](production-values.csv) holds a value measured in production for each endpoint that was over its maximum there and whose slow request is known with its time.
+Of the 14 calls of [V-PR5135](../hub-call-inventory/V-PR5135.md) it holds one, `GET /v1/device/github-mirror/{owner}/{name}/actions/runs` with 580.8 ms: of the other 13 no request over the maximum is known with its time.
 A run that measures endpoints no change touches enters its values with `--keep-production` (`scripts/response_times.py`): a faster value of a test VM leaves such a row and its ignore as they are, and the same holds for a value of [volume-values.csv](volume-values.csv).
 While the row is ignored it holds no release back, however old it is.
 Nobody renews such a row, so the measuring run leaves it only while it holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.

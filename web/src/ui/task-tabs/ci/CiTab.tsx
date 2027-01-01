@@ -354,34 +354,48 @@ function useLiveChecks(taskId: string) {
 }
 
 /** The newest of `runs`, in whatever order the hub listed them; '' for none. */
-const newestOf = (runs: readonly LaterRun[]): string =>
+const newestOf = (runs: readonly Pick<LaterRun, 'run'>[]): string =>
   runs.reduce((newest, { run }) => (run > newest ? run : newest), '');
 
 const NONE: readonly LaterRun[] = [];
 
-/** The runs behind the last loaded page of `rows`, which ends at `behind` (null: nothing is read), as
+/** Told of the runs of each page before their events are kept; false: nobody waits for the read any more. */
+type Named = (runs: readonly Pick<LaterRun, 'run'>[]) => boolean;
+
+/** The runs of `task` behind the last loaded page of `rows`, which ends at `behind` (null: nothing is read), as
  *  `read` finds them, and whether their read for these rows has ended. The ones found before stay until then, and after
- *  a failed read: it leaves the rows without a word on what replaced them, never without themselves. */
+ *  a failed read: it leaves the rows without a word on what replaced them, never without themselves. `reached`: the
+ *  newest run the hub named behind a page so far, also in a read that failed later or that nobody waits for any more;
+ *  its events may be in the store. */
 function useLaterRuns(
+  task: string,
   rows: readonly ListedRun[] | null,
   behind: string | null,
-  read: (behind: string) => Promise<readonly LaterRun[]>,
-): { readonly later: readonly LaterRun[]; readonly settled: boolean } {
+  read: (behind: string, named: Named) => Promise<readonly LaterRun[]>,
+): { readonly later: readonly LaterRun[]; readonly settled: boolean; readonly reached: string } {
   const [found, setFound] = useState({ read, rows, runs: NONE });
+  const [reached, setReached] = useState({ task, run: '' });
   useEffect(() => {
     if (behind === null) return undefined;
     let current = true;
-    read(behind).then(
+    const named: Named = (runs) => {
+      if (!current) return false;
+      const run = newestOf(runs);
+      setReached((was) => (was.task === task && was.run >= run ? was : { task, run }));
+      return true;
+    };
+    read(behind, named).then(
       (runs) => current && setFound({ read, rows, runs }),
       () => current && setFound((was) => ({ read, rows, runs: was.read === read ? was.runs : NONE })),
     );
     return () => {
       current = false;
     };
-  }, [read, rows, behind]);
+  }, [task, read, rows, behind]);
   return {
     later: behind !== null && found.read === read ? found.runs : NONE,
     settled: behind === null || (found.read === read && found.rows === rows),
+    reached: reached.task === task ? reached.run : '',
   };
 }
 
@@ -406,17 +420,14 @@ export function useCiRuns(orgId: string, taskId: string, asked?: AskedView) {
   const { rows, code } = list;
   const readBehind = useCallback(
     // only a page asked for with a view names what stands behind it
-    (behind: string) => readLaterRuns(app.tasks, orgId, wg!, taskId, behind, view!),
+    (behind: string, named: Named) => readLaterRuns(app.tasks, orgId, wg!, taskId, behind, view!, named),
     [app, orgId, wg, taskId, view],
   );
-  const { later, settled } = useLaterRuns(rows, list.meta, readBehind);
+  const { later, settled, reached } = useLaterRuns(taskId, rows, list.meta, readBehind);
   const known = useMemo(() => {
     const held = [...(rows ?? []), ...later].flatMap((row) => row.entries);
     return ciRuns(held, live, wg ?? '', taskId);
   }, [rows, later, live, wg, taskId]);
-  const newest = known[0]?.run ?? '';
-  // a run behind the pages is no news, so nothing is judged before their read ended
-  if (rows !== null && settled && newest > newestOf([...rows, ...later]) && newest !== begun) setBegun(newest);
   const runs = useMemo(() => {
     const byId = new Map(known.map((run) => [run.run, run]));
     return (rows ?? []).flatMap(({ run: id, whole }) => {
@@ -424,6 +435,10 @@ export function useCiRuns(orgId: string, taskId: string, asked?: AskedView) {
       return run === undefined ? [] : [{ run, reading: readingOf(whole, run) }];
     });
   }, [rows, known]);
+  const newest = known[0]?.run ?? '';
+  // a run behind the pages is no news, so nothing is judged before their read ended, and never one that read named
+  const news = newest > reached && newest !== begun;
+  if (rows !== null && settled && news && newest > newestOf([...rows, ...later])) setBegun(newest);
   const status = code !== null && !list.paging.failed ? 'failed' : rows === null ? 'loading' : 'ready';
   const load: Load = { status, code };
   // the hub names runs and none of those read can be opened here
@@ -583,8 +598,8 @@ function OneRun({
     waiting.reload();
   };
   // no event tells of a run before a device has one of its checks: while they all wait, the card above says so, and
-  // until that list was read, also after a failed read, the run is not called unknown
-  const waits = waiting.rows === null ? waiting.code !== null : waiting.rows.length > 0;
+  // until that list was read, and while its newest read failed, the run is not called unknown
+  const waits = waiting.code !== null || (waiting.rows !== null && waiting.rows.length > 0);
   const unasked = waiting.rows === null && waiting.code === null;
   const nothing: Load = load.status === 'ready' && unasked ? { status: 'loading', code: null } : load;
   return (

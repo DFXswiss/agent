@@ -6,7 +6,8 @@
 // - Further rows come by themselves: when the reader comes near an end (`ends.ts`) or the focus reaches the first or
 //   last row shown, the window moves by a page there, and at the loaded end the next page is read from the hub, one
 //   request at a time. There is no control for it. A page that brings no row to show (a filter leaves none of it) is
-//   followed by the next one: the first `EAGER_PAGES` at once, then one per `PAUSE_MS`. A read the caller reports as
+//   followed by the next one: the first `EAGER_PAGES` at once, then one per `PAUSE_MS`; so is a page whose rows all
+//   come in before the last row. A read the caller reports as
 //   `failed` says so with "Try again" and is never repeated by itself; the list never guesses a failure. A request the
 //   caller does not take up (it reads its first page anew just then), and one whose list was replaced meanwhile, is
 //   forgotten, and the end asks again.
@@ -16,7 +17,13 @@
 // - The window holds at most `maxRows` rows. A move never drops a row in the visible part or within one height of it
 //   (`nearView`): on a screen that tall for the rows the window grows by a page instead, so its two ends never take
 //   turns. It grows only while the end it moves to, or the focus that came there, is as near: a page that arrives after
-//   the reader went back moves nothing, and its rows come when the reader is near that end again.
+//   the reader went back never drops a row near them, it moves nothing then, and its rows come when the reader is near
+//   that end again. Nor does it grow for the focus that waits at the older end: that one goes on to the first new row
+//   and takes the view with it.
+// - The window shows the rows in the order of `items`, and so must its presentation (`renderWindow`): a row that stood
+//   elsewhere would be dropped and brought back out of the reader's reach. Who lets a person order the list orders all
+//   loaded items and names the order (`order`): a new one is shown from its first row on. The rows of a page come in
+//   anywhere then: the last row shown stays where it is, and the focus that waits at the end goes to the first of them.
 // - `kept` names the rows a person works in (an open form): one that the window leaves, or never held, stays in the
 //   document at the window's edge with its own position, for as long as the caller says so. The window keeps its place
 //   and its bound; the rows shown are the window and the kept ones.
@@ -180,6 +187,8 @@ export type WindowedListProps<T> = Content<T> & {
   /** The window of `renderWindow` stands also without a row (a table whose head holds its filters, groups that are all
    *  collapsed), so nothing in it is built anew when the last row goes; `empty` is not shown then. */
   readonly frame?: boolean;
+  /** The order a person chose for `items`; when it changes, the list stands at its start again (module comment). */
+  readonly order?: string;
   /** The key of a row that leaves the list and whose focus the caller itself gives its next place (a move into a
    *  collapsed group, whose header takes it): the list moves the focus of this row to no other one. */
   readonly focusPlaced?: string;
@@ -388,8 +397,12 @@ function focusRow(row: HTMLElement, options?: FocusOptions): void {
 /** A page that was asked for: what the list held then, and whether the caller was seen reading it. */
 interface Asked {
   readonly known: ReadonlySet<string>;
+  /** The oldest row. */
+  readonly last: string | undefined;
   readonly loaded: number;
   begun: boolean;
+  /** The focus that waited for the page went to a row of it, and the window with it. */
+  taken: boolean;
 }
 
 type Move = (keys: readonly string[], state: WindowState, config: WindowConfig) => WindowState;
@@ -438,6 +451,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const lastShown = useRef<readonly string[]>([]);
   /** The rows shown when the focus came to the older end, while it waits there. */
   const waits = useRef<ReadonlySet<string> | null>(null);
+  /** The new row that focus goes to, until the window shows it. */
+  const found = useRef<string | null>(null);
   /** The removed focused row focus was already moved away from (once per row). */
   const moved = useRef<string | null>(null);
   // a focused row whose item left the list holds nothing any more (the effect below moves focus on)
@@ -446,7 +461,14 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   // focused row. A kept row needs no window around it, so it never moves one
   const held = holding === null ? -1 : keys.indexOf(holding);
   const anchoring = kept.includes(held) ? null : holding;
-  const settled = keepRow(keys, state, settleWindow(keys, state, config), config, anchoring);
+  // another order starts at its first row (state derived during render, no effect)
+  const [order, setOrder] = useState(props.order);
+  if (order !== props.order) {
+    setOrder(props.order);
+    setExtra(0);
+  }
+  const stand = order === props.order ? state : showNewest(config);
+  const settled = keepRow(keys, stand, settleWindow(keys, stand, config), config, anchoring);
   if (!sameWindow(settled, state)) setState(settled);
   const range = windowRange(keys, settled, config);
   const n = keys.length;
@@ -470,6 +492,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   ];
   const shownKeys = shown.map((index) => keys[index]!);
   const windowKeys = keys.slice(range.from, range.to);
+  /** Rows in the order of the list from the newest one to the oldest. */
+  const toOldest = (rows: readonly string[]): readonly string[] => (newest === 'end' ? [...rows].reverse() : rows);
 
   const announce = (next: WindowState, by: WindowConfig) => {
     const { from, to } = windowRange(keys, next, by);
@@ -499,10 +523,14 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     const rows = [...list.current!.querySelectorAll<HTMLElement>('[data-key]')];
     if (rows.some((row) => dropped.has(row.dataset.key!) && nearView(row))) {
       const mark = (end === 'older' ? olderRef : newerRef).current!;
-      if (!nearView(at ?? endMark(list.current, mark, (end === 'older') === (newest === 'end')))) return false;
-      used = windowConfig({ ...config, maxRows: config.maxRows + page });
-      next = by(keys, settled, used);
-      setExtra(extra + page);
+      const asks = [endMark(list.current, mark, (end === 'older') === (newest === 'end')), at];
+      if (!asks.some((element) => element !== undefined && nearView(element))) return false;
+      // the focus that waits at the older end goes on to the first new row, and the view with it
+      if (end === 'newer' || waits.current === null) {
+        used = windowConfig({ ...config, maxRows: config.maxRows + page });
+        next = by(keys, settled, used);
+        setExtra(extra + page);
+      }
     }
     // back at the newest end the window follows new items again; not while it left the focused row behind, which a
     // following window would go back to (`keepRow`)
@@ -511,6 +539,15 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     setState(next);
     announce(next, used);
     return true;
+  };
+
+  /** Shows the loaded row `key` and the older ones after it. */
+  const showFrom = (key: string) => {
+    const rows = toOldest(keys);
+    const oldest = rows[Math.min(rows.length, rows.indexOf(key) + settled.size) - 1]!;
+    const next: WindowState = { mode: 'anchored', anchor: oldest, at: 0, size: settled.size };
+    setState(next);
+    announce(next, config);
   };
 
   /** The page that was asked for is answered, or nobody reads it. */
@@ -522,7 +559,9 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
 
   const read = () => {
     forget();
-    pending.current = { known: new Set(keys), loaded, begun: false };
+    pending.current = { known: new Set(keys), last: toOldest(keys).at(-1), loaded, begun: false, taken: false };
+    // the rows of the page may come in above the last row shown: that one stays the last one
+    if (props.order !== undefined) setState({ ...settled, mode: 'anchored' });
     below.current = false;
     setMessage(t('lists.loading'));
     // a caller that names no loading state gives no sign that it took the request up
@@ -574,6 +613,16 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     focusRow(row, { preventScroll: true });
   });
 
+  // another order is read from its first row on: the frame of a capped table goes back to its top
+  const ordered = useRef(props.order);
+  useLayoutEffect(() => {
+    if (ordered.current === props.order) return;
+    ordered.current = props.order;
+    const row = list.current?.querySelector('[data-key]') ?? null;
+    const box = row === null ? window : scrollParent(row);
+    if (box !== window && list.current!.contains(box as Element)) (box as Element).scrollTop = 0;
+  });
+
   // the focused row left the list: focus goes to the nearest row still shown (module comment)
   useLayoutEffect(() => {
     const previous = lastShown.current;
@@ -600,10 +649,26 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (waits.current === null) return;
     const known = waits.current;
     // from the newest row to the oldest one; what comes in at the newest end meanwhile does not count
-    const order = newest === 'end' ? [...windowKeys].reverse() : windowKeys;
-    const next = order[order.map((key) => known.has(key)).lastIndexOf(true) + 1];
+    const order = toOldest(windowKeys);
+    const asked = pending.current;
+    // in an order a person chose the rows of the page may stand anywhere: the first one that was not there before counts
+    const fresh =
+      props.order === undefined || asked === null || loading
+        ? undefined
+        : toOldest(keys).find((key) => !asked.known.has(key));
+    if (fresh !== undefined) {
+      asked!.taken = true;
+      if (!windowKeys.includes(fresh)) {
+        found.current = fresh;
+        showFrom(fresh);
+        return;
+      }
+      announce(settled, config);
+    }
+    const next = found.current ?? fresh ?? order[order.map((key) => known.has(key)).lastIndexOf(true) + 1];
     if (next === undefined && olderRef.current !== null) return;
     waits.current = null;
+    found.current = null;
     const key = next ?? order.at(-1);
     const row = key === undefined ? undefined : rowElement(list.current!, key);
     if (row !== undefined) focusRow(row);
@@ -621,7 +686,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       untaken.current = null;
       return;
     }
-    const { known, loaded: before, begun } = asked;
+    const { known, last, loaded: before, begun } = asked;
     if (failed) {
       forget();
       return;
@@ -629,11 +694,27 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     const brought = keys.some((key) => !known.has(key));
     const replaced =
       loaded < before || (brought && loaded === before) || (known.size > 0 && !keys.some((key) => known.has(key)));
+    /** The end asks for the next page, which waits a while after `EAGER_PAGES` of them. */
+    const goOn = () => {
+      fruitless.current += 1;
+      if (fruitless.current < EAGER_PAGES) return;
+      pause.current = setTimeout(() => {
+        pause.current = null;
+        setRound((value) => value + 1);
+      }, PAUSE_MS);
+    };
     if (brought && !replaced) {
       forget();
-      fruitless.current = 0;
-      // a page that arrives into the empty list is the list's first window; below rows the window moves on
-      if (known.size === 0 || range.older === 0 || !move(showOlder, 'older')) announce(settled, config);
+      const rows = toOldest(keys);
+      const behind = last === undefined ? rows : rows.slice(rows.indexOf(last) + 1);
+      if (behind.some((key) => !known.has(key))) fruitless.current = 0;
+      else goOn();
+      if (asked.taken) return;
+      // a page that arrives into the empty list is the list's first window; below rows the window moves on. The focus
+      // that waits at the end, or stands on the row there, still asks for the page
+      const edge = holding !== null && holding === keys[newest === 'start' ? range.to - 1 : range.from];
+      const at = waits.current !== null ? olderRef.current! : edge ? rowElement(list.current!, holding) : undefined;
+      if (known.size === 0 || range.older === 0 || !move(showOlder, 'older', at)) announce(settled, config);
       return;
     }
     // nothing happened yet: the caller did not take the request up (`untaken` ends the wait)
@@ -644,12 +725,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (replaced) return;
     // no row to show: the end asks again without the reader's coming back to it
     below.current = true;
-    fruitless.current += 1;
-    if (fruitless.current < EAGER_PAGES) return;
-    pause.current = setTimeout(() => {
-      pause.current = null;
-      setRound((value) => value + 1);
-    }, PAUSE_MS);
+    goOn();
     // the values of this render; the effect runs when an answer arrives
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys, loaded, loading, hasMore, props.failed]);

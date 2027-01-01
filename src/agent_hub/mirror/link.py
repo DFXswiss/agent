@@ -4,7 +4,9 @@ The channel is PostgreSQL's `NOTIFY` on `duty.CHANNEL`, one JSON object per mess
 (`k`):
 
 - `told`: the pull requests the reconciliation changed (`p`, pairs of repository and number); the hub announces them,
-  which begins `pulls.ready` at once (`agent_hub.pulls.told.announce`).
+  which begins `pulls.ready` at once (`agent_hub.pulls.told.announce`). With `views` and no pull request it only says
+  that stored views may rest on outdated facts (`told.outdated`); a hub from before that word announces nothing in
+  particular, which looks at the views as well.
 - `branches`: the repositories of which a listed branch changed (`r`, their IDs); the hub announces them, which begins
   `pulls.red_branches` at once (`agent_hub.pulls.redbranch.told.announce`, ADR-4679).
 - `again`: a repository whose waiting pull requests are to be decided again (`agent_hub.automerge.heads.decide_again`).
@@ -135,6 +137,10 @@ class Link:
         for start in range(0, max(len(found), 1), KEYS_PER_MESSAGE):
             self.send("told", p=found[start : start + KEYS_PER_MESSAGE])
 
+    def outdated(self) -> None:
+        """The place of `told.outdated` in the mirror process: the hub looks at the stored views."""
+        self.send("told", p=[], views=True)
+
     def branches(self, repos: Iterable[UUID]) -> None:
         """The place of `redbranch.told.announce` in the mirror process: the hub announces."""
         found = [str(repo) for repo in repos]
@@ -264,7 +270,11 @@ class Link:
             found(body)
 
     def _take_told(self, body: dict[str, Any]) -> None:
-        if self.role == duty.HUB:
+        if self.role != duty.HUB:
+            return
+        if body.get("views", False):
+            told.outdated()
+        else:
             told.announce([(UUID(repo), int(number)) for repo, number in body["p"]])
 
     def _take_branches(self, body: dict[str, Any]) -> None:
@@ -311,7 +321,7 @@ class Link:
         """In the mirror process: what its jobs announce, decide again, ask for, want read and publish goes to the
         hub."""
         self.listen()
-        told.relay(self.announce)
+        told.relay(self.announce, self.outdated)
         red_told.relay(self.branches)
         heads.relay(self.again)
         asked.relay(self.ask)

@@ -49,9 +49,9 @@ registration runs in one transaction:
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected` with
-     `runner_outdated` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
-     device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with `label_forbidden` when
-     its facts say the labels would add `ci` while the
+     `runner_outdated` when its registration names no `label_ci` or no `person` in it (fail closed: the hub never sees
+     the parameters; a device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with
+     `label_forbidden` when its facts say the labels name a person to wait for, or would add `ci` while the
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
    - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
@@ -308,7 +308,7 @@ from agent_hub.macbooking import registration as mac_registration
 from agent_hub.macbooking import store as mac_store
 from agent_hub.merging import requests as merge_requests
 from agent_hub.milestones import operations as milestone_ops
-from agent_hub.models import access, occasions
+from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
 from agent_hub.operations import (
     child_refusal,
@@ -2734,10 +2734,6 @@ def _register(
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task, responsible = _held_tasks(connection, request, session, switches=switches)
     session_state = _held_state(connection, request, task, device)
-    if request.type == SUBAGENT_REQUEST:
-        # an own login stored before counts for the child - its program, its device and its access -, also while the row
-        # of the queue it left is still open (#4724)
-        occasions.end_stored(connection, task.owner_id, now)
     parent = Parent(id=UUID(request.session_id), device_id=device, vm_id=session.vm_id, depth=session.depth)
     # H4c (ADR-1259, ADR-1191): one lookup per registration, reused for the refusal and the answer
     dispatched = dispatch.decide(
