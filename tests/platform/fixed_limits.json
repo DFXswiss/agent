@@ -1578,6 +1578,9 @@
   "src/agent_hub/outbox/pacing.py": {
    "MAX_DEVICES": "answer"
   },
+  "src/agent_hub/outbox/routes.py": {
+   "limit": "answer"
+  },
   "src/agent_hub/personacts/models.py": {
    "ACCOUNT_MAX": "integer",
    "CONDITIONS_MAX": "answer"
