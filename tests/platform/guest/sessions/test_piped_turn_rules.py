@@ -159,10 +159,11 @@ def test_a_piped_turn_after_an_answer_only_instruction_is_never_an_early_stop(
 
 
 def test_a_failed_piped_turn_is_never_an_early_stop(manager: sessions.SessionManager, context: ControlContext) -> None:
-    """A turn the program failed ends the session `failed`; its end is no turn end the rules read."""
+    """A turn the program failed has no final text the rules read: the idle record names its error class alone."""
     started(manager, [None], "Fix the bug and open a pull request.")
-    wait_for(lambda: state_of(context) == "failed")
-    assert [body for body in records(context, "session.state") if "early_stop" in body] == []
+    wait_for(lambda: state_of(context) == "idle")
+    assert idles(context) == [{"state": "idle", "stop_error": "unknown"}]
+    manager.stop(SESSION)
 
 
 def test_a_piped_turn_that_matches_the_moved_target_rule_gets_that_answer_alone(

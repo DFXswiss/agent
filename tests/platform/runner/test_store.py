@@ -740,6 +740,8 @@ TABLES = {
         # 20270101220501_remote_child_end_ping (#5218): the ID its end was told with, and the parent's own stop
         "end_ping",
         "stop_asked",
+        # 20270101220502_remote_child_end_release (#5338): whether that end was told as a release
+        "end_release",
     ],
     "remote_child_event": [
         "event_id",

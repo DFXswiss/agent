@@ -390,17 +390,36 @@ def running(
 
 
 WORKFLOW_RED = "workflow_red"
-"""The kept fact whether a required workflow ended without `success` (`workflow_red`). `red_checks` counts the check
-runs and statuses alone, and such a workflow may have none that failed, so only this fact tells a real failure from
-checks that only run (`agent_hub.automerge.store._told`). Absent in the facts of a build before it: nobody knows."""
+"""The kept fact whether `checks` stays `failure` whatever the running checks bring (`workflow_red`): a required
+workflow or a check run ended without `success`, or the workflow runs did not read. `red_checks` counts neither a
+workflow without a failed check run nor a check run that ended `skipped` or `neutral`, so only this fact tells such a
+head from one whose checks only run (`agent_hub.automerge.store._told`). Absent in the facts of a build before it:
+nobody knows."""
 
 
-def workflow_red(workflows: tuple[str, ...], workflow_runs: list[dict[str, Any]] | None) -> dict[str, bool]:
-    """The fact `WORKFLOW_RED` (the hub's own, no copy); true as well when the workflow runs did not read, since
-    `checks` is `failure` for that alone."""
-    if workflow_runs is None:
-        return {WORKFLOW_RED: bool(workflows)}
-    return {WORKFLOW_RED: any(workflows_state((path,), workflow_runs) == "failure" for path in workflows)}
+def workflow_red(
+    workflows: tuple[str, ...],
+    names: tuple[str, ...],
+    workflow_runs: list[dict[str, Any]] | None,
+    runs: list[dict[str, Any]],
+    *,
+    verdicts: frozenset[str],
+    ignored: frozenset[int] | None,
+) -> dict[str, bool]:
+    """The fact `WORKFLOW_RED` (the hub's own, no copy). True when a required workflow (`workflows`) ended red, and when
+    a check run of `runs` ended without `success`: one `ran_state` counts, or one of a required check (`names`) as
+    `required_state` counts it, but none of `verdicts`, which the gate posts itself. True as well when the workflow runs
+    did not read although the lifecycle requires some or ignores some (`ignored` None), since `checks` is `failure` for
+    that alone."""
+    if ignored is None or (workflow_runs is None and workflows):
+        return {WORKFLOW_RED: True}
+    rest = [run for run in runs if run["name"] not in verdicts]
+    states = (
+        workflows_state(workflows, workflow_runs or []),
+        required_state(names, rest, []),
+        worst(run_state(run) for run in rest if not documented_skip(run, ignored)),
+    )
+    return {WORKFLOW_RED: "failure" in states}
 
 
 LIFECYCLE_OPEN = "lifecycle_open"

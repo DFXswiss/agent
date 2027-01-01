@@ -1663,6 +1663,19 @@ def test_a_job_ordered_long_after_its_head_or_its_pull_request_was_gone_is_wrong
     assert [text for _at, text in crew.wrong_jobs] == ([] if said is None else [line])
 
 
+@pytest.mark.parametrize("ended", [None, 20 * 60.0], ids=["open", "just ended"])
+def test_a_job_for_the_first_head_is_judged_by_the_push_that_replaced_it(ended: float | None) -> None:
+    """Red before: no push names the first head, so the newest one counted; and an end of just now hid the rest."""
+    crew, work, order, notice = _offered()
+    late = replace(order, at=START + timedelta(minutes=21))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, head=order.head, order=late)]
+    work.first, work.ended = order.head, ended
+    work.pushed = [(60.0, machine.FIX_REVIEW, "c" * 40), (20 * 60.0, machine.FIX_REVIEW, "d" * 40)]
+    crew.take(crew.sessions["s"].device, notice)
+    said = f"fix_review of #{work.number} was ordered 20 minutes after its head was replaced"
+    assert [text for _at, text in crew.wrong_jobs] == [said]
+
+
 def test_a_job_that_reaches_another_device_is_wrong_and_not_done() -> None:
     """Red before: nobody looked which device got it, so a job for one device that another one received passed."""
     crew, work, _kept, notice = _offered()
@@ -2842,7 +2855,9 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize("job", [False, True], ids=["then a reason", "then a job"])
-@pytest.mark.parametrize("shown", ["another head", "a turn", "nothing", "not read", "a conflict"])
+@pytest.mark.parametrize(
+    "shown", ["another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST]
+)
 def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
     shown: str, job: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2872,7 +2887,7 @@ def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
             "nothing": replace(waits, wait_reason=None),
             "not read": replace(waits, wait_reason="read_failed"),
             "a conflict": replace(waits, wait_reason=None, order=conflict),
-        }[shown]
+        }.get(shown, replace(waits, wait_reason=shown))
     ]
     crew.driver.run(lost + 3 * 60, lambda: False)
     crew.webhook(repo, work.number, "check")
@@ -3702,7 +3717,8 @@ def test_no_module_keeps_what_a_restart_cannot_take_back() -> None:
     """Red before when an earlier test of the process had stopped a hub: `restarts.STATE` refers to its context from
     then on, and so do the contexts its areas are bound to, which a trial empties before each start (`_start`). They
     are emptied here for that and are no exception: a holder in one of them is still named."""
-    bound = {f"{one.__name__}._context": vars(one)["_context"] for one in modules() if "_context" in vars(one)}
+    found = {f"{one.__name__}._context": vars(one).get("_context") for one in modules()}
+    bound = {name: one for name, one in found.items() if isinstance(one, dict)}  # a function may have that name too
     assert {"agent_hub.device.signals._context", "agent_hub.scheduler.signals._context"} <= bound.keys()
     try:
         restarts.STATE.stopping = queue.SimpleQueue()
