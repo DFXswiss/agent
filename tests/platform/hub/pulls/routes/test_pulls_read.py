@@ -748,21 +748,17 @@ def test_a_member_of_another_organization_reads_none_of_these(desk: Desk, seed: 
 @pytest.mark.parametrize(
     ("facts", "head", "shown"),
     [
-        ({"migrations": "success", "migration_files": True}, SHA_A, "passed"),
-        ({"migrations": "failure", "migration_files": True}, SHA_A, "failed"),
-        ({"migrations": "failure", "migration_files": False}, SHA_A, "failed"),
-        ({"migrations": "pending", "migration_files": False}, SHA_A, "pending"),
-        ({"migrations": "missing", "migration_files": True}, SHA_A, "pending"),
+        ({"migrations_shown": "passed"}, SHA_A, "passed"),
+        ({"migrations_shown": "failed"}, SHA_A, "failed"),
+        ({"migrations_shown": "pending"}, SHA_A, "pending"),
         ({"migrations": "missing", "migration_files": False}, SHA_A, None),
-        ({"migrations": "success", "migration_files": False}, SHA_A, None),
-        ({"migrations": "undeclared", "migration_files": False}, SHA_A, None),
-        ({"migrations": "failure", "migration_files": True, "migrations_unread": True}, SHA_A, None),
-        ({"migrations": "success", "migration_files": True}, SHA_B, None),
+        ({"migrations": "success", "migration_files": True}, SHA_A, None),
+        ({"migrations_shown": "passed"}, SHA_B, None),
         (None, None, None),
     ],
     ids=[
-        "fits", "does not fit", "a red check beside no migration", "a check runs", "no judgement yet", "no migration",
-        "a green check beside no migration", "no series", "did not read", "facts of another head", "no facts",
+        "fits", "does not fit", "no result yet", "not judged", "facts from before the field", "facts of another head",
+        "no facts",
     ],
 )  # fmt: skip
 def test_the_migrations_of_the_head_are_the_hub_s_judgement_whoever_posted_a_check_of_that_name(
@@ -770,7 +766,8 @@ def test_the_migrations_of_the_head_are_the_hub_s_judgement_whoever_posted_a_che
 ) -> None:
     """ADR-4550, addendum: the page trusted every newer green check of the name `agent/migrations`. The rows of the
     head's checks name nobody who posted them, so here a green check run and a green status of that name stand beside
-    each judgement and change none."""
+    each judgement and change none. The read passes on the one field the build stored (KONZEPT E-101): facts from before
+    it are not judged, never passed."""
     ids = estate(desk, seed)
     for number, kind in enumerate(("check_run", "status")):
         entry = {"id": seed.id(), "org_id": seed.org, "repo_id": ids["agent"], "head_sha": SHA_A, "kind": kind}

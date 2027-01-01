@@ -300,6 +300,8 @@ def test_answers_that_are_not_usable_are_invalid() -> None:
         (301, "/issues/1", None),  # a transferred issue: the repository keeps its name
         (307, "/issues/1/comments", None),
         (301, "/branches/old", None),  # a renamed branch
+        (301, "/commits/old/check-runs", None),  # a commit named by a renamed branch
+        (301, "/commits/old/status", None),
         (302, "/pulls/1", None),  # no answer to a former name
         (404, "", None),
     ],

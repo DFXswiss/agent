@@ -652,6 +652,9 @@ RULES: tuple[TableRule, ...] = (
     # never deleted; it holds the hash of a single-use code that expired minutes after the link was made and the
     # guest's public key, no secret
     TableRule("guest_link", DEVICE_ROWS),
+    # the check run creations of a device's CI controller without an answer (ADR-4550, migration
+    # 20261231083000_ci_creation): never deleted; what was authorized once is authorized no second time after a move
+    TableRule("ci_creation", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),

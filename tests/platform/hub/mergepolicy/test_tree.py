@@ -707,11 +707,15 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (None, tree.NOT_NEEDED, "driver_none"),
         (tree.Driver("review_1"), tree.RUNNING, "driver_job_review_1"),
         (tree.Driver("review_1", "review_running"), tree.RUNNING, "driver_waits_review_running"),
-        (tree.Driver("ask"), tree.OPEN, "driver_job_ask"),
+        (tree.Driver("ask"), tree.RUNNING, "driver_job_ask"),
         (tree.Driver("ask", "person_asked"), tree.OPEN, "driver_waits_person_asked"),
+        (tree.Driver("ask", "session_asked"), tree.RUNNING, "driver_waits_session_asked"),
+        (tree.Driver("review_1", "review_waits_device"), tree.RUNNING, "driver_waits_review_waits_device"),
         (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
         (tree.Driver(None, "person_merge"), tree.OPEN, "driver_waits_person_merge"),
         (tree.Driver(None, "earlier_open"), tree.RUNNING, "driver_waits_earlier_open"),
+        (tree.Driver(None, "heavy_queue"), tree.RUNNING, "driver_waits_heavy_queue"),
+        (tree.Driver(None, "base_red"), tree.RUNNING, "driver_waits_base_red"),
         (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
         (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
         (tree.Driver(None, "merge_unknown", "merge_unknown"), tree.OPEN, "driver_late_merge_unknown"),
@@ -1169,7 +1173,8 @@ def test_nothing_the_pull_request_does_not_touch_is_needed_and_still_counts_as_m
     found = answer(source(rules=rules_of(tree.FEATURE, migrations=("pass", "untouched"))))
     entry = path_of(found, "migrations")[-1]
     assert (entry["state"], entry["found"]["code"]) == (tree.NOT_NEEDED, "migrations_untouched")
-    assert path_of(found, "files")[-1]["found"]["values"] == {"done": 3, "total": 3}
+    # the migrations, the protected paths, the two entries on rules documents (ADR-4767) and the class
+    assert path_of(found, "files")[-1]["found"]["values"] == {"done": 5, "total": 5}
 
 
 @pytest.mark.parametrize("stage", [tree.MAIN, tree.DIRECT])

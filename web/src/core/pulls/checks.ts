@@ -84,7 +84,7 @@ export interface HubPull {
   readonly mergeable_current: boolean;
   readonly updated_at: string;
   /** The hub's judgement of the migrations of the head (`agent_hub.pulls.read.MIGRATIONS`); null for a head without a
-   * migration, absent from an older hub. */
+   * migration or not judged yet, absent from an older hub. */
   readonly migrations?: MigrationStatus | null;
 }
 
