@@ -220,7 +220,8 @@ COMBINED = "combined"
 OTHER = {FIRST: COMBINED, COMBINED: FIRST}
 PATIENCE = 10
 """After so many agreeing answers in a row, without a failed request or a pause above `SERIES_S`, the time the answers
-take no longer counts, so a hub that needs more than half of `SERIES_S` for each does not hold the outbox back for good."""
+take no longer counts, so a hub that needs more than half of `SERIES_S` for each does not hold the outbox back for
+good."""
 OLD = "old"
 """The log's word for an item that met no conflict and whose receipt is gone (`_taken`)."""
 DIFFERS = "conflict"
