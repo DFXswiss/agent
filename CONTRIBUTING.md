@@ -576,6 +576,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A person may merge without it (**A person's own act** above), which waives neither the review nor a fix: both follow the merge as the obligation at the end of this rule says.
   Before every other merge, Review 1 and Review 2 name exactly the head that is merged, and Review 2 reports zero defects.
   The two exceptions are the reviews the hub carried over to a head that only takes the base branch in or changes only CSV files (ADR-2930 and ADR-3588, below) and the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
+  A pull request of result rows alone needs no review at all (below).
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
@@ -585,6 +586,9 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A CSV file is no change, so a head whose own commits change nothing but CSV files, such as the rows of a test run or a measurement, keeps both records as well ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
   A Markdown file changed without a conflict is a change and needs its reviews.
   Such a record counts as the review of that head for Ready and the merge, and no review is given again there: the light checks have to pass, and `heavy test rows` has to be green where the change touches a heavy run.
+  A pull request whose whole change against its base branch is nothing but result rows of test runs, that is `docs/platform/test-results.csv` and files under `docs/platform/test-results/`, needs no review: neither Review 1 nor Review 2 is ordered, given or awaited for it, and it is merged into `develop` directly once its light checks pass.
+  What still protects such a pull request is the check of the rows in the CI, which judges every row it brings.
+  As soon as it touches code, a test or any other document, the normal way of this rule applies to it, with both reviews of its head.
   The one other carry that counts for both runs of a merge is the visual baseline carry ([ADR-1525](docs/platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)): only approved screenshot baseline PNGs of a pinned adopter changed after the reviewed head, and a visual review of exactly the merged head approved every one of them.
   A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: where the merge waits for Review 2 (**Merge** above), such a head needs one that names it.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
