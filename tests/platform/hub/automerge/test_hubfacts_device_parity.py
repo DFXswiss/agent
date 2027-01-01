@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import check_details, holds, hubfacts
+from agent_hub.automerge import check_details, holds, hubfacts, rulesrelease
 from agent_hub.automerge.rules import checks
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
@@ -315,7 +315,8 @@ def same(found: World) -> None:
     # names (ADR-695, addendum of 2026-12-25), and whether the text has both summary blocks, which Ready alone asks,
     # with the version of the text check, which the pull request watch alone asks (ADR-702, amendment of 2026-12-26),
     # and that a check has no result yet, which the coordinator's wait alone asks (ADR-3478), and whether the head
-    # changes workflow files, which the merge writer's token alone asks (ADR-1759 section 3)
+    # changes workflow files, which the merge writer's token alone asks (ADR-1759 section 3), and what the changed files
+    # are of the repository's rules documents (ADR-4767)
     own = {hubfacts.SUMMARY_BOTH, hubfacts.TEXT_CHECK, hubfacts.WORKFLOWS}
     own |= {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
     own |= {hubfacts.LIGHT_UNREAD, hubfacts.MIGRATIONS_UNREAD, hubfacts.CHANGES_BY, hubfacts.CHANGES_UNREAD}
@@ -326,6 +327,7 @@ def same(found: World) -> None:
         checks.IGNORED,
         hubfacts.GITHUB_MERGE,
         holds.AFTER_PULLS,
+        rulesrelease.RULES_FILES,
     }
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
