@@ -1594,7 +1594,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   It is pending for ten minutes from then on, and then firing.
   So a device that connects and is lost again between two passes waits for the whole `for` again, and the period in which it fired is kept until the pass that finds so.
   After a stop of the hub for ten minutes or longer a device that is not back at the first pass fires at once; after a crash, which stamps no end, up to 30 s later.
-  The time of a pass never goes backwards: it is the later one of its clock and the time the stored rows were evaluated at.
+  The time of a pass is PostgreSQL's, one clock for all hub processes; the connections are stamped by the hub's, so the begin of a loss and the age of a heartbeat are off by the difference between the two.
   A firing period that takes the place of another begins at the very time that one ended.
   A pass reads each connection once: what is committed after that read belongs to the next pass as a whole, whatever its stamp ([ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md) has the table of the orders).
   A pass of this job that changes nothing in the list stores and tells nothing; the pass once a minute renews every row.

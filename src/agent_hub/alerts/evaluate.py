@@ -15,8 +15,9 @@ until the rule's `for` has passed, then `firing` since the evaluation that found
 its begin is not before the one this violation gives; an earlier one belongs to a violation that is over, so it ends and
 the new one begins with this evaluation, at the very time the history keeps as the end of the old one (`follow`).
 
-**The time of an evaluation** never goes backwards (`time_of`): the clocks of two hub processes differ a little, and a
-violation that was found to have lasted its `for` must not be too short for it in the evaluation after.
+**The time of an evaluation** is PostgreSQL's (`inputs.clock`), which also dates the end of a kept period: one clock for
+every hub process and for both. So the end is never before the evaluation that found it, and a period that begins there
+is never too early for its violation.
 
 **No data is never in order.** A rule the hub does not evaluate, or whose input is missing or old, is `no_data` with its
 reason, and its series are listed no more. `stale_at` is `STALE_SECONDS` after the evaluation: a reader shows a row that
@@ -74,12 +75,6 @@ def rank(state: State, severity: rules.Severity) -> int:
     if state == "firing":
         return 0 if severity == "critical" else 1
     return {"pending": 2, "no_data": 3, "ok": 4}[state]
-
-
-def time_of(clock: datetime, before: Mapping[Key, Row]) -> datetime:
-    """The time of an evaluation that follows the rows `before`: the clock of this process, or the time they were
-    evaluated at when that is later (module docstring)."""
-    return max([clock, *(row.evaluated_at for row in before.values())])
 
 
 class _Pass:
@@ -261,7 +256,7 @@ def store(connection: Any, rows: Collection[Row]) -> None:
 
 def follow(connection: Any, before: Mapping[Key, Row], rows: Collection[Row]) -> list[Row]:
     """The same rows; a firing period that takes the place of another begins at the time the history keeps as the end of
-    that one. Its trigger keeps the changed columns alone and dates them by PostgreSQL's clock, so the old period is
+    that one. Its trigger keeps the changed columns alone and dates them itself, so the old period is
     ended first, with its state and begin, and the new one begins at that date."""
     over = [
         row

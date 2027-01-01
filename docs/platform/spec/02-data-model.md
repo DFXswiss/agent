@@ -3834,7 +3834,6 @@ The backup exports none of them: a restored hub projects its audit again.
     Derived, in no export.
   - History trigger `alert_state_history` (hub migration `20270101001040_alert_state_history`, E-66): when a row that fired changes its state, its old `state` and `since` are kept in `row_history` with its rule and labels: the period in which it fired, from `since` until the time of that row; selected by nobody (`none`), so no export carries it.
     Where one firing period takes the place of another, the job stores the row in order first, so both columns are kept, and the new `since` is the time of the kept row.
-    The trigger keeps changed columns alone: a period that ends in the evaluation time it began in is kept without `since`.
 - Table: `alert_input`
   - Columns: (`metric`, `at`, `labels` jsonb) PK, `value` double precision
   - Notes: the measured values the rules of `alert_state` compare over time (ADR-4754), one per series and evaluation; the same job removes those older than the longest window of their metric (ten minutes to a day).

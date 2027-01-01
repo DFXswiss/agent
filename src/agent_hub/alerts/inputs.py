@@ -118,6 +118,15 @@ def with_mirror(own: Figures, text: str, now: datetime) -> Figures:
     return replace(own, series={**own.series, **joined})
 
 
+def clock(connection: Any) -> datetime:
+    """The time of a pass: PostgreSQL's at this moment, not at the begin of the transaction, which may have waited for a
+    lock. Every hub process shares it."""
+    now = connection.execute("SELECT pg_catalog.clock_timestamp()").fetchone()
+    assert now is not None  # one row, always
+    found: datetime = now[0]
+    return found
+
+
 @dataclass(frozen=True)
 class Presence:
     """What the hub holds of the connection of a platform device: when it was certified last, when it left (None: it is

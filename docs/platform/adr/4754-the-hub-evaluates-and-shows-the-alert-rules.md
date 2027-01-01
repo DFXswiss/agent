@@ -67,14 +67,14 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
     A reconnect and a loss in between move the begin by themselves, so the violation is pending again.
     A firing period ends with the pass that stores so: when the device is connected or has left, when its loss is pending again, or when the period began before the present loss could fire; then the next one begins with that pass.
     The end of the old one and the begin of that next one are one value: the time the history trigger gives the old one.
-    The trigger serves all tables, keeps the changed columns alone and takes PostgreSQL's clock, so the pass ends the old period first and begins the new one at the time it finds in `hub.row_history`.
-    Where that clock is behind the hub's by more than the new loss is over the `for`, the next pass splits the new period once more, again without a gap.
-    The time it ends at is therefore that of this pass, not that of the reconnect.
-    The state comes from one read, since two reads of one transaction may see different states, and the time of the pass is taken right before that read.
-    It is the clock of the hub, which also stamps every connect, heartbeat and end; the time of a PostgreSQL statement beside them would compare two clocks.
-    Where the clocks of two hub processes differ, the begin of a loss is off by that difference, as the window of the heartbeat is for every other reader of it.
-    The time of a pass never goes backwards: when the stored rows were evaluated later than its own clock says, it takes their time, so a violation that fired is not too short for the next pass.
-    After a process whose clock was ahead the time therefore stands still until the other clocks have reached it.
+    The trigger serves all tables and keeps the changed columns alone, so the pass ends the old period first and begins the new one at the time it finds in `hub.row_history`.
+    The time a period ends at is therefore that of the pass, not that of the reconnect.
+    The state comes from one read, since two reads of one transaction may see different states, and the time of the pass is taken under the locks and right before that read.
+    It is PostgreSQL's clock: all hub processes share it, both jobs therefore have one time that does not go back from one process to the next, and the history dates the end of a period by it.
+    The clock of the hub process was the alternative: two processes could then find one loss due and not due in turn, and the end of a period came from another clock than its begin.
+    The price is one limit: connects, heartbeats and ends are stamped by the hub's clock, so the begin of a loss, and with it its firing, is off by the difference between the two clocks, and a heartbeat counts as too old that much earlier or later.
+    The same holds for every other time of the hub beside that of a pass: the age of a figure, and `stale_at` for a reader.
+    If PostgreSQL's own clock is set back, nothing makes up for it: a violation that fires can be pending again until the clock has caught up, and its period ends there.
     After a stop of the hub for ten minutes or longer the first pass shows every device that is not back yet as firing at once: it was lost that long.
     After a crash nobody stamped the end of the connections, so a loss begins 30 s after the last heartbeat and fires up to 30 s later than after an orderly stop.
     A table of transitions was the alternative; the stored times are enough for this rule.

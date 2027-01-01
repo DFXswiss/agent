@@ -6,10 +6,13 @@ platform admins alone."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import psycopg
 import pytest
@@ -49,8 +52,16 @@ def figures(watch: Watch, *lines: str, age: float = 0) -> None:
     textfile.LATEST["text"] = "\n".join((*lines, f"agent_hub_textfile_timestamp_seconds {at}")) + "\n"
 
 
+@contextmanager
+def clocked(watch: Watch) -> Iterator[None]:
+    """PostgreSQL's clock shows the time of the watch, as the clocks of the hub do."""
+    with mock.patch.object(inputs, "clock", return_value=watch.now()):
+        yield
+
+
 def evaluate(watch: Watch, tmp_path: Path) -> bool:
-    return jobs.run(context(watch, tmp_path))
+    with clocked(watch):
+        return jobs.run(context(watch, tmp_path))
 
 
 def read(user: Actor) -> list[dict[str, Any]]:
@@ -295,7 +306,8 @@ def test_a_window_keeps_its_values_and_no_longer(watch: Watch, tmp_path: Path) -
 def test_the_hub_measures_its_figures_itself_where_no_file_is_written(watch: Watch) -> None:
     """Without `AGENT_HUB_TEXTFILE_DIR` the pass measures with the function of the job `storage.textfile`."""
     reader = admin(watch)
-    jobs.run(watch.hub)
+    with clocked(watch):
+        jobs.run(watch.hub)
     rows = read(reader)
     assert "agent_hub_database_bytes" in textfile.LATEST["text"]
     assert {row["state"] for row in of(rows, "agent-hub-database-per-task")} <= {"ok", "no_data"}
@@ -385,7 +397,8 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 def connections(watch: Watch, tmp_path: Path) -> bool:
-    return jobs.run_connections(context(watch, tmp_path))
+    with clocked(watch):
+        return jobs.run_connections(context(watch, tmp_path))
 
 
 def test_a_lost_connection_is_judged_with_its_event(
@@ -633,23 +646,23 @@ def test_a_reconnect_in_the_middle_of_a_pass_begins_no_second_loss(
 
 @pytest.mark.parametrize("pass_of", [jobs.run, jobs.run_connections])
 def test_a_loss_between_the_time_of_a_pass_and_its_read_begins_once(
-    watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any
+    watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A loss stamped after the time of a pass, but committed before its read, belongs to that pass and begins once."""
     figures(watch, f"{USED} 0.4")
     evaluate(watch, tmp_path)
     found = context(watch, tmp_path)
 
-    def clock() -> Any:
+    def clock(_: Any) -> Any:
         now = watch.now()
         watch.hub.clock.advance(0.001)
         watch.desk.offline(watch.shared)
         return now
 
-    found.clock = clock
+    monkeypatch.setattr(inputs, "clock", clock)
     begin = watch.now() + timedelta(milliseconds=1)
     assert pass_of(found) is True
-    found.clock = watch.hub.clock
+    monkeypatch.setattr(inputs, "clock", lambda _: watch.now())
     assert own_rows(watch)[watch.shared.id] == ("pending", True, begin)
     watch.hub.clock.advance(1)
     assert pass_of(found) is False
@@ -918,35 +931,87 @@ def test_two_periods_that_follow_each_other_have_one_boundary(
     assert len(kept(watch)) == 1
 
 
-@pytest.mark.parametrize("passes", [(evaluate, connections), (connections, evaluate)])
-def test_the_time_of_an_evaluation_never_goes_backwards(
+def process(watch: Watch, tmp_path: Path, ahead: float) -> Any:
+    """A hub process whose own clock is so many seconds ahead of PostgreSQL's; its passes read the real one."""
+    found = context(watch, tmp_path)
+    found.clock = lambda: datetime.now(UTC) + timedelta(seconds=ahead)
+    return found
+
+
+def lost_for(watch: Watch, seconds: float) -> None:
+    """The newest connection of the shared device ended so many seconds ago, by PostgreSQL's clock."""
+    begun = "UPDATE hub.device_presence SET (connected_at, last_heartbeat_at) = (t, t)"
+    ago = " FROM (SELECT now() - make_interval(secs => %s) AS t) ended WHERE device_id = %s"
+    watch.desk.execute(begun + ago, seconds, watch.shared.id)  # its trigger clears the end of the one before
+    ended = "UPDATE hub.device_presence SET disconnected_at = last_heartbeat_at WHERE device_id = %s"
+    watch.desk.execute(ended, watch.shared.id)
+
+
+def database_time(watch: Watch) -> Any:
+    return watch.desk.rows("SELECT clock_timestamp()")[0][0]
+
+
+PASSES = [(jobs.run, jobs.run_connections), (jobs.run_connections, jobs.run)]
+
+
+@pytest.mark.parametrize("passes", PASSES)
+def test_the_clocks_of_two_hub_processes_decide_nothing(
     watch: Watch, tmp_path: Path, woken: list[float], passes: tuple[Any, Any]
 ) -> None:
-    """Two hub processes, the second one with a clock that is behind: the loss lasted ten minutes for the first and
-    does not for the clock of the second. A begin of the loss that really moved still decides."""
-    first, second = passes
-    reconnect(watch)
-    watch.desk.offline(watch.shared)
-    figures(watch, f"{USED} 0.4")
-    evaluate(watch, tmp_path)
-    watch.hub.clock.advance(rules.DISCONNECTED.for_seconds)
-    figures(watch, f"{USED} 0.4")
-    assert first(watch, tmp_path) is True
-    fires = watch.now()
-    times = "SELECT min(evaluated_at), max(evaluated_at) FROM hub.alert_state WHERE rule = %s"
-    watch.hub.clock.advance(-2)
-    figures(watch, f"{USED} 0.4")
-    second(watch, tmp_path)
-    assert own_rows(watch)[watch.shared.id] == ("firing", True, fires)
-    assert (kept(watch), watch.desk.rows(times, DISCONNECTED)) == ([], [(fires, fires)])
+    """Both jobs take PostgreSQL's time: a loss that is not due there fires for no process, and one that fires is not
+    too short for the next. A begin of the loss that really moved still decides."""
+    (first, second), fast, slow = passes, process(watch, tmp_path, 60), process(watch, tmp_path, -60)
+    watch.desk.online(watch.shared)
+    lost_for(watch, rules.DISCONNECTED.for_seconds - 50)
+    first(fast)
+    assert own_rows(watch)[watch.shared.id][0] == "pending"
+    lost_for(watch, rules.DISCONNECTED.for_seconds)
+    begun = database_time(watch)
+    first(fast)
+    row = own_rows(watch)[watch.shared.id]
+    assert row[:2] == ("firing", True)
+    assert begun <= row[2] <= database_time(watch)
+    second(slow)
+    assert (own_rows(watch)[watch.shared.id], kept(watch)) == (row, [])
+    lost_for(watch, 1)
+    second(slow)
+    assert own_rows(watch)[watch.shared.id][:2] == ("pending", True)
+    assert periods(watch) == [row[2]]
 
-    watch.hub.clock.advance(1)
-    reconnect(watch)
-    watch.desk.offline(watch.shared)
-    assert second(watch, tmp_path) is True
-    assert own_rows(watch)[watch.shared.id] == ("pending", True, watch.now())
-    assert watch.desk.rows(times, DISCONNECTED) == [(fires, fires)]
-    assert [state for state, _, _ in kept(watch)] == ["firing"]
+
+@pytest.mark.parametrize("passes", PASSES)
+def test_the_history_keeps_both_boundaries_of_each_period_once(
+    watch: Watch, tmp_path: Path, woken: list[float], passes: tuple[Any, Any]
+) -> None:
+    """By PostgreSQL's real clock: a period that takes the place of another begins at its end, further passes right
+    after it keep nothing more, and after a recovery and the next loss the begin and the end of both are still there."""
+    (first, second), fast, slow = passes, process(watch, tmp_path, 60), process(watch, tmp_path, -60)
+    device, due = watch.shared.id, rules.DISCONNECTED.for_seconds
+    watch.desk.online(watch.shared)
+    lost_for(watch, due)
+    first(fast)
+    begin = own_rows(watch)[device][2]
+    lost_for(watch, due)
+    second(slow)
+    [replaced] = kept(watch)
+    assert replaced[:2] == ("firing", begin)
+    assert begin < replaced[2]
+    for _ in range(3):
+        first(fast)
+        second(slow)
+        assert (own_rows(watch)[device], kept(watch)) == (("firing", True, replaced[2]), [replaced])
+
+    back = "UPDATE hub.device_presence SET connected_at = now(), last_heartbeat_at = now(), disconnected_at = NULL"
+    watch.desk.execute(back + " WHERE device_id = %s", device)
+    second(slow)
+    assert own_rows(watch)[device][:2] == ("ok", False)
+    lost_for(watch, due)
+    first(fast)
+    again = own_rows(watch)[device]
+    assert again[:2] == ("firing", True)
+    _, recovered = history = kept(watch)
+    assert history == [replaced, ("firing", replaced[2], recovered[2])]
+    assert replaced[2] < recovered[2] <= again[2]
 
 
 @pytest.mark.parametrize("judged", [evaluate, connections])
@@ -1235,20 +1300,21 @@ def test_the_first_event_of_an_empty_hub_is_judged_and_the_evaluation_stays_unkn
 
 
 @pytest.mark.parametrize("pass_of", [jobs.run, jobs.run_connections])
-def test_a_pass_takes_its_time_in_its_turn(watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any) -> None:
+def test_a_pass_takes_its_time_in_its_turn(
+    watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A pass that had to wait never dates its rows before those it replaces."""
     figures(watch, f"{USED} 0.4")
     free: list[Any] = []
     tried = "SELECT pg_catalog.pg_try_advisory_xact_lock(k) FROM unnest(%s::bigint[]) k"
 
-    def clock() -> Any:
+    def clock(_: Any) -> Any:
         with transaction(watch.hub.pool) as other:
             free.extend(other.execute(tried, ([jobs.ROWS_LOCK, jobs.EVALUATE_LOCK],)).fetchall())
         return watch.now()
 
-    found = context(watch, tmp_path)
-    found.clock = clock
-    pass_of(found)
+    monkeypatch.setattr(inputs, "clock", clock)
+    pass_of(context(watch, tmp_path))
     assert free == [(False,), (False,)]
 
 
