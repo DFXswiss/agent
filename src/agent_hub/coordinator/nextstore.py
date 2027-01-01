@@ -270,7 +270,7 @@ def store_now(context: Any, pulls: Mapping[UUID, UUID]) -> None:
     listed = list(pulls.items())
     for start in range(0, len(listed), PAGE):
         found, _worked = _page(context, dict(listed[start : start + PAGE]))
-        frames.send(found.values())
+        frames.counted(found.values())
 
 
 def run_job(context: Any) -> int:

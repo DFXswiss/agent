@@ -462,6 +462,12 @@ def test_an_event_begins_each_pass_and_not_only_the_interval(story: Story, monke
     woken.clear()
     assert nextstore.settle_saved(story.context) == 1
     assert woken == [frames.COURSE]
+    # and so does a next step stored between two passes, which the next pass finds unchanged
+    story.add(CORE, (1,))
+    woken.clear()
+    rows = story.desk.fleet.rows("SELECT id, org_id FROM hub.core_pull WHERE state = 'open'")
+    nextstore.store_now(story.context, {row[0]: row[1] for row in rows})
+    assert set(woken) == {frames.COURSE}
     assert {job.name for job in JOBS if job.wakeable} >= {lives.JOB, frames.COURSE}
 
 
