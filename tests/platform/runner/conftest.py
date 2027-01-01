@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_cli.pg import PgError, _bin, create_database, drop_database, ensure_cluster, stop_cluster
@@ -39,6 +40,7 @@ from agent_runner.quota import claims
 from agent_runner.sync import outbox as runner_outbox
 from agent_runner.terminal import attached
 from agent_runner.vm import capacity as vm_capacity
+from tests.platform import timing_guard
 from tests.platform.contracts.audit_rows import audit_refusal
 
 TEST_PG_ENV = "AGENT_RUNNER_TEST_PG"
@@ -122,17 +124,32 @@ def _cluster_programs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None
         yield
 
 
+@contextlib.contextmanager
+def own_cluster(data: Path, *, measuring: bool) -> Iterator[str]:
+    """Admin DSN of a cluster in `data` that ends with the block. It never waits for the disk, as the throwaway servers
+    of the CI (`scripts/ci_postgres_throwaway.sql`), except in a `measuring` run of the response times, whose times
+    contain those waits as in production."""
+    dsn = ensure_cluster(data)
+    try:
+        if not measuring:
+            with psycopg.connect(dsn, autocommit=True) as admin:
+                admin.execute("ALTER SYSTEM SET fsync = off")
+                admin.execute("ALTER SYSTEM SET full_page_writes = off")
+                admin.execute("SELECT pg_catalog.pg_reload_conf()")
+        yield dsn
+    finally:
+        stop_cluster(data)
+
+
 @pytest.fixture(scope="session")
-def runner_pg_admin(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    """Admin DSN of the test PostgreSQL server."""
+def runner_pg_admin(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """Admin DSN of the test PostgreSQL server: the one `TEST_PG_ENV` names, else a cluster of this session's own."""
     configured = os.environ.get(TEST_PG_ENV)
     if configured:
         yield configured
         return
-    data = tmp_path_factory.mktemp("runner-pg")
-    dsn = ensure_cluster(data)
-    yield dsn
-    stop_cluster(data)
+    with own_cluster(tmp_path_factory.mktemp("runner-pg"), measuring=timing_guard.measuring(pytestconfig)) as dsn:
+        yield dsn
 
 
 @pytest.fixture

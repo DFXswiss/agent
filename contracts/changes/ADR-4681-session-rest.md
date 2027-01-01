@@ -25,6 +25,18 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
   An older guest names none and stays `unknown`; an older runner logs the cause only.
 - `enums/attention.json`: the `blocked` reasons `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`.
 
+## A terminal holds the task before it is paired (pull request #5172)
+
+- `audit/session.rest.json` and the outbox: the optional `attaches`, how many terminals of a person the device granted on the session until this report.
+- `GET /v1/device/terminal/{request}`: the optional header `Agent-Terminal-Attach: <session>:<number>`.
+  The hub stores the number before it pairs the tunnel, and closes the task by itself only after a report whose `attaches` is at least as great.
+  A malformed header, a session that is no main session of the device and a closed task refuse the join.
+- `api/device-state.response.json`: `contexts.api` 4 says that the hub does both.
+- Hub migration `20270101120600_session_terminal_hold`: `hub.session.terminal_attaches` and `rest_attaches`.
+- Runner migration `20270101120500_terminal_attaches`: `runner.context_session.terminal_attaches` and `terminal_open`.
+- Old and new side by side: a report without `attaches` closes no task, and a runner tells a hub with `contexts.api` 3 `unknown` instead of `git`, without `attaches`.
+  An older hub ignores the header.
+
 ## An end nobody proved is no result
 
 - `api/objects.json`, `attention_row`: `agent_state` and `since_kind` add the word `unknown`, for `end_unchecked` and the five reasons above.

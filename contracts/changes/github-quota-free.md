@@ -6,7 +6,8 @@ The owner's order of 2026-12-28: the GitHub quota shows as one large figure how 
 ## API
 
 - Endpoint: `GET /v1/platform/github-quota` (`platform-github-quota.response`)
-  - New field: `free`, `{limit, remaining, percent, usable, live, reset_at}` of all identities together on every page, or null while none has a live window
+  - New field: `free`, `{limit, remaining, percent, usable, live, reset_at}` of all identities with a live window, the same on every page, or null while none has one
+  - `percent` is the product of their free shares since [PR-5211](PR-5211.md)
   - The fields before it are unchanged
 
 ## View types
