@@ -248,12 +248,13 @@ def readers(connection: Any) -> list[UUID]:
     return [row[0] for row in rows]
 
 
-def announce(users: Iterable[UUID]) -> None:
-    """Tell the open pages of these people to read the list again (after the commit); the frame names nothing. The line
-    of a source on the operations page follows from the same rows, so its job is woken with them (ADR-4753); without
-    anybody to tell its own interval is enough."""
-    told = list(users)
-    for user in told:
+def announce(users: Iterable[UUID] | None) -> None:
+    """Tell the open pages of these people to read the list again (after the commit); the frame names nothing. None says
+    that nothing was stored: nobody is told and no job is woken. The line of a source on the operations page follows
+    from the same rows, so its job is woken with them (ADR-4753), also without anybody to tell: what its timed pass
+    finds first counts as a lost wake (`agent_hub.ops.watch`)."""
+    if users is None:
+        return
+    for user in users:
         publish(Audience("user", user), FRAME, {})
-    if told:
-        wake(SOURCES_JOB)
+    wake(SOURCES_JOB)

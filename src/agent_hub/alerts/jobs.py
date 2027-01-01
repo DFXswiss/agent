@@ -7,7 +7,8 @@ and no reader takes them for current.
 
 `alerts.connections` judges one rule alone, `rules.DISCONNECTED`: a device that is certified, connects, loses its
 connection or leaves is an event in the hub, so its signal wakes this job (`agent_hub.alerts.signals`, KONZEPT E-105)
-and the state is stored within a second. Every other rule is written over figures the hub samples once a minute. A
+and the state is stored within a second; the events of many devices at once are few passes
+(`CONNECTIONS_SPACING_SECONDS`). Every other rule is written over figures the hub samples once a minute. A
 violation fires by the mere passing of time: for a pending one the job wakes itself at that moment (`_wait`). Its own
 interval does next to nothing, since `alerts.evaluate` is the safety net. A device that came, left or changed its
 connection and that pass finds `SETTLES` later is one no event told: it is stored, and logged as a defect
@@ -74,6 +75,11 @@ CONNECTIONS_DELAY_SECONDS = 5.0
 EVALUATE_LOCK = 4754_0001
 ROWS_LOCK = 4754_0002
 BUSY_SECONDS = 0.2
+CONNECTIONS_SPACING_SECONDS = 0.2
+"""The least time between the beginnings of two passes of `alerts.connections`: devices that reconnect together, as
+after a start of the hub, are at most five passes and frames a second, never one each. Short enough that a change
+reaches the operations page in under a second (`agent_hub.ops.SPACING_SECONDS`), also when its first pass has to come
+back (`BUSY_SECONDS`)."""
 SETTLES = timedelta(seconds=15)
 """How long `alerts.evaluate` leaves a connection change to the event path."""
 MISSED_METRIC = "agent_alert_connection_missed_total"
@@ -237,5 +243,6 @@ JOBS = (
         run_connections,
         initial_delay_seconds=CONNECTIONS_DELAY_SECONDS,
         wakeable=True,
+        spacing_seconds=CONNECTIONS_SPACING_SECONDS,
     ),
 )
