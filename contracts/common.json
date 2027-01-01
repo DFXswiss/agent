@@ -1034,7 +1034,7 @@
                     "start",
                     "build"
                   ],
-                  "description": "the need that is not met: start, one more VM start; build, the build of the next image while a start still fits; absent from an older hub, which names a start alone"
+                  "description": "the need that is not met: start, one more VM start; build, the build of the next image while a start still fits, only on a device the hub places image builds on; absent from an older hub, which names a start alone"
                 },
                 "free_bytes": {
                   "$ref": "#/$defs/count"
@@ -1053,7 +1053,7 @@
               "type": "null"
             }
           ],
-          "description": "the measured free space of the volume that binds and what the need that is not met takes of it, the reserve included (agent_hub.scheduler.diskroom); null while one more VM start and the build of the next image both fit, and for a device that reports no measured disk"
+          "description": "the measured free space of the volume that binds and what the need that is not met takes of it, the reserve included (agent_hub.scheduler.diskroom); null while one more VM start fits and, on a device the hub places image builds on, the build of the next image as well, and for a device that reports no measured disk"
         }
       },
       "required": [
