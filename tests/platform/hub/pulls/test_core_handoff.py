@@ -2792,8 +2792,8 @@ def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: C
     assert places()["work"] == (None, 5)
     moved("work", NEW_HEAD, 6, start + 4)  # nor for one GitHub made before that delivery
     assert places()["work"] == (None, 5)
-    moved("work", NEW_HEAD, 7, start + 5)  # nor in the same second
-    assert places()["work"] == (None, 7)
+    moved("work", NEW_HEAD, 7, start + 5)  # nor in the second of that delivery
+    assert places()["work"] == (None, 5)
     moved("work", gone, 8, start + 6)
     assert places()["work"] == (False, 8)
     hand(writer, "push", gh.push(double(), "refs/tags/v1", HEAD, NEW_HEAD, 1000))
