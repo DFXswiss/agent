@@ -448,21 +448,22 @@ def test_the_one_reader_asked_once_an_interval_and_once_for_an_event(scene: Scen
     assert intervals(scene, second) == (asked, 1)
 
 
-@pytest.mark.parametrize(("processes", "overlap", "asked"), [(1, False, 1), (1, True, 2), (2, True, 2)])
+@pytest.mark.parametrize(("overtaken_by", "asked"), [("nobody", 1), ("event", 2), ("process", 2)])
 def test_an_unchanged_repository_costs_no_more_list_requests_than_before(
-    two: Two, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, processes: int, overlap: bool, asked: int
+    two: Two, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, overtaken_by: str, asked: int
 ) -> None:
-    """One request an interval. Where the page of an event (one process) or the reconciliation of a second process with
-    connections of its own overtakes the job's, each has sent its own request, and the dropped one is not repeated,
+    """One request an interval. Where the page of an event (one process) or the reconciliation of a second process, with
+    connections of its own, overtakes the job's, each has sent its own request, and the dropped one is not repeated,
     since the later one completed."""
     scene, job, repo = two.scene, two.job, two.scene.repo()
     for _ in range(4):
         two.both()
     scene.clock.advance(56)
     beside = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
-    context = SimpleNamespace(**{**vars(scene.context), "pool": beside}) if processes == 2 else scene.context
+    apart = overtaken_by == "process"
+    context = SimpleNamespace(**{**vars(scene.context), "pool": beside}) if apart else scene.context
     other = Reconciler(scene.reader.app, queue=DirtyQueue(clock=scene.now), beside=True)
-    reading = other if processes == 2 else scene.reader
+    reading = other if apart else scene.reader
     completed: list[datetime] = []
 
     def later() -> None:
@@ -470,14 +471,14 @@ def test_an_unchanged_repository_costs_no_more_list_requests_than_before(
         completed.append(scene.clock())
         reading.loop.run_until_complete(reading.reconcile(context, repo))
 
-    if overlap:
+    if overtaken_by != "nobody":
         overtake(two, monkeypatch, later)
     try:
         assert intervals(scene, two.both) == (asked, 1)
     finally:
         other.loop.run_until_complete(other.loop.shutdown_default_executor())
         beside.close()
-    assert len(completed) == int(overlap)
+    assert len(completed) == asked - 1
     assert (job.dropped, job.repeated) == ({}, set())
 
 

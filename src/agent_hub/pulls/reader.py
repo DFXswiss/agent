@@ -408,6 +408,7 @@ class Reader:
             if self.due[repo.id] > at:
                 continue
             self.due[repo.id] = max(self.due[repo.id] + period, at)
+            self.dropped.pop(repo.id, None)  # this one reads what the dropped one would have
             await self._guarded(context, partial(self.reconcile, context, repo), repo, changed)
 
     async def _guarded(
@@ -504,9 +505,8 @@ class Reader:
         owner, name = _owner_name(repo)
         now = began or context.clock()
         guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
-        # a newer reconciliation replaces the one still waiting for its reads (module docstring), and a dropped one
+        # a newer reconciliation replaces the one still waiting for its reads (module docstring)
         self.reconciling.pop(repo.id, None)
-        self.dropped.pop(repo.id, None)
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
