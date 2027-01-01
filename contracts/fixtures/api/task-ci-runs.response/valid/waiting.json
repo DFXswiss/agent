@@ -1,0 +1,41 @@
+{
+  "runs": [],
+  "next_before": null,
+  "total": 0,
+  "waiting": [
+    {
+      "run": "01930044-0000-7000-8000-000000000044",
+      "repo": "example-org/example-repo",
+      "number": 7,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "check": "lint",
+      "cpus": 2,
+      "asked_at": "2026-12-31T11:58:00.000Z",
+      "why": "room",
+      "since": "2026-12-31T12:00:00.000Z",
+      "devices": [
+        {
+          "device_id": "0193000a-0000-7000-8000-00000000000a",
+          "reason": "memory"
+        },
+        {
+          "device_id": "0193000b-0000-7000-8000-00000000000b",
+          "reason": "paused"
+        }
+      ]
+    },
+    {
+      "run": "01930044-0000-7000-8000-000000000044",
+      "repo": "example-org/example-repo",
+      "number": 7,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "check": "unit",
+      "cpus": 4,
+      "asked_at": "2026-12-31T11:58:00.000Z",
+      "why": null,
+      "since": null,
+      "devices": []
+    }
+  ],
+  "waiting_next_before": "01930046-0000-7000-8000-000000000046"
+}

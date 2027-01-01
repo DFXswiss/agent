@@ -35,7 +35,6 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
-from agent_hub.http import timing
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import diskroom, health, occupancy
 from agent_hub.sessions import work_cap
@@ -57,7 +56,7 @@ from tests.platform.hub.capacity.test_work_start_disk import (
 )
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
 from tests.platform.hub.capacity.test_work_start_placed_timing import _first_rows, _probes, _waiting
-from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL, started_run
+from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.sessions.test_routing_indexes import _nodes, _own_indexes, _reads
@@ -1605,12 +1604,11 @@ def test_the_poll_of_a_placed_ticket_of_an_ended_session_closes_it(scene: Moves)
 
 
 @pytest.mark.parametrize("state", ["suspended", "vm_assigning"])
-def test_a_suspended_session_keeps_the_waiting_ticket_of_its_test_run(scene: Moves, state: str) -> None:
-    """`unjudged` keeps what `starts.dispatch` keeps: both devices are full, the session's `test.run` waits, and the
-    session is suspended (or gets a VM again). A poll before the retry time leaves the ticket open, the judged one
-    after it as well, and the start is placed once `B` has room."""
+def test_a_suspended_session_keeps_its_waiting_ticket(scene: Moves, state: str) -> None:
+    """`unjudged` keeps what `starts.dispatch` keeps: both devices are full, the start waits, and the session is
+    suspended (or gets a VM again). A poll before the retry time leaves the ticket open, the judged one after it as
+    well, and the start is placed once `B` has room."""
     _task, session = scene.task(state="working")
-    started_run(scene, session)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, FULL)
     assert waits(poll(scene, session)) == ("waiting", starts.DISK)
@@ -1624,38 +1622,3 @@ def test_a_suspended_session_keeps_the_waiting_ticket_of_its_test_run(scene: Mov
     assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
     again = poll(scene, session)  # a live placement: `unjudged` as well
     assert (again["state"], again["placement_id"]) == ("placed", answer["placement_id"])
-
-
-def test_an_early_poll_of_a_suspended_session_asks_once_for_its_running_test_run(
-    scene: Moves, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The poll before the ticket's retry time of a session outside `starts.LIVE` sends `starts.TEST_RUNNING` exactly
-    once, by the hub's own figures (`agent_hub.http.timing`)."""
-    _task, session = scene.task(state="working")
-    started_run(scene, session)
-    scene.desk.online(scene.short, FULL)
-    scene.desk.online(scene.room, FULL)
-    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
-    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
-    figures = timing.Timings()
-    with monkeypatch.context() as recording:
-        recording.setattr(timing, "TIMINGS", figures)
-        assert poll(scene, session) == {"state": "waiting"}
-    asked = timing.shape_of(starts.TEST_RUNNING)
-    sent = [item for item in figures.snapshot().statements if item.owner.startswith("POST ")]
-    assert sum(item.count for item in sent if item.shape == asked) == 1, sent
-
-
-@pytest.mark.parametrize("running", [None, "succeeded"], ids=["no-test-run", "test-run-ended"])
-def test_a_suspended_session_without_a_running_test_run_loses_its_waiting_ticket(
-    scene: Moves, running: str | None
-) -> None:
-    _task, session = scene.task(state="working")
-    if running is not None:
-        started_run(scene, session, state=running)
-    scene.desk.online(scene.short, FULL)
-    scene.desk.online(scene.room, FULL)
-    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
-    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
-    assert poll(scene, session) == {"state": "closed"}
-    assert ticket_of(scene, session)[2] is True

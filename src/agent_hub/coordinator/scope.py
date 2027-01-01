@@ -60,7 +60,7 @@ from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import carry, store
-from .failing import readable
+from .failing import apart, readable
 from .machine import FULL, SCOPED, Found, Scope
 
 Connection = psycopg.Connection[Any]
@@ -251,7 +251,8 @@ _after: list[UUID] = [store.FIRST]
 
 
 async def judge_due(context: Any, app: GitHubApp) -> int:
-    """One pass of scopes in the reader's pass (module docstring, "Due"); the number of tasks it changed."""
+    """One pass of scopes in the reader's pass (module docstring, "Due"); the number of tasks it changed. A task whose
+    scope cannot be kept stops no other one (`failing.apart`); a later pass judges it again."""
     switches = context.config.features
     if not switches.enabled(COORDINATOR_REVIEW1_SCOPE) or switches.enabled(RECORDS_DECIDE):
         return 0  # while the records decide no job carries a scope (ADR-3099)
@@ -270,6 +271,6 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
         scope = await judge(app, item, now)
         if scope is None:
             continue
-        with transaction(context.pool) as connection:
+        with apart("review scope", item.task_id), transaction(context.pool) as connection:
             kept += keep(connection, item.task_id, (item.repo, item.number, item.head), scope, now)
     return kept

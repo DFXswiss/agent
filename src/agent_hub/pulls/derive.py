@@ -79,7 +79,12 @@ class CheckRow(NamedTuple):
     conclusion: str | None
 
 
-def _superseded(row: CheckRow, other: CheckRow) -> bool:
+CheckState = tuple[str, int, str | None]
+"""The kind, GitHub ID and conclusion of a check: what a read of it says, whatever row holds it."""
+
+
+def superseded_by(row: CheckRow, other: CheckRow) -> bool:
+    """Whether `other` is a newer run of the check `row`, which then counts no more (module docstring)."""
     return (
         row.kind == other.kind == "check_run"
         and row.name == other.name
@@ -92,7 +97,7 @@ def _superseded(row: CheckRow, other: CheckRow) -> bool:
 def newest(rows: Iterable[CheckRow]) -> list[CheckRow]:
     """Every one of the `rows` but a run a newer run of its name among them supersedes."""
     found = list(rows)
-    return [row for row in found if not any(_superseded(row, other) for other in found)]
+    return [row for row in found if not any(superseded_by(row, other) for other in found)]
 
 
 def counted_results(rows: Iterable[CheckRow], answer: Iterable[CheckRow] = ()) -> list[str | None]:
@@ -102,9 +107,30 @@ def counted_results(rows: Iterable[CheckRow], answer: Iterable[CheckRow] = ()) -
     found, named = list(rows), list(answer)
     both = [*named, *found]
     return [
-        *(row.conclusion for row in named if not any(_superseded(row, other) for other in found)),
-        *(row.conclusion for row in found if not any(_superseded(row, other) for other in both)),
+        *(row.conclusion for row in named if not any(superseded_by(row, other) for other in found)),
+        *(row.conclusion for row in found if not any(superseded_by(row, other) for other in both)),
     ]
+
+
+def newest_superseding(ci: str, rows: Iterable[CheckRow]) -> int | None:
+    """The highest GitHub ID among the runs that supersede the counted `rows` of a head behind its stored CI `ci`,
+    `failure` or `pending`: the rows that give this state themselves. None when no row gives it, or when one of them is
+    superseded by none, so the state is justified. It says that the state may be out of date, not that it is: GitHub
+    lists two runs of one name beside each other as well, of two Apps for example, and then both count."""
+    by_name: dict[str, list[CheckRow]] = {}
+    for row in rows:
+        by_name.setdefault(row.name, []).append(row)
+    newest: int | None = None
+    for same in by_name.values():
+        for row in same:
+            gives = row.conclusion in FAILURE if ci == "failure" else row.conclusion not in SUCCESS
+            if not gives:
+                continue
+            newer = [other.github_id for other in same if superseded_by(row, other)]
+            if not newer:
+                return None
+            newest = max(newest or 0, *newer)
+    return newest
 
 
 def rollup(results: Iterable[str | None]) -> tuple[str, dict[str, int]]:

@@ -235,7 +235,8 @@ describe('task tab CI', () => {
     expect(screen.getByTestId('ci.runs.overview.show-all')).toHaveTextContent('Show all 12');
     // the tab reads no more than the ten it shows
     const asked = () => t.client.of(RUNS).map((call) => new URL(call.target, 'https://hub.example').search);
-    expect(new Set(asked())).toEqual(new Set(['?limit=10&events=20']));
+    // and one read for the checks that wait for a device (`ci-waits.test.tsx`)
+    expect(new Set(asked())).toEqual(new Set(['?limit=10&events=20', '?limit=1&events=1']));
     fireEvent.click(screen.getByTestId('ci.runs.overview.show-all'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}/ci`));
     expect(await screen.findByTestId('ci.runs.all')).toBeInTheDocument();
@@ -391,7 +392,8 @@ describe('task tab CI', () => {
     // the run alone with all of its events, and one event of each newer run
     const refs = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams.get('ref'));
     expect(refs).toEqual([RUN]);
-    expect(t.client.of(RUNS).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/ci-runs?limit=20&events=1`]);
+    const asked = t.client.of(RUNS).map((call) => new URL(call.target, 'https://hub.example').search);
+    expect(asked.sort()).toEqual([`?limit=1&events=1&waiting_run=${RUN}`, '?limit=20&events=1']);
     await arrive(t, [
       entry(t, body({ state: 'running' })),
       entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),

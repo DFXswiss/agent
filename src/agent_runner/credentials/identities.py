@@ -280,27 +280,23 @@ def _listed(owner: str, answer: Mapping[str, object]) -> dict[str, int]:
     return found
 
 
-async def listing(context: Any, owner: str, *, sure: bool = False) -> dict[str, int] | None:
+async def listing(context: Any, owner: str) -> dict[str, int] | None:
     """The owner's list (`GET /v1/device/github-identities?owner_id=`) as record ID -> version; None without a list
-    (module docstring, logged). `sure`: a failure that passes (`cache.passing`) is raised, as it says nothing about the
-    list."""
+    (module docstring, logged)."""
     try:
         answer = await cache._sync(context).client.request("GET", f"{LIST_TARGET}?owner_id={owner}")
         return _listed(owner, answer)
     except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
         cache._line(context, f"identity_list_failed owner={owner} error={type(exc).__name__}")
-        if sure and cache.passing(exc):
-            raise
         return None
 
 
-async def sync_owner(context: Any, owner: str, *, sure: bool = False) -> bool:
+async def sync_owner(context: Any, owner: str) -> bool:
     """Fetch what the owner's list names anew, purge what it no longer names (module docstring); False without a
-    list. `sure`: a failure that passes is raised (`listing`), one of a record once the others are read."""
-    listed = await listing(context, owner, sure=sure)
+    list."""
+    listed = await listing(context, owner)
     if listed is None:
         return False
-    missed: Exception | None = None
     async with session(context.pool) as conn:
         held = {found.id: found.version for found in await cached_of(conn, owner)}
     for identity_id in sorted(set(held) - set(listed)):
@@ -313,19 +309,16 @@ async def sync_owner(context: Any, owner: str, *, sure: bool = False) -> bool:
         except Exception as exc:
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             cache._line(context, f"identity_refresh_failed id={identity_id} error={type(exc).__name__}{detail}")
-            missed = exc if cache.passing(exc) else missed
-    if sure and missed is not None:
-        raise missed
     return True
 
 
-async def known(context: Any, owner: str, *, sure: bool = False) -> list[Identity]:
-    """The cached records of the owner, listed at the hub first when none is cached (`sure`: `sync_owner`)."""
+async def known(context: Any, owner: str) -> list[Identity]:
+    """The cached records of the owner, listed at the hub first when none is cached."""
     async with session(context.pool) as conn:
         found = await cached_of(conn, owner)
     if found:
         return found
-    await sync_owner(context, owner, sure=sure)
+    await sync_owner(context, owner)
     async with session(context.pool) as conn:
         return await cached_of(conn, owner)
 

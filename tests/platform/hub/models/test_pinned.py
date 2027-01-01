@@ -64,6 +64,11 @@ SUBSCRIPTION_MODEL = CATALOG["access"]["subscription"]["allowed"][0]
 ROLE_MODEL = handling_settings.DEFAULTS["session_model"]
 """The organization's role model of a task handled by one session while it has no setting of its own (DFX's
 `session_model`, ADR-1012 section 4)."""
+DFX_MODELS = CATALOG["access"]["platform"]["allowed"]
+"""Every model the catalog allows for DFX access; the first one is its default (`DEEPSEEK`)."""
+FLASH_1214 = "deepseek/deepseek-v4.1-flash-1214"
+"""The further model of DFX access added on 2026-12-31."""
+DFX = Combination("claude-code", "openrouter", "platform")
 CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
 CODEX_LOGIN = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
@@ -384,7 +389,6 @@ def test_a_request_names_its_own_combination_or_is_refused(keys: Keys) -> None:
         ({"agent_program": "codex-app-server"}, ["/provider_family", "/access_kind"]),
         ({**CODEX_KEY, "access_kind": "platform"}, ["/access_kind"]),
         ({**CODEX_KEY, "model_id": SUBSCRIPTION_MODEL}, ["/model_id"]),
-        ({"model_id": DEEPSEEK}, ["/model_id"]),  # outside the default `subscription`
     ):
         fresh = new_id()
         refused = writer.browser.post(
@@ -423,6 +427,90 @@ def test_a_model_of_the_other_program_decides_the_program_of_a_new_task_under_an
     assert response.status_code == 200, response.text
     assert _pinned(keys, task) == [pinned]
     assert response.json()["task"]["combination"]["model_id"] == model
+
+
+@pytest.mark.parametrize("default", [None, CLAUDE_LOGIN, CLAUDE_KEY, CODEX_LOGIN], ids=["own", "login", "key", "codex"])
+def test_a_model_of_dfx_access_pins_a_new_task_to_dfx_access_whatever_the_default(
+    keys: Keys, default: dict[str, str] | None
+) -> None:
+    """`pinning.of_model` (ADR-1027 section 5, amendment of 2026-12-31): the family `openrouter` has DFX access as its
+    one access kind, so a request that names only a model of it is pinned to `claude-code`/`openrouter`/`platform` -
+    for a creator whose current access is the own subscription and under an admin-set default of another family or
+    access kind alike. Every model the catalog allows for DFX access does so, the default one and each further one."""
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys, "agent.codex-app-server")
+    if default is None:
+        _record(keys, scene.writer.id, "claude_subscription")
+    else:
+        assert _put(keys, default).status_code == 200
+    assert DFX_MODELS[0] == DEEPSEEK
+    assert FLASH_1214 in DFX_MODELS
+    for model in DFX_MODELS:
+        task = new_id()
+        response = scene.writer.browser.post(
+            "/v1/tasks",
+            json={"task_id": task, "wg_id": desk.wg, "events": desk.task_events(scene.writer, task), "model_id": model},
+        )
+        assert response.status_code == 200, response.text
+        assert _pinned(keys, task) == [("claude-code", "openrouter", "platform")]
+        assert response.json()["task"]["combination"] == DFX.as_json(model)
+
+
+def test_only_a_family_with_one_access_kind_lets_its_model_decide_the_access_kind(keys: Keys) -> None:
+    """The model of `openrouter` decides the whole row; a family with two access kinds keeps the default's kind, so a
+    Claude model under a default of DFX access is refused at `/model_id`, and so is a model of `openrouter` for a
+    caller that keeps the default's kind (`strict`: the hosted orchestrator, which runs on subscriptions only)."""
+    catalog = keys.hub.config.model_catalog
+    for default in (pinning.FIRST, pinning.SECOND, ALLOWED[1]):
+        assert pinning.of_model(catalog, default, FLASH_1214, None) == DFX
+        assert pinning.of_model(catalog, default, FLASH_1214, combinations.FULL_PROGRAMS) == DFX
+        for among, strict in ((None, True), (frozenset({"codex-app-server"}), False)):
+            with pytest.raises(HubError) as error:
+                pinning.of_model(catalog, default, FLASH_1214, among, strict=strict)
+            assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/model_id"]})
+    with pytest.raises(HubError) as error:
+        pinning.of_model(catalog, DFX, SUBSCRIPTION_MODEL, None)
+    assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/model_id"]})
+
+
+def test_a_task_pinned_by_a_model_of_dfx_access_keeps_its_sessions_and_subagents_on_dfx_access(keys: Keys) -> None:
+    """A task created with nothing but the further model of DFX access, by a creator whose current access is a
+    subscription: its main session is ordered DFX access and nothing else, whatever the settings say afterwards; its
+    subagents may name every model of DFX access and none of another family (the task keeps its combination, ADR-791
+    and ADR-1027); and once the task has read production logs it gets no access at all (`LOG_PROVIDERS`: DFX access
+    over OpenRouter stays outside) - it never moves to a Claude or Codex access."""
+    desk = _desk(keys)
+    _pooled(keys)  # a free subscription of the organization and DFX access: without a model the task takes the former
+    keys.execute("UPDATE hub.device SET features = %s", [MODEL_ACCESS_ORDER, TASK_MODEL])
+    task, session = desk.started(program={"model_id": FLASH_1214})
+    assert _pinned(keys, task) == [("claude-code", "openrouter", "platform")]
+    assert _order(keys, session)[0] == "platform"
+    assert _programs(keys)[session] == "claude-code"
+    _settings(keys, "subscription")
+    assert _decide(keys, session, T0, again=True) == Order("platform")
+    # the model changes only inside the pinned combination
+    change = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": SUBSCRIPTION_MODEL})
+    assert (change.status_code, change.json()["error"]) == (409, "combination_fixed")
+    assert keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": DEEPSEEK}).status_code == 200
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    keys.bill.scene.sessions[session] = (task, desk.wg)
+    ops = keys.bill.meter.ops
+    child = ops.decide(session, "subagent.request")[1]["child_session_id"]
+    assert _order(keys, child)[0] == "platform"
+    for model, answer in (
+        (FLASH_1214, ("accepted", None)),
+        (DEEPSEEK, ("accepted", None)),
+        (SUBSCRIPTION_MODEL, ("rejected", "params_invalid")),
+        ("gpt-6.3-astra", ("rejected", "params_invalid")),
+    ):
+        body = {**ops.request(session, "subagent.request"), "child_model": model}
+        registered = ops.register(body)
+        assert registered.status_code == 200, registered.text
+        assert ops.operation(body["operation_id"])[:2] == answer, model
+    _read(keys, session, "ok")
+    decided = _decide(keys, session, keys.hub.clock(), trigger=access_module.TIMER)
+    assert decided == Order(reason=access_module.QUOTA)
+    assert _order(keys, session)[0] is None
 
 
 def test_a_model_no_row_of_the_defaults_access_kind_runs_is_refused_at_the_model(keys: Keys) -> None:

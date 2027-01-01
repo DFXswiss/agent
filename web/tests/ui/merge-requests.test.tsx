@@ -274,6 +274,56 @@ describe('merge by the hub', () => {
     expect(screen.queryByTestId('merge.conditions.failed')).toBeNull();
   });
 
+  it('reads again at once on the live frame of the organization, after a reconnect and when it is visible again', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    let reads = 0;
+    let settle: () => void = () => undefined;
+    t.client.on(treePath(t), () => {
+      reads += 1;
+      const answer = treeAnswer(reads === 1 || reads === 4 ? pointsWith(mixedChecks()) : metPoints());
+      // the second read is on its way while two more frames arrive
+      return reads === 2 ? new Promise((resolve) => (settle = () => resolve(answer))) : answer;
+    });
+    const frame = (org: string) =>
+      act(() =>
+        t.store.update('repos', (state) => ({
+          ...state,
+          changes: { ...state.changes, [org]: (state.changes[org] ?? 0) + 1 },
+        })),
+      );
+    renderSection(t);
+    await screen.findByTestId('merge.conditions');
+    expect(shownPoints().checks).toBe('open');
+    frame('another organization');
+    expect(reads).toBe(1);
+    // no timer moves here: the change is shown by the frame alone
+    frame(t.org);
+    await waitFor(() => expect(reads).toBe(2));
+    frame(t.org);
+    frame(t.org);
+    expect(reads).toBe(2);
+    await act(async () => settle());
+    await waitFor(() => expect(reads).toBe(3));
+    await waitFor(() => expect(shownPoints().checks).toBe('met'));
+    act(() => t.store.update('connection', (state) => ({ ...state, round: state.round + 1 })));
+    await waitFor(() => expect(shownPoints().checks).toBe('open'));
+    expect(reads).toBe(4);
+    const see = (state: string) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+    see('hidden');
+    frame(t.org);
+    expect(reads).toBe(4);
+    see('visible');
+    await waitFor(() => expect(shownPoints().checks).toBe('met'));
+    expect(reads).toBe(5);
+    expect(onlyHub(t)).toBe(true);
+  });
+
   it('shows the merge the hub starts by itself, with its history, and then when it was merged', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await taskWorld();

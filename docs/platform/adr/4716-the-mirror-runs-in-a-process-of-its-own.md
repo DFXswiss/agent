@@ -53,8 +53,13 @@ So this decision removes both.
 4. When a mirror process becomes ready, the hub begins no further pass and gives each duty back after that job's running pass.
    It looks twice a second, so a takeover in either direction takes about a second (measured in section 8).
 5. A process that loses its connection stops its lanes, and a frozen one loses its session after 15 seconds (`idle_session_timeout`).
+   Every look asks the database which locks the session holds, so a process that holds everything and has nothing to take is never idle that long, and a lock that is gone shows at once.
    A pass that runs at that moment ends by itself, possibly beside the first pass of the next holder.
-   Every lane job allows that: the projector steps under a lock of its transaction and moves its position in it, the fold skips rows another step holds, the ledger has its lease per webhook, and a doubled reconciliation reads GitHub once more and writes the same.
+   Every lane job allows that by itself, so no pass has to be ended from outside:
+   - the projector and the comparison of the mirror each step under a lock of their transaction and move their position in it;
+   - the comparison of the ledger holds its lease per webhook and proves it in every transaction, also in the one before each request that asks GitHub for a delivery again;
+   - the fold skips the reports another step holds and deletes what it folded in the transaction that counted it;
+   - the reconciliation reads GitHub's list once more, its earlier first page writes nothing over a later one, and each pull request is read by one of the two (section 4).
 6. **No work is lost** by a crash, a stop or a takeover, because a job finds its work in the database: the stored deliveries after the position, the reports not folded, the repositories whose reconciliation is due.
    A pass cut in the middle rolls its transaction back.
 7. A pass beyond its bound (120 seconds for the projector and the fold, 600 for the jobs that wait for GitHub) cannot be ended from outside its thread, so the mirror process ends itself and is started again.
@@ -71,7 +76,27 @@ Each part that lived in the memory of one process, and its form between two:
   The reconciliation has its own reader, client and queue.
   In one process it uses the guard of the hub's reader; between two the guards are exchanged as above.
 - **No read twice.**
-  A queued pull request the other reader read after the reason arose is not read again, one the reconciliation found waits 2 seconds for the read of its event, only the reader that read it last asks again for a merge state GitHub still computes, and an answer older than the stored one is not written.
+  What the reconciliation finds is read in the pass that found it; no time is waited for its event.
+  A reader owns the read of a pull request at the database while it runs (a session lock on a connection of its pool, so a crash frees it).
+  The other reader does not wait for it: it goes on, and the pull request comes back in its next pass; after 60 seconds it reads it all the same, for an owner that stands still.
+  With the read in hand a reader looks again whether it is answered: by a read that began when the reason arose or later, and for what the reconciliation found also by a row that no longer differs from what GitHub listed.
+  Only the reader that read it last asks again for a merge state GitHub still computes, and an answer older than the stored one is not written.
+- **A change without an event.**
+  What the reconciliation writes and no delivery had brought is a defect of the event path, logged as `metric pulls_reconcile_lost` with the repository and the pull request or branch.
+  A moved branch is judged 5 seconds after it was found, since GitHub does not say when it moved: it is lost when no push of it was delivered until then (`hub.core_branch.pushed_sha`).
+  A pull request's change younger than 5 seconds at GitHub is only noted, since its delivery may still be on its way, and a merge state GitHub computed or a changed rule of the hub is no such change, since no delivery says it.
+  A change the hub's reader had an event for and did not reach in time counts too: that path was too slow.
+- **No older answer over a newer one.**
+  Two reconciliations of one repository can overlap: at a takeover, and when an event asks the hub's reader for a page while the lane reads one.
+  What each writes of the repository, its branches and its lists is ordered by the time its read began (`hub.core_repo.read_at`): under the lock of the repository's row, a first page whose read began before that of the stored one writes nothing, and that reconciliation ends there without a mark, because the later one covers it (`store.superseded`).
+  The later one can still fail or be held after its first page, so the lane looks in each following pass how it ended (`store.covered`).
+  Complete, it has read everything the dropped one would have, and GitHub is not asked again.
+  When a read of the repository failed since, or nothing is known after 30 seconds (a process that ended, a hold), the lane reconciles the repository again at once.
+  A repeat that is dropped as well waits its period, so two readers never drive each other.
+  The read errors and the recorded failures follow the same rule, each by the start of its own read: a failure after the first page of the same reconciliation is recorded.
+  Nothing waits for the other reader, only for the row during its short write.
+  The proofs of the default branch's ancestry keep their own rule: an older answer never confirms anything, and a break it shows still counts, which is the safe side.
+  The times are those of the hub's clock; both processes run on one host.
 - **The repositories an installation reaches** come from `hub.installation_reach`, which the hub keeps, so the second process does not list them again.
 - **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`heads.decide_again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.
@@ -80,7 +105,12 @@ Each part that lived in the memory of one process, and its form between two:
   The meter is written to the database by each; the counters stand in `agent_hub_mirror.prom` with the label `process="mirror"`.
 
 **The quota.**
-Moving the reconciliation sends no other request than before.
+Of two readers that want the same pull request one asks.
+An unchanged repository whose list has one page costs one list request per interval, as before.
+Where two reconciliations of it overlap, each has sent its own, two in that interval: as many as the one reader sent before when an event asked for the page beside the interval, or when a restarted hub read every repository anew.
+The dropped one is not repeated when the later one completed.
+Only where the later one failed or did not complete is the list read one more time.
+Apart from that, moving the reconciliation sends no other request than before.
 A second process adds these, stated so that nobody has to find them:
 
 - One token per installation and hour.
@@ -92,11 +122,12 @@ The exchanged guards bound the sum: both processes pause at the same reading.
 
 **The connections.**
 
-- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 6 of the lanes, 28.
-- The mirror process: at most 6 of the lanes and 1 of the duty, 7, and 14 while two of them run during a release.
+- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 7 of the lanes, 29.
+  The reader's ownership of a read takes one of the general ones while it reads.
+- The mirror process: at most 7 of the lanes (a job each, the ownership of a read and the messages) and 1 of the duty, 8, and 16 while two of them run during a release.
 - The relay process of #4674: none.
 
-That is at most 42 of the 97 the database gives (`max_connections` 100, 3 reserved).
+That is at most 45 of the 97 the database gives (`max_connections` 100, 3 reserved).
 While a mirror process runs the lanes, the hub's lane pool rests at one connection.
 
 ## 5. The fold catches up
@@ -170,7 +201,7 @@ The order avoids that.
 
 - There is a second service to run, watch and release with the hub.
 - The hub's textfile no longer counts the requests of the lanes while the mirror process runs them; a sum over both leaves out the label `process`.
-- A pull request only the reconciliation finds is read up to 2 seconds later than before, and its build then starts at once.
+- A pull request only the reconciliation finds is read in the pass that finds it, as before, its build starts at once, and the log names it as lost by the event path.
 - A job that is to run apart is added to `LANE_JOBS`; one that shares state in memory with the hub needs its form in section 4 first.
 
 ## 11. Rejected
