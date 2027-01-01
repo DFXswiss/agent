@@ -351,6 +351,20 @@ def test_only_the_account_that_opened_a_pull_request_is_named_to_change_it(ops: 
     assert error(client.get(ask)) == none("author")
 
 
+def test_where_a_branch_is_counts_in_a_repository_that_is_only_shown_as_well(ops: Ops, core_org: CoreOrg) -> None:
+    """The hub keeps pull requests and writes of a core repository it does not coordinate, so they decide there too."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    pulled(ops, repo_id, fork=True)
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = path(session, branch="feature", login="someone")
+    assert error(client.get(ask)) == none("fork")
+    wrote(ops, repo_id, task)
+    assert error(client.get(ask)) == named(writer)
+
+
 def test_every_branch_name_an_operation_takes_can_be_asked_for(ops: Ops) -> None:
     """An operation counts characters (200), so a name of two-byte letters has more bytes than a limit in bytes of the
     same number would let through after the branch was made."""
