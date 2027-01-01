@@ -6,6 +6,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 with the last steps of P7 the result text of `task.complete` is sealed by the guest under the session key and written by the party open decision D-538-3 names (§4a); devices of an organization keep this decision until D-538-1 (§6).
 Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P8; ADR-538 §4b point 6, pull request #1320): the outcomes and obligations of merged pull requests come from the hub's own state, not from the central executor.
 Amended 2026-12-26 by pull request #2861: the situation `merge` holds only tasks that lack nothing but a person's merge; the new situation `pull` holds the resting tasks whose pull request lacks something else ([ADR-076](076-situation-view-and-attention-categories.md) section 2, rule 6a).
+Extended 2026-12-31 by [ADR-4681](4681-the-hub-closes-delivered-tasks.md): the system also books a task without a pull request, or one reopened after its last pull request ended, once its result is delivered (this replaces the second and fourth point of the consequences), and a merge whose clean reviews the hub read itself waits for no device.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-21](../KONZEPT.md#e-21)
 - Deviates from DESIGN.md: no

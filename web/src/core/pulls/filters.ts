@@ -2,8 +2,8 @@
 // address: the responsible person (`person`) and the age (`age`). This is the one place that says what an address
 // chooses:
 //
-// - a value names a choice: `all` everyone or every age, `mine` or a user ID, and `24h`, `3d`, `7d` (the former `stale`
-//   reads as `24h`). `all` is a value of the address only: the reads send no `person` and no `age` for it.
+// - a value names a choice: `all` everyone or every age, `mine`, a user ID, `none` or `hidden` (`NOBODY`, `HIDDEN`), and
+//   `24h`, `3d`, `7d` (the former `stale` reads as `24h`). `all` is a value of the address only: the reads send no `person` and no `age` for it.
 // - an absent, empty or unknown value names none. The one page then takes its default, the person's own pull requests
 //   (`DEFAULT_PERSON`) older than 24 hours (`DEFAULT_AGE`), each filter for itself; every other page shows all. An
 //   address of the one page that leads to the numbers per person (`#people`) or names "No task" (`otask=none`) starts
@@ -27,10 +27,18 @@ export const DEFAULT_AGE: AgeChoice = '24h';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The person a value of the address names: '' for "All", `mine` or a user ID, null when it names none. */
+/** The two choices of the filter "Responsible person" that are no person (ADR-1516 section 16), as the hub names them:
+ *  the pull requests without a responsible person, and those whose task lies in a workgroup the reader does not read. */
+export const NOBODY = 'none';
+export const HIDDEN = 'hidden';
+/** Whether a choice or a bar is one of them: none is linked to a task of a workgroup the reader reads. */
+export const isGroup = (value: string): boolean => value === NOBODY || value === HIDDEN;
+
+/** The person a value of the address names: '' for "All", `mine`, a user ID or one of the two groups, null when it names
+ *  none. */
 export function namedPerson(value: string): string | null {
   if (value === ALL) return '';
-  if (value === MINE) return MINE;
+  if (value === MINE || isGroup(value)) return value;
   return UUID_RE.test(value) ? value.toLowerCase() : null;
 }
 

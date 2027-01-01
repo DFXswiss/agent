@@ -350,7 +350,9 @@ def test_a_start_of_a_session_that_ended_is_closed_without_the_lock(scene: Moves
 
 
 @pytest.mark.parametrize("lock", ["free", "held"])
-@pytest.mark.parametrize("state", ["vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "suspended"])
+@pytest.mark.parametrize(
+    "state", ["requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "suspended"]
+)
 @pytest.mark.parametrize("kind", ["work", "placed"])
 def test_a_new_start_waits_for_no_late_report_of_its_session(scene: Moves, kind: str, state: str, lock: str) -> None:
     """The refusals of production on 2026-12-31: the session works and asks for its first VM, while the hub still holds
