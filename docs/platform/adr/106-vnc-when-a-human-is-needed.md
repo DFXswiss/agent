@@ -235,6 +235,7 @@ Until the pull request that opens it lands, the code still behaves as described 
   It never writes a content: no picture, no key, no pointer position, no clipboard text, and it begins after the handshake, so neither the password nor its answer.
   Where the length of a message is not certain, for example of a picture on its way while the viewer changes the size of a pixel, or of any picture after a viewer's message it does not know, it reads no further in that direction and notes only the size and time of each chunk, so no byte of a picture can appear as a type or a length.
   It is an option of the command only; without it nothing is recorded.
+  The file is always a new one that only its user can read, put in the place of an earlier file in one step; when that fails, the earlier file stays as it was, and a link, a folder or a device is refused.
 - **Not built: a viewer that connects again to the same port.**
   A request, its key and its password serve one connection (section 3b), and the hub and the device end the tunnel with it; a second viewer would need a new message between the tool and the device and a one-time password that is valid twice.
   The command run again gives a new screen with a new password.
