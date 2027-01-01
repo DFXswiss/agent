@@ -469,6 +469,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.workflow_runs',
   'read.org.workflows',
   'read.personal_rules',
+  'read.platform.alerts',
   'read.platform.build_rules',
   'read.platform.central',
   'read.platform.central_secrets',

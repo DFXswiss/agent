@@ -98,6 +98,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - One request is taken from the list, since ADR-1660 has no route of one request.
 - Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&target={request}&from={created_at}&limit=200`, filtered by the hub to the request, followed along `next_before` for at most 5 pages, the rows whose `target_id` is the request, oldest first.
 - A row after a refusal of GitHub also names `github_status` and `github_cause` (`contracts/audit/pr.merge_request.json`, ADR-1660 section 4); a client that does not know them reads the row as before.
+- A row about the hub's merge of the base into the pull request also names `head_sha`, `base_tip` and `base_round` (ADR-1660 section 4, "The base is taken in"); a client that does not know them reads the row as before.
 - When the 5 pages do not reach the end, the clients say that older transitions are not shown (`history_cut`).
 - A reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the person may not read the history; a failed read is said as such, the web client with a retry.
 - Every route the clients call is one the hub registers with #1660 (`tests/platform/test_agent_parity.py`).
@@ -129,6 +130,12 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `owner_changed`, `review_rule_changed`, `writer_unavailable` (the credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub gave no answer whether it merged), `unclear`, `github_refused`, `merge_unconfirmed`, `merge_unconfirmed_workflows`, `attempts_exhausted`.
     A request waits without a reason while the hub has no writer (ADR-1660 section 7).
     `superseded`: a cancel stopped the request while it waited with `merge_unconfirmed` or `merge_unconfirmed_workflows`, and the merge a person's own account writes ended it `cancelled` and took its place (ADR-1660 section 4).
+    It also ends every `queued` request of the hub when a person asks for the merge, except one in GitHub's merge queue and one that waits with `merge_unconfirmed` or `merge_unconfirmed_workflows`.
+    Such an end refuses nothing about the head: the hub may ask again once the person's request ended without the merge.
+    The hub takes the base in first (ADR-1660 section 4, "The base is taken in"), only for its own automatic requests.
+    While it waits, `queued`: `base_taking` (the base is merged into this head), `base_place` (another pull request with a common file goes first), `base_session` (a session or a conflict order works on the branch), `base_unread` (what the base changed did not read) and `base_unconfirmed` (no new head came within 10 minutes).
+    Its ends, `refused`: `base_rounds` (three base merges in a row), `base_unwritable` (the hub cannot write the branch), `base_unverified` (GitHub did not verify the merge commit) and `base_refused` (GitHub refused, for example for a conflict).
+    After 30 minutes of waiting, also `refused`: `base_unknown` (what the base changed did not read), `base_occupied` (a session or a conflict order still worked on the branch), `base_unsent` (the call was not sent or GitHub did not take it) and `base_lost` (the call may have been made, and no new head came).
     `owner_changed`: a merge owner's exemption its assessment lifted no longer holds, so the request goes back to `queued` and is assessed again (ADR-695, addendum of 2026-12-29).
     `review_rule_changed`: it was assessed to merge before its Review 2, and no release and no setting says so any more; likewise (ADR-1153, amendment of 2026-12-30).
     `merge_unconfirmed` and `merge_unconfirmed_workflows`: GitHub refused after an earlier write or out of the merge queue, so the merge may have gone through.

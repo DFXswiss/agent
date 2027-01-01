@@ -91,8 +91,22 @@ export const REASONS = [
   'not_found',
   'attempts_exhausted',
   'cancelled',
-  // ADR-1660 section 4: a request a cancel stopped while it waited, ended for the merge of a person's own account
+  // ADR-1660 section 4: a request that only waited, ended for the merge a person asked for
   'superseded',
+  // ADR-1660 section 4: the hub takes the base in before the merge, the waits and then the ends
+  'base_taking',
+  'base_place',
+  'base_session',
+  'base_unread',
+  'base_unconfirmed',
+  'base_rounds',
+  'base_unwritable',
+  'base_unverified',
+  'base_refused',
+  'base_unknown',
+  'base_occupied',
+  'base_unsent',
+  'base_lost',
   // ADR-1821: the release of DFXswiss/agent into main
   'release_approval_required',
   'release_unapproved',
