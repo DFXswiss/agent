@@ -301,23 +301,31 @@ def _body_type(
     return body
 
 
-def _check_fields(body: dict[str, object], checks: Mapping[str, Check]) -> dict[str, object]:
-    fields.header_dict(body, frozenset(checks))
+def _check_fields(body: dict[str, object], checks: Mapping[str, Check]) -> bytes:
+    """The canonical JSON of `body` once its key set and every field passed."""
+    text = canonical(require_keys(body, frozenset(checks)))
     for key, check in checks.items():
         check(body[key])
-    return body
+    return text
 
 
 def check_log_entry(entry: object) -> dict[str, object]:
     """The body of a well-formed membership-log entry (format only; the rules are in `verify`)."""
     body = _body_type(entry, lambda kind: _ACCEPT_ENTRY_KEYS if kind == "accept" else _ENTRY_KEYS, _LOG_TYPES)
-    return _check_fields(body, {**_LOG_COMMON, **_type_fields(body)})
+    _check_fields(body, {**_LOG_COMMON, **_type_fields(body)})
+    return body
 
 
 def check_platform_entry(entry: object) -> dict[str, object]:
     """The body of a well-formed platform-log entry (format only; the rules are in `platform`)."""
+    return platform_body(entry)[0]
+
+
+def platform_body(entry: object) -> tuple[dict[str, object], bytes]:
+    """`check_platform_entry` and the canonical JSON of the body, which the check made: the signed text and the entry's
+    own canonical JSON hold it, so a batch encodes each body once and not three times (ADR-1191)."""
     body = _body_type(entry, lambda _kind: _ENTRY_KEYS, _PLATFORM_TYPES)
-    return _check_fields(body, {**_PLATFORM_COMMON, **_PLATFORM_TYPES[cast(str, body["type"])]})
+    return body, _check_fields(body, {**_PLATFORM_COMMON, **_PLATFORM_TYPES[cast(str, body["type"])]})
 
 
 def log_text(body: Mapping[str, object]) -> bytes:
@@ -327,12 +335,28 @@ def log_text(body: Mapping[str, object]) -> bytes:
 
 def platform_text(body: Mapping[str, object]) -> bytes:
     """`P || "platform-log\\0" || canonical(body)`: signed by the platform root."""
-    return P + LABEL_PLATFORM_LOG + canonical(dict(body))
+    return signed_platform_text(canonical(dict(body)))
+
+
+def signed_platform_text(body_text: bytes) -> bytes:
+    """`platform_text` of the body whose canonical JSON is `body_text`."""
+    return P + LABEL_PLATFORM_LOG + body_text
+
+
+def platform_entry_text(body_text: bytes, signature: str) -> bytes:
+    """The canonical JSON of a platform-log entry, from that of its body and its signature, which is b64u text and so
+    holds nothing JSON escapes."""
+    return b'{"body":' + body_text + b',"sig":"' + signature.encode("ascii") + b'"}'
 
 
 def entry_hash(entry: Mapping[str, object]) -> str:
     """`b64u(SHA-256(canonical(entry)))` over the whole entry including its signatures."""
-    return b64u_encode(hashlib.sha256(canonical(dict(entry))).digest())
+    return text_hash(canonical(dict(entry)))
+
+
+def text_hash(text: bytes) -> str:
+    """`entry_hash` of the entry whose canonical JSON is `text`."""
+    return b64u_encode(hashlib.sha256(text).digest())
 
 
 def sign_log_entry(

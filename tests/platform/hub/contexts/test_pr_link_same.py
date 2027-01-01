@@ -422,6 +422,100 @@ def test_a_replayed_involvement_row_with_aliases_marks_the_links(ops: Ops) -> No
     ]
 
 
+def test_an_involvement_row_sent_again_after_a_rotation_is_a_replay(ops: Ops) -> None:
+    """A row stored under epoch 1, adopted and then changed to created by a request under epoch 2 that names the stored
+    tag as an alias: the row keeps its tag, and the same request again - its answer was lost - is a replay. Without the
+    alias, for another pull request or in another role the operation's ID stays refused."""
+    task, session = ops.session()
+    operation, _answer = ops.decide(session, "github.create_pull_request")
+    ops.finish(operation)
+    client = ops.fleet.client(ops.device)
+
+    def send(epoch: int, role: str, number: int = 4212, **changes: Any) -> tuple[int, Any]:
+        sent = {
+            "session_id": session,
+            "operation_id": operation,
+            "epoch": epoch,
+            "tag": tag(epoch, number),
+            "role": role,
+            "sealed": body(task, session, ops.scene.wg, epoch, number),
+            **changes,
+        }
+        return error(client.post("/v1/device/pr-involvement", json=sent))
+
+    assert send(1, "adopted") == (200, {"replayed": False})
+    rotate(ops, 2)
+    assert send(2, "adopted", aliases=aliases(1)) == (200, {"replayed": True})
+    assert send(2, "created", aliases=aliases(1)) == (200, {"replayed": False})
+    assert send(2, "created", aliases=aliases(1)) == (200, {"replayed": True})
+    assert ops.desk.rows("SELECT epoch, tag, role FROM hub.pr_involvement WHERE id = %s", operation) == [
+        (1, tag(1), "created")
+    ]
+    conflict = (409, {"error": "id_conflict"})
+    assert send(2, "created") == conflict
+    assert send(2, "created", 4213, aliases=aliases(1, number=4213)) == conflict
+    assert send(2, "adopted", aliases=aliases(1)) == conflict
+
+
+@pytest.mark.parametrize("creator_epoch", [1, 2])
+@pytest.mark.parametrize("registers", ["link", "created", "raised"])
+@pytest.mark.parametrize("same_task", [True, False])
+def test_an_adoption_registered_first_leaves_the_link_to_the_creator(
+    ops: Ops, registers: str, creator_epoch: int, *, same_task: bool
+) -> None:
+    """Session B found the pull request open and its device says so at once, before the creator's registered anything.
+    Whether the creator is a session of the same task or of another one, and registers under the same epoch or after a
+    rotation of the key, by its link, its row or its own find that turned out to be the creation: the link every other
+    device reads (`GET /v1/device/pr-links`, the CI controller's question for the creator) is the creator's. The
+    adoption's own link, sent later, finds it there."""
+    desk, client = ops.desk, ops.fleet.client(ops.device)
+    task, adopter = ops.session()
+    other, creator = ops.session()
+    if same_task:
+        desk.execute(
+            "UPDATE hub.session SET task_id = %s, parent_session_id = %s, depth = 1, agent_path = '1' WHERE id = %s",
+            task,
+            adopter,
+            creator,
+        )
+        ops.scene.sessions[creator] = (task, ops.scene.wg)
+        other = task
+
+    def involve(session: str, operation: str, epoch: int, role: str) -> tuple[int, Any]:
+        sent = {
+            "session_id": session,
+            "operation_id": operation,
+            "epoch": epoch,
+            "tag": tag(epoch),
+            "role": role,
+            "sealed": body(ops.scene.sessions[session][0], session, ops.scene.wg, epoch),
+            **({"aliases": aliases(1)} if epoch > 1 else {}),
+        }
+        return error(client.post("/v1/device/pr-involvement", json=sent))
+
+    def finished(session: str) -> str:
+        operation, _answer = ops.decide(session, "github.create_pull_request")
+        ops.finish(operation)
+        return operation
+
+    found, creation = finished(adopter), finished(creator)
+    assert involve(adopter, found, 1, "adopted") == (200, {"replayed": False})
+    if registers == "raised":
+        assert involve(creator, creation, 1, "adopted") == (200, {"replayed": False})
+    assert desk.rows("SELECT count(*) FROM hub.pr_link") == [(0,)]
+    if creator_epoch > 1:
+        rotate(ops, creator_epoch)
+    if registers == "link":
+        assert link(ops, creator, creator_epoch) == (200, {"replayed": False})
+    else:
+        assert involve(creator, creation, creator_epoch, "created") == (200, {"replayed": False})
+    status, answer = error(client.get(f"/v1/device/pr-links/{ops.scene.wg}/{creator_epoch}/{tag(creator_epoch)}"))
+    assert (status, answer["task_id"], answer["session_id"]) == (200, other, creator)
+    late = link(ops, adopter, creator_epoch)
+    assert late == ((200, {"replayed": True}) if same_task else (409, {"error": "id_conflict"}))
+    assert desk.rows("SELECT session_id::text FROM hub.pr_link") == [(creator,)]
+
+
 # --- two writers of one pull request's links at once (`same.serialize`, the lock order of `same`) ---------------------
 
 _PUT = (
