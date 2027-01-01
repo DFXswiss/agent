@@ -81,6 +81,8 @@ def test_connect_heartbeat_disconnect(hub: HubHarness, live: LiveHub, emitted: E
 
 
 def test_reconnect_within_the_window_is_not_a_presence_change(hub: HubHarness, live: LiveHub, emitted: Emitted) -> None:
+    """The device was online and is: no `device.presence`. But the new connection may name another runner or host, so
+    `device.renewed` says it, and what shows the device follows at once (ADR-4753)."""
     key = hub.keys.device()
     device = key.principal.principal_id
     assert device is not None
@@ -92,6 +94,7 @@ def test_reconnect_within_the_window_is_not_a_presence_change(hub: HubHarness, l
     second.heartbeat()
     assert wait_for(lambda: [name for name, _ in emitted].count("device.capacity") == 1)
     assert [ids["online"] for name, ids in emitted if name == "device.presence"] == [1]
+    assert [ids for name, ids in emitted if name == "device.renewed"] == [{"device_id": device}]  # the second alone
     assert _presence(hub, device) == [(live.service.instance,)]  # the old socket's disconnect left the new row
 
 
