@@ -85,7 +85,7 @@ from agent_hub.pulls.unchanged import unchanged
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import machine, store
-from .failing import readable
+from .failing import apart, readable
 from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry
 
 Connection = psycopg.Connection[Any]
@@ -461,7 +461,8 @@ _after: list[UUID] = [store.FIRST]
 
 
 async def judge_due(context: Any, app: GitHubApp) -> int:
-    """One pass of judgements in the reader's pass (module docstring, "Due"); the number of tasks it changed."""
+    """One pass of judgements in the reader's pass (module docstring, "Due"); the number of tasks it changed. A task
+    whose judgement cannot be kept stops no other one (`failing.apart`); a later pass judges it again."""
     switches = context.config.features
     if not switches.enabled(COORDINATOR_REVIEW_CARRY) or switches.enabled(RECORDS_DECIDE):
         return 0  # while the records decide only the record of `agent_hub.pulls.review_carry` carries a review
@@ -480,7 +481,7 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
         judged = await judge(app, item, now)
         if judged is None:
             continue
-        with transaction(context.pool) as connection:
+        with apart("review carry", item.task_id), transaction(context.pool) as connection:
             kept += keep(connection, item.task_id, (item.repo, item.number, item.head), judged, now)
     return kept
 
