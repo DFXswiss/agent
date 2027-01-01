@@ -61,7 +61,7 @@ function timeOf(value: unknown): number {
 const oneOf = <T extends string>(known: readonly T[], value: unknown): T =>
   known.find((item) => item === value) ?? malformed();
 
-const isLabels = (value: unknown): value is Readonly<Record<string, string>> =>
+export const isLabels = (value: unknown): value is Readonly<Record<string, string>> =>
   isRecord(value) && Object.values(value).every((text) => typeof text === 'string');
 
 function alertOf(value: unknown): Alert {

@@ -203,6 +203,7 @@ from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
 from agent_runner.github import budgets as budget_reports
 from agent_runner.github import review_records
+from agent_runner.operations import creations
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
@@ -908,7 +909,8 @@ class Area:
         controller read one: an operation whose result names another ID opened another pull request of the same name
         and number (a repository made anew under the name) and does not count; a missing ID on either side separates
         nothing (`contexts.store.SAME_PULL`). Nor does the hub's link of such an operation's session count: a link
-        names repository and number only, so that session registered it for the old pull request."""
+        names repository and number only, so that session registered it for the old pull request. A find that another
+        session may have opened counts as soon as that session is excluded (`operations.creations.settle`)."""
         repo, number, org = repo_name(body.get("repo")), body.get("number"), body.get("org_id")
         pull_id = body.get("pull_id")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
@@ -918,6 +920,7 @@ class Area:
         if pull_id is not None and (type(pull_id) is not int or not 0 < pull_id <= PULL_ID_MAX):
             raise LinkRefused("request_invalid")
         async with self.db.connection() as conn:
+            await creations.settle(conn, repo)
             cursor = conn.cursor(row_factory=dict_row)
             await cursor.execute(
                 "SELECT org_id::text, wg_id::text, task_id::text, session_id::text,"

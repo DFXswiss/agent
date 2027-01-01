@@ -2706,6 +2706,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "ops.log_access": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["ok", "failed", "not_measured"]}],
+            "from_state": [{"type": "string", "enum": ["ok", "failed", "not_measured"]}, {"type": "null"}],
+        },
+        "required": ["state", "from_state"],
+    },
     "ops_source.create": {
         "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
         "required": ["kind"],
@@ -4039,6 +4046,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
+    "read.platform.operations": {"properties": {}, "required": []},
     "read.platform.ops_sources": {"properties": {}, "required": []},
     "read.platform.ui_health": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},

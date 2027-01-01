@@ -331,4 +331,8 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   the same repository, head and base may have opened it (`_other_span`); only an operation that ran counts there
   (executing, succeeded or failed), since one the hub answered as a duplicate, denied or rejected, or that expired
   before its start, sent nothing to GitHub.
+  Since the follow-up of #4875 such a find is undecided instead of an adoption for good (`operations.creations`): it
+  becomes the session's creation once the other operation is excluded, its involvement waits for that as long as an
+  adopted link waits (`store.ADOPTED_WAIT_S`), and an undecided find proves nothing for the other session.
+  Otherwise two sessions racing on one head could both end as adopters, or one could claim the creation of the other.
   A session of the same GitHub account on another device is not seen there.

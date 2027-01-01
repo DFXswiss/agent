@@ -1,6 +1,6 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 6): `POST /v1/device/work-start` (WORK-START), the
 central admission of a VM start, measured each single call at a volume like production's; every path answers within
-100 ms.
+the maximum.
 
 The estate is the one of `tests/platform/hub/scheduler/test_runner_version_timing.py` (`DEVICES` devices of the scene's
 organization, all assigned to its workgroup, online and with a fresh load score, `TASKS` tasks, `SESSIONS` ended and
@@ -11,8 +11,8 @@ Measured, `TRIES` calls each, at the hub (ADR-1191 section 2: from the request h
 byte of its answer, `HubTime`; the time at the client holds the harness's contract check and is printed only). No
 request judges a start (V23): it opens or keeps its ticket and leaves the judgement to the hub's worker, and the next
 poll tells what that decided. A call "judged in full" below is these two requests with the worker's judgement between
-them (`told.Told`); its figure is the slower one of the two, each held to 100 ms, and each statement of the judgement is
-in the statement budget of the test:
+them (`told.Told`); its figure is the slower one of the two, each held to the maximum, and each statement of the
+judgement is in the statement budget of the test:
 
 - `renewal`: the poll of a live grant (the fast path: it renews the lease).
 - `waiting`: the poll of a ticket whose retry time has not come (the fast path of a waiting ticket).
@@ -72,6 +72,7 @@ import pytest
 
 from agent_hub.capacity import later, room, starts
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.http import maximum
 from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.capacity.told import Told
 from tests.platform.hub.conftest import HubDatabase
@@ -99,11 +100,12 @@ from tests.platform.hub.tasks.support import Desk
 
 PATH = "/v1/device/work-start"
 GRANT = frozenset({"grant"})
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
-HOLD_S = 0.3
-"""How long another connection holds both locks around each request of the paths under a held lock."""
+HOLD_S = 1.5 * maximum.DEFAULT_SECONDS
+"""How long another connection holds both locks around each request of the paths under a held lock: over the maximum, so
+a request that waits for them is seen."""
 MAINS = 9 * TRIES + 1
 """The idle main sessions on the caller: one for the renewal and the waiting poll (and the open grant beside which the
 tenth path is granted), one per admission of the nine admission paths of main sessions (the subagents of the ninth
@@ -326,7 +328,7 @@ def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @pytest.mark.usefixtures("work_starts_left")
-def test_the_central_admission_answers_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
+def test_the_central_admission_answers_within_the_maximum_at_production_volume(  # noqa: PLR0915 - one path per block
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

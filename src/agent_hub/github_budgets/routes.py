@@ -106,7 +106,7 @@ class Lanes(BaseModel):
 
 MAX_CALLS = 400
 """The breakdown items a report may carry in all its budgets together, and so in one (`agent_runner.github.budgets.
-MAX_CALLS`): the fold writes them in one statement (`store.CALL_UPSERT`), which stays within 100 ms at this number
+MAX_CALLS`): the fold writes them in one statement (`store.CALL_UPSERT`), which took less than 100 ms at this number
 (ADR-1191; 3,200 took 126 ms on a work VM). Production reports about a dozen budgets with a few dozen labels each."""
 MAX_SESSION_CALLS = 200
 """The session counts a report may carry in all its budgets together (`agent_runner.github.budgets.MAX_SESSION_CALLS`),

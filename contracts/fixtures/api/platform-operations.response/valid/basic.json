@@ -1,0 +1,106 @@
+{
+  "as_of": "2026-12-31T10:00:05.000Z",
+  "summary": {
+    "total": 6,
+    "green": 1,
+    "yellow": 1,
+    "red": 2,
+    "grey": 2,
+    "measured_at": "2026-12-31T10:00:00.000Z",
+    "stale_at": "2026-12-31T10:01:00.000Z"
+  },
+  "items": [
+    {
+      "key": "device:01930002-0000-7000-8000-000000000002",
+      "kind": "device",
+      "ref": "01930002-0000-7000-8000-000000000002",
+      "name": "device-a",
+      "state": "offline",
+      "colour": "red",
+      "value": {
+        "reasons": [
+          "offline"
+        ],
+        "last_seen_at": "2026-12-31T09:12:00.000Z"
+      },
+      "measured_at": "2026-12-31T10:00:00.000Z",
+      "stale_at": "2026-12-31T10:01:00.000Z",
+      "changed_at": "2026-12-31T09:13:00.000Z"
+    },
+    {
+      "key": "hub_env:01930002-0000-7000-8000-000000000003",
+      "kind": "hub_env",
+      "ref": "01930002-0000-7000-8000-000000000003",
+      "name": "hub-env-a",
+      "state": "unreachable",
+      "colour": "red",
+      "value": {
+        "result": "hub"
+      },
+      "measured_at": "2026-12-31T09:59:30.000Z",
+      "stale_at": "2026-12-31T10:02:30.000Z",
+      "changed_at": "2026-12-31T09:40:30.000Z"
+    },
+    {
+      "key": "alert:agent-hub-device-start-failing:0123456789abcdef",
+      "kind": "alert",
+      "ref": "agent-hub-device-start-failing",
+      "name": "Starts keep failing on a device",
+      "state": "firing",
+      "colour": "yellow",
+      "value": {
+        "since": "2026-12-31T09:20:00.000Z",
+        "labels": {
+          "device": "01930002-0000-7000-8000-000000000002"
+        },
+        "device_name": "device-a"
+      },
+      "measured_at": "2026-12-31T09:59:40.000Z",
+      "stale_at": "2026-12-31T10:02:10.000Z",
+      "changed_at": "2026-12-31T09:20:00.000Z"
+    },
+    {
+      "key": "alerts",
+      "kind": "alerts",
+      "ref": null,
+      "name": null,
+      "state": "not_judged",
+      "colour": "grey",
+      "value": {
+        "not_judged": 3,
+        "rules": 40,
+        "elsewhere": 20
+      },
+      "measured_at": "2026-12-31T09:59:40.000Z",
+      "stale_at": "2026-12-31T10:02:10.000Z",
+      "changed_at": "2026-12-31T08:00:00.000Z"
+    },
+    {
+      "key": "backup",
+      "kind": "backup",
+      "ref": null,
+      "name": null,
+      "state": "not_measured",
+      "colour": "grey",
+      "value": {},
+      "measured_at": null,
+      "stale_at": null,
+      "changed_at": "2026-12-31T08:00:00.000Z"
+    },
+    {
+      "key": "volume",
+      "kind": "volume",
+      "ref": null,
+      "name": null,
+      "state": "ok",
+      "colour": "green",
+      "value": {
+        "used_percent": 41
+      },
+      "measured_at": "2026-12-31T10:00:00.000Z",
+      "stale_at": "2026-12-31T10:01:00.000Z",
+      "changed_at": "2026-12-31T08:00:00.000Z"
+    }
+  ],
+  "truncated": false
+}

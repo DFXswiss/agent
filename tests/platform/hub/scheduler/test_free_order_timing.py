@@ -8,16 +8,17 @@ container size, a fresh load and a stored free figure (`FIGURES`). Per switch st
 of the workgroup (`load.candidates`), the reservations of every candidate (`diskroom.reservations`), the whole session
 placement (`load.decide`, each call in a transaction of its own, rolled back after the clock stopped), `POST /v1/tasks`
 and a follow-up `POST /v1/tasks/{task}/prompts` that place a new main session in the request, and `GET /v1/device/state`
-- each held to 100 ms (`BOUND`).
+- each held to the maximum (`BOUND`).
 
 Then, per switch state, the calls that take no audit lock again while another writer holds the global audit lock
 (`AUDIT_LOCK`, which every booking writer takes before the placement lock, `occupancy.lock`) for `HOLD` before it lets
-go, one holder per call: the candidates, the reservations and the device state, each call held to 100 ms there as well.
+go, one holder per call: the candidates, the reservations and the device state, each call held to the maximum there as
+well.
 
 The decision and both routes take that lock (`load.refreshed`, the audit chain): while another writer holds it, each of
-their calls waits for the holder and lasts the holder's time plus its own - the open priority 1 overrun of the session
-placement recorded in docs/platform/hub-call-inventory.md under V6 and V7 (`KNOWN_OVER`). Their wait is one statement
-over 100 ms by construction, which the statement budget of every test refuses
+their calls waits for the holder and lasts the holder's time plus its own (`KNOWN_OVER`; V6 and V7 of
+docs/platform/hub-call-inventory.md). With a holder of `HOLD` that wait is one statement over the maximum by
+construction, which the statement budget of every test refuses
 (`tests/platform/hub/statement_budget.py`, no opt-out), so the suite does not make those calls; with `ML22_LOCK_WAIT=1`
 this test makes them too, prints their figures and asserts that every single one of them waited for the holder (it did
 not get around the lock) - that run fails at the statement budget, which names each wait, as the overrun says. The
@@ -40,6 +41,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.http import maximum
 from agent_hub.scheduler import diskroom, load
 from agent_hub.scheduler.core import Placement
 from tests.platform.hub.conftest import HubDatabase
@@ -58,11 +60,11 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
 )
 from tests.platform.hub.tasks.support import Desk
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
-HOLD = 0.1
-"""How long the other writer holds the audit lock per call: as long as the bound, and below what a writer that holds the
-same lock is recorded to take already (V7: `POST /v1/tasks` up to 271.0 ms warm, 482.5 ms after a start)."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
+HOLD = maximum.DEFAULT_SECONDS
+"""How long the other writer holds the audit lock per call: as long as the bound, so a call that waited for it is over
+the bound."""
 HELD_SECONDS = 60.0
 """`HOLD` in the test of every run: far longer than the call, which ends the hold as soon as it is answered."""
 LOCKED = " (audit lock held)"
@@ -71,9 +73,9 @@ KNOWN_OVER = frozenset(
     for name in ("load.decide", "POST /v1/tasks", "POST /v1/tasks/{task}/prompts")
     for state in ("off", "on")
 )
-"""The calls that wait for the audit lock while another writer holds it: the open priority 1 overrun of V6 and V7 of
-docs/platform/hub-call-inventory.md, never solved by this test - made only with `LOCK_WAIT`, then measured, printed and
-asserted to have waited."""
+"""The calls that wait for the audit lock while another writer holds it (V6 and V7 of
+docs/platform/hub-call-inventory.md): over the maximum by construction (`HOLD`), so they stay listed whatever their
+recorded figures are - made only with `LOCK_WAIT`, then measured, printed and asserted to have waited."""
 LOCK_WAIT = os.environ.get("ML22_LOCK_WAIT") == "1"
 """Also make the calls of `KNOWN_OVER` (module docstring)."""
 FIGURES = """
@@ -226,7 +228,7 @@ def test_the_free_figure_is_read_with_the_switch_alone_and_past_a_held_audit_loc
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-def test_the_placement_by_the_free_figure_answers_within_100_ms_at_production_volume(
+def test_the_placement_by_the_free_figure_answers_within_the_maximum_at_production_volume(
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

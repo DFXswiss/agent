@@ -1187,6 +1187,10 @@ EXCLUDED: Mapping[str, str] = {
         "the running totals of gh_count, gh_compare and the open reasons (ADR-2032 S3a): no org's data; like the rows"
         " they total no export carries them, so a restored hub starts at none against empty tables"
     ),
+    "ops_item": (
+        "the items of the operations page (ADR-4753, migration 20261231113500_ops_item): no org's data, derived from"
+        " the devices, the hub's own environment and what other writers report; a restored hub's jobs store them again"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"

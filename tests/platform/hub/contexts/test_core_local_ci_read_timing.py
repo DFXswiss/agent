@@ -1,5 +1,5 @@
-"""ADR-1191: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` answers every single call within 100 ms
-in the hub's process, and every database statement of it stays within 100 ms, on a real PostgreSQL
+"""ADR-1191: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` answers every single call within the
+maximum in the hub's process, and every database statement of it stays within the maximum, on a real PostgreSQL
 (docs/platform/pull-request-records.md, "The local CI record"). No volume is seeded (owner's decision of 2026-12-23):
 the head read holds one more local CI record than an answer names.
 
@@ -49,7 +49,7 @@ SELECT gen_random_uuid(), %(org)s, %(wg)s, %(repo)s, 7, 'local_ci', repeat('a', 
 
 
 @pytest.mark.timing
-def test_the_local_ci_records_of_a_head_and_each_statement_stay_below_100_ms(
+def test_the_local_ci_records_of_a_head_and_each_statement_stay_below_the_maximum(
     ops: Ops,  # noqa: F811
     core_org: CoreOrg,  # noqa: F811
     owner: psycopg.Connection[Any],
