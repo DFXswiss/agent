@@ -5,10 +5,11 @@ with the one operation `run.display`, which sends nothing but a display (`agent_
 `prflow.runchecks` shows the dispatched runs with it and `prflow.cistatus` the state of the light checks.
 
 `send` creates a check run (`POST`) or changes one that has not ended (`PATCH`) and answers the outcome of the write
-with GitHub's ID of the check run (`checks.github_id`, out of form none): `done`; `held:<code>` for nothing sent; `unclear:<code>` for a request sent without a
-usable answer; `refused:http_<status>`; or `rate_limited`, which holds for every write now. An unclear creation may have
-made a check run whose ID the hub does not know: `ORPHAN` finds it in the mirror of GitHub's deliveries, so it is
-changed and never left behind; one whose delivery comes later still is closed by `prflow.runchecks` (`_STRAY`).
+with GitHub's ID of the check run (`checks.github_id`, out of form none): `done`; `held:<code>` for nothing sent;
+`unclear:<code>` for a request sent without a usable answer; `refused:http_<status>`; or `rate_limited`, which holds for
+every write now. An unclear creation may have made a check run whose ID the hub does not know: `ORPHAN` finds it in the
+mirror of GitHub's deliveries, so it is changed and never left behind; one whose delivery comes later still is closed by
+`prflow.runchecks` (`_STRAY`).
 """
 
 from __future__ import annotations

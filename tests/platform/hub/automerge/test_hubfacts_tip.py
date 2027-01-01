@@ -71,7 +71,9 @@ def test_facts_hold_only_at_the_tip_they_were_judged_at() -> None:
     assert hubfacts.at_tip({}, JUDGED, None)
 
 
-@pytest.mark.parametrize(("tip", "holds"), [(TIP, True), (MOVED, False), (None, True)], ids=["same", "moved", "no head"])
+@pytest.mark.parametrize(
+    ("tip", "holds"), [(TIP, True), (MOVED, False), (None, True)], ids=["same", "moved", "no head"]
+)
 def test_facts_that_name_a_tip_hold_only_there_in_every_repository(tip: str | None, holds: bool) -> None:
     """A build that left out a run of a deleted workflow names the tip also where the platform runs no light checks."""
     assert hubfacts.at_tip({hubfacts.BASE_TIP: TIP}, OTHER, tip) is holds
