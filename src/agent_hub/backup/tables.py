@@ -354,6 +354,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
+    # the heads of a branch, its red phases and then their causes (ADR-4679)
+    TableRule("core_branch_head", ORG_ROWS),
+    TableRule("core_branch_red", ORG_ROWS),
+    TableRule("core_branch_red_cause", ORG_ROWS),
     # its lists of test runs and response times, the file before its rows (ADR-2784)
     TableRule("core_list", ORG_ROWS),
     TableRule("core_list_row", ORG_ROWS),
@@ -601,6 +605,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_current_name", ORG_ROWS),
     # when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26)
     TableRule("core_merge_rule", "org_id = %(org)s"),
+    # what the check names of a repository mean (ADR-4679): the org's own rows and those for every org, which the
+    # migration seeds and the exported rows replace
+    TableRule("core_branch_rule", "org_id IS NULL OR org_id = %(org)s", seeded=True),
     # whose finished pull requests the hub merges at once (ADR-695, addendum of 2026-12-28)
     TableRule("org_merge_owner", "org_id = %(org)s"),
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);

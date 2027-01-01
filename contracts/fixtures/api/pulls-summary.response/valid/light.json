@@ -1,0 +1,126 @@
+{
+  "repos": [
+    {
+      "id": "01a2742e-0000-7000-8000-000000000001",
+      "repo": "dfxswiss/agent",
+      "alias": null,
+      "github_id": 1,
+      "private": false,
+      "default_branch": "develop",
+      "listed_at": "2026-12-14T12:00:00.000Z",
+      "read_at": "2026-12-31T01:20:00.000Z",
+      "read_error": null,
+      "reader": {
+        "state": "ok",
+        "reconcile_seconds": 60,
+        "reset_at": null
+      },
+      "branches": [
+        {
+          "name": "develop",
+          "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+          "ci": "failure",
+          "ci_counts": {
+            "failure": 2,
+            "success": 9
+          },
+          "read_at": "2026-12-31T01:20:00.000Z",
+          "light": {
+            "state": "red",
+            "since": "2026-12-31T00:19:00.000Z",
+            "red": {
+              "since": "2026-12-31T00:19:00.000Z",
+              "checks": [
+                "heavy results check",
+                "types"
+              ],
+              "checks_total": 2,
+              "causes": [
+                {
+                  "kind": "rows",
+                  "reason": "list_check_failed",
+                  "since": "2026-12-31T00:19:00.000Z",
+                  "entries": [
+                    {
+                      "list": "test-results",
+                      "entry": "repository/contracts"
+                    }
+                  ],
+                  "entries_total": 1,
+                  "first_red_sha": null,
+                  "last_good_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "unjudged": 0,
+                  "pulls": [],
+                  "pulls_total": 0,
+                  "pulls_unnamed": 0
+                },
+                {
+                  "kind": "code",
+                  "reason": "failed_check",
+                  "since": "2026-12-31T01:12:00.000Z",
+                  "entries": [],
+                  "entries_total": 0,
+                  "first_red_sha": "cccccccccccccccccccccccccccccccccccccccc",
+                  "last_good_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "unjudged": 1,
+                  "pulls": [
+                    7,
+                    8
+                  ],
+                  "pulls_total": 2,
+                  "pulls_unnamed": 0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "staging",
+          "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+          "ci": "success",
+          "ci_counts": {
+            "success": 9
+          },
+          "read_at": "2026-12-31T01:20:00.000Z",
+          "light": {
+            "state": "green",
+            "since": "2026-12-30T12:00:00.000Z",
+            "red": null
+          }
+        },
+        {
+          "name": "main",
+          "head_sha": null,
+          "ci": "none",
+          "ci_counts": {},
+          "read_at": null,
+          "light": null
+        }
+      ],
+      "blocked": true,
+      "counts": {
+        "open": 1,
+        "draft": 0,
+        "conflict": 0,
+        "red": 0,
+        "merge_ready": 0,
+        "superseded": 0,
+        "release": 0,
+        "open_issues": 2
+      },
+      "ignored": 0
+    }
+  ],
+  "totals": {
+    "open": 1,
+    "draft": 0,
+    "conflict": 0,
+    "red": 0,
+    "merge_ready": 0,
+    "superseded": 0,
+    "release": 0,
+    "open_issues": 2
+  },
+  "blocked": 1,
+  "ignored": 0
+}

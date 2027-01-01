@@ -324,6 +324,30 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["cause", "ended", "added"],
     },
     "board.unarchive": {"properties": {}, "required": []},
+    "branch.red": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["opened", "changed", "closed"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "red_check",
+                        "row_expired",
+                        "unfinished_run",
+                        "causes_changed",
+                        "checks_green",
+                        "unlisted",
+                    ],
+                }
+            ],
+            "red_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "before": [{"type": "string", "pattern": "^[a-z_:,]{1,256}$"}],
+            "causes": [{"type": "string", "pattern": "^[a-z_:,]{1,256}$"}],
+        },
+        "required": ["step", "reason", "red_id", "before", "causes"],
+    },
     "build_rule.put": {
         "properties": {
             "result": [{"type": "string", "enum": ["stored"]}],
