@@ -99,7 +99,9 @@ such a session exists, and after a look without locks.
 **The stored model lists** (KONZEPT E-105, ADR-5092). A reading, a limit an observation made and a block an answered
 request ended change what `GET /v1/orgs/{org}/models` shows. The handler names the access key after the commit of the
 push (`_listed`, `agent_hub.models.listnames.named`: memory only, no statement), and the job computes the rows that
-read that key at once.
+read that key at once. A report that names a record by its ID (what the record needs) names that ID: the job reads
+every key of the record, so the row of its owner, which reads a primary record under the own key, follows as well
+(`agent_hub.models.lists.Named`).
 """
 
 from __future__ import annotations

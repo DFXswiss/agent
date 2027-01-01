@@ -10,9 +10,10 @@ A write that changes what `GET /v1/orgs/{org}/models` shows calls `named` after 
   announced, their DFX key), and every row for a platform device;
 - `everyone`: every row (a record or its use, a key of an owner, the platform log, a central certificate).
 
-An organization, named by itself or by its device, also stands for the rows its members have in a private
-organization (`agent_hub.models.lists.NAMED`). ADR-5092 lists every input of a stored list with the write that
-changes it, its event and the rows it names.
+An organization, named by itself or by its device, also stands for the organizations that show a record of it or of
+its members, and for the rows the members of all of them have in a private organization
+(`agent_hub.models.lists.NAMED`). A key that is the ID of a record stands for every key of that record. ADR-5092
+lists every input of a stored list with the write that changes it, its event and the rows it names.
 
 `named` keeps the names (`ASKED`) and begins the pass of the job that computes them at once (`agent_hub.jobs.wake`):
 `NAMED` for named rows, `SWEEP` for every row. It runs no statement and never waits. In a hub process that runs no

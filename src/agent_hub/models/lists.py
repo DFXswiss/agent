@@ -83,7 +83,7 @@ from agent_hub.models import choice, limits, listnames
 from agent_hub.models.listnames import ASKED, Names
 from agent_hub.orgs.logs import platform_state
 from agent_hub.stream.publish import Audience, publish
-from agent_hub.subscriptions import overview
+from agent_hub.subscriptions import overview, store
 from agent_hub.subscriptions.usagedays import NO_DISK_WAIT
 
 Connection = psycopg.Connection[Any]
@@ -135,13 +135,23 @@ DUE = (
 )
 """The next pairs of the sweep (module docstring) with the time of the row each has and its reason: a missing row
 first, then every row while all are asked for, then the old ones, the oldest first."""
-_NAMED_ORGS = (
-    "(SELECT n.id FROM unnest(%(orgs)s::uuid[]) n(id) UNION"
-    " SELECT d.org_id FROM hub.org_member d WHERE d.principal_id = ANY(%(devices)s::uuid[]))"
+_NAMED_WITH = (
+    "WITH direct AS (SELECT n.id FROM unnest(%(orgs)s::uuid[]) n(id) UNION"
+    " SELECT d.org_id FROM hub.org_member d WHERE d.principal_id = ANY(%(devices)s::uuid[])),"
+    " named AS (SELECT id FROM direct"
+    " UNION SELECT a.org_id FROM direct o JOIN hub.access_candidate a ON a.owner_id = o.id"
+    " UNION SELECT a.org_id FROM direct o JOIN hub.org_member w ON w.org_id = o.id"
+    " JOIN hub.access_candidate a ON a.owner_id = w.principal_id) "
 )
-"""The organizations that were named: by themselves, or by a device that is or was a member of them."""
+"""`direct`: the organizations that were named, by themselves or by a device that is or was a member of them. `named`:
+those and every organization whose prepared candidate list holds a record one of them owns, or a record whose owner
+is or was a member of one of them - the lists `candidate_rows.OF_ORG_LOG` builds again for an entry of such an
+organization's log, because the verdict on a record is judged by the logs of its owner's organizations
+(`agent_hub.subscriptions.verdict.Writers.readers`)."""
+_NAMED_ORGS = "(SELECT id FROM named)"
 NAMED = (
-    "SELECT m.org_id, m.principal_id, l.computed_at"
+    _NAMED_WITH
+    + "SELECT m.org_id, m.principal_id, l.computed_at"
     + _PAIRS
     + "(((l.computed_at IS NULL OR l.computed_at < %(asked)s::timestamptz)"
     " AND (m.principal_id = ANY(%(users)s::uuid[]) OR l.access_keys ?| %(keys)s::text[]"
@@ -154,6 +164,8 @@ NAMED = (
 )
 """The pairs a write named, a kept change of the person concerns or whose time has passed (module docstring), with the
 time of the row each has. A named device stands for the organizations it is or was a member of. A named organization
+stands for the organizations that show a record of it or of its members as well (`_NAMED_WITH`): an entry of its log
+may change the verdict on such a record wherever it is released. It
 also stands for the rows its human members, present and former, have in a private organization: the private
 organization of an admin is served with the records, the devices and the log of the organizations that person is an
 admin of (`shared.admin_orgs`), so a change there changes that row as well. The kept changes of a person are found by
@@ -182,7 +194,8 @@ SERVED = (
 
 def on_moved(_name: str, ids: Mapping[str, Any]) -> None:
     """`access.candidate_rows` (`agent_hub.models.signals`): the rows the committed write concerns are computed again
-    now. `org` names an organization. `owner` names a person or an organization whose key has a new epoch or whose
+    now. `org` names an organization, which stands for every organization that shows a record of it or of its members
+    as well (`NAMED`). `owner` names a person or an organization whose key has a new epoch or whose
     records were sealed anew: its own rows at once, and every row, because its records may be released to any
     organization. A record, its use and the platform log may concern every organization."""
     if "org" in ids:
@@ -353,6 +366,15 @@ def _stored(context: Any, org: UUID, user: UUID, shared: Shared, failed: Failed)
         return None
 
 
+def _is_record(key: str) -> bool:
+    """Whether an access key is the ID of a record (`limits.ACCESS_KEY`: every other key has a prefix)."""
+    try:
+        UUID(key)
+    except ValueError:
+        return False
+    return True
+
+
 def _lasting(failed: Failed, now: datetime) -> Failed:
     return {pair: at for pair, at in failed.items() if at > now - EVERY}
 
@@ -425,14 +447,22 @@ class Named:
         every row as well: the central executors among them serve the model traffic of every organization, so what
         one of them announces, and whether it is certified, decides what the devices of any organization open
         (`shared.TAKES_OWN`, `RELAY_ADMITS`, `model_credentials.store.has_usable`). The job asks its own database for
-        the kind of the device; the signal that named it ran no statement."""
+        the kind of the device; the signal that named it ran no statement.
+
+        A named key that is the ID of a subscription record stands for every key of that record
+        (`agent_hub.subscriptions.store.keys_of`): a device reports what a record needs under its ID, while the row
+        of its owner reads a primary record under the own key (`access.OWN_NEEDS_LOGIN`) and keeps only that one.
+        The job reads them by primary keys; the push that named the ID ran no statement for it."""
         taken = ASKED.take()
         if taken:
             self.names.add(taken)
             self.asked = now
-        if taken.devices:
+        records = [UUID(key) for key in taken.keys if _is_record(key)]
+        if taken.devices or records:
             with context.pool.connection() as connection, connection.transaction():
-                row = connection.execute(PLATFORM_DEVICE, (list(taken.devices),)).fetchone()
+                devices = list(taken.devices)
+                row = connection.execute(PLATFORM_DEVICE, (devices,)).fetchone() if devices else None
+                self.names.keys |= store.keys_of(connection, records) if records else set()
             if row is not None and row[0]:
                 listnames.named(everyone=True)
         named = {

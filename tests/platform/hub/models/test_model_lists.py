@@ -26,7 +26,7 @@ from agent_hub.models import choice, jobs, limits, listnames, lists, outbox
 from agent_hub.models.listnames import Names
 from agent_hub.stream import bus
 from agent_hub.stream.publish import ALL, LISTS_NAMED, LIVE, TAKERS, Audience, MemoryPublisher, Published
-from agent_hub.subscriptions import overview
+from agent_hub.subscriptions import overview, store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_choice import _quota, _record
 from tests.platform.hub.orgs.support import new_id
@@ -77,9 +77,17 @@ CONCERNED = (
 )
 
 
+SHOWING = (
+    "SELECT a.org_id FROM hub.access_candidate a WHERE a.owner_id = ANY(%s::uuid[]) OR a.owner_id IN"
+    " (SELECT w.principal_id FROM hub.org_member w WHERE w.org_id = ANY(%s::uuid[]))"
+)
+
+
 def _concerned(keys: Keys, *orgs: Any) -> list[Pair]:
-    """The pairs a named organization stands for: its own, and those its members have in a private organization."""
+    """The pairs a named organization stands for: its own, those of the organizations that show a record of it or of
+    its members, and those the members of all of them have in a private organization."""
     named = [str(org) for org in orgs]
+    named = sorted({*named, *(str(org) for (org,) in keys.rows(SHOWING, named, named))})
     return [(org, user) for org, user in keys.rows(CONCERNED, named, named)]
 
 
@@ -803,6 +811,93 @@ def test_a_named_organization_stands_for_the_private_organizations_of_its_member
         lists.on_device("device.presence", {"device_id": keys.device.id, "online": 1})
         _pass(keys, job)
         assert own in _computed_now(keys)
+
+
+def test_a_named_organization_stands_for_those_that_show_a_record_of_it_or_its_members(keys: Keys) -> None:
+    """The verdict on a record is judged by the logs of its owner's organizations, so an entry of such a log changes
+    the list of every organization the record is released to: the rows of an organization whose prepared candidate
+    list holds a record of the named organization, or of one of its members, are computed with it."""
+    writer = keys.bill.scene.writer
+    _settled(keys)
+    other = new_id()
+    keys.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, %s, 0, '')",
+        other,
+        new_id(),
+        writer.id,
+        keys.hub.clock(),
+    )
+    keys.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0)",
+        other,
+        writer.id,
+    )
+    theirs = (UUID(other), UUID(writer.id))
+
+    def due() -> set[Pair]:
+        """The pairs of a pass of the named job after an entry of the organization's log."""
+        job = lists.Named()
+        lists.on_moved(SIGNAL, {"org": keys.org})
+        return {(org, user) for org, user, _computed in job._due(keys.hub, keys.hub.clock())}
+
+    def shows(owner: str) -> None:
+        """The other organization's prepared list holds a record of `owner`, and no other one."""
+        now = keys.hub.clock()
+        keys.execute("DELETE FROM hub.access_candidate WHERE org_id = %s", other)
+        keys.execute(
+            "INSERT INTO hub.access_candidate (org_id, platform, credential_id, owner_id, named, pooled,"
+            " record_version, record_updated_at, use_set_at, verdict, author_key, mac, key_id, built_at)"
+            " VALUES (%s, false, %s, %s, true, false, 1, %s, %s, 'verified', %s, %s, 'k', %s)",
+            other,
+            new_id(),
+            owner,
+            now,
+            now,
+            b"",
+            bytes(32),
+            now,
+        )
+
+    assert theirs not in due()  # it shows no record of that organization
+    shows(new_id())
+    assert theirs not in due()  # nor does a record of somebody else change that
+    shows(keys.org)  # a record the named organization owns
+    assert theirs in due()
+    shows(writer.id)  # a record of a member of the named organization
+    assert theirs in due()
+    assert {pair for pair in _pairs(keys) if pair[0] == UUID(keys.org)} <= due()
+
+
+def test_a_named_record_stands_for_every_key_of_that_record(keys: Keys) -> None:
+    """A device reports what a record needs under the record's ID (the item `quota` with `subscription_id`), while the
+    row of its owner reads a primary record under the own key and keeps only that one: the job reads the keys of a
+    named record by its primary key, so the owner's rows are computed when the login of the record ends or is back."""
+    writer = keys.bill.scene.writer
+    _record(keys, writer.id, "claude_subscription")
+    [(record,)] = keys.rows("SELECT id FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    _settled(keys)
+    own = limits.own_key(writer.id)
+    mine = [pair for pair in _pairs(keys) if pair[1] == UUID(writer.id)]
+    kept = "SELECT org_id, user_id FROM hub.org_model_list WHERE access_keys ? %s ORDER BY org_id, user_id"
+    assert [(org, user) for org, user in keys.rows(kept, own)] == mine
+    assert keys.rows(kept, str(record)) == []  # no row keeps the ID of the primary record
+    with keys.hub.pool.connection() as connection:
+        assert store.keys_of(connection, [record, UUID(new_id())]) == {own}
+    job = lists.Named()
+    listnames.named(keys=[new_id()])  # the ID of no record
+    assert _pass(keys, job) == 0
+    keys.hub.clock.advance(1)
+    # the push of the device: the handler names the ID after the commit and runs no statement for it
+    body = SimpleNamespace(
+        family=None, failure=None, unopened=None, owner_id=writer.id, subscription_id=str(record), unavailable=True
+    )
+    item = SimpleNamespace(dropped=False, after=[])
+    outbox.quota_read(item, body)  # type: ignore[arg-type]
+    [call] = item.after
+    call()
+    assert _pass(keys, job) == len(mine) > 0
+    assert _computed_now(keys) == mine
 
 
 def test_a_write_of_a_further_subscription_names_every_row_through_its_effects(keys: Keys) -> None:

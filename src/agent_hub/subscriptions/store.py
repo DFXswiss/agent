@@ -286,11 +286,28 @@ def access_keys(identity: Identity) -> list[str]:
     """The keys the hub keeps the limits of a subscription record under (`agent_hub.models.limits`): the record's ID for
     a further one, `limits.own_key` for a person's primary one, and both for an organization's primary one of the second
     program - its sessions' refusals are kept under the ID, the marks of its readings under the family's key."""
-    if not identity.primary:
-        return [str(identity.id)]
-    if identity.kind == SUBSCRIPTION:
-        return [limits.own_key(identity.owner.id)]
-    return [str(identity.id), limits.own_key(identity.owner.id, KIND_FAMILIES[identity.kind])]
+    return _keys(identity.id, identity.owner.id, identity.primary, identity.kind)
+
+
+def _keys(record: UUID, owner: UUID, primary: bool, kind: str) -> list[str]:
+    if not primary:
+        return [str(record)]
+    if kind == SUBSCRIPTION:
+        return [limits.own_key(owner)]
+    return [str(record), limits.own_key(owner, KIND_FAMILIES[kind])]
+
+
+KEYS_OF = "SELECT c.id, c.owner_id, c.is_primary, c.kind FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND "
+"""The facts `access_keys` reads of some subscription records, by their primary keys (`keys_of`; `IS_SUBSCRIPTION`
+follows)."""
+
+
+def keys_of(connection: Connection, records: Sequence[UUID]) -> set[str]:
+    """The keys the limits of the subscription records `records` are kept under (`access_keys`), of those that exist:
+    a report that names a record by its ID - what it needs above all - concerns every row that read one of them, also
+    the owner's, which reads the primary record under the own key. One read by primary keys."""
+    rows = connection.execute(KEYS_OF + IS_SUBSCRIPTION, (list(records),)).fetchall()
+    return {key for record, owner, primary, kind in rows for key in _keys(record, owner, primary, kind)}
 
 
 def rows_for(
