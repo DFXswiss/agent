@@ -16,7 +16,7 @@
   "$defs": {
     "target": {
       "type": "object",
-      "description": "one deploy target (ADR-849 section 4): only public keys and the people to ask in plaintext",
+      "description": "one deploy target (ADR-849 section 4): only public keys and the people to ask in plaintext; retired_at also names the moment a target ended with the revocation of the agent with full access that registered it (ADR-5312 section 3)",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"

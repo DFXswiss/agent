@@ -1,0 +1,11 @@
+{
+  "proof": {
+    "proof_id": "0193d5c4-8f00-7000-8000-0000000000d1",
+    "act": "approval_key_add",
+    "agent": "0193d5c4-8f00-7000-8000-0000000000c1",
+    "content": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "expires": "2027-01-01T12:05:00.000Z",
+    "person": "0193d5c4-8f00-7000-8000-0000000000b1",
+    "target": "0193d5c4-8f00-7000-8000-0000000000c1"
+  }
+}

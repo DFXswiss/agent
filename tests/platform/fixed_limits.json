@@ -4015,6 +4015,7 @@
    "/properties/gen/maximum": "integer"
   },
   "contracts/api/approval-passkeys-list.response.json": {
+   "/properties/agent_keys/maxItems": "answer",
    "/properties/approval_passkeys/maxItems": "page",
    "/properties/sign_in_passkeys/maxItems": "page"
   },

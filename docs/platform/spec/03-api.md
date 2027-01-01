@@ -590,6 +590,16 @@ A credential is in one of the two tables only, and "active approval key" means e
   - Right: user
   - Request → Response: → `{}`; sets `retired_at` and deletes nothing; an unknown, foreign or retired one is `404 not_found`
 
+The person's agent with full access takes these steps with its own key (ADR-5312 section 4); it makes no gesture and holds no passkey.
+Its approval key is its own Ed25519 signing key: an `ssh-ed25519` line, whose credential ID is the SHA-256 of its OpenSSH key blob.
+
+- `register/begin {own_key: true}` → `{proof}`, the challenge of the act `approval_key_add` (`objects.json`, `agent_proof_challenge`); `register/finish {proof_id, signature}` → `{credential_id}`.
+  A browser session that sends one of these forms is `400 request_invalid`.
+- `GET /v1/me/approval-passkeys?agent_keys=true` also answers `agent_keys:[{agent_id,credential_id,key,fingerprint,created_at}]` on the first page, the keys of the caller's active agents; without the query the answer has exactly the fields above.
+- `DELETE` with the credential ID of an agent's key retires that key.
+- Such a key is an approval key only while its agent is active; it ends with the agent's revocation, in the transaction of the revocation.
+- Audit `agent.proof {proof: agent_key, agent, act, step}`, and the person is told (`agent_act`).
+
 Audit: `auth.recovery {step: passkey_add}` for the proof, `auth.passkey_add` and `auth.passkey_remove` with `purpose: approval`, `read.me.approval_passkeys`.
 The platform never writes an allowed-signers list: the line of a retired approval passkey or of a removed sign-in passkey is removed from every device by hand.
 
@@ -965,6 +975,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     A key used before may give it and counts no second time (its gesture is kept in `hub.release_approval_again`).
     `credential_id` is an active approval key of the caller, a sign-in passkey or a dedicated one (section 4.1b; `400 credential_invalid`), and `signature` its WebAuthn SSHSIG over exactly the text with the platform's RP ID and origin, UP and UV, no AT/ED and no crossOrigin (`401 signature_invalid`); one approval per key fingerprint (`key_used`).
     The same signature again answers unchanged and writes nothing but the pipeline's audit row `request.write`.
+    The person's agent with full access approves with its own key in two requests (ADR-5312 section 7): a body without `credential_id`, `signature` and `agent_proof` answers `{proof}`, the challenge of the act `release_approve` over exactly the text, and stores nothing for the release; the second body carries `signature`, the Ed25519 SSHSIG of its approval key over the text (namespace `dfx-deploy-prd`), and `agent_proof {proof_id, signature}`.
+    Every condition of this endpoint holds for it unchanged; its key is its active approval key (`400 credential_invalid`), the device allowlists that key as an `ssh-ed25519` line, and the agent itself delivered the sealed signature entry.
+    Its approval is bound to it, its audit rows say `proof: agent_key` with the agent, and it counts only while the agent is active; beside an approval its person gave with a key of their own it adds none.
     The device's mailbox of `target` must hold the sealed signature entry of this key over the request, stored by the approving person (`409 conflict` reason `signature_undelivered`, nothing stored; another member's entry never counts); the executor counts only approvals whose entries their own persons delivered.
     `count` is the stored approvals that still count (the key still allowlisted and its passkey neither removed nor retired), never more than `approvals`; an ordered request whose approval stops counting stays `ordered`, the executor refuses its merge request (`release_unapproved`) and the way on is a new proposal of the device.
     A `void` request's `count` is 0, also once a withdrawn key is allowlisted again: its approvals never count again (ADR-1821 section 6), and its `pr.release_approval` row of the event `void` keeps the count at the void.
@@ -6551,6 +6564,7 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
 - Endpoint: `PUT /v1/deploy-targets/{id}/ask`
   - Auth, right: browser, `wg:write`
   - Request → Response: `{ask, expected_version}` → `{version}`; a new version of the row, the old value kept (E-66); another `expected_version` is `409 version_conflict` with `detail.expected`, a repeat of the last change answers its version
+  - With `take_over: true` the request changes no people to ask: the caller takes over a target that an agent with full access registered, so it no longer ends with that agent's revocation (ADR-5312 section 5); an agent that takes it over binds it to itself, and a target bound to nobody else answers its version unchanged
 - Endpoint: `POST /v1/deploy-targets/{id}/retire`
   - Auth, right: browser, `wg:write`
   - Request → Response: `{}` → `{}`; sets `retired_at`, changes nothing else and deletes nothing; a retired target accepts no entry and no change (`404 not_found`), its entries stay readable for members

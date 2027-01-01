@@ -18,9 +18,10 @@ slot `passkey:<credential>`). A person may hold several.
   (`approval_keys.usable`) is on no page; `sign_in_unusable` is the number of sign-in passkeys this page left out for
   that reason, which a client adds up over the pages it reads. A page reads and checks its own rows and one more, so its
   work is bounded by `limit`; the answer names no number of all keys, because only the point of each key tells whether
-  it counts, and that work would grow with the keys of the person (KONZEPT E-87). The first page also names
-  `agent_keys`: the approval keys of the person's active agents with full access (`auth.approval_agent`, ADR-5312), each
-  with its agent, its `ssh-ed25519` line and its fingerprint; a later page names none.
+  it counts, and that work would grow with the keys of the person (KONZEPT E-87). With the query `agent_keys=true`
+  the first page also names `agent_keys`: the approval keys of the person's active agents with full access
+  (`auth.approval_agent`, ADR-5312), each with its agent, its `ssh-ed25519` line and its fingerprint; a later page names
+  none, and without the query the answer has exactly the fields above.
 - `POST /v1/me/approval-passkeys/register/begin {assertion}`: like a further sign-in passkey, a session alone may not
   add one (04-crypto.md section 5.6): `assertion` is a fresh assertion of an active sign-in passkey of the caller over
   the challenge of `POST /v1/me/recovery/begin`, checked by `agent_hub.me.recovery_code` and audited as
@@ -224,6 +225,14 @@ def decode_cursor(text: str) -> Position:
     return position
 
 
+def decode_agent_keys(text: str | None) -> bool:
+    """Whether the query asks for the approval keys of the person's agents: absent or `true`; anything else is `400
+    request_invalid` at `/agent_keys`."""
+    if text not in (None, "true"):
+        raise HubError("request_invalid", detail={"pointers": ["/agent_keys"]})
+    return text is not None
+
+
 def decode_first(text: str) -> bytes:
     """The credential ID of `first`; what is none is `400 request_invalid` at `/first`."""
     credential_id = b64url_decode(text)
@@ -248,9 +257,11 @@ def listing(
     limit: int = PAGE_MAX,
     after: Position | None = None,
     first: bytes | None = None,
+    agent_keys: bool = False,
 ) -> dict[str, Any]:
     """`GET /v1/me/approval-passkeys` (module docstring). Each read takes one row more than the page has room for, which
-    says whether a further page follows."""
+    says whether a further page follows. `agent_keys` (the query `agent_keys=true`): the first page also names the
+    approval keys of the person's active agents; without it the answer has the fields a client of ADR-849 knows."""
     user_id = _user(principal)
     place = after or _START[SIGN_IN]
     reads = (SIGN_IN, DEDICATED) if place[0] == SIGN_IN else (DEDICATED,)
@@ -266,7 +277,9 @@ def listing(
                 rows = connection.execute(_LISTED[read], values | {"rows": room + 1 - len(found)}).fetchall()
                 found += [(read, row) for row in rows]
         # the keys of the person's active agents stand on the first page, beside its limit: one per agent
-        agent_keys = approval_agent.listed(connection, user_id, production.KEYS_MOST) if after is None else []
+        of_agents = (
+            approval_agent.listed(connection, user_id, production.KEYS_MOST) if agent_keys and after is None else []
+        )
     kept, more = found[:room], len(found) > room
     if kept:
         place = (kept[-1][0], kept[-1][1][3], bytes(kept[-1][1][0]))
@@ -278,7 +291,7 @@ def listing(
         "approval_passkeys": [_key(row) for read, row in page if read == DEDICATED],
         "sign_in_passkeys": [_key(row) for read, row in page if read == SIGN_IN],
         "sign_in_unusable": signs_in[0] - signs_in[1],
-        "agent_keys": agent_keys,
+        **({"agent_keys": of_agents} if agent_keys else {}),
         "next_after": encode_cursor(place) if more else None,
     }
 

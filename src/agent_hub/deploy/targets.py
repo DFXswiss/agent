@@ -198,8 +198,8 @@ def readable(connection: Connection, user: UUID, target_id: UUID) -> Target:
 def view(target: Target, *, people: int | None = None) -> dict[str, Any]:
     """The answer form of one target (`contracts/api/objects.json`-style `deploy_target` of the deploy contracts); with
     `people` only the first so many to ask, and the kept number of all of them (contracts/changes/LISTS-REST.md).
-    `retired_at` also names the end of a target with the agent that registered it, and `agent` the agent a target is
-    bound to (ADR-5312)."""
+    `retired_at` also names the end of a target with the agent that registered it (ADR-5312); the answer keeps exactly
+    the fields its clients check."""
     ended = target.retired_at or target.ended_at
     return {
         "id": str(target.id),
@@ -220,7 +220,6 @@ def view(target: Target, *, people: int | None = None) -> dict[str, Any]:
         "updated_by": str(target.updated_by),
         "updated_at": format_time(target.updated_at),
         "retired_at": None if ended is None else format_time(ended),
-        "agent": None if target.agent is None else str(target.agent),
     }
 
 

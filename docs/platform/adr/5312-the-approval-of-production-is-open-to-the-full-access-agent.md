@@ -74,7 +74,8 @@ An agent approves with its own signing key, the one its certificate names; it ma
   Every other body gets the answer a person gets, and a person who sends `own_key` is refused (`400 request_invalid`).
 - `register/finish {proof_id, signature}` takes the signature and marks the agent's key as its approval key.
 - The key's public form is an `ssh-ed25519` line, and its fingerprint is the one of that line.
-  `GET /v1/me/approval-passkeys` lists it under `agent_keys` with the agent it belongs to.
+  `GET /v1/me/approval-passkeys?agent_keys=true` lists it under `agent_keys` with the agent it belongs to.
+  Without that query the answer keeps exactly the fields its clients check, and so do the answers of a deploy target and of a release request: an agent's approval is told apart by the fingerprint of its key and by the audit row.
 - `DELETE /v1/me/approval-passkeys/{credential_id}` retires it; its credential ID is the SHA-256 of its key blob.
   An agent also retires a dedicated approval passkey of its person through this route.
 - A key the platform registers counts nowhere by itself.

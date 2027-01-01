@@ -408,9 +408,8 @@ def _views(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -
     lapsed: dict[UUID, str | None] = dict.fromkeys(found)
     for stored in connection.execute(_APPROVALS, (list(found),)).fetchall():
         release, fingerprint, person, at, _signature, active, agent = stored
-        shown = {"fingerprint": fingerprint, "person_id": str(person), "at": format_time(at)}
-        # an approval the person's agent with full access gave names that agent, so nobody takes it for the person's
-        found[release].append(shown if agent is None else {**shown, "agent_id": str(agent)})
+        # an approval of the person's agent names the fingerprint of the agent's key, never one of a passkey
+        found[release].append({"fingerprint": fingerprint, "person_id": str(person), "at": format_time(at)})
         given[release].append(stored)
         if not _counts(fingerprint, active, agent) and lapsed[release] is None:
             lapsed[release] = KEY_RETIRED if not active else KEY_NOT_ALLOWLISTED

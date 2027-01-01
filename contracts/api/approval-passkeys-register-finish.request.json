@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-register-finish.request.json",
   "title": "POST /v1/me/approval-passkeys/register/finish request",
-  "description": "Body of POST /v1/me/approval-passkeys/register/finish (03-api.md section 4.1b): the attestation of the new approval passkey for an add_approval_passkey ceremony of the caller.",
+  "description": "Body of POST /v1/me/approval-passkeys/register/finish (03-api.md section 4.1b): the attestation of the new approval passkey for an add_approval_passkey ceremony of the caller; or, from the person's agent with full access, proof_id and signature: the agent's Ed25519 signature over the challenge the begin answered (ADR-5312 section 4), 400 request_invalid from a browser session.",
   "type": "object",
   "properties": {
     "ceremony_id": {
@@ -10,11 +10,27 @@
     },
     "credential": {
       "$ref": "objects.json#/$defs/attestation_credential"
+    },
+    "proof_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "signature": {
+      "$ref": "../common.json#/$defs/b64u_64"
     }
   },
-  "required": [
-    "ceremony_id",
-    "credential"
+  "oneOf": [
+    {
+      "required": [
+        "ceremony_id",
+        "credential"
+      ]
+    },
+    {
+      "required": [
+        "proof_id",
+        "signature"
+      ]
+    }
   ],
   "additionalProperties": false
 }

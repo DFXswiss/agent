@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-register-begin.response.json",
   "title": "POST /v1/me/approval-passkeys/register/begin response",
-  "description": "Body of a successful response to POST /v1/me/approval-passkeys/register/begin (03-api.md section 4.1b, ADR-849 section 5): the ceremony and the creation options of an approval passkey - ES256 only, resident key and user verification required, a user handle of its own, the purpose as name, no extension.",
+  "description": "Body of a successful response to POST /v1/me/approval-passkeys/register/begin (03-api.md section 4.1b, ADR-849 section 5): the ceremony and the creation options of an approval passkey - ES256 only, resident key and user verification required, a user handle of its own, the purpose as name, no extension; or, for the request own_key of an agent with full access, proof alone: the challenge of the act approval_key_add over the agent, its key and its person, which the agent signs with its own key (ADR-5312 section 4).",
   "type": "object",
   "properties": {
     "ceremony_id": {
@@ -145,11 +145,23 @@
         "excludeCredentials"
       ],
       "additionalProperties": false
+    },
+    "proof": {
+      "$ref": "objects.json#/$defs/agent_proof_challenge"
     }
   },
-  "required": [
-    "ceremony_id",
-    "options"
+  "oneOf": [
+    {
+      "required": [
+        "ceremony_id",
+        "options"
+      ]
+    },
+    {
+      "required": [
+        "proof"
+      ]
+    }
   ],
   "additionalProperties": false
 }
