@@ -724,14 +724,7 @@ def test_a_change_with_old_facts_waits_only_since_its_pull_request_became_due(sc
     """Review 2 of #2617: a pull request with kept facts whose change is an hour old - its repository could not be read,
     or no task named it - waits since it became due, by the measurement and by the build, not since the old change. A
     change after the last measurement counts from the change itself."""
-    now = scene.desk.hub.clock()
-    _row(scene, support.NUMBER, draft=False, ci="success", mergeable="clean")
-    scene.desk.execute(
-        "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s",
-        now - timedelta(hours=1),
-        str(scene.repo.id),
-        support.NUMBER,
-    )
+    now = _an_hour_after_the_change(scene)
     _kept(scene, support.NUMBER, built=now - timedelta(minutes=1), changed=True)
 
     def look(seconds: float) -> tuple[int, float, bool]:
@@ -795,7 +788,9 @@ def test_the_lag_counts_the_storage_of_the_facts_and_nothing_of_a_rollback(
         scene.reader.loop.run_until_complete(scene.reader._pass(scene.context))
     after = metrics.FACTS.lines()
     [(built_at,)] = scene.desk.rows(
-        "SELECT built_at FROM hub.core_pull_facts WHERE repo_id = %s AND number = %s", str(scene.repo.id), support.NUMBER
+        "SELECT built_at FROM hub.core_pull_facts WHERE repo_id = %s AND number = %s",
+        str(scene.repo.id),
+        support.NUMBER,
     )
     counted = f"{metrics.FACTS_LAG}_count"
     if rolled_back:
@@ -810,11 +805,13 @@ def test_the_lag_counts_the_storage_of_the_facts_and_nothing_of_a_rollback(
 
 
 def test_facts_kept_without_a_build_count_the_lag_of_their_change() -> None:
-    """Review 2 of #5132: facts a change keeps without a build - its inputs are the same (`_renew`) or a draft's facts
-    carried after its Ready (`_carry`) - count the lag of the change like a build's; facts that merely aged count none."""
+    """Review 2 of #5132: facts a change keeps without a build - its inputs are the same (`_renew`) or a draft's
+    facts carried after its Ready (`_carry`) - count the lag of the change like a build's; facts that merely aged count
+    none."""
     now = FIXED_NOW
     changed = now - timedelta(seconds=200)
-    pull = hubfacts.Due(UUID(uuid7()), support.NUMBER, "invented-org/invented-core", now, changed_at=changed, changed=True)
+    repo = UUID(uuid7())
+    pull = hubfacts.Due(repo, support.NUMBER, "invented-org/invented-core", now, changed_at=changed, changed=True)
     job = hubfacts._Job(pull, UUID(uuid7()), False, (), now, since=changed)
     before = metrics.FACTS.lines()
     hubfacts._renewed(hubfacts._Pass(), job, now, waited=False, finished=False)
@@ -852,11 +849,21 @@ def _changed_now(scene: Scene, monkeypatch: pytest.MonkeyPatch, *, build_s: floa
     return clock, start
 
 
+def _an_hour_after_the_change(scene: Scene) -> datetime:
+    """The hub's time an hour after the newest change of the seeded rows, the scene's pull request changed then: the
+    trigger `hub.core_pull_changed` never moves `changed_at` back, so the clock moves forward instead."""
+    hubfacts.reset()
+    clock = scene.desk.hub.clock
+    _row(scene, support.NUMBER, draft=False, ci="success", mergeable="clean")
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 3600)
+    return clock()
+
+
 def test_what_was_observed_of_a_repository_that_left_the_scope_is_forgotten(scene: Scene) -> None:
     """Review 2 of #5132: a repository leaves the reader's scope, also for an empty one, and comes back an hour later:
-    its pull request waits since it is measured again, not since the measurement before it left."""
-    now = scene.desk.hub.clock()
-    _row(scene, support.NUMBER, draft=False, ci="success", mergeable="clean")
+    its pull request waits since it is measured again, not since the measurement before it left. Red before: an hour."""
+    now = _an_hour_after_the_change(scene)
     _kept(scene, support.NUMBER, built=now - timedelta(minutes=1), changed=True)
 
     def look(seconds: float, repos: list[Any]) -> tuple[int, float]:
