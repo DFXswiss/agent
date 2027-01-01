@@ -182,6 +182,8 @@ export function parseOperations(body: unknown, askedAt: number): Operations {
 /** A search of the items: the text, and the codes whose words on the page hold it, for the hub knows no words. */
 export interface OperationsSearch {
   readonly text: string;
+  /** The text as `numberedText` has it, where that is another one: a hit of either counts. */
+  readonly numbered?: string;
   readonly kinds: readonly string[];
   readonly states: readonly string[];
   readonly rules: readonly string[];
@@ -229,8 +231,8 @@ export async function loadOperations(
     const target = `/v1/platform/operations?order=${order}&limit=${limit}`;
     return parseOperations(await context.client.request('GET', target), askedAt);
   }
-  const { text, kinds, states, rules } = search;
-  const body = { q: text, order, limit, kinds, states, rules };
+  const { text, ...codes } = search;
+  const body = { q: text, order, limit, ...codes };
   return parseOperations(await context.client.request('POST', '/v1/platform/operations/search', { body }), askedAt);
 }
 

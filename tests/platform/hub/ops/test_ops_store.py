@@ -384,6 +384,22 @@ def test_every_item_of_one_name_is_found_by_its_number(hub: HubHarness) -> None:
     assert keys("device-b 7") == []
 
 
+@pytest.mark.parametrize("mark", ["no.", "Nr."])
+def test_an_item_named_like_a_label_is_found_beside_the_numbered_one(hub: HubHarness, mark: str) -> None:
+    """The client's label of the seventh "Rack" is also the whole name of another device: both are found, and that one
+    by its own number as well."""
+    now, label = hub.clock(), f"Rack · {mark} 7"
+    rows = {"own": (label, {"number": 3}), "seventh": ("Rack", {"number": 7}), "eighth": ("Rack", {"number": 8})}
+    write(hub, [item(key, GREEN, now, name=name, value=value) for key, (name, value) in rows.items()])
+
+    def keys(text: str, numbered: str = "") -> list[str]:
+        return sorted(row["key"] for row in read(hub, search=store.Search(text, numbered=numbered))["items"])
+
+    assert keys(label, "Rack 7") == ["own", "seventh"]
+    assert keys(label) == ["own"]
+    assert keys(f"{label} · {mark} 3", f"{label} 3") == ["own"]
+
+
 def test_the_word_for_a_quiet_evaluation_finds_no_other_state_of_it(hub: HubHarness) -> None:
     now, search = hub.clock(), store.Search("nothing", states=[store.QUIET])
     for state, found in (("ok", ["alerts"]), ("unknown", []), ("not_judged", [])):
@@ -409,7 +425,7 @@ def test_a_search_selects_among_all_items_before_the_limit(hub: HubHarness) -> N
     ]
     write(hub, items, owns={PROBE, "alert"})
 
-    def keys(text: str, limit: int = 2, **codes: list[str]) -> list[str]:
+    def keys(text: str, limit: int = 2, **codes: Any) -> list[str]:
         return [row["key"] for row in read(hub, limit=limit, search=store.Search(text, **codes))["items"]]
 
     assert "needle" not in [row["key"] for row in read(hub, limit=2)["items"]]

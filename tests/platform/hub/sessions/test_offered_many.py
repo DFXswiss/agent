@@ -88,6 +88,9 @@ class _Counted:
         self.statements += 1
         return self.connection.execute(*args, **options)
 
+    def pipeline(self) -> Any:
+        return self.connection.pipeline()
+
 
 def _offered(scene: _Scene) -> None:
     """No checkpoint; the newest, with the family of its session's binding and without; the pinned one while complete,

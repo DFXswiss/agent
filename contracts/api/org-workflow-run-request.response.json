@@ -93,7 +93,15 @@
       ]
     },
     "actor_id": {
-      "$ref": "../common.json#/$defs/uuid"
+      "description": "the user who asked; null of the hub's own re-run of a failed light check of a red branch (ADR-4983)",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "state": {
       "type": "string",
