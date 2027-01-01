@@ -850,6 +850,7 @@ def test_rows_are_kept_in_their_order_until_they_are_written(
     monkeypatch.setattr(backlog, "HELD_SECONDS", 0.01)
     monkeypatch.setattr(backlog, "RETRY_SECONDS", 0.01)
     monkeypatch.setattr(backlog, "ROWS_WAITING", 3)
+    monkeypatch.setattr(backlog, "WAITS_MS", (80, 80, 160, 320))  # four refusals reach and repeat the last
     waits: list[int] = []
 
     async def body() -> None:
