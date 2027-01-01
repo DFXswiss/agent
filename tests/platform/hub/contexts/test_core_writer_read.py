@@ -397,7 +397,8 @@ def test_a_deletion_delivered_late_takes_no_later_write_of_a_task_away(ops: Ops,
     placed(ops, repo_id, present=False, at=40)
     assert error(client.get(ask)) == none("fork")  # without GitHub's time the delivery counts
     for deleted, expected in ((25, named(writer)), (30, named(writer)), (31, none("fork"))):
-        ops.desk.execute("UPDATE hub.core_branch_place SET pushed_at = %s", ops.hub.clock() + timedelta(seconds=deleted))
+        when = ops.hub.clock() + timedelta(seconds=deleted)
+        ops.desk.execute("UPDATE hub.core_branch_place SET pushed_at = %s", when)
         assert error(client.get(ask)) == expected
 
 

@@ -109,8 +109,8 @@ _MOVED: LiteralString = "coalesce(b.pushed_at, b.at)"
 """When GitHub took the push or the deletion of the place `b`, by its own time, else when it was delivered."""
 _LIVE: LiteralString = f" AND (b.repo_id IS NULL OR b.present OR h.at >= {_MOVED})"
 """The write `h` of a branch counts: the branch was not deleted in the repository since (`b`, its place), nor may have
-been (`present` null). By GitHub's time: a deletion delivered late takes no write away that was made after it. A write in
-the second of the deletion counts, so a doubt ends in a refusal of GitHub, never in a fork."""
+been (`present` null). By GitHub's time: a deletion delivered late takes no write away that was made after it. A write
+in the second of the deletion counts, so a doubt ends in a refusal of GitHub, never in a fork."""
 _LOST = f"coalesce({losses.newest('r.github_id', "'push'")} >= {_MOVED}, false)"
 """GitHub lists a push since then that the hub never stored: it may have made or deleted the branch."""
 READ = (
@@ -167,8 +167,8 @@ class _Row:
     opener: UUID | None
     opener_slug: str | None
     present: bool | None
-    """The last delivered push or deletion of the branch in the repository, None without one, after a lost push and while
-    the deliveries do not say which of the two was later (`handoff.PLACE`)."""
+    """The last delivered push or deletion of the branch in the repository, None without one, after a lost push and
+    while the deliveries do not say which of the two was later (`handoff.PLACE`)."""
     deleted: datetime | None
     """When the branch was deleted, or may have been, by the last delivery kept of it; None while that is a push."""
     written: bool

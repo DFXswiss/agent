@@ -26,7 +26,8 @@ that the acting account goes on as before.
 Everything else is no decision, and without one nothing is written and nothing goes to a fork: the operation fails
 visibly (`upstream_error`) and says what is missing and what helps. So it is with a hub that does not know where the
 branch is (`unknown`) or which App reaches the repository (`unread`, and an account named without `installed` true,
-`_writer`), one that does not know the session (`session`), one of before this route (`404`) and one that cannot answer now.
+`_writer`), one that does not know the session (`session`), one of before this route (`404`) and one that cannot answer
+now.
 """
 
 from __future__ import annotations
