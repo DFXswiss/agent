@@ -7,6 +7,7 @@ every single run at a volume beyond production's, and none scans a table that gr
   is `OUTAGE` old, as after a long stop of the hub.
 - `steps._turn_read`, which the same job asks once before it gives up a wake: figures of the same row, for a session
   with half of `AUDITS` audit rows and no read among them, so it looks through all the rows it may.
+- `steps.read_open`, which every read of a step asks that a device reports through its outbox: figures of the same row.
 - `attention.store.read_inputs_all`, which every refresh of a task's record runs, for a main session with `WAKES`
   undelivered pings and for a batch of tasks: row `WORK step_wake.attention`.
 
@@ -309,6 +310,25 @@ def test_the_lookup_of_a_turn_before_a_wake_is_given_up_at_volume(hub_pool: Pool
             figure(MISSED_WORK, _slowest(lambda: generic().fetchall()), "the turn of a wake, generic")
         finally:
             connection.execute("RESET plan_cache_mode")
+
+
+@pytest.mark.timing
+def test_the_lookup_of_the_wake_a_read_proves_at_volume(hub_pool: Pool, seeded: None) -> None:
+    """Every read of a step a device reports asks it: once for a step nobody waits for, once for one of many wakes."""
+    with hub_pool.connection() as connection:
+        connection.autocommit = True
+        [session] = _ids(connection, "main-", 1, 1)
+        [step] = _ids(connection, "step-", WAKES, WAKES)
+        connection.execute(
+            "UPDATE hub.session_ping SET created_at = %s WHERE ref = %s", (FIXED_NOW - timedelta(hours=2), str(step))
+        )
+        for name, ref, expected in (("no wake", str(_v7()), 0), ("one of many wakes", str(step), 1)):
+            values = {"session": session, "kind": steps.OPERATION, "ref": ref, "late": steps.LATE}
+            plan = _plan(connection, steps.READ_OPEN_SQL, values)
+            assert not [scan for scan in SCANNED if scan in plan], plan
+            read = partial(steps.read_open, connection, session, steps.OPERATION, ref)
+            assert len(read()) == expected
+            figure(MISSED_WORK, _slowest(read), f"the wake a read proves, {name}")
 
 
 @pytest.mark.timing

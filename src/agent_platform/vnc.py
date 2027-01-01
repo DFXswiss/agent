@@ -23,8 +23,9 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    asks, a higher 3.x such as the 3.889 of Screen Sharing as 3.8, VNC authentication with a fresh challenge of the
    tool); a connection that does not answer the one-time password is refused and closed, and the listener waits on
    (`Viewers`). Each failed handshake is told on stderr at once with its step and the version or type received. When no
-   connection was joined, the result says `local: handshake_failed` and the same under `handshake`; `not_opened` means
-   that nothing connected. After a viewer the tool started itself was refused, it waits only `RETRY_SECONDS` more.
+   connection was joined, the result names the same under `handshake`; `local` is `handshake_failed` when the time
+   for it ran out, `not_opened` when nothing connected in it, and `unpaired` or `refused` when the tunnel ended first.
+   After a viewer the tool started itself was refused, it waits only `RETRY_SECONDS` more.
    The tool opens the hub's tunnel at once (`GET /v1/vnc/{request}`, signed; the
    records are encrypted with the key of step 3, `agent_runner.vnc.tunnel`), so the device is paired while the viewer
    starts; the tool reads the tunnel meanwhile, so its socket answers the hub's pings, and a device stream
@@ -43,6 +44,7 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import os
 import re
@@ -50,7 +52,7 @@ import shutil
 import struct
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -193,6 +195,36 @@ class Viewer:
             self.writer.write(_reason(reason))
 
 
+def _say(line: str) -> None:
+    """A line for the person on stderr, as well as it can be: a stderr that is gone or closed changes neither the
+    command's end nor its exit code. One closed from the start takes nothing (`print` would write to stdout, where the
+    result stands); one that fails is replaced, or its unwritten rest would fail the process when it exits."""
+    if sys.stderr is None:
+        return
+    try:
+        print(f"agent-platform: {line}", file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - it stays open until the process ends
+
+
+class Late(Exception):
+    """The time the tool gives a step ran out (`_within`)."""
+
+
+@contextlib.asynccontextmanager
+async def _within(seconds: float) -> AsyncIterator[asyncio.Timeout]:
+    """`asyncio.timeout` that ends with `Late`: a `TimeoutError` inside it is then always one of the network (the
+    system's ETIMEDOUT) and goes on to the caller like its other errors."""
+    limit = asyncio.timeout(seconds)
+    try:
+        async with limit:
+            yield limit
+    except TimeoutError:
+        if limit.expired():
+            raise Late from None
+        raise
+
+
 def _reason(text: bytes) -> bytes:
     """A reason string of the RFB protocol."""
     return struct.pack(">I", len(text)) + text
@@ -309,16 +341,11 @@ class Viewers:
         await close_writer(writer)  # a failed handshake, or one viewer per connection
 
     def note(self, failure: Failed) -> None:
-        """Say a failed handshake on stderr and keep it for the result."""
+        """Keep a failed handshake for the result and say it on stderr (`_say`)."""
         if self.failure is None or self.failure.slight or not failure.slight:
             self.failure = failure
         received = "" if failure.received is None else f", received {failure.received}"
-        print(
-            f"agent-platform: a viewer connected, but its handshake failed (step {failure.step}, "
-            f"{failure.reason}{received})",
-            file=sys.stderr,
-            flush=True,
-        )
+        _say(f"a viewer connected, but its handshake failed (step {failure.step}, {failure.reason}{received})")
 
     def unfinished(self, reason: str) -> None:
         """Say every handshake that is still open when the wait ends without a `chosen` connection."""
@@ -338,17 +365,17 @@ class Viewers:
         self.limit.reschedule(when)
 
     async def join(self, device: DeviceStream, seconds: float) -> Viewer:
-        """The `chosen` connection, while `device` is held (`DeviceStream.hold`); `TimeoutError` when none is chosen in
-        time. The listening ends with it, and a handshake still open then is named (`unfinished`)."""
+        """The `chosen` connection, while `device` is held (`DeviceStream.hold`); `Late` when none is chosen in time.
+        The listening ends with it, and a handshake still open then is named (`unfinished`)."""
         self.deadline = asyncio.get_running_loop().time() + seconds
         try:
-            async with asyncio.timeout_at(self.deadline) as self.limit:
+            async with _within(seconds) as self.limit:
                 self._set_limit()
                 return await device.hold(self.chosen)
-        except TimeoutError:
+        except Late:
             self.unfinished("timeout")
             raise
-        except (Refused, SocketClosed, TunnelBroken):
+        except Exception:  # the device's stream ended or did not open, or the network failed
             self.unfinished("ended")
             raise
         finally:
@@ -369,8 +396,10 @@ class Viewers:
     async def close(self) -> None:
         """End everything, also when the tunnel's connection failed before `join`: a handshake still open then is
         named (`unfinished`); the failure itself goes on to the caller."""
-        self.unfinished("ended")
-        self.stop()
+        try:
+            self.unfinished("ended")
+        finally:
+            self.stop()
         if not self.chosen.cancelled():
             await close_writer(self.chosen.result().writer)
 
@@ -504,16 +533,17 @@ def _screen_sharing(port: int, password: str) -> bool:
 
 def _tell(port: int, password: str, viewer: str | None) -> None:
     if viewer is None:
-        print(f"agent-platform: VNC on {HOST}:{port}, one-time password {password}", file=sys.stderr)
+        _say(f"VNC on {HOST}:{port}, one-time password {password}")
         return
-    print(f"agent-platform: the screen opens in the viewer ({viewer}, {HOST}:{port})", file=sys.stderr)
+    _say(f"the screen opens in the viewer ({viewer}, {HOST}:{port})")
 
 
 async def _paired(socket: Socket, pair_seconds: float) -> bool:
     """Whether the hub pairs the device in time: its pairing message, not the end of the socket or another message."""
     try:
-        return await asyncio.wait_for(socket.recv(), pair_seconds) == PAIRED
-    except (TimeoutError, SocketClosed):
+        async with _within(pair_seconds):
+            return await socket.recv() == PAIRED
+    except (Late, SocketClosed):
         return False
 
 
@@ -553,13 +583,14 @@ async def bridge(
             try:
                 try:
                     viewer = await viewers.join(device, accept_seconds)
-                except TimeoutError:
+                except Late:
                     return viewers.unopened(), viewers.failure
                 except (Refused, SocketClosed, TunnelBroken):
                     return "refused", viewers.failure  # the device's stream ended or did not open before an answer
                 try:
-                    await asyncio.wait_for(authenticate(device, password), pair_seconds)
-                except (Refused, SocketClosed, TunnelBroken, TimeoutError):
+                    async with _within(pair_seconds):
+                        await authenticate(device, password)
+                except (Refused, SocketClosed, TunnelBroken, Late):
                     viewer.refuse(UNREACHABLE)  # the viewer's answer was right; the device's screen is the cause
                     return "refused", None
                 return await _spliced(viewer, device, trace), None
@@ -592,8 +623,9 @@ async def hand_over(
         device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
         try:
             try:
-                challenge = await asyncio.wait_for(greet(device), pair_seconds)
-            except (Refused, SocketClosed, TunnelBroken, TimeoutError):
+                async with _within(pair_seconds):
+                    challenge = await greet(device)
+            except (Refused, SocketClosed, TunnelBroken, Late):
                 return "refused", None
             viewers = Viewers(lambda viewer: challenged(viewer, challenge), retry_seconds=retry_seconds)
             return await _answered(device, viewers, opener, accept_seconds, pair_seconds)
@@ -610,13 +642,14 @@ async def _answered(
         viewers.started = opener(port) is not None
         try:
             viewer = await viewers.join(device, accept_seconds)
-        except TimeoutError:
+        except Late:
             return viewers.unopened(), viewers.failure
         except (Refused, SocketClosed, TunnelBroken):
             return "refused", viewers.failure
         try:
-            taken = await asyncio.wait_for(accepted(device, viewer.answer), pair_seconds)
-        except (Refused, SocketClosed, TunnelBroken, TimeoutError):
+            async with _within(pair_seconds):
+                taken = await accepted(device, viewer.answer)
+        except (Refused, SocketClosed, TunnelBroken, Late):
             viewer.refuse(UNREACHABLE)
             return "refused", None
         if not taken:

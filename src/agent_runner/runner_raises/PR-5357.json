@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner forgets the guest's answer to a repeated prompt when no transaction opens or a refusal is not stored, and hands a coordinator's job twice"}

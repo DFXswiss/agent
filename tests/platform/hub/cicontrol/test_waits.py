@@ -234,5 +234,9 @@ def test_the_answer_gives_the_checks_of_one_run_alone(scene: Scene) -> None:
     whole = read(scene)
     [run] = {item["run"] for item in whole["waiting"]}
     assert read(scene, waiting_run=run) == whole
+    too_large(scene, waits.WAITING_PAGE)
+    first = read(scene, waiting_run=run)
+    assert first == read(scene)
+    assert read(scene, waiting_run=run, waiting_before=first["waiting_next_before"])["waiting"] == whole["waiting"]
     none = read(scene, waiting_run=new_id())
     assert (none["waiting"], none["waiting_next_before"]) == ([], None)
