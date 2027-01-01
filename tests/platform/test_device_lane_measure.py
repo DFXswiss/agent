@@ -147,6 +147,33 @@ def test_a_phase_counts_what_the_hub_refused(lane: ModuleType, monkeypatch: pyte
     assert "push 200" not in text
 
 
+def test_a_pull_goes_on_after_the_events_it_got(lane: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cursor of the event's scope moves to the event, the other one stays; a kept pull request is no refusal."""
+    asked: list[list[str]] = []
+
+    class Answering(Hub):
+        def get(self, _path: str, *, params: dict[str, list[str]], auth: Any) -> Any:
+            assert auth is None
+            asked.append(list(params["cursor"]))
+            events = [{"scope_id": "s2", "scope_seq": 8}, {"scope_id": "s2", "scope_seq": 9}]
+            return SimpleNamespace(status_code=200, json=lambda: {"events": events})
+
+        def request(self, **_options: Any) -> Any:
+            return SimpleNamespace(status_code=200, json=lambda: {"kept": True})
+
+    monkeypatch.setattr(httpx, "Client", Answering)
+    monkeypatch.setattr(lane, "PULL_S", 0.1)
+    scene = lane.Scene()
+    cursors = ["s1:5", "s2:7"]
+    scene.devices = [(None, cursors, [{"items": []} for _ in range(100)])]
+    scene.calls = [(None, {"method": "GET", "url": "/v1/device/core-pulls/o/n/1?session=s"})]
+    answers = lane.drive(scene, 1, load=True)
+    assert asked[:2] == [["s1:5", "s2:7"], ["s1:5", "s2:9"]]
+    assert cursors == ["s1:5", "s2:9"]
+    assert answers["GET /v1/device/core-pulls/o/ 200"] == 1
+    assert not [name for name in answers if "not kept" in name]
+
+
 def test_an_error_of_the_load_ends_the_phase(lane: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     class Broken(Hub):
         def get(self, *_args: Any, **_options: Any) -> Any:
@@ -258,6 +285,17 @@ def test_main_drives_each_phase_and_tells_its_answers(
     assert printed.count("Answers other than 200: {'push 503': 1}\n\nLess load at the end: 2 of 13 devices") == 3
     assert "### t, bursts: 2 s, hub CPU 50 % of a core" in printed
     assert printed.endswith("The hub's lines of requests over 100 ms: 2\n")
+
+
+def test_main_drives_every_phase_and_writes_no_file_unasked(
+    lane: ModuleType, run: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["measure.py"])
+    assert lane.main() == 0
+    assert [Path(order["result"]).stem for order in run.hubs[0].orders] == list(lane.PHASES)
+    assert run.driven == [(100, False), (100, True), (100, True), (100, True)]
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_main_ends_the_hub_when_a_phase_fails(

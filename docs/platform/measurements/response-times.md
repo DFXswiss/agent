@@ -56,7 +56,8 @@ This page says what a row means where the row alone does not tell it; a note hol
 
 ## A slow value of production stays for a time
 
-[production-values.csv](production-values.csv) holds a value measured in production for each endpoint that was over its maximum there.
+[production-values.csv](production-values.csv) holds a value measured in production for each endpoint that was over its maximum there and whose value was entered with the script.
+It does not hold the 14 calls of [V-PR5135](../hub-call-inventory/V-PR5135.md): of these only the counts and the slowest request are known, not the time of that request.
 A run that measures endpoints no change touches enters its values with `--keep-production` (`scripts/response_times.py`): a faster value of a test VM leaves such a row and its ignore as they are, and the same holds for a value of [volume-values.csv](volume-values.csv).
 While the row is ignored it holds no release back, however old it is.
 Nobody renews such a row, so the measuring run leaves it only while it holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
@@ -103,7 +104,7 @@ All requests of these endpoints in the window:
 The newest request of `GET /v1/device/credentials/{owner}/{kind}` was answered with 404 and that of `PUT /v1/device/telegram/{owner}`, which its row holds, with 403.
 `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` had no request in the window and keeps its row of 2026-12-24.
 `GET /v1/device/github-events` had 859 of 2,223 requests over 100 ms, the slowest 779.1 ms and the newest 131.3 ms; its row holds a value of a test VM, and `production-values.csv` keeps the endpoint named.
-The newest request alone is not entered: it is within the maximum of 500 ms, so it would take the endpoint off that list although the same log holds the 779.1 ms.
+The newest request alone is not entered: it is older than the row and within the maximum of 500 ms, so neither list would take it, and it proves nothing beside the 779.1 ms of the same log.
 
 ## The call is refused in production
 
