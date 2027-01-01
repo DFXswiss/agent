@@ -120,6 +120,8 @@ def test_a_batch_refreshes_the_records_of_its_tasks_together_and_each_once(
     after all expiries of the batch, not once per operation."""
     first, session = ops.session()
     second, other = ops.session()
+    # beside a turn the operation is part of that turn and its expiry changes no record (ADR-4759)
+    ops.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = ANY(%s)", [UUID(session), UUID(other)])
     for owner in (session, session, other):
         ops.decide(owner)
     passes: list[set[UUID]] = []
@@ -138,7 +140,8 @@ def test_a_batch_refreshes_the_records_of_its_tasks_together_and_each_once(
     sent = [entry.data["task_id"] for entry in published.items() if entry.frame == "attention"]
     assert sorted(sent) == sorted([first, second])
     kinds = ops.desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = ANY(%s)", [*tasks])
-    assert kinds == [("working", "working")] * 2
+    # the hub wakes the resting sessions for the end (ADR-4685)
+    assert kinds == [("blocked", "wake_pending")] * 2
 
 
 def _run_beside(ops: Ops, statement: str, *params: object) -> int:

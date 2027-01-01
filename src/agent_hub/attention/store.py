@@ -262,7 +262,8 @@ _INPUTS = (
     # operation its wait names (by the primary key of `hub.vault_send`); nothing is read for a task without such a wait
     """ CASE WHEN t.waits @> '[{{"cause": "confirmation"}}]' THEN (SELECT h.confirm_by FROM hub.vault_send h"""
     """ WHERE h.operation_id = (jsonb_path_query_first(t.waits, '$[*] ? (@.cause == "confirmation")')"""
-    " ->> 'operation_id')::uuid AND h.confirm_by IS NOT NULL AND h.decided_at IS NULL ORDER BY h.until DESC LIMIT 1) END"
+    " ->> 'operation_id')::uuid AND h.confirm_by IS NOT NULL AND h.decided_at IS NULL"
+    " ORDER BY h.until DESC LIMIT 1) END"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, device_id FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"

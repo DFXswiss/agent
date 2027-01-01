@@ -2,7 +2,8 @@
 
 `derive(inputs)` applies the rules in order; the first that applies decides (rule 2a: KOR-50, ADR-081 section 5), except
 that an open question (rule 3a) comes before the record of every other rule but closed and the `needs_decision` reasons
-`BEFORE_ANSWER` (`credit_empty`, `device_missing`, `quota_choice`) of any rule (ADR-076 addendum 2026-12-14):
+`BEFORE_ANSWER` (`credit_empty`, `device_missing`, `quota_choice`) of any rule (ADR-076 addendum 2026-12-14) and the
+record of rule 2b (ADR-4759):
 
 1. task `closed` → `done/closed`;
 1a. the task is an open step, a task a session captured with `person.request` before #3282 (`Inputs.step_of`,
@@ -50,7 +51,8 @@ that an open question (rule 3a) comes before the record of every other rule but 
       `needs_decision/approval`; turns the platform starts itself (a subagent's finish, a notice) do not end it, only
       a person's input does - a prompt or a turn typed into the pane (ADR-076 addendum 2026-12-14); it comes before
       every record of rules 2 to 6 (a prompt to a failed task starts its next main session) except one of
-      `BEFORE_ANSWER`, which needs another decision before the answer can run;
+      `BEFORE_ANSWER`, which needs another decision before the answer can run, and that of rule 2b, which ends in
+      minutes;
    b. the main session is not `working` and the newest operation of its last turn that matters (`Inputs.last_turn`)
       ended `rejected`, `denied`, `failed` or `expired` (`REFUSED_STATES`) with a blocking error code
       (`BLOCKING_CODES`) and no later operation of the same type of the task `succeeded` (`Operation.superseded`)
@@ -107,8 +109,8 @@ The overview of the open tasks (`OVERVIEW`, `overview_of`) reads only these reco
 The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
 task assigned to a person who has not begun), `merge` (its pull requests are finished and wait for a person's merge),
-`decision` (another decision of a person: a connection, credit, a device, model quota, a held send), `stuck` (every other `blocked`
-record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
+`decision` (another decision of a person: a connection, credit, a device, model quota, a held send), `stuck` (every
+other `blocked` record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
 card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
 low, ADR-1148; `blocked/wake_pending` and `blocked/wake_unknown`: its agent is being woken for the end of a step,
 ADR-4685), `pull` (`done/pull_*`: its pull request lacks something other than a person's merge, which the reason
@@ -940,6 +942,8 @@ def derive(inputs: Inputs) -> Attention:
     if inputs.step_of is not None:
         return Attention(*ASSIGNED, "user", inputs.step_of, need=rest.reason if needed else None)
     asked = _asked(inputs)
-    if asked is None or needed:
+    # a held send waits for minutes and for a person who may be another one than the question's (rule 2b)
+    held = (rest.category, rest.reason) == CONFIRMATION_ASKED
+    if asked is None or needed or held:
         return rest
     return asked

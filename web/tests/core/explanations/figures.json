@@ -42,7 +42,6 @@
     "attention.question.reason.security": "state",
     "attention.question.reason.sign_in": "state",
     "attention.question.unverifiable": "state",
-    "attention.reason.confirmation": "state",
     "attention.reason.conflict_untold": "state",
     "attention.reason.idle": "state",
     "attention.reason.model_refused": "state",

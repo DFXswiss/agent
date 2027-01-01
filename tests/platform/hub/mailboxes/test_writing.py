@@ -476,7 +476,7 @@ def test_a_held_send_is_a_wait_for_the_confirming_person_and_never_work(
     mailbox = _mailbox(desk, writer, [own.wg])
     assert _write(writer, mailbox, confirm=True).status_code == 200
     desk.fleet.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
-    working = ("working", None, [], "working", "operation")
+    working: tuple[Any, ...] = ("working", None, [], "working", "operation")
     for kind in ("mail.send", "telegram.send"):
         subject = mailbox if kind == "mail.send" else tg.item
 
