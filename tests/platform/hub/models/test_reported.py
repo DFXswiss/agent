@@ -170,7 +170,8 @@ def test_two_facts_of_one_push_lock_their_task_rows_after_the_push(keys: Keys, w
     commit each session of a fact is decided in a transaction of its own (`agent_hub.models.pending.decide`), which
     takes the audit lock right before its task row (`taskstate.lock_tasks_sent`)."""
     writer = keys.bill.scene.writer.id
-    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    # the first one is ahead also for the second session, which finds a working session on it (`access.share`)
+    first, second = _further(keys, writer, 20), _further(keys, writer, 65)
     one, _order = _placed(keys)
     other, _order = _placed(keys)
     assert (_current(keys, one)[3], _current(keys, other)[3]) == (first, first)
@@ -236,7 +237,8 @@ def test_a_decision_that_fails_after_the_push_keeps_the_fact_and_the_other_decis
     """The push is committed before the hub decides again: a decision that fails never turns the stored fact into an
     error of the push, and the decisions of the other sessions are still made."""
     writer = keys.bill.scene.writer.id
-    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    # the first one is ahead also for the second session, which finds a working session on it (`access.share`)
+    first, second = _further(keys, writer, 20), _further(keys, writer, 65)
     one, _order = _placed(keys)
     other, _order = _placed(keys)
     assert (_current(keys, one)[3], _current(keys, other)[3]) == (first, first)
