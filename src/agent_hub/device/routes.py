@@ -133,14 +133,25 @@ async def _read_state(
     """The state of an active device at the hub clock of now, in one transaction (`STATE_SNAPSHOT`). Its statements are
     prepared at their first use (`agent_hub.db.pool.prepared_at_first_use`): a connection without them - the pool opened
     it in place of a broken one, or a transaction or savepoint on it rolled back - plans them in the first request that
-    reads the state on it, not in each of the first six (V1 of the hub call inventory, ADR-1191)."""
+    reads the state on it, not in each of the first six (V1 of the hub call inventory, ADR-1191). What a section has to
+    store because of the read follows in a transaction of its own, before the answer; most reads have nothing of it."""
     now = context.clock()
+    after: list[state.After] = []
 
     def work(connection: Any) -> dict[str, Any]:
         with prepared_at_first_use(connection):
-            return state.active_state(connection, device, context.config, now, device_kind=kind, named=named)
+            return state.active_state(
+                connection, device, context.config, now, device_kind=kind, named=named, after=after
+            )
 
-    return await _read(context, work, STATE_SNAPSHOT)
+    def store(connection: Any) -> None:
+        for write in after:
+            write(connection)
+
+    found = await _read(context, work, STATE_SNAPSHOT)
+    if after:
+        await _write(context, store)
+    return found
 
 
 async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:

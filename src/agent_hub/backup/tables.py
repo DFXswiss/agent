@@ -1272,6 +1272,11 @@ EXCLUDED: Mapping[str, str] = {
         " (migration 20270101012500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
         " looks back an hour, so a restored hub does"
     ),
+    "device_ping_turn": (
+        "which pings left out of a device's full page the device state shows it now (migration"
+        " 20270101180000_device_ping_turn), a position of the hub per device: no org's data; without a row a round"
+        " through all waiting pings begins, so a restored hub loses none"
+    ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"

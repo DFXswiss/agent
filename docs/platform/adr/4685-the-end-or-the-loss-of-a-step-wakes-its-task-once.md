@@ -93,13 +93,40 @@ What the three tasks show:
   What no session takes now gets only the room that is left: the wakes the hub gave up, and the pings of a session that holds its prompts on purpose, whose wakes stay open without an attempt and without an end.
   When the hold ends, the job asks for the wake, and its ping is among the first again.
 - This order fills three quarters of a full page; alone it would list the same page for ever while no session on it acknowledges anything.
-  The last quarter goes through all the pings the order leaves out, the oldest first and whatever their kind: every 90 seconds the next 250, until the round has shown each of them and the next one begins.
-  One listing is enough, because the device stores a ping it was sent.
-- Which pings that quarter shows follows from the clock of the hub alone.
-  So the read writes nothing, and a restart, another hub process or another device changes nothing in it.
-  A runner reads 30 seconds after the end of its last run, so with runs of up to a minute it reads in every turn of 90 seconds, whatever the rhythm of its reads is.
-  A device that reads less often misses turns, and a fixed order could make it miss the same ones in every round.
-  So each round starts at another place, taken from the hash of its number: such a device comes past every turn with time, but without a fixed bound.
+  The last quarter goes through all the pings the order leaves out, whatever their kind, 250 at a time.
+- **The order of that quarter is fixed to the ping itself** (amendment of 2027-01-01, #5270): its session, then its time, then its ID, which never change.
+  No ping has a rank in it, so no ping that comes, goes, is held or is released moves another one.
+  - The hub keeps per device where it is (`hub.device_ping_turn`): a turn shows the pings after a certain ping for at least 90 seconds, and the first read after that goes on after the last ping the turn showed.
+  - A round takes only the pings written until it began, so arrivals cannot make it longer; they have their turn in the next round.
+  - While a turn goes on, its end only moves back, when pings of before came in.
+    So the quarter never goes past a ping that was not on every page of the turn.
+- **What a listing proves.**
+  A runner stores the pings of a state in one of the last steps of a run, so a listing counts only in a state the runner applies; a page it reads while a longer run goes on is replaced by the next one before that.
+  One applied page is enough, because the device keeps a ping it stored.
+  A runner reads 30 seconds after the end of its last run, so with runs of up to a minute it applies a page of every turn, and the bound below holds for it.
+  The hub does not hear which page was applied: for runs that always take longer than a turn there is no fixed bound.
+  The first turn of a round therefore lasts 90 or 180 seconds by chance, so such a device does not miss the same turns in every round.
+- **When the hub writes.**
+  The read itself writes nothing; when the turn changes, one row follows in a short transaction of its own before the answer, at most once in 90 seconds per device, and again when the end of a turn moves back.
+  While the page holds every ping, nothing is written at all.
+  The write replaces only the turn the read found, so two reads at once, also of two hub processes, move on one turn and not two.
+  A restart changes nothing; a restored hub has no row and begins a round.
+- **The ping that a step was closed** carries the end of its step (`step_ended_at`), so the kind on the page is a matter of the ping's own row and an index can hold it.
+  Before, the page looked for a task with the ID the ping names.
+- **Rejected ways for that quarter:**
+  - The rank of a ping among those left out, with the turn from the clock (the rule until #5270).
+    One ping that comes and goes moves all behind it by one rank; in step with the reads this hides a ping on the edge of a turn for ever.
+    It also counts the whole backlog for each request.
+  - A turn from the clock and from a hash of the ping, without a stored position.
+    Nothing is written, but the number of turns must follow the backlog, which has to be counted, and a hash takes an unequal number of pings per turn, so a turn can hold more than its quarter shows.
+  - A position taken from the clock in the order of the IDs.
+    The pings of a device have no index of their own, since a ping names its session and a session changes its device.
+  - The device on the ping row, kept by triggers.
+    It gives that index, but each move of a session writes all its open pings, and a move and a new ping can miss each other.
+  - The runner names the last page it applied.
+    That alone would give a bound for runs of any length; it needs a new field of the contract and a new runner, and the older ones would stay without a bound.
+  - A larger page.
+    It moves the limit and keeps the fault.
 - Each attempt writes the audit row `session.wake` with its cause (`ended`, `carried`, `missed`, `again`), and giving up writes `session.wake_undelivered` with the reason.
   Its `attempts` is 0 when the device went away before the hub asked it once.
 - The job handles every ping in a savepoint of its own, so a fault of one, such as a refused audit row, is undone and logged alone and stops no other.
@@ -168,10 +195,17 @@ What the three tasks show:
   While the session holds its prompts on purpose the wait has no bound of its own: the task shows that reason instead.
 - A step that ended costs at most one model turn more: a repeated attempt carries the same ping, the ends that wait together go out with one prompt, and a working session gets no prompt.
   Only a real result after the hub's expiry can cost a second one.
-- The device state reads the undelivered pings of the device's sessions in one statement, by `session_ping_undelivered`, and sends at most 1,000.
-  It is measured with a full page of every kind and with successors after `runner_not_updated` (`tests/platform/hub/sessions/test_device_state_timing.py`).
-  While a device reads at least every 90 seconds and the pings left out stay the same, each of them is listed within two rounds.
-  A round takes 90 seconds for every 250 of them, so the bound is 6 minutes with up to 500 pings left out, 33 minutes with 2,750 and 69 minutes with 5,750; up to 250 are on every page.
+- The device state reads the page of pings in one statement and sends at most 1,000; the statement counts no backlog and runs once per request.
+  It asks an index once per session of the device that has not ended, and three times more for each with a waiting ping.
+  Then it reads single pings, each by its index: at most 1,001 for each of the three parts of the front (wakes, whiteboard pings, and those nobody takes now), and for the last quarter the 251 it needs, those of the front it comes past and one more per session.
+  So a larger backlog of the same sessions reads no more rows, also when all its pings have the same time.
+  It is measured with a large backlog of every kind and with successors after `runner_not_updated` (`tests/platform/hub/sessions/test_device_state_timing.py`), and its rows are counted in `tests/platform/hub/notifications/test_ping_turns.py`.
+- While a page leaves pings out, each of them is on a page before the round after the one it arrived in ends, whatever arrives, is delivered, held or released.
+  A round over n waiting pings has at most one turn per 250 of them, and a turn ends with the first read after 90 seconds (the first one of a round after 90 or 180 seconds).
+  With a read every 30 seconds two rounds so take at most 11 minutes with 500 pings, 47 minutes with 2,750 and 95 minutes with 5,750.
+  A device that reads less often gets another turn with every read, so its bound is the same number of turns, each as long as the distance between two reads.
+  In applied pages the bound holds while the runner applies a page of every turn (section 4).
+  A ping whose session moves to another device begins there as one that arrived.
 - The record reads two more lookups per refresh, by `session_ping_undelivered` and by the primary key of the device.
 - An offline or returning device adds the tasks with an open wake on it to those whose record follows, read by `session_ping_due`.
 - The search for lost operations reads the partial index `operation_executing`.
@@ -184,3 +218,6 @@ What the three tasks show:
 - The amendment of 2026-12-31 (delivery only by acknowledgement, the stored end of the step and the stored cursor) adds two columns, one table of one row at the hub (`20270101012500_step_wake_ends`) and two columns at the runner (`20261231233501_ping_hub_id`).
   A ping written before it has no stored end and counts from when it was written.
   Hub and runner may be deployed in either order.
+- The amendment of 2027-01-01 (the fixed order of the last quarter) adds one table and two indexes at the hub (`20270101180000_device_ping_turn`, `20270101180100_session_ping_open`) and fills the end of the step in the undelivered pings of a closed step.
+  The hub before it reads neither; such a ping it writes during the deployment counts as a whiteboard ping.
+  The contract and the runner are unchanged.

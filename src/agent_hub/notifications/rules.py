@@ -784,7 +784,8 @@ def _reply(connection: Connection, task_id: UUID, actor: UUID | None, at: dateti
 def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) -> bool:
     """The durable ping of the session that captured the task with `person.request` (ADR-351), while it is active:
     one `session_ping` row (kind `whiteboard.entry`, level `task`, `ref` = the entry or, on the close, the task), once
-    per session and reference; whether one was written."""
+    per session and reference; whether one was written. The close is the end of the step the session waits for, so its
+    row has `step_ended_at` and counts as a wake on the device's page (`pings.KIND_SQL`)."""
     asking = requests.asking_session(connection, task_id)
     if asking is None:
         return False
@@ -795,8 +796,9 @@ def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) ->
     if known is not None:
         return False
     connection.execute(
-        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
-        (new_id(at), session, WHITEBOARD, TASK_LEVEL, ref, at),
+        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, step_ended_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (new_id(at), session, WHITEBOARD, TASK_LEVEL, ref, at, at if ref == str(task_id) else None),
     )
     return True
 
