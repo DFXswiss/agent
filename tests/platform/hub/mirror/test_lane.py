@@ -50,6 +50,28 @@ def test_a_lane_runs_its_job_again_and_again_with_the_context_until_it_is_halted
     assert set(contexts) == {"context"}
 
 
+def test_the_job_hears_of_each_time_its_lane_takes_it_before_the_next_pass() -> None:
+    """Another process may have run the job since the last pass here (`Job.on_duty`)."""
+    events: list[str] = []
+    job = Job("test.lane", 0.01, lambda _context: events.append("pass"), on_duty=lambda: events.append("taken"))
+    lane = Lane(job, None)
+
+    def goes_on(seen: int) -> None:
+        until(lambda: len(events) > seen + 2)
+
+    for taken in (1, 2):
+        lane.begin()
+        lane.begin()  # it has the job already
+        goes_on(len(events))
+        lane.halt()
+        until(lambda: not lane.busy)
+        assert events.count("taken") == taken
+    assert events[:2] == ["taken", "pass"]
+    assert lane.stop(10)
+    lane.begin()
+    assert events.count("taken") == 2
+
+
 def test_a_failed_pass_is_logged_and_the_next_one_runs(caplog: pytest.LogCaptureFixture) -> None:
     runs: list[int] = []
 

@@ -987,6 +987,15 @@ def _base_moved(pool: Pool, now: datetime, row: tuple[Any, ...]) -> None:
     keys["every"] = light.platform_runs(str(row[REPO]))
     with pool.connection() as connection, connection.transaction():
         connection.execute(_BASE_MOVED, keys)
+    _facts_outdated()
+
+
+def _facts_outdated() -> None:
+    """After the commit of what made kept facts old: their pages show at once that the hub reads them again
+    (`agent_hub.pulls.told.outdated`, KONZEPT E-105)."""
+    from agent_hub.pulls import told  # noqa: PLC0415 - the pulls area imports auto-merge, which imports this area
+
+    told.outdated()
 
 
 def _merged(
@@ -1198,6 +1207,22 @@ def _cleared(
     conditions on rules documents (`_rules`, ADR-4767), which are asked here whatever the assessment said. Last of all
     the kept facts must still be the ones assessed and still decide (`_facts_moved`): else nothing of the head failed,
     and the request waits for the next build of them (`_facts_gone`)."""
+    settled = _cleared_now(pool, clock, row, assessor, assessment, assessed=assessed)
+    if settled == policy.REVIEW_PENDING:
+        _facts_outdated()  # the wait may have asked for facts anew (`release_review.reread`)
+    return settled
+
+
+def _cleared_now(
+    pool: Pool,
+    clock: Callable[[], datetime],
+    row: tuple[Any, ...],
+    assessor: Assessor,
+    assessment: Assessment | None,
+    *,
+    assessed: Assessment | None = None,
+) -> str | None:
+    """`_cleared` in its one transaction."""
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)

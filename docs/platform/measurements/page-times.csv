@@ -1,48 +1,48 @@
 endpoint,duration_ms,measured_at,ignored_until
-volume route:/community hub,6,2026-12-28T16:06:45.634Z,
+volume route:/community hub,13,2026-12-31T21:42:07.393Z,
 
-volume route:/community visit,42,2026-12-28T16:06:45.634Z,
+volume route:/community visit,73.40000000002328,2026-12-31T21:42:07.393Z,
 
-volume-mobile route:/community hub,4,2026-12-28T16:11:14.013Z,
+volume-mobile route:/community hub,11.4,2026-12-31T21:42:19.650Z,
 
-volume-mobile route:/community visit,99,2026-12-28T16:11:14.013Z,
+volume-mobile route:/community visit,205,2026-12-31T21:42:19.650Z,
 
-volume route:/o/:org/pulls hub,21.9,2026-12-30T11:30:02.947Z,
+volume route:/o/:org/pulls hub,15.1,2026-12-31T17:14:32.395Z,
 
-volume route:/o/:org/pulls visit,37.29999999993015,2026-12-30T11:30:02.947Z,
+volume route:/o/:org/pulls visit,49.100000000034925,2026-12-31T17:14:32.395Z,
 
-volume-mobile route:/o/:org/pulls hub,19.1,2026-12-30T11:31:08.008Z,
+volume-mobile route:/o/:org/pulls hub,18.6,2026-12-31T17:14:56.021Z,
 
-volume-mobile route:/o/:org/pulls visit,96.5,2026-12-30T11:31:08.008Z,
+volume-mobile route:/o/:org/pulls visit,114.20000000001164,2026-12-31T17:14:56.021Z,
 
-volume route:/o/:org/t/:task/children hub,14,2026-12-28T16:16:10.283Z,
+volume route:/o/:org/t/:task/children hub,46.2,2026-12-31T21:38:23.890Z,
 
-volume route:/o/:org/t/:task/children visit,36,2026-12-28T16:16:10.283Z,
+volume route:/o/:org/t/:task/children visit,112,2026-12-31T21:38:23.890Z,2027-01-07T00:00:00Z
 
-volume-mobile route:/o/:org/t/:task/children hub,18,2026-12-28T16:15:57.947Z,
+volume-mobile route:/o/:org/t/:task/children hub,34.1,2026-12-31T21:38:32.036Z,
 
-volume-mobile route:/o/:org/t/:task/children visit,62,2026-12-28T16:15:57.947Z,
+volume-mobile route:/o/:org/t/:task/children visit,132.20000000006985,2026-12-31T21:38:32.036Z,
 
-volume route:/o/:org/topics hub,6,2026-12-28T16:20:53.582Z,
+volume route:/o/:org/topics hub,16.2,2026-12-31T21:00:39.892Z,
 
-volume route:/o/:org/topics visit,29,2026-12-28T16:20:53.582Z,
+volume route:/o/:org/topics visit,39.699999999953434,2026-12-31T21:00:39.892Z,
 
-volume-mobile route:/o/:org/topics hub,5,2026-12-28T16:20:40.756Z,
+volume-mobile route:/o/:org/topics hub,16.9,2026-12-31T21:00:37.930Z,
 
-volume-mobile route:/o/:org/topics visit,39,2026-12-28T16:20:40.756Z,
+volume-mobile route:/o/:org/topics visit,107.5,2026-12-31T21:00:37.930Z,
 
-volume route:/o/:org/topics/:topic hub,7,2026-12-28T16:30:30.518Z,
+volume route:/o/:org/topics/:topic hub,18.5,2026-12-31T21:04:12.269Z,
 
-volume route:/o/:org/topics/:topic visit,17,2026-12-28T16:30:30.518Z,
+volume route:/o/:org/topics/:topic visit,51.89999999990687,2026-12-31T21:04:12.269Z,
 
-volume-mobile route:/o/:org/topics/:topic hub,5,2026-12-28T16:30:45.419Z,
+volume-mobile route:/o/:org/topics/:topic hub,20.4,2026-12-31T21:04:21.848Z,
 
-volume-mobile route:/o/:org/topics/:topic visit,34,2026-12-28T16:30:45.419Z,
+volume-mobile route:/o/:org/topics/:topic visit,88.89999999990687,2026-12-31T21:04:21.848Z,
 
-volume route:/o/:org/topics/all hub,9,2026-12-28T16:25:35.758Z,
+volume route:/o/:org/topics/all hub,15.9,2026-12-31T21:02:38.618Z,
 
-volume route:/o/:org/topics/all visit,40,2026-12-28T16:25:35.758Z,
+volume route:/o/:org/topics/all visit,43.09999999997672,2026-12-31T21:02:38.618Z,
 
-volume-mobile route:/o/:org/topics/all hub,4,2026-12-28T16:25:20.244Z,
+volume-mobile route:/o/:org/topics/all hub,15.1,2026-12-31T21:02:35.528Z,
 
-volume-mobile route:/o/:org/topics/all visit,52,2026-12-28T16:25:20.244Z,
+volume-mobile route:/o/:org/topics/all visit,90.59999999997672,2026-12-31T21:02:35.528Z,

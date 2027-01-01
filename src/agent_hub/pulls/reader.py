@@ -286,6 +286,8 @@ class Reader:
     queue: DirtyQueue = QUEUE
     entries: Mapping[str, core_repos.CoreRepo] = field(default_factory=dict)
     due: dict[UUID, float] = field(default_factory=dict)
+    before: dict[UUID, float] = field(default_factory=dict)
+    """When each repository was due before this process lost the job and took it back (`Reconciler.taken_back`)."""
     guard_read: dict[UUID, float] = field(default_factory=dict)
     retries: dict[Key, int] = field(default_factory=dict)
     reconciling: dict[UUID, Reconciling] = field(default_factory=dict)
@@ -355,6 +357,8 @@ class Reader:
             heads.expire(connection, now)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
+        if changed:  # a throttled reader makes the kept facts of its repositories undecidable
+            told.outdated()
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
@@ -459,8 +463,7 @@ class Reader:
             # after a hold every repository is read at once, before any queued read (ADR-1137 section 3)
             self.due = {repo.id: at for repo in repos}
             self.was_held = False
-        for index, repo in enumerate(repos):
-            self.due.setdefault(repo.id, at + index * period / len(repos))
+        self._first_due(context, repos, at, period)
         self._judge_dropped(context, at)
         for repo in repos:
             if self.due[repo.id] > at:
@@ -468,6 +471,27 @@ class Reader:
             self.due[repo.id] = max(self.due[repo.id] + period, at)
             self.dropped.pop(repo.id, None)  # this one reads what the dropped one would have
             await self._guarded(context, partial(self.reconcile, context, repo), repo, changed)
+
+    def _first_due(self, context: Any, repos: list[store.Repo], at: float, period: float) -> None:
+        """When each repository this reader does not know yet is due: one period after its last complete reconciliation,
+        whichever process made it (`hub.core_repo.reconciled_at`, ADR-4716 section 3), so a takeover lets none grow
+        older than a period; those never reconciled are spread over the first period. None is due sooner than it was
+        before this process lost the job (`before`)."""
+        new = [repo.id for repo in repos if repo.id not in self.due]
+        if not new:
+            return
+        with transaction(context.pool) as connection:
+            last = store.last_reconciled(connection, new)
+        for index, repo in enumerate(repos):
+            if repo.id in self.due:
+                continue
+            due = self.before.pop(repo.id, None)
+            if repo.id in last:
+                due = max(min(last[repo.id].timestamp(), at) + period, at if due is None else due)
+            elif due is None:
+                due = at + index * period / len(repos)
+            # overdue: now and not earlier, or the pass after it would read the repository a second time
+            self.due[repo.id] = max(due, at)
 
     async def _guarded(
         self, context: Any, work: Callable[[datetime], Awaitable[bool]], repo: store.Repo, changed: set[UUID]
@@ -480,6 +504,7 @@ class Reader:
         try:
             if await work(began):
                 changed.add(repo.org_id)
+                told.outdated()  # also a read error, which no pull request's own announcement names
             return True
         except GitHubAppError as error:
             self.reconciling.pop(repo.id, None)
@@ -526,6 +551,7 @@ class Reader:
         )
         with transaction(context.pool) as connection:
             store.set_read_failure(connection, repo, failure, now, began=began)
+        told.outdated()
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
     def _stored(
@@ -1221,6 +1247,10 @@ class Reader:
             found = self.found.get(Key.pull(repo.id, number))
             if found is not None and found.unsaid:
                 self._recovered(repo, whole, now)
+        if written.moved:  # an opening or an end no delivery said: the stored states of its links follow at once
+            from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
+
+            linkstates.wake()
         return written.changed
 
     def _recovered(self, repo: store.Repo, pull: Pull, began: datetime) -> None:

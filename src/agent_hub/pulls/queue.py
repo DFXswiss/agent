@@ -27,7 +27,8 @@ Rules:
 - **Thread-safe**: every method takes one lock; `wait` blocks a reader thread until a key is due or the timeout ends.
 
 `QUEUE` is the one queue of the hub process that the webhook routing and the reader share. The reconciliation has a
-queue of its own where it runs beside the reader (`agent_hub.pulls.reconciler`, ADR-4716).
+queue of its own where it runs beside the reader (`agent_hub.pulls.reconciler`, ADR-4716). Nobody takes from the `QUEUE`
+of the mirror process, so a job that may run there asks for a repository with `read_repository`, which tells the hub.
 """
 
 from __future__ import annotations
@@ -262,3 +263,17 @@ class DirtyQueue:
 
 QUEUE = DirtyQueue()
 """The one dirty queue of the hub process (module docstring)."""
+_RELAY: list[Callable[[UUID], bool] | None] = [None]
+
+
+def relay(to: Callable[[UUID], bool] | None) -> None:
+    """In a process whose `QUEUE` nobody takes from - the mirror process (`agent_hub.mirror.link`, ADR-4716) -
+    `read_repository` asks the hub instead; None: this process's own queue."""
+    _RELAY[0] = to
+
+
+def read_repository(repo_id: UUID) -> bool:
+    """Let the hub's reader read the repository once more as a whole, from whichever process; False when the queue is
+    full or the hub could not be told."""
+    to = _RELAY[0]
+    return QUEUE.enqueue(Key.repo(repo_id), "reconcile") if to is None else to(repo_id)

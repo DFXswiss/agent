@@ -20,6 +20,8 @@ mirror process or in the lane of the hub that stands in for it (`agent_hub.mirro
   keeps GitHub's answer in `hub.installation_reach` (`agent_hub.pulls.linked`), so a second process asks GitHub for that
   list only while the kept answer is older than `REACH_SECONDS` seconds. GitHub's token exchange still refuses a
   repository the installation does not reach.
+- **A process that takes the job back** counts like a new one from the last complete reconciliation in the database, not
+  from the times it remembers: another process may have gone on meanwhile (`taken`, `Reconciler.taken_back`).
 - It sets no reader state (`store.set_reader`) and expires no proof (`heads.expire`): the job `pulls.read` does both in
   every pass, whoever reconciles.
 """
@@ -52,6 +54,13 @@ class Reconciler(reader.Reader):
     """Whether the repositories the installation reaches come from the database (`scope_kept`)."""
     kept_at: datetime | None = None
     """The time of GitHub's answer the scope holds from the database."""
+
+    def taken_back(self) -> None:
+        """This process has the job again: when each repository is due is read from the database anew (`_first_due`),
+        and no repository sooner than this process itself would have read it, so a short loss of the duty costs no
+        request. A hold from before says nothing of now: one that still lasts is seen by the next pass."""
+        self.before = {} if self.was_held else {**self.before, **self.due}
+        self.due, self.was_held = {}, False
 
     async def _pass(self, context: Any) -> set[UUID]:
         """One pass: the due reconciliations, then what they found and the changed lists. A hold ends it as it ends the
@@ -98,6 +107,8 @@ class Reconciler(reader.Reader):
 
 _STATE: dict[str, Reconciler | None] = {"reconciler": None}
 _KEPT_SCOPE = [False]
+_TAKEN = [False]
+"""Whether this process took the job since its last pass began (`taken`)."""
 
 
 def scope_kept(kept: bool) -> None:
@@ -115,11 +126,19 @@ def reset() -> None:
     """Forget the reconciler (tests, and a process's stop)."""
     rest()
     _STATE["reconciler"] = None
+    _TAKEN[0] = False
+
+
+def taken() -> None:
+    """This process takes the job (`Job.on_duty`): the next pass begins with `Reconciler.taken_back`, on its own thread,
+    so a pass that still runs from before is left alone."""
+    _TAKEN[0] = True
 
 
 def rest() -> None:
-    """The lane of the job halted: another process may reconcile from now on, so this one says of no repository any more
-    that it does (`agent_hub.pulls.underway`). A next pass here says it again of what it then still has to read."""
+    """The lane of the job halted (`Job.on_halt`): another process may reconcile from now on, so this one says of no
+    repository any more that it does (`agent_hub.pulls.underway`). A next pass here says it again of what it then still
+    has to read."""
     found = _STATE["reconciler"]
     if found is not None:
         found.under_way.release()
@@ -155,10 +174,13 @@ def reconciler_of(context: Any) -> Reconciler:
 def reconcile(context: Any) -> set[UUID]:
     """One pass of the job `pulls.reconcile` (module docstring); the organizations whose stored answer changed."""
     found = reconciler_of(context)
+    if _TAKEN[0]:
+        _TAKEN[0] = False
+        found.taken_back()
     found.entries = {entry.key: entry for entry in core_repos.load()}
     changed = found.turn(context)
     frames.send(changed)
     return changed
 
 
-JOB = Job(NAME, PASS_SECONDS, reconcile, initial_delay_seconds=PASS_SECONDS, on_halt=rest)
+JOB = Job(NAME, PASS_SECONDS, reconcile, initial_delay_seconds=PASS_SECONDS, on_duty=taken, on_halt=rest)
