@@ -568,8 +568,15 @@ def _requeue(
     requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None, said=told)
 
 
+def _automatic(row: tuple[Any, ...]) -> bool:
+    """The hub asked for this merge by itself on one of auto-merge's paths, so a link set `off` holds it."""
+    return row[ACTOR] is None and row[ORIGIN] in requests.AUTOMATIC
+
+
 def _opted_out(connection: Connection, row: tuple[Any, ...]) -> bool:
-    """Whether any link of the request's pull request is set `off` (`requests.PULL_OFF`)."""
+    """Whether a link of the pull request of an automatic request (`_automatic`) is set `off` (`requests.PULL_OFF`)."""
+    if not _automatic(row):
+        return False
     found = connection.execute(
         f"SELECT {requests.PULL_OFF}", {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER]}
     ).fetchone()
@@ -587,6 +594,8 @@ def _handoff_held(connection: Connection, row: tuple[Any, ...]) -> str | None:
     return requests.coordinator_hold(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER])
 
 
+OPT_OUT = "opt_out"
+"""The reason of a request of auto-merge's paths whose pull request has a link set `off` (`_authority`, `_proof`)."""
 OWNER_CHANGED = "owner_changed"
 """The reason of a request whose assessment lifted a merge owner's exemption while that person's authority no longer
 holds the pull request (`_owner_gone`): back to `queued` without an attempt, so its next claim assesses the head again
@@ -626,8 +635,8 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
             return "switch_off"
         if order is not None and connection.execute(_ORDER_OPEN, (order, wg)).fetchone() is None:
             return "order_ended"
-        if row[ORIGIN] in requests.AUTOMATIC and _opted_out(connection, row):
-            return "opt_out"
+        if _opted_out(connection, row):
+            return OPT_OUT
         return _handoff_held(connection, row)
     if row[ORIGIN] == release_text.ORIGIN:
         allowed = rights.can(connection, actor, rights.WG_WRITE, wg_id=wg)
@@ -978,6 +987,15 @@ def _base_moved(pool: Pool, now: datetime, row: tuple[Any, ...]) -> None:
     keys["every"] = light.platform_runs(str(row[REPO]))
     with pool.connection() as connection, connection.transaction():
         connection.execute(_BASE_MOVED, keys)
+    _facts_outdated()
+
+
+def _facts_outdated() -> None:
+    """After the commit of what made kept facts old: their pages show at once that the hub reads them again
+    (`agent_hub.pulls.told.outdated`, KONZEPT E-105)."""
+    from agent_hub.pulls import told  # noqa: PLC0415 - the pulls area imports auto-merge, which imports this area
+
+    told.outdated()
 
 
 def _merged(
@@ -1189,6 +1207,22 @@ def _cleared(
     conditions on rules documents (`_rules`, ADR-4767), which are asked here whatever the assessment said. Last of all
     the kept facts must still be the ones assessed and still decide (`_facts_moved`): else nothing of the head failed,
     and the request waits for the next build of them (`_facts_gone`)."""
+    settled = _cleared_now(pool, clock, row, assessor, assessment, assessed=assessed)
+    if settled == policy.REVIEW_PENDING:
+        _facts_outdated()  # the wait may have asked for facts anew (`release_review.reread`)
+    return settled
+
+
+def _cleared_now(
+    pool: Pool,
+    clock: Callable[[], datetime],
+    row: tuple[Any, ...],
+    assessor: Assessor,
+    assessment: Assessment | None,
+    *,
+    assessed: Assessment | None = None,
+) -> str | None:
+    """`_cleared` in its one transaction."""
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
@@ -1637,7 +1671,9 @@ def _proof(
 ) -> Callable[[], None]:
     """The check of what a write rests on, which the writer calls right before every send of the merge write
     (`Pinned.check`, follow-up of #4526, point S4): the conditions on rules documents, of every write (`_rules`,
-    ADR-4767), a merge owner's exemption the assessment lifted (`_owner_gone`:
+    ADR-4767), for a merge the hub asked for by itself that no link of the pull request is set `off` (`_opted_out`,
+    Review 2 of #4723: the setting may come while the writer fetches its token or renews it after a `401`), a merge
+    owner's exemption the assessment lifted (`_owner_gone`:
     `owners.holds`, with the age of the newest kept read of the default branch, `heads.expire`) and the kept facts it
     judged (`_facts_moved`, #4601: a push of the base may arrive while the writer fetches its token) in a transaction
     of its own, committed before the send, so no lock and no transaction is held across the network call and GitHub is
@@ -1649,6 +1685,8 @@ def _proof(
             lost = _rules(connection, row, now)
             if lost is not None:
                 pass  # refused, whatever else moved (`_proof_lost`)
+            elif _opted_out(connection, row):
+                lost = OPT_OUT
             elif assessment.owned and _owner_gone(connection, row, True, now):
                 lost = OWNER_CHANGED
             elif _facts_moved(connection, row, assessment.generation, now):
@@ -1662,8 +1700,8 @@ def _proof(
 def _proof_lost(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], reason: str) -> str:
     """Settle a request whose check right before the send failed (`_proof`), as `_cleared` does: back to `queued`
     without an attempt, for `OWNER_CHANGED` also without the exemption (`_settle`), for facts that moved to wait for
-    the next build of them (`_facts_gone`); refused `FAILED` with the condition on rules documents that holds it
-    (`rulesrelease.REASONS`)."""
+    the next build of them (`_facts_gone`); refused for a link set `off` (`OPT_OUT`), and refused `FAILED` with the
+    condition on rules documents that holds it (`rulesrelease.REASONS`)."""
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:

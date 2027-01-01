@@ -230,8 +230,8 @@ def test_the_next_pass_is_ordered_only_for_facts_that_end_before_the_interval() 
 def test_the_events_that_change_the_hold_begin_the_next_pass(
     seed: Seed, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """KONZEPT E-105: the interval is the safety net. A pass of the decisions and an event of GitHub or a review record
-    each wake the job; the freeze is in `tests/platform/hub/pulls/routes/test_merge_hold.py`."""
+    """KONZEPT E-105: the interval is the safety net. A changed decision and an event of GitHub or a review record each
+    wake the job; the freeze is in `tests/platform/hub/pulls/routes/test_merge_hold.py`."""
     woken: list[str] = []
 
     def wake(name: str, after: float = 0.0) -> bool:
@@ -240,8 +240,11 @@ def test_the_events_that_change_the_hold_begin_the_next_pass(
 
     for module in (decide, told):
         monkeypatch.setattr(module, "wake", wake)
+    seed.pull(seed.repo("invented/first"), 1, **READY)
     decide.sweep(context(seed.pool, clock))
     assert woken == [hold.JOB]
+    decide.sweep(context(seed.pool, clock))
+    assert woken == [hold.JOB]  # the same decision again changes nothing the pages show
     told.announce([])
     assert woken.count(hold.JOB) == 2
 

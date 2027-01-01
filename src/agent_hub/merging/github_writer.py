@@ -44,10 +44,11 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   executor never writes again before it read the pull request's merge state. The token is taken before the write: a
   token the provider does not give raises `WriterError`, nothing was written, and the executor puts the request back
   without an attempt.
-- **The exemption right before every send** (follow-up of #4526, point S4): a write that rests on a merge owner's
-  exemption carries the executor's check of it (`Pinned.check`); the writer calls it after the token it fetched and
-  right before each send of the merge write - the merge call, its send again after a `401`, the one write more with
-  `workflows` and the enqueue mutation -, never before a read or a dequeue. It reads the hub's own facts in a
+- **The check right before every send** (follow-up of #4526, point S4): every write carries the executor's check of what
+  it rests on (`Pinned.check`): the conditions on rules documents, no link set `off` for a merge the hub asked for by
+  itself (`opt_out`), a merge owner's exemption and the kept facts of the head; the writer calls it after the token it
+  fetched and right before each send of the merge write - the merge call, its send again after a `401`, the one write
+  more with `workflows` and the enqueue mutation -, never before a read or a dequeue. It reads the hub's own facts in a
   transaction of its own that ends before the send (no lock and no transaction is held across the network call, and
   GitHub is not read, E-93); `policy.ProofLost` sends nothing.
 - **A base with a merge queue** (ADR-1471): GitHub refuses the direct merge (`405` naming the merge queue); the writer

@@ -56,6 +56,7 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.personacts import store as personacts
 from agent_hub.personacts.outcomes import OUTCOMES as ACT_OUTCOMES
+from agent_hub.pulls import told
 from agent_hub.release import review
 from agent_hub.requests import device_list, purposes, store
 from agent_hub.stream.publish import Audience, hint, publish
@@ -257,6 +258,8 @@ async def post_response(context: Context, principal: ActiveDevice, id: str, body
         return store.add_response(connection, device, request_id, body.envelope, now, root_key=root, settle=settle)
 
     responded = await _in_transaction(context, work)
+    if body.outcome is not None:
+        told.outdated()  # after the commit: the act or the review made the facts of its pull request old
     if responded.stored:
         data = {"request_id": str(request_id), "seq": responded.seq}
         publish(Audience("user", responded.user_id), "device_response", data)

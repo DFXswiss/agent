@@ -18,6 +18,7 @@ from __future__ import annotations
 import statistics
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -45,6 +46,10 @@ LATE_MS = 100_000_000
 """The changes of the ignored pull requests come after every other one: the feed of only them (`ignored=1`) that
 walked the organization's changes in time order read all 495,000 others first."""
 BOUND_SECONDS = 0.100
+LEFT = "dfxswiss/repo-26"
+"""The repository on whose heads an earlier CI controller left the red status of a heavy check (ADR-4552): the
+reconciliation judges every check of its red pull requests (`agent_hub.pulls.derive.newest_superseding`), here a failed
+run and the newer one 21 that supersedes it."""
 ORG = UUID("01a2742e-0000-7000-8000-0000000000aa")
 USER = UUID("01a2742e-0000-7000-8000-0000000000bb")
 TASK = UUID("01a2742f-0002-7000-8000-000000000002")
@@ -74,12 +79,21 @@ CROSS JOIN LATERAL (SELECT ({CLASSES})[1 + n %% 7] AS class) c WHERE r.org_id = 
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
 SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop',
-  jsonb_build_object('migrations', 'success', 'migration_files', true, 'migrations_shown', 'passed'), true, %(now)s,
-  %(now)s
-FROM hub.core_pull p WHERE p.org_id = %(org)s;
+  jsonb_build_object('migrations', 'success', 'migration_files', true, 'migrations_shown', 'passed')
+    || CASE WHEN r.full_name = '{LEFT}' THEN '{{"heavy_checks": ["agent/coverage"]}}'::jsonb ELSE '{{}}'::jsonb END,
+  true, %(now)s, %(now)s
+FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.org_id = %(org)s;
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'status', 'agent/coverage', 'completed', 'error', 900, %(now)s
+FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = '{LEFT}';
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'ci', 'check-' || k, 'completed', 'success', k, %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, 20) k WHERE r.org_id = %(org)s;
+UPDATE hub.core_check c SET conclusion = 'failure' FROM hub.core_repo r
+WHERE r.id = c.repo_id AND r.org_id = %(org)s AND r.full_name = '{LEFT}' AND c.name = 'check-1';
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'check-1', 'completed', 'success', 21, %(now)s
+FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = '{LEFT}';
 INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state, conclusion,
   posted_at)
 SELECT r.id, k, %(org)s, repeat('b', 40), 1, 'run-' || k %% 5, k, 'completed', 'success', %(now)s
@@ -237,8 +251,8 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     seed, the task `TASK` and the repository of that pull request (module docstring); `comments` is whether the review
     rows of the seed are comments (`SOURCES`). `cistart.store.PULL` is measured by its route
     (`tests/platform/hub/cistart/test_routes_timing.py`)."""
-    found = owner.execute("SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = 'dfxswiss/repo-25'", (ORG,))
-    row = found.fetchone()
+    of_name = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s"
+    row = owner.execute(of_name, (ORG, "dfxswiss/repo-25")).fetchone()
     assert row is not None
     repo_id = UUID(str(row[0]))
     pull = (repo_id, 500, "b" * 40)
@@ -252,6 +266,11 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     # reads each again (`review_source.stale`); with the records none
     stale = {stored.stale_source for stored in pulls_store.stored_pulls(owner, repo, records=True).values()}
     assert stale == {comments}
+    row = owner.execute(of_name, (ORG, LEFT)).fetchone()
+    assert row is not None
+    left = replace(repo, id=UUID(str(row[0])), full_name=LEFT)
+    judged = pulls_store.stored_pulls(owner, left, records=True).values()
+    assert {(stored.miscounted, stored.superseded_by) for stored in judged if stored.ci == "failure"} == {(False, 21)}
     return {
         "coordinator.store._REVIEWS": lambda c: c.execute(coordinator_store._REVIEWS[True], pull).fetchall(),
         "coordinator.carry.OWN": lambda c: c.execute(carry.OWN[True], pull).fetchall(),
@@ -260,6 +279,9 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
         "supervision.facts._PULLS": lambda c: facts.pulls_of(c, TASK, moved_since, guard=True, records=True),
         "pulls.store.stored_pulls (the reader's reconciliation)": lambda c: pulls_store.stored_pulls(
             c, repo, records=True
+        ),
+        "pulls.store.stored_pulls (heads with the status of a heavy check)": lambda c: pulls_store.stored_pulls(
+            c, left, records=True
         ),
         "ghmirror.compare.REVIEWS": lambda c: c.execute(
             compare.REVIEWS, (True, compare.FIRST, compare.PAGE)

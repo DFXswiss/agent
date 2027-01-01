@@ -19,7 +19,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import check_details, holds, review_columns
+from agent_hub.automerge import check_details, holds, hubfacts, review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide, hold
@@ -49,11 +49,15 @@ OTHER = "b" * 40
 
 @pytest.fixture(autouse=True)
 def fresh_position() -> Iterator[None]:
-    decide._after[0] = decide.FIRST
-    decide._ASKED.clear()
+    def reset() -> None:
+        decide._after[0] = decide.FIRST
+        decide._ASKED.clear()
+        decide._OUTDATED[0], decide._BATCH_AT[0] = False, 0.0
+        decide._BEGAN[0] = -decide.SPACING_SECONDS
+
+    reset()
     yield
-    decide._after[0] = decide.FIRST
-    decide._ASKED.clear()
+    reset()
 
 
 def stored(facts: Any) -> dict[str, Any]:
@@ -132,6 +136,12 @@ class FakePool:
         """The rows of `decide._EXCUSED`: the checks that did not succeed and that the facts read."""
         self.ended_reviews: tuple[Any, ...] | None = None
         """The row of `decide._ENDED_REVIEWS`: the view kept of a pull request that ended and its review columns."""
+        self.aged: list[tuple[Any, ...]] = []
+        """The rows of `decide._AGED`, found once: the views whose facts can no longer decide."""
+        self.next_built: Any = None
+        """The answer of `decide._NEXT_BUILT`."""
+        self.readable: list[tuple[Any, ...]] = []
+        """The rows of `decide._READABLE`: the marked views whose facts can decide again."""
 
     @contextmanager
     def connection(self) -> Iterator[Any]:
@@ -142,20 +152,29 @@ class FakePool:
             def transaction(self) -> Iterator[None]:
                 yield
 
-            def execute(self, sql: str, params: Any) -> Any:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                if sql == decide._DERIVED:  # a setting of the transaction, no read or write
+                    return None
                 pool.asked.append((sql, params))
-                if sql == decide._OPEN:
-                    return SimpleNamespace(fetchall=lambda: pool.opened)
+                lists: dict[str, list[Any]] = {
+                    decide._OPEN: pool.opened,
+                    decide._AGED: pool.aged,
+                    decide._READABLE: pool.readable,
+                    decide._NEXT_BUILT: [(pool.next_built,)],
+                    decide._EXCUSED: pool.checks,
+                }
+                if sql in lists:
+                    pool.aged = [] if sql == decide._AGED else pool.aged
+                    return SimpleNamespace(fetchall=lambda: lists[sql])
                 if sql in (decide._KEPT_VIEW, decide._ENDED_REVIEWS):
                     return SimpleNamespace(
                         fetchone=lambda: pool.kept if sql == decide._KEPT_VIEW else pool.ended_reviews
                     )
-                if sql == decide._EXCUSED:
-                    return SimpleNamespace(fetchall=lambda: pool.checks)
                 if sql in ROWS:
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
                 if sql == decide._END:
-                    return SimpleNamespace(fetchall=lambda: [(REPO_ID, n, pool.ended_view) for n in range(pool.ended)])
+                    ended = [(REPO_ID, n, pool.ended_view, ORG_ID) for n in range(pool.ended)]
+                    return SimpleNamespace(fetchall=lambda: ended)
                 return SimpleNamespace(rowcount=pool.written_rows)
 
         yield Connection()
@@ -181,7 +200,100 @@ def test_the_job_is_discovered_and_runs_every_minute_and_at_once_when_woken() ->
         ("evaluation.decide", 60.0, True),
         ("evaluation.hold", 5.0, True),
     ]
-    assert [job.run for job in JOBS] == [decide.sweep, hold.run_job]
+    assert [job.run for job in JOBS] == [decide.run, hold.run_job]
+
+
+def frames_of(monkeypatch: pytest.MonkeyPatch) -> list[set[UUID]]:
+    """The organizations of every live frame `pulls` sent from here on."""
+    sent: list[set[UUID]] = []
+    monkeypatch.setattr("agent_hub.pulls.frames.send", lambda orgs: sent.append(set(orgs)))
+    return sent
+
+
+def test_the_pass_ages_first_and_a_failure_of_it_stops_no_decision(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The view is stored as being read again with the transformation of `decide.end`, guarded by the time of the
+    decision it was read with; one beside newer facts is decided in the same pass although no batch runs."""
+    pool = FakePool([], {})
+    pool.aged = [(REPO_ID, 42, NOW, VIEW, False, ORG_ID), (REPO_ID, 43, NOW, VIEW, True, ORG_ID)]
+    pool.written_rows = 2
+    sent = frames_of(monkeypatch)
+    row_43 = [decide._AGED, decide._MARK_AGED, decide._ROW]
+    assert decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False) == {decide.AGED: 2, "not_open": 1}
+    assert sent == [{ORG_ID}], "one frame tells the pages of the marked views"
+    assert [sql for sql, _params in pool.asked][:3] == row_43
+    del pool.asked[3:]  # the end of the pull request that is not open any more
+    assert [sql for sql, _params in pool.asked] == [decide._AGED, decide._MARK_AGED, decide._ROW]
+    repos, numbers, times, views = pool.asked[1][1]
+    assert (repos, numbers, times) == ([REPO_ID] * 2, [42, 43], [NOW] * 2)
+    assert [view.obj for view in views] == [tree.refreshed(VIEW)] * 2
+    assert pool.asked[2][1] == (REPO_ID, 43)
+    monkeypatch.setattr(decide, "age", _broken)
+    assert decide.sweep(context(FakePool([(REPO_ID, 42)], {}), E93_AGENT_DB_AUTHORITY)) == {"not_open": 1}
+    assert "ageing of the stored views failed" in caplog.text
+
+
+def test_a_pass_an_event_begins_leaves_the_batch_to_its_interval_and_asks_for_the_next_expiry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The batch runs once per interval whatever woke the job; the next pass comes when the next view ages, never
+    sooner than the spacing, so nothing loops without a pause."""
+    at = [1000.0]
+    asked: list[tuple[str, float]] = []
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(decide, "next_pass", lambda name, seconds: asked.append((name, round(seconds, 3))))
+    pool = FakePool([], {})
+    valid = timedelta(seconds=hubfacts.MAX_AGE_S)
+
+    def batches(*, later: float, built: Any) -> int:
+        at[0] += later
+        pool.asked.clear()
+        pool.next_built = built
+        decide.run(context(pool, E93_AGENT_DB_AUTHORITY))
+        return len([sql for sql, _params in pool.asked if sql == decide._OPEN])
+
+    assert batches(later=0, built=None) == 1
+    assert batches(later=10, built=NOW - valid + timedelta(seconds=20)) == 0
+    assert batches(later=10, built=NOW - valid) == 0
+    assert batches(later=10, built=NOW) == 0
+    assert batches(later=30, built=None) == 1
+    seconds = [60.0, 20.0, decide.SPACING_SECONDS, 30.0, 60.0]
+    assert asked == [(decide.JOB, one) for one in seconds]
+    asked.clear()
+    decide.run(context(Untouched()))
+    assert asked == [], "off, the job asks for nothing"
+
+
+def test_events_that_outdate_facts_begin_one_pass_with_a_space_to_the_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    at = [1000.0]
+    woken: list[tuple[str, float]] = []
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        woken.append((name, round(after, 3)))
+        return True
+
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(decide, "wake", wake)
+    for _event in range(3):
+        decide.outdated()
+    assert woken == [(decide.JOB, 0.0)], "the pass that is coming looks at every view"
+    decide._asked()  # it begins
+    at[0] += 0.1
+    decide.outdated()
+    assert woken[1:] == [(decide.JOB, round(decide.SPACING_SECONDS - 0.1, 3))]
+    decide._asked()
+    monkeypatch.setattr(decide, "wake", lambda _name, after=0.0: False)
+    decide.outdated()
+    assert decide._OUTDATED == [False], "without a loop of the job nothing is waited for"
+
+
+def test_the_names_of_recorded_reviews_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A process without the job's loop never takes them; red before: the set grew for the life of the process."""
+    monkeypatch.setattr(decide, "ASKED_MAX", 2)
+    for number in (1, 2, 1, 3):
+        decide.again(REPO_ID, number)
+    assert decide._asked() == ([(REPO_ID, 2), (REPO_ID, 3)], False)
 
 
 def test_a_new_review_record_begins_the_next_pass_with_its_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -192,7 +304,7 @@ def test_a_new_review_record_begins_the_next_pass_with_its_pull_request(monkeypa
     monkeypatch.setattr(decide, "BATCH", 2)
     decided: list[int] = []
 
-    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches) -> str:
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
         decided.append(number)
         return "wait"
 
@@ -206,6 +318,64 @@ def test_a_new_review_record_begins_the_next_pass_with_its_pull_request(monkeypa
     assert decide._after[0] == (REPO_ID, 43), "the position is that of the batch"
     decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
     assert decided[3:] == [42, 43]
+
+
+def test_an_event_during_a_pass_is_decided_before_its_next_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-105. Red before: the name waited for the end of the whole pass. What makes facts decide or not is
+    looked at once more in the same pass, `SPACING_SECONDS` after the last look at the earliest."""
+    at = [1000.0]
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(decide, "wake", lambda _name, after=0.0: True)
+    decided: list[int] = []
+    pool = FakePool([(REPO_ID, 42), (REPO_ID, 43), (REPO_ID, 44)], {})
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        if number == 42:
+            decide.again(REPO_ID, 99)
+            decide.outdated()
+            pool.readable = [(REPO_ID, 77, NOW, None, ORG_ID, *(None,) * 11)]
+        if number == 99:
+            at[0] += decide.SPACING_SECONDS
+        return "wait"
+
+    monkeypatch.setattr(decide, "decide_switched", one)
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert decided == [42, 99, 43, 77, 44]
+    assert len([sql for sql, _params in pool.asked if sql == decide._AGED]) == 2
+    assert (decide._ASKED, decide._OUTDATED) == ({}, [False])
+
+
+def test_a_pass_tells_the_pages_only_what_changed_and_never_later_than_its_bound(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """KONZEPT E-105: the frame follows each stored change within `TELL_SECONDS` while the pass goes on, one frame
+    for all of an organization, and a decision that says the same again sends none. What the cycle finds changed in a
+    current view although no event named it is logged as a defect of the event path."""
+    at = [1000.0]
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    sent = frames_of(monkeypatch)
+    woken: list[str] = []
+    monkeypatch.setattr(decide, "wake", woken.append)
+    told = {42: True, 43: True, 44: None, 45: False}
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, *, told: Any) -> str:
+        at[0] += 0.15
+        if (found := tells[number]) is not None:
+            told(decide.Decision("wait", HEAD, ("checks",), tell=ORG_ID, found=found))
+        return "wait"
+
+    tells = told
+    monkeypatch.setattr(decide, "decide_switched", one)
+    pool = FakePool([(REPO_ID, number) for number in told], {})
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert sent == [{ORG_ID}] * 2, "42 and 43 in one frame, 45 in the next"
+    assert woken == [hold.JOB] * 2, "what holds the merges is stored again after each of them, not after the pass"
+    assert caplog.text.count("changed without an event that named it") == 2
+    caplog.clear()
+    decide.again(REPO_ID, 42)
+    decide.sweep(context(FakePool([], {}), E93_AGENT_DB_AUTHORITY), batch=False)
+    assert (len(sent), caplog.text) == (3, "")
 
 
 @pytest.mark.parametrize(
@@ -224,11 +394,13 @@ def test_a_record_after_the_end_changes_only_the_reviews_of_the_kept_view(
     monkeypatch.setattr(decide, "wake", lambda _name: True)
     view = {**VIEW, "rules": [["review2", "not_applicable", "missing"], ["merge_blockers", "pass", None]]}
     pool = FakePool([(REPO_ID, 42)], {})
-    pool.ended_reviews = (view, "no_defect", True, "defects", True, None, None, NOW) if kept else None
+    pool.ended_reviews = (view, ORG_ID, "no_defect", True, "defects", True, None, None, NOW) if kept else None
+    sent = frames_of(monkeypatch)
     if asked:
         decide.again(REPO_ID, 42)
     assert decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY, *features)) == {"not_open": 1}
     marks = [params for sql, params in pool.asked if sql == decide._MARK]
+    assert sent == ([{ORG_ID}] if written else [])
     if not written:
         assert marks == []
         return
@@ -236,6 +408,11 @@ def test_a_record_after_the_end_changes_only_the_reviews_of_the_kept_view(
     assert (repo_id, number) == (REPO_ID, 42)
     entries = {"review1": [tree.MET, "review_clean"], "review2": [tree.NOT_NEEDED, "review_found"]}
     assert found.obj == {**view, "reviews": entries, "reviews_at": format_time(NOW)}
+    pool.asked.clear()
+    pool.ended_reviews = (found.obj, *(pool.ended_reviews or ())[1:])
+    decide.again(REPO_ID, 42)
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY, *features))
+    assert (decide._MARK in [sql for sql, _params in pool.asked], len(sent)) == (False, 1), "the same again"
 
 
 @pytest.mark.parametrize("found", ["fresh", "aged", "none", "failed"])
@@ -526,7 +703,8 @@ def test_a_pass_writes_one_decision_per_open_pull_request_by_its_key_and_ends_th
         [],
     )
     assert (version, at) == (engine.VERSION, NOW)
-    assert pool.asked[0] == (decide._OPEN, (*decide.FIRST, decide.BATCH))
+    assert [sql for sql, _params in pool.asked[:2]] == [decide._AGED, decide._READABLE]
+    assert pool.asked[2] == (decide._OPEN, (*decide.FIRST, decide.BATCH))
     assert pool.asked[-1] == (decide._END, (NOW, decide.ENDED_BATCH))
     assert decide._after[0] == decide.FIRST  # a short batch reached the end: the next pass starts a new cycle
     gated = FakePool([(REPO_ID, 42)], {42: row(facts)})
@@ -592,9 +770,9 @@ def test_a_pass_reads_the_one_statement_of_the_switches_through_decide_switched(
     called: list[Switches] = []
     switched = decide.decide_switched
 
-    def counted(connection: Any, repo_id: UUID, number: int, now: Any, switches: Switches) -> str:
+    def counted(connection: Any, repo_id: UUID, number: int, now: Any, switches: Switches, *, told: Any) -> str:
         called.append(switches)
-        return switched(connection, repo_id, number, now, switches)
+        return switched(connection, repo_id, number, now, switches, told=told)
 
     monkeypatch.setattr(decide, "decide_switched", counted)
     on = (*((FINDING_CLASSES,) if classes else ()), *((RECORDS_DECIDE,) if records else ()))
@@ -647,9 +825,9 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
         found = decide.decided(connection, REPO_ID, 42, NOW, switches)
         assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == decide.SUPERSEDED
     assert found is not None
-    assert found.stored is False
-    read = [sql for sql, _params in lost.asked[:3]]
-    assert read == [decide._ROW_RECORDED, decide._EXCUSED, decide._WRITE_GUARDED]
+    assert (found.stored, found.tell) == (False, None), "nothing stored, nothing to tell"
+    read = [sql for sql, _params in lost.asked[:4]]
+    assert read == [decide._ROW_RECORDED, decide._KEPT_VIEW, decide._EXCUSED, decide._WRITE_GUARDED]
     written = lost.written()[0]
     assert len(written) == 17
     assert found.rules is not None
@@ -837,9 +1015,10 @@ def test_the_view_of_the_page_is_made_with_the_decision_and_says_itself_what_is_
     for pool in (fresh, late):
         with pool.connection() as connection:
             decide.decided(connection, REPO_ID, 42, NOW, switches)
-    assert decide._KEPT_VIEW not in [sql for sql, _params in fresh.asked], "fresh facts need no second read"
-    late_read = [sql for sql, _params in late.asked]
-    assert late_read == [decide._ROW, decide._KEPT_VIEW, decide._EXCUSED, decide._WRITE]
+    for pool in (fresh, late):  # the base of the facts and what is stored so far are read for every decision
+        read = [sql for sql, _params in pool.asked]
+        assert read == [decide._ROW, decide._KEPT_VIEW, decide._EXCUSED, decide._WRITE]
+        assert pool.asked[1][1] == {"repo": REPO_ID, "number": 42, "built": pool.rows[42][7]}  # type: ignore[index]
     now, before = fresh.written()[0][13].obj, late.written()[0][13].obj
     assert (now["refreshing"], now["head"], now["base"], now["stage"]) == (False, HEAD, "develop", "feature")
     assert (before["refreshing"], before[tree.BEFORE]) == (True, now)
@@ -960,6 +1139,8 @@ def test_without_readable_facts_the_view_before_of_the_same_head_and_base_stays_
 def test_the_view_of_an_ended_pull_request_is_marked_and_one_that_cannot_be_is_dropped(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    sent = frames_of(monkeypatch)
+
     def marked() -> list[Any]:
         pool = FakePool([], {}, ended=1)
         pool.ended_view = VIEW
@@ -970,6 +1151,7 @@ def test_the_view_of_an_ended_pull_request_is_marked_and_one_that_cannot_be_is_d
     assert (view.obj, repo_id, number) == (tree.refreshed(VIEW), REPO_ID, 0)
     monkeypatch.setattr(tree, "refreshed", _broken)
     assert marked() == [(None, REPO_ID, 0)]
+    assert sent == [{ORG_ID}] * 2
     assert "ValueError" in caplog.text
 
 
@@ -978,6 +1160,53 @@ def test_facts_built_for_another_base_are_not_shown() -> None:
     decision = decide.decision_of(aged(stored(feature_facts(APP))), APP.name, "develop", NOW)
     assert decision.shown is not None
     assert decide.view_of(decision, HEAD, "develop", NOW - HOUR, ("staging", None, None)) == (None, None)
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_fresh_facts_built_for_another_base_decide_as_before_and_are_not_shown(known: bool) -> None:
+    """Red before: a pull request moved to another base at the same head got a view that called the outcomes on the
+    facts of the old base those of the new one. The decision itself is the same; the view shows the one before of the
+    head and the new base, else nothing but the branches, which is empty here and names no time."""
+    decision = decide.decision_of(row(stored(feature_facts(APP, change_class="tests"))), APP.name, "develop", NOW)
+    assert decision == decide.Decision("merge", HEAD, ())
+    kept = ("staging", VIEW if known else {**VIEW, "base": "staging"}, NOW - HOUR)
+    view, built = decide.view_of(decision, HEAD, "develop", NOW, kept)
+    assert view is not None
+    if known:
+        assert (view, built) == (tree.refreshed(VIEW), NOW - HOUR)
+    else:
+        assert (view["head"], view["base"], view["rules"], view["stage"], built) == (HEAD, "develop", [], None, None)
+
+
+def test_a_decision_tells_its_organization_only_when_the_pages_show_something_else() -> None:
+    """KONZEPT E-105: the write is compared with what is stored: the same decision again says nothing, also with a later
+    time of the decision; another verdict, blocker, outcome, time of the facts or head does."""
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+    facts = stored(feature_facts(APP, change_class="tests"))
+    pool = FakePool([], {42: row(facts)})
+
+    def told(found: tuple[Any, ...] | None = None, kept: tuple[Any, ...] | None = None) -> tuple[Any, ...]:
+        """The organization to tell and whether it is a find of the cycle, with the row stored as `_KEPT_VIEW` reads
+        it."""
+        pool.rows[42] = row(facts) if found is None else found
+        pool.kept = pool.kept if kept is None else kept
+        with pool.connection() as connection:
+            decision = decide.decided(connection, REPO_ID, 42, NOW, switches)
+        assert decision is not None
+        params = pool.written()[-1]
+        pool.kept = ("develop", params[13].obj, params[14], params[5], params[3], params[6], params[7], params[10],
+                     params[11].obj)  # fmt: skip
+        return decision.tell, decision.found
+
+    assert told() == (ORG_ID, False), "the first decision"
+    same = pool.kept
+    assert told() == (None, False)
+    for place, other in ((2, NOW - HOUR), (3, "wait"), (5, ["checks"]), (7, NOW), (8, None)):
+        assert told(None, (*same[:place], other, *same[place + 1 :])) == (ORG_ID, True), place
+    for place, other in ((4, OTHER), (6, "older rules")):
+        assert told(None, (*same[:place], other, *same[place + 1 :])) == (ORG_ID, False), place
+    assert told(aged(facts), same) == (ORG_ID, True), "facts too old: read again"
+    assert told(aged(facts)) == (None, False)
 
 
 @pytest.mark.parametrize(("head", "outcome"), [("staging", "pass"), ("feature/x", "fail")])
@@ -1025,7 +1254,8 @@ def test_with_records_off_the_write_has_no_guard_and_the_decision_is_always_stor
         assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == "merge"
     assert found is not None
     assert (found.verdict, found.stored) == ("merge", True)
-    assert [sql for sql, _params in pool.asked] == [decide._ROW, decide._EXCUSED, decide._WRITE] * 2
+    read = [decide._ROW, decide._KEPT_VIEW, decide._EXCUSED, decide._WRITE]
+    assert [sql for sql, _params in pool.asked] == read * 2
     assert decide._WRITE.endswith("rules = EXCLUDED.rules, " + decide.READY_KEPT + ", " + decide.SHOWN_KEPT)
     assert f" VALUES ({', '.join(['%s'] * 15)}) ON CONFLICT" in decide._WRITE
     assert "WHERE" not in decide._WRITE
@@ -1108,6 +1338,19 @@ def test_every_statement_is_by_a_key_or_bounded() -> None:
     assert all(statement.endswith("WHERE p.repo_id = %s AND p.number = %s") for statement in ROWS)
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE_GUARDED
-    statements = (decide._OPEN, *ROWS, decide._WRITE, decide._WRITE_GUARDED, decide._END, decide._MARK)
+    assert decide._AGED.endswith("LIMIT %(most)s")
+    assert decide._READABLE.endswith("LIMIT %(most)s")
+    assert "d.verdict <> 'ended'" in decide._READABLE
+    assert "d.verdict <> 'ended'" in decide._AGED
+    assert "d.verdict <> 'ended'" in decide._NEXT_BUILT
+    assert "WHERE d.repo_id = v.repo_id AND d.number = v.number AND" in decide._MARK_AGED
+    # by a key without a `LIMIT`: one row, and all checks of two commits, which a cut would show wrongly
+    assert "f.repo_id = k.repo_id AND f.number = k.number" in decide._KEPT_VIEW
+    assert "d.repo_id = k.repo_id AND d.number = k.number" in decide._KEPT_VIEW
+    assert " WHERE c.repo_id = %(repo)s AND c.head_sha = ANY(ARRAY[" in decide._EXCUSED
+    assert "LIMIT" not in decide._KEPT_VIEW + decide._EXCUSED
+    of_views = (decide._KEPT_VIEW, decide._EXCUSED, decide._AGED, decide._READABLE, decide._MARK_AGED)
+    written = (decide._WRITE, decide._WRITE_GUARDED, decide._END, decide._MARK)
+    statements = (decide._OPEN, *ROWS, *written, *of_views, decide._NEXT_BUILT)
     assert "DELETE" not in " ".join(statements).upper()
     assert {*contract.VERDICTS, "ended"} == decide.VERDICTS

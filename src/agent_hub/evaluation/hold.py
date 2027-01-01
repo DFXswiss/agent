@@ -26,10 +26,11 @@ of its own by its key, and only while its head and its `changed_at` are the ones
 left to the next pass, so the job never waits for a lock, never holds two, and a request never waits for it longer than
 for one such write. After the commits it tells the browsers of the organizations (frame `pulls`).
 
-It begins at once after the events that change its answer (`wake`): a pass of `evaluation.decide`, a change of the merge
-freeze and what an event of GitHub or a review record announced (`agent_hub.pulls.told.announce`). The age of the facts
-has no event: a pass that finds facts that end before the next one orders that pass for exactly then. The interval is
-the safety net for the rest, such as the executor's loss of its token.
+It begins at once after the events that change its answer (`wake`): a changed decision (`evaluation.decide` and the
+merge executor), a change of the merge freeze and what an event of GitHub or a review record announced
+(`agent_hub.pulls.told.announce`). The age of the facts has no event: a pass that finds facts that end before the next
+one orders that pass for exactly then. The interval is the safety net for the rest, such as the executor's loss of its
+token.
 """
 
 from __future__ import annotations
