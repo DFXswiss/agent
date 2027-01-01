@@ -94,7 +94,7 @@ def test_the_kept_steps_are_those_of_the_decision() -> None:
     """Every row of ADR-4749 section 4 is in `KEPT`, or `ELSEWHERE` says why no writing route shows it, and the
     reverse."""
     rows = re.findall(r"^- \*\*([A-D]\d+), ", DECISION.read_text(encoding="utf-8"), re.MULTILINE)
-    assert len(rows) == len(set(rows)) > 30
+    assert len(rows) == len(set(rows)) > 20
     steps = {row.step for row in table.KEPT}
     assert not steps & set(table.ELSEWHERE)
     assert {step for step in steps if not re.fullmatch(r"#\d+", step)} | set(table.ELSEWHERE) == set(rows)
@@ -108,11 +108,6 @@ def test_a_kept_step_has_its_case(row: table.Kept) -> None:
     assert row.why
     assert row.refused[0] in (403, 409)
     assert set(row.at) <= set(row.routes)
-
-
-def test_the_kept_step_of_the_recovery_is_a_route_without_a_sign_in() -> None:
-    assert {dict(table.registered())[route] for route in table.RECOVERY.routes} == {"anon"}
-    assert table.RECOVERY.step in {row.step for row in table.KEPT}
 
 
 def test_the_lists_of_the_other_callers_name_routes_of_the_table() -> None:

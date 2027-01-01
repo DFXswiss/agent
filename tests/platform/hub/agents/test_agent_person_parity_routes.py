@@ -327,10 +327,9 @@ def test_nobody_else_takes_the_steps_of_the_person(name: str) -> None:
 # --- the recovery, which nobody is signed in for ----------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, raises=Unequal, reason=table.RECOVERY.reason)
 def test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person() -> None:
-    """The recovery code of an account with a passkey opens the account to a new passkey of the person; it has to open
-    it to a new agent of the person as well. The proof of another person's identity opens it to nobody."""
+    """The recovery code of an account with a passkey opens the account to a new passkey of the person, and to a new
+    agent of the person as well (ADR-5003). The proof of another person's identity opens it to nobody."""
     with fresh_hub() as (_database, hub):
         browser = FakeBrowser(hub)
         person, stranger = browser.register(seed_invite(hub)), browser.register(seed_invite(hub))
@@ -350,10 +349,7 @@ def test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person() -
         for as_agent in (False, True):
             assert finish(stranger.identity, as_agent=as_agent)[0] in (401, 403)
         assert finish(person.identity, as_agent=False)[0] == 200
-        own = finish(person.identity, as_agent=True)
-        if own[0] != 200:
-            assert own == table.RECOVERY.refused
-            raise Unequal(f"the person's recovery is answered with 200, the one to a new agent with {own}")
+        assert finish(person.identity, as_agent=True)[0] == 200
 
 
 # --- reads that depend on whose agent asks ----------------------------------------------------------------------------

@@ -39,6 +39,7 @@ STEPS: Mapping[str, tuple[str, ...]] = {
     "confirmation_settings": ("vault_vm", "vault_send", "mailbox_write"),
     "credentials_rotate": ("credentials_rotate",),
     "message_confirm": ("vault_confirm",),
+    "orchestrator_make": ("session_orchestrator", "agent_confirm", "orchestrator_handover"),
     "organization_trust": (org_routes.TRUST,),
     "passkey_remove": ("passkey_remove",),
     "session_confirm": ("vault_session_confirm",),

@@ -27,7 +27,6 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub import features
 from agent_hub.agents import scope
-from agent_hub.agents.routes import AgentConfirm
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.orgs import logs
@@ -259,7 +258,6 @@ def test_every_default_a_step_fills_in_is_shown_to_the_person() -> None:
         if optional:
             found[step] = optional
     assert found == {step: set(values) for step, values in gate.DEFAULTS.items()}
-    assert dict(gate.DEFAULTS[("POST", "/v1/me/agents")]) == {"gen": AgentConfirm.model_fields["gen"].default}
 
 
 def test_every_field_a_step_can_show_has_words_in_the_web_client() -> None:
@@ -283,8 +281,11 @@ def test_every_field_a_step_can_show_has_words_in_the_web_client() -> None:
         assert {key.removeprefix("field.") for key in keys if key.startswith("field.")} == words, language
 
 
-def test_a_field_the_agent_leaves_out_is_named_with_the_default_the_handler_takes() -> None:
-    route = "/v1/me/agents"
+def test_a_field_the_agent_leaves_out_is_named_with_the_default_the_handler_takes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    route = "/v1/me/example"
+    monkeypatch.setattr(gate, "DEFAULTS", {("POST", route): {"gen": None}})
     ident = "0193d5c4-8f00-7000-8000-000000000001"
     sparse = gate.Step.of("POST", route, route.encode(), b"", b'{"pairing_id": "' + ident.encode() + b'"}')
     assert sparse.fields == {"pairing_id": ident, "gen": None}

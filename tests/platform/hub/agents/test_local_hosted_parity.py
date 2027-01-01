@@ -53,16 +53,13 @@ STEP_OFF = Switches("stg")
 """A hub with every feature off: the built behaviour before G1, which the switch keeps exactly."""
 
 GAPS: dict[tuple[str, str], str] = {
-    ("POST", "/v1/me/agents"): G1,
     ("POST", "/v1/me/approval-passkeys/register/begin"): G1,
     ("POST", "/v1/me/approval-passkeys/register/finish"): G1,
     ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): G1,
     ("POST", "/v1/workgroups/{wg}/deploy-targets"): G1,
     ("POST", "/v1/deploy-targets/{id}/signatures"): G1,
     ("PUT", "/v1/me/bundles/{slot}"): G1,
-    ("POST", "/v1/sessions/{session}/orchestrator"): G1,
     ("POST", "/v1/orgs/{org}/person-acts"): G1,
-    ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): G1,
 }
 """The routes the gate admits for a local agent and refuses the hosted orchestrator while the feature
 `step_confirmation` is off: exactly the gap G1 as it was built, written out here (never read from

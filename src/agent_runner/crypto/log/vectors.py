@@ -724,7 +724,7 @@ def stated_chain() -> list[Json]:
     return chain_of("alice", ("bot", 1), version=agent_format.CERT_VERSION_REPLACING, access=None)
 
 
-def _confirmed(via: str, agent: str, gen: int, access: str, chain: Sequence[Json]) -> Json:  # noqa: PLR0917 - one entry
+def _confirmed(via: str, agent: str, gen: int, access: str, chain: Sequence[Json]) -> Json:
     """The arguments of `LogBuilder.agent_add` for `agent` of alice, confirmed and added by `via`."""
     fields = {"by": via, "agent": agent, "user": "alice", "gen": gen, "alongside": True, "access": access}
     return {**fields, "cert": {"via": via, "access": access}, "chain": chain}

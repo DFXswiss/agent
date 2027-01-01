@@ -117,17 +117,6 @@ CONFIRM = "refused until the person confirms exactly this request"
 KEPT: tuple[Kept, ...] = (
     # A: agents, sign-in and keys
     Kept(
-        "A3",
-        "orchestrator_make",
-        (
-            "POST /v1/sessions/{session}/orchestrator",
-            "POST /v1/agent-pairings/{pairing_id}/orchestrator-handover",
-        ),
-        CONFIRM,
-        UNCONFIRMED,
-        at=("POST /v1/sessions/{session}/orchestrator",),  # no device registers the agent nobody asked for
-    ),
-    Kept(
         "A4",
         "passkey_add",
         ("POST /v1/passkeys/register/begin", "POST /v1/passkeys/register/finish"),
@@ -224,16 +213,6 @@ KEPT: tuple[Kept, ...] = (
     ),
 )
 """Everything the hub still keeps for the person: the one list of the expected failures (module docstring)."""
-
-RECOVERY = Kept(
-    "A6",
-    "test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person",
-    ("POST /v1/recovery/finish",),
-    "a new agent is refused on an account with a passkey",
-    FORBIDDEN,
-)
-"""The one kept step of a route without a sign-in: whoever recovers the account has no key yet, so no case can send it
-as the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
 
 ELSEWHERE: Mapping[str, str] = {
     "B6": "repaired with this guard: the case `release_review`",
@@ -350,6 +329,7 @@ CASES: Mapping[str, tuple[str, ...]] = {
     "message_confirm": ("PUT /v1/vault/items/{id}/confirmations/{operation}",),
     "orchestrator_make": (
         "POST /v1/sessions/{session}/orchestrator",
+        "POST /v1/me/agents",
         "POST /v1/agent-pairings/{pairing_id}/orchestrator-handover",
     ),
     "organization_key_with_login": ("POST /v1/orgs/{org}/credentials/rotate",),

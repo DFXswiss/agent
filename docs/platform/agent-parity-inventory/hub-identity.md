@@ -229,7 +229,7 @@ U1 and U2 are repaired by #4749; their entries describe the code before it, and 
 
 ## Kept for the person today, to be opened
 
-Opened since by [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md): confirming and revoking agents (D6), removing a passkey (of D8), the rotation of the account's key (of D10), D11, D12, D15 and D16.
+Opened since by [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md): confirming and revoking agents (D6), making a session a main orchestrator (D7), removing a passkey (of D8), the rotation of the account's key (of D10), D11, D12, D14, D15 and D16.
 The entries below describe the state this inventory found.
 
 Each entry has four facts: what it blocks, which decision set it, what it protects, and what would change without it.

@@ -560,7 +560,7 @@ def check_chain(chain: object) -> list[dict[str, Any]]:
     return cast(list[dict[str, Any]], chain)
 
 
-def chained_access(  # noqa: PLR0917 - a certificate and what it is checked against
+def chained_access(
     user_sig_pub: bytes,
     cert: object,
     chain: object,

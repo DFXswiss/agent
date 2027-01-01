@@ -87,13 +87,11 @@ FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 ACT = ("POST", "/v1/orgs/{org}/person-acts")
 """The step whose confirmation names an act and takes its sealed request (module docstring)."""
-DEFAULTS: Mapping[tuple[str, str], Mapping[str, Any]] = {
-    # `agent_hub.agents.routes.AgentConfirm`: no generation, so the agent is confirmed without an identity of its own
-    ("POST", "/v1/me/agents"): {"gen": None},
-}
+DEFAULTS: Mapping[tuple[str, str], Mapping[str, Any]] = {}
 """The decisive fields a gated route's handler fills in when the body leaves them out: the person sees what the
-request decides, also what the agent did not send. `tests/platform/hub/stepconfirm` holds it equal to every optional
-boolean or integer field of the request contract of each step."""
+request decides, also what the agent did not send. No step has one since the confirmation of an agent is none any more
+(ADR-5003); `tests/platform/hub/stepconfirm` holds it equal to every optional boolean or integer field of the request
+contract of each step."""
 
 
 def _decisive_value(value: object) -> bool:

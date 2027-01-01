@@ -7,7 +7,7 @@ the orchestrator the platform hosts.
 ADR-432 §1-§6 and §8-§9 (any number of orchestrators of a person, added
 `alongside`, revoked only explicitly) stay as they are.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): the hosted orchestrator is no longer approved by the person's browser alone; an active agent with full access starts it as well.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, A3).
+[ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened it.
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-63](../KONZEPT.md#e-63)
 - Deviates from DESIGN.md: no

@@ -3,8 +3,9 @@
 A running main session of the user becomes one of the user's orchestrators (ADR-432: next to the user's other
 agents, none is replaced). The flow at the hub:
 
-1. **Request** (`request`, `POST /v1/sessions/{id}/orchestrator`): only the browser session of the task owner (the
-   route refuses an agent or a device with `403 forbidden`; another reader of the session gets `403 forbidden`, a
+1. **Request** (`request`, `POST /v1/sessions/{id}/orchestrator`): only the task owner, by their browser session or
+   their agent with full access (ADR-5003: with an identity of its own; the agent of a session and a device are refused
+   `403 forbidden`, and its request needs a device that reads its signature, `409 peer_outdated`; another reader of the session gets `403 forbidden`, a
    session the user cannot read `404 not_found`) for a session that `allowed` admits, else
    `409 orchestrator_unavailable` with `detail.reason`. The hub records the time on the session
    (`session.orchestrator_at`, audit `session.orchestrator`) and hints the session's device (`session.orchestrator`).
@@ -16,12 +17,14 @@ agents, none is replaced). The flow at the hub:
 3. **Approval**: the browser shows the pairing (`view`, `GET /v1/sessions/{id}/orchestrator`), checks `device_sig`
    and the keys against `fp`, runs the login ceremony tagged with the pairing and confirms with `POST /v1/me/agents`
    exactly like every pairing (`store.confirm` calls `check_confirm`: only the task owner, only while the session is
-   still allowed; like every confirmation it revokes no other agent of the user).
-4. **Handover** (`store_handover`, `POST /v1/agent-pairings/{id}/orchestrator-handover`): the browser stores the
-   handover sealed to the session's key with the owner's signature over it (`orchestrator_handover_text`), checked
-   here under the owner's registered identity; the device is hinted and fetches it (`device_view`,
-   `GET /v1/device/sessions/{id}/orchestrator`); the runner checks the signature under the owner's key from its
-   verified log before it passes the handover into the VM. The tool in the VM claims as a remote agent does.
+   still allowed; like every confirmation it revokes no other agent of the user). The owner's agent with full access
+   does the same checks and confirms with its own key; the session's agent then ends with it (ADR-5003).
+4. **Handover** (`store_handover`, `POST /v1/agent-pairings/{id}/orchestrator-handover`): who confirmed the pairing
+   stores the handover sealed to the session's key with their signature over it (`orchestrator_handover_text`), checked
+   here under the owner's registered identity, or under the key of the agent that confirmed (`confirmed_by`); the
+   device is hinted and fetches it (`device_view`,
+   `GET /v1/device/sessions/{id}/orchestrator`); the runner checks the signature under the key of
+   the same signer from its verified log before it passes the handover into the VM. The tool in the VM claims as a remote agent does.
 5. **End** (`end_session`, called by every session transition into `stopped`, `failed` or `suspended` - a suspended
    VM holds no keys -, in its transaction): every confirmed or active orchestrator of the session is revoked
    (`session_ended`), an open pairing of it is deleted - except the hosted orchestrator's main session that ended by
@@ -87,6 +90,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.db.kept import Read
+from agent_hub.device.features import LOG_AGENT_CHAIN, announced
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import taskstate
@@ -287,19 +291,31 @@ def _audit(
 
 
 def request(
-    connection: Connection, user: UUID, session_id: UUID, now: datetime, *, person: bool
+    connection: Connection,
+    user: UUID,
+    session_id: UUID,
+    now: datetime,
+    *,
+    person: bool,
+    step: Callable[[], None] | None = None,
 ) -> tuple[dict[str, Any], UUID | None]:
     """Record the task owner's request (module docstring, step 1); the answer of `view` and the device to hint. While
     the session has a live pairing (open, confirmed or active) the request is answered unchanged and nobody is hinted:
-    the browser continues with that pairing."""
+    the browser continues with that pairing. `step` is given for the owner's agent with full access (ADR-5003): it
+    decides in this transaction, once the rows are locked, whether the agent may still take the step, and the session's
+    device must read an agent's signature (`409 peer_outdated`)."""
     found = _owned(connection, user, session_id, person=person)
     allowed(found)
+    if step is not None and not announced(connection, found.device, LOG_AGENT_CHAIN):
+        raise HubError("peer_outdated", detail={"devices": [str(found.device)]})
     if _live(_newest(connection, session_id), now) is not None:
         unchanged()
         return _view(connection, found, now), None
     # the session row after the global audit lock and its task's row, the one order of `agent_hub.sessions.taskstate`:
     # a session's transition holds the audit lock and waits for this row
     taskstate.lock_task(connection, found.task)
+    if step is not None:
+        step()
     connection.execute("UPDATE hub.session SET orchestrator_at = %s WHERE id = %s", (now, session_id))
     _audit(
         connection,
@@ -486,16 +502,36 @@ def _user_key(connection: Connection, user: UUID) -> bytes:
     return bytes(row[0])
 
 
+def _signer_key(connection: Connection, user: UUID, confirmed_by: UUID | None) -> bytes:
+    """The key the handover is signed with: the user's, or that of the agent that confirmed the pairing (ADR-5003)."""
+    if confirmed_by is None:
+        return _user_key(connection, user)
+    row = connection.execute(
+        "SELECT sig_pub FROM hub.agent WHERE id = %s AND user_id = %s AND state = 'active'", (confirmed_by, user)
+    ).fetchone()
+    if row is None:
+        raise HubError("signature_invalid")
+    return bytes(row[0])
+
+
 def store_handover(
-    connection: Connection, user: UUID, pairing_id: UUID, *, ct: bytes, sig: str, now: datetime, person: bool
+    connection: Connection,
+    user: UUID,
+    pairing_id: UUID,
+    *,
+    ct: bytes,
+    sig: str,
+    now: datetime,
+    person: bool,
+    step: Callable[[], None] | None = None,
 ) -> tuple[dict[str, Any], UUID | None]:
     """Store the handover of a confirmed session pairing of the user (module docstring, step 4): `404
     pairing_unknown` for anything but a confirmed session pairing of the user before its claim deadline,
     `409 orchestrator_unavailable` once the session may no longer be the orchestrator, `401 signature_invalid` unless
-    `sig` is the user's signature over `orchestrator_handover_text`; a repeat with the same values is unchanged, other
-    values are `409 id_conflict`. The answer and the device to hint (None for a repeat)."""
+    `sig` is the signature over `orchestrator_handover_text` by who confirmed the pairing (`_signer_key`); a repeat with
+    the same values is unchanged, other values are `409 id_conflict`. `step` as in `request`. The answer and the device to hint (None for a repeat)."""
     row = connection.execute(
-        "SELECT session_id, handover_ct, handover_sig FROM hub.agent WHERE id = %s AND user_id = %s"
+        "SELECT session_id, handover_ct, handover_sig, confirmed_by FROM hub.agent WHERE id = %s AND user_id = %s"
         " AND state = 'confirmed' AND session_id IS NOT NULL AND expires_at > %s FOR UPDATE",
         (pairing_id, user, now),
     ).fetchone()
@@ -509,7 +545,7 @@ def store_handover(
     ct_text = b64u_encode(ct)
     try:
         signed = agent_format.orchestrator_handover_text(ct_text, str(pairing_id), str(session_id))
-        agent_format.verify_text(_user_key(connection, user), sig, signed)
+        agent_format.verify_text(_signer_key(connection, user, row[3]), sig, signed)
     except CryptoError:
         raise HubError("signature_invalid") from None
     answer = {"pairing_id": str(pairing_id), "session_id": str(session_id)}
@@ -519,6 +555,8 @@ def store_handover(
             raise HubError("id_conflict")
         unchanged()
         return answer, None
+    if step is not None:
+        step()
     connection.execute(
         "UPDATE hub.agent SET handover_ct = %s, handover_sig = %s WHERE id = %s", (ct, sig_raw, pairing_id)
     )

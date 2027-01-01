@@ -577,7 +577,7 @@ describe('agentsPlanner and agentAddOf', () => {
   });
 
   it('carries the chain of an agent another agent confirmed with its certificate (ADR-5003)', () => {
-    const chain = [{ cert: 'f', gen: 1, id: uuid7(), pub: { kem: 'k1', sig: 's1' } }];
+    const chain = [{ cert: 'f', gen: 1, id: idOf('root'), pub: { kem: 'k1', sig: 's1' } }];
     const proof = { cert: 'c', alongside: true, access: 'full', chain };
     const body = { type: 'agent_add', subject: 'bot', user: 'me', gen: 2, pub: { kem: 'k', sig: 's' }, ...proof };
     const log = { entries: [{ body }] } as unknown as VerifiedLog;

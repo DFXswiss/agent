@@ -20,10 +20,9 @@ from agent_core.signing import b64url_encode
 from agent_hub.crypto.bundle import passkey_slot, seal_bundle
 from agent_hub.crypto.ids import uuid7
 from agent_hub.release import text
-from tests.platform.hub.agents import test_orchestrator as orchestrator_suite
-from tests.platform.hub.agents.route_parity_cases import case, confirmation, lead
+from tests.platform.hub.agents.route_parity_cases import case, lead
 from tests.platform.hub.agents.route_parity_stage import Stage
-from tests.platform.hub.agents.support import gesture_client, new_agent, stored_agent
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.deploy.support import Bench
 from tests.platform.hub.hostbridge import test_hostbridge as hostbridge_suite
 from tests.platform.hub.merging.support import VERSION, grant
@@ -67,24 +66,6 @@ class OwnSignature:
 
 
 # --- group A: agents, sign-in and keys --------------------------------------------------------------------------------
-
-
-@case("writer", session_refused=True)
-def orchestrator_make(stage: Stage) -> None:
-    """A session of the person's private organization made an orchestrator, and its handover."""
-    suite, person, client = orchestrator_suite, stage.person, stage.actor.browser
-    device = stage.world.device("platform")
-    task, session = suite.insert_session(stage.hub, stage.private, person, device)
-    scene = suite.Scene(stage.world, stage.desk.fleet, person, stage.private, device, task, session)
-    client.post(scene.path, json={})
-    agent = new_agent(stage.hub)
-    keys = scene.device_client().post("/v1/device/orchestrator-pairings", json=suite.registration(scene, agent))
-    assert keys.status_code == 200, keys.text
-    made = confirmation(stage, agent, person, "session")
-    confirmed = gesture_client(stage.hub, UUID(person.id), agent.agent_id).post("/v1/me/agents", json=made.body)
-    assert confirmed.status_code == 200, confirmed.text
-    body = suite.handover_body(scene, agent, made.secret, signer=stage.actor.identity)
-    client.post(f"/v1/agent-pairings/{agent.agent_id}/orchestrator-handover", json=body)
 
 
 @case("writer", session_refused=True)

@@ -94,7 +94,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: (the agent's own key signs every request and its state holds the unlocked identity, also for an account of an agent alone: there is no sign-in step)
   - State: n/a
 - Action: recover
-  - Screen: screens/recover (an account without a passkey takes its account to this computer with the recovery code, KOR-62; a person's recovery registers a new passkey)
+  - Screen: screens/recover (an account without a passkey takes its account to this computer with the recovery code, KOR-62; a person's recovery registers a new passkey; the tool lets a new agent in beside the passkeys, ADR-5003 section 6)
   - Command: `recover --hub`
   - State: done
 - Action: sign-out
@@ -1266,8 +1266,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: session-orchestrator
   - Screen: screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6)
-  - Command: (defect to be opened, group A, ADR-4749 A3: the hub refuses every agent the request and the handover; an agent with full access reads the state with `api GET /v1/sessions/{session}/orchestrator`)
-  - State: n/a
+  - Command: `session orchestrator --session` (the agent confirms and signs with its own key, ADR-5003 section 5; the state is `api GET /v1/sessions/{session}/orchestrator`)
+  - State: done
 - Action: orchestrators-claim
   - Screen: – (agent only: which orchestrator of the user runs the passes, ADR-2807)
   - Command: `mission claim take|renew|handover|release|show`
@@ -1290,8 +1290,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: hosted-orchestrator-start
   - Screen: screens/orchestrator (opening it finds the user's one hosted orchestrator or creates its task in the private organization on first use - the hub refuses a second one - and approves its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-763)
-  - Command: (defect to be opened, group A, ADR-4749 A3: the hub takes the approval of a main orchestrator only from the person's browser session)
-  - State: n/a
+  - Command: `api POST /v1/tasks` with `orchestrator`, then `session orchestrator --session` for its session (ADR-5003 section 5)
+  - State: done
 - Action: release-reviews
   - Screen: screens/github-pull (the release review and the security review of a release pull request, one button each; pull-request-records.md, "How a release is recorded")
   - Command: (defect to be opened, group B, ADR-4749 B6: the tool has no command of its own yet; the hub takes the start from an agent with full access as from its person, `api POST /v1/tasks` with `release_review`, and refuses only the agent of a session; the state is `api GET /v1/orgs/{org}/release-reviews`)
@@ -2509,10 +2509,10 @@ Every request is audited with its agent for its user.
 - Actions: passkey-remove, agents-revoke, credentials-rotate, the confirmation of a held message, mail or session, the settings of those confirmations, org-trust (`org catch-up --trust`), and members-invite, members-admit and members-role with the role `admin`
   - Hosted orchestrator: allowed, like a local agent: the hub takes the step at once with the agent's own proof, audits it with agent and person and tells the person; an agent that acts as a session is refused (`403 forbidden`)
   - Reason: ADR-5003, E-107
-- Actions: the approval keys of a release to production, agents-pair (confirm), session-orchestrator
+- Actions: the approval keys of a release to production
   - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
   - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
-  - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; superseded by E-107, to be opened for both by groups A and B (ADR-4749 section 4)
+  - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; superseded by E-107, to be opened for both by group B (ADR-4749 section 4)
 - Actions: passkey-add, recovery-new, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
   - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by groups A and D (ADR-4749 A4, A6 and D4)
@@ -2580,7 +2580,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: action:telegram-link
   - Way without a person: `telegram link` gives the code and the link to the bot; the code is sent to the bot from the Telegram account to be linked, an account at Telegram outside the platform (ADR-706): Telegram names the bot only the account that sent it;
-    it needs the hosted orchestrator, whose session the passkey of the person's browser approves (hosted-orchestrator-start: the handover is signed with the user's identity key, which no agent holds), so an account of an agent alone gets the error no_device with the reason no_orchestrator – defect to be opened, group A, ADR-4749 A3
+    it needs the hosted orchestrator, whose session the person's browser or their agent with an identity of its own approves (hosted-orchestrator-start, ADR-5003); the agent that registered an account of an agent alone holds the account's identity and approves none, so it gets the error no_device with the reason no_orchestrator
   - Kind: outside
 - Step: next:wait_needs_request
   - Way without a person: `telegram link` answers the code at once, without a wait, and the agent follows the request with `telegram link --request <request_id> --wait 60`; the code is sent to the bot from the Telegram account to be linked, an account at Telegram outside the platform (ADR-706)

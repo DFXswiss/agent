@@ -11,7 +11,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -160,6 +160,30 @@ def test_recover_checks_the_finish(home: Home, monkeypatch: pytest.MonkeyPatch) 
     answers = {"/v1/recovery/begin": begun.answer(), "/v1/recovery/finish": {"user_id": begun.user, "agent_id": "x"}}
     script(monkeypatch, lambda method, path, body: answers[path])
     assert refusal(lambda: recover(home, begun.code)).fields["reason"] == "response_invalid"
+
+
+@pytest.mark.parametrize("person", [True, False])
+def test_recover_beside_a_passkey_keeps_the_code(home: Home, monkeypatch: pytest.MonkeyPatch, person: bool) -> None:
+    """The code of an account with a passkey stays the person's (ADR-5003); an account of an agent alone gets a new one."""
+    begun = Begun()
+
+    def hub(method: str, path: str, body: Any) -> dict[str, Any]:
+        if path == "/v1/recovery/begin":
+            return begun.answer()
+        return {"user_id": begun.user, "agent_id": body["agent"]["agent_id"]}
+
+    def call(self: Any, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        assert (method, path) == ("GET", "/v1/agent/me")
+        return {"identity": "user", "migrate": person}
+
+    script(monkeypatch, hub)
+    monkeypatch.setattr(alone.Account, "call", call)
+    monkeypatch.setattr(alone, "recovery_new", lambda account, environ: {"recovery_code": "new"})
+    found = recover(home, begun.code)
+    assert home.load()["agent_id"] == found["agent_id"]
+    assert {key: found[key] for key in found if key.startswith("recovery")} == (
+        {"recovery_code_kept": True} if person else {"recovery_code": "new"}
+    )
 
 
 def test_register_and_recover_never_replace_a_pairing_silently(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -393,7 +417,7 @@ def test_an_agent_with_full_access_confirms_with_its_own_key(home: Home) -> None
     assert (done["agent_id"], done["confirmed_by"]) == (pairing.pairing_id, account.agent_id)
     [posted] = account.posted
     assert "bundle_ct" not in posted
-    chain = account.confirming_chain()
+    chain = account_module.Account.confirming_chain(cast(Any, account))
     assert [link["id"] for link in chain] == [account.agent_id]
     proven: dict[str, Any] = {
         "agent_id": pairing.pairing_id,

@@ -76,6 +76,7 @@ from agent_platform import (
     repos,
     rules,
     security,
+    sessionorchestrator,
     sessions,
     sprints,
     starts,
@@ -140,6 +141,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     community.register,
     messages.register,
     alone.register,
+    sessionorchestrator.register,  # after `sessions` and `alone`: joins the group `session`
     ownmac.register,
     window.register,
     connector.register,

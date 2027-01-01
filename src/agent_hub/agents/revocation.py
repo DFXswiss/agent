@@ -37,8 +37,8 @@ _ACTIVE = (
 def revoke_agents(context: HubContext, user: UUID, agent_id: UUID | None, by: Principal | None = None) -> list[UUID]:
     """Revoke the agent `agent_id` of the user (`404 not_found` for an unknown or foreign one) and with it the agents it
     confirmed (`agents.lineage`), or every confirmed or active agent of the user for None; the IDs revoked now (an agent
-    revoked before is not repeated). `by` is who asked for it: the person's agent with full access takes the step with its own proof, decided before the revocation, which
-    may end that agent itself (`agents.steps`, ADR-5003)."""
+    revoked before is not repeated). `by` is who asked for it: the person's agent with full access takes the step with
+    its own proof, decided before the revocation, which may end that agent itself (`agents.steps`, ADR-5003)."""
     from agent_hub.requests import store as requests  # noqa: PLC0415 - the requests module imports the agents' store
 
     now = context.clock()

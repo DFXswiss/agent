@@ -7,8 +7,9 @@
 - `POST /v1/me/agents` (browser session; agent of an account without a passkey): the user confirms with the session
   of the pairing-tagged login (the passkey gesture). The new agent joins the user's other orchestrators; none of them
   is revoked (ADR-432, `store.confirm`). The agent of an account without a passkey (an account of an agent alone,
-  KOR-62) confirms another agent, with no gesture; the agent of an account with a passkey gets
-  `403 forbidden`, an own-identity agent too (it holds no identity that could sign a certificate). The new form
+  KOR-62) confirms another agent, with no gesture; so does an own-identity agent with full access, with its own key
+  (ADR-5003: the new agent ends with it). An agent that still holds the identity of a person with a passkey gets
+  `403 forbidden`. The new form
   (ADR-082 section 2) carries `gen`, `cert`, `user_ct`, `batches` and `cred_wraps` instead of `bundle_ct`; the
   confirmation and every batch are stored in one transaction (`agents.identity.apply_batches`) and
   the log frames are published after the commit. The old form (`bundle_ct`) is `409 client_outdated` for a browser.
@@ -30,12 +31,12 @@
 
 The main orchestrator on platform hardware (ADR-082 section 6, `agents/orchestrator.py`):
 
-- `POST /v1/sessions/{session}/orchestrator` (browser session of the task owner only; an agent `403 forbidden`):
+- `POST /v1/sessions/{session}/orchestrator` (the task owner's browser session or agent with full access, ADR-5003):
   the request; `GET` the same path (the task owner's browser session or agent with full access, not the agent of a
   session): the session's device, `available`/`reason` and the pairing with `device_sig`.
 - `POST /v1/device/orchestrator-pairings` (device of the session): the keys the session drew, with `device_sig`.
-- `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` (browser session of the task owner only): the
-  handover sealed to the session's key with the owner's signature `sig`.
+- `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` (the same two): the handover sealed to the session's
+  key with the signature `sig` of who confirmed the pairing.
 - `GET /v1/device/sessions/{session}/orchestrator` (device of the session): the owner, whether keys are requested
   and the pairing with the stored handover.
 The device is hinted (`session.orchestrator {session_id}`) after the request and after the handover.
@@ -48,9 +49,11 @@ The device is hinted (`session.orchestrator {session_id}`) after the request and
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Annotated, Any, cast
 from uuid import UUID
 
+import psycopg
 from fastapi import Request
 from pydantic import Field, StrictInt, StringConstraints
 
@@ -74,6 +77,7 @@ from agent_hub.orgs.routes import publish_append
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
+Connection = psycopg.Connection[Any]
 router = HubRouter()
 
 B64u64Sig = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{85}[AQgw]$")]
@@ -471,11 +475,21 @@ async def create_account(body: accounts.AgentAccountCreate, context: Context) ->
     return await asyncio.to_thread(accounts.create, context, body)
 
 
-def _person(principal: Principal) -> tuple[UUID, bool]:
-    """The user and whether the request comes from the user's browser session. Only the person may make a session the
-    main orchestrator (ADR-082 section 6.4): an agent gets the browser's answer up to the check of the resource and
-    then `403 forbidden` (`orchestrator.request`, `store_handover`)."""
-    return _session_user(principal), principal.kind == "session"
+def _person(connection: Connection, principal: Principal) -> bool:
+    """Whether the caller may make a session the main orchestrator like the person: the person's browser session, or
+    the person's agent with full access and an identity of its own (ADR-5003). An agent that still holds a copy of the
+    person's identity converts itself first; the agent of a session is refused (`orchestrator.request`)."""
+    own = principal.kind != "agent" or principal.attributes.get("own_identity") is True
+    return own and store.full_access(connection, principal)
+
+
+def _step(  # noqa: PLR0917 - who takes which step on what
+    connection: Connection, principal: Principal, act: str, target: object, now: datetime, notices: list[Notification]
+) -> Callable[[], None] | None:
+    """The agent's step on `target`, taken inside the act (`agents.steps.taken`); None for the person's session."""
+    if principal.kind != "agent":
+        return None
+    return lambda: notices.extend(steps.taken(connection, principal, act, target, now))
 
 
 def _hint(device: UUID | None, session_id: str) -> None:
@@ -484,9 +498,18 @@ def _hint(device: UUID | None, session_id: str) -> None:
 
 
 def _request(context: HubContext, principal: Principal, session_id: UUID) -> dict[str, Any]:
-    user, person = _person(principal)
+    user, now = _session_user(principal), context.clock()
+    notices: list[Notification] = []
     with transaction(context.pool) as connection:
-        answer, device = orchestrator.request(connection, user, session_id, context.clock(), person=person)
+        answer, device = orchestrator.request(
+            connection,
+            user,
+            session_id,
+            now,
+            person=_person(connection, principal),
+            step=_step(connection, principal, "session_orchestrator", session_id, now, notices),
+        )
+    publish_rows(notices, context.pool)
     _hint(device, answer["session_id"])
     return answer
 
@@ -549,16 +572,29 @@ async def device_orchestrator(session: str, principal: ActiveDevice, context: Co
 def _store_handover(
     context: HubContext, principal: Principal, pairing_id: str, body: OrchestratorHandover
 ) -> dict[str, Any]:
-    user, person = _person(principal)
+    user, now = _session_user(principal), context.clock()
+    notices: list[Notification] = []
     try:
         key = _uuid(pairing_id)
     except HubError:
         raise HubError("pairing_unknown") from None
     ct = _sealed(body.ct, "/ct")
     with transaction(context.pool) as connection:
+        person = _person(connection, principal)
+        if person and principal.kind == "agent":
+            # the audit lock and the agent's row before the pairing's (`agents.fullaccess`, Locks)
+            fullaccess.require_active_full(connection, principal)
         answer, device = orchestrator.store_handover(
-            connection, user, key, ct=ct, sig=body.sig, now=context.clock(), person=person
+            connection,
+            user,
+            key,
+            ct=ct,
+            sig=body.sig,
+            now=now,
+            person=person,
+            step=_step(connection, principal, "orchestrator_handover", key, now, notices),
         )
+    publish_rows(notices, context.pool)
     _hint(device, answer["session_id"])
     return answer
 

@@ -1,7 +1,7 @@
 """The agents between a person and an agent that another agent of the person confirmed (ADR-5003).
 
-`hub.agent.confirmed_by` names the agent that confirmed a pairing, null where the person did. Following it up to an agent
-the person confirmed gives the chain that proves such an agent's certificate (`agent_hub.crypto.agent.chained_access`):
+`hub.agent.confirmed_by` names the agent that confirmed a pairing, null where the person did. Following it up to an
+agent the person confirmed gives the chain that proves such an agent's certificate (`agent_hub.crypto.agent.chained_access`):
 each agent's certificate is the signature of the one before it, the first one's the person's. The hub reads the chain
 from its rows, never from a request.
 

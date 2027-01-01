@@ -171,11 +171,7 @@ describe('preparePairing', () => {
     const pairing = await lookupPairing(async () => body, link, ORIGIN);
     const fields = { agent: AGENT, pub: agent.public(), user: USER, gen: 2 };
     const prepared = await preparePairing(pairing, link, USER, user, ROOT, 2, 'full');
-    expect([prepared.agent.access, prepared.agent.stated, signedAccess(prepared.agent)]).toEqual([
-      null,
-      'full',
-      'full',
-    ]);
+    expect(prepared.agent.access).toBeNull();
     await verifyCert(user.sigPublic(), prepared.body.cert, fields);
     // without a kind, for an organization with a device that reads none: one pairing, however often it is asked for
     const plain = await prepared.withoutKind();

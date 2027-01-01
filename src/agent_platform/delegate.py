@@ -5,14 +5,14 @@ Two kinds of accounts delegate. One that holds the user's identity (mode "user")
 agent of an account of an agent alone when it confirms a further agent (`agents confirm`, `alone.py`) and an agent
 paired before ADR-082 when it converts itself (`convert.py`). An agent with full access and its own identity (mode
 "own") signs with its own key when it confirms a further agent (ADR-5003): the certificate names it (`v: 4`, `via`), the
-entry carries the `chain` to the user's signature, and the new agent ends with it. `delegation` builds what `POST /v1/me/agents` (new form) and `POST /v1/agent/identity`
-carry:
+entry carries the `chain` to the user's signature, and the new agent ends with it. `delegation` builds what
+`POST /v1/me/agents` (new form) and `POST /v1/agent/identity` carry:
 
 - `cert`: the signature of the user, or of the confirming agent, over the certificate text of the agent's ID, keys and
   generation;
 - `user_ct`: the user's public keys and the certificate sealed to the agent under the handover secret `r`;
-- `batches`: per organization of `GET /v1/me` one append batch `agent_add` by the same signer with the wraps the batch builder
-  makes (`batch.build_batch`): every epoch the user holds of every scope it reads, to the agent; the entry is added
+- `batches`: per organization of `GET /v1/me` one append batch `agent_add` by the same signer with the wraps the batch
+  builder makes (`batch.build_batch`): every epoch the user holds of every scope it reads, to the agent; the entry is added
   `alongside` (ADR-432): the user's other agents stay, none is replaced or revoked;
 - `cred_wraps`: every epoch of the user's `CK` the account holds, wrapped to the agent.
 
@@ -65,19 +65,27 @@ def _batch(account: Account, org: str, add: dict[str, object]) -> Body:
 
 
 def delegation(
-    account: Account, *, agent_id: str, pub: dict[str, str], gen: int, user_ct: str | None = None, secret: bytes
+    account: Account,
+    *,
+    agent_id: str,
+    pub: dict[str, str],
+    gen: int,
+    user_ct: str | None = None,
+    secret: bytes,
+    access: str = agent_crypto.ACCESS_FULL,
 ) -> Body:
     """`{gen, cert, user_ct, batches, cred_wraps}` for the agent `agent_id` with the keys `pub` (module docstring);
-    `user_ct` given keeps a sealed anchor made before (a repeat must send the same one)."""
+    `user_ct` given keeps a sealed anchor made before (a repeat must send the same one). `access` is the kind of access
+    an agent's own signature names (ADR-5003): `session` for an agent made from a session."""
     user = account.user_id
     proof: dict[str, object] = {}
     if account.identity is not None:
         cert = agent_crypto.sign_cert(account.identity.sig, agent_id, pub, user, gen)
     else:
-        full, chained = agent_crypto.ACCESS_FULL, agent_crypto.CERT_VERSION_CHAINED
-        proof = {"access": full, "chain": account.confirming_chain()}
+        chained = agent_crypto.CERT_VERSION_CHAINED
+        proof = {"access": access, "chain": account.confirming_chain()}
         cert = agent_crypto.sign_cert(
-            account.agent.sig, agent_id, pub, user, gen, version=chained, access=full, via=account.agent_id
+            account.agent.sig, agent_id, pub, user, gen, version=chained, access=access, via=account.agent_id
         )
     kem = b64u_decode(pub["kem"], 32)
     if user_ct is None:

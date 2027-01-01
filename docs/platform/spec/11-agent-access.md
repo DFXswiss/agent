@@ -238,7 +238,7 @@ implementations check them.
     Stores the account without a passkey and the agent `active` (§5.5)
 - Endpoint: `POST /v1/recovery/finish` with `agent`
   - Auth / right: anon (KOR-62)
-  - Request → Response: `{user_id,challenge,proof,agent:{agent_id,pub,bundle_ct,label_ct,claim_hash,method,agent_sig}}` → `{user_id,agent_id}`; `proof` over the recover text (§3); only for an account without a passkey (else `403 forbidden`, nothing consumed); a wrong signature `401 signature_invalid` (the challenge is used up as for a person)
+  - Request → Response: `{user_id,challenge,proof,agent:{agent_id,pub,bundle_ct,label_ct,claim_hash,method,agent_sig}}` → `{user_id,agent_id}`; `proof` over the recover text (§3); on an account with a passkey the other agents, the passkeys and the code stay (ADR-5003 section 6); a wrong signature `401 signature_invalid` (the challenge is used up as for a person)
 - Endpoint: `GET /agents.md`
   - Auth / right: anon (not under `/v1/`)
   - Request → Response: the guide for AI agents of the web build (emitted from its one source `src/agent_platform/guide.md`, ADR-492), `text/markdown`
@@ -353,12 +353,11 @@ The invitation and the limits of a registration apply as for a person.
 4. Move to another computer (`recover --hub`, the recovery code on stdin): `POST /v1/recovery/begin`, the recovery slot
    opened with `KEK_rec`, fresh agent keys and own `r`, `POST /v1/recovery/finish` with `agent` and the recover text
    signed by the identity and the new agent key.
-   The hub refuses an account with a passkey (`403 forbidden`, before the
-   challenge is used), else makes the new agent the active main orchestrator in one transaction (the previous one
-   revoked, `replaces` set, its streams closed), marks the proof ceremony used, audits `auth.recovery {step: finish}`
+   The hub makes the new agent an active main orchestrator in one transaction and, on an account without a passkey, revokes the previous one (`replaces` set, its streams closed).
+   It marks the proof ceremony used, audits `auth.recovery {step: finish}`
    and `agent.register {agent, method}` and notifies the user (`recovery_finished`, target the new agent).
    The tool
-   stores the state and replaces the recovery code at once (`PUT /v1/me/bundles/recovery`, `recovery new`).
+   stores the state and replaces the recovery code at once (`PUT /v1/me/bundles/recovery`, `recovery new`); on an account with a passkey the code stays the person's (`recovery_code_kept`).
 5. A further orchestrator without the code: the new agent starts a remote pairing (`pair --remote`, §5.4);
    the current agent runs `agents confirm --link --code`, which does what the page does (link and hub agree, the typed
    agent code matches, identity, label and handover sealed with a fresh `r`) and `POST /v1/me/agents` signed with its
@@ -548,13 +547,13 @@ An event stays open meanwhile and goes with the first pass afterwards.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
 It is superseded by E-107: the groups of ADR-4749 open each of these steps to the agent's own signature, and [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened the first ones.
-**A step an agent with full access takes itself** (ADR-5003): confirming an agent, revoking an agent or all of them, removing a passkey, rotating the credential key, the owner's confirmations of a held message, mail or session and their settings (`agents.scope.FULL_ACCESS_STEPS`), confirming an organization (`trust`) and making an admin.
+**A step an agent with full access takes itself** (ADR-5003): confirming an agent, making a session a main orchestrator with its handover, revoking an agent or all of them, removing a passkey, rotating the credential key, the owner's confirmations of a held message, mail or session and their settings (`agents.scope.FULL_ACCESS_STEPS`), confirming an organization (`trust`) and making an admin.
 The agent's signed request is its proof: the signature binds the act, its target and its body, and its nonce is used once.
 The route asks `agents.fullaccess.require_active_full` again in its own transaction with the agent's row locked, so an agent revoked since the request came in takes no step; the audit holds `agent.proof` with `proof: agent_key`, the person and the agent, and the person is told after the commit (`agents.steps.taken`).
 An agent that acts as a session is refused them (`403 forbidden`).
 
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` only with the person's single-use confirmation of exactly that request.
-These steps are removing an approval key, a key bundle, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
+These steps are removing an approval key, a key bundle, and an act of the person on GitHub (ADR-3819).
 The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
 Before confirming, the person sees the step, its target and the decisive fields of its body (`fields`: the top-level booleans, integers, nulls and UUIDs, for example `allow` or `confirm`, and the defaults the handler fills in for a field the body leaves out), because for several steps the body is the decision itself.
 For an act on GitHub the person sees the act whole (`act`), and the confirmation carries the request their browser signed for it, which only the hub uses.
@@ -1705,7 +1704,7 @@ in with another one; `claude service install` syncs once first and installs noth
     In such an account several agents may hold the account's identity (the registering agent holds it by design, ADR-082 §7); revoking one of them ends its access at the hub but does not take back its copy of the identity: the remedy is the recovery with the code, which moves the account to the recovering agent and revokes the others, and a rotation of the identity once it exists (roadmap).
     Same class as the row "stolen agent key" for persons, without a person to notice
 - Attacker: Agent of a person's account tries the passkey-free paths
-  - Protection, the built state and to be opened (ADR-4749 A1 and A6): `POST /v1/me/agents` by an agent and `recovery/finish` with `agent` are refused for an account with a passkey (`403 forbidden`); the last passkey of an account cannot be removed (`last_passkey`), so an agent cannot turn a person's account into one without a passkey
+  - Protection, since ADR-5003: `POST /v1/me/agents` takes only an agent with full access that signs with its own key, and what it confirmed ends with it; `recovery/finish` with `agent` takes only the identity's proof, which the recovery code opens; the last passkey of an account cannot be removed (`last_passkey`), so an agent cannot turn a person's account into one without a passkey
   - Residual risk: –
 
 ## 10. Tests
@@ -1750,7 +1749,7 @@ handover; E2E-50 against the real hub and web client.
 
 Account of an agent alone (KOR-62, ADR-071): vectors of §3 (account and recover texts, their signatures, unknown
 methods) in all three implementations; hub: `POST /v1/agent-accounts` with a platform and an org invitation, every
-refusal, the identical repeat, the orphan job, `recovery/finish` with `agent` (replacement, passkey account refused
+refusal, the identical repeat, the orphan job, `recovery/finish` with `agent` (replacement, beside the passkeys of a person
 with the ceremony kept, wrong signatures, rollback on a taken key), `POST /v1/me/agents` by the agent of an account
 without and with a passkey; tool: `register --own-account`, `recover`, `agents confirm` against the real hub (the whole
 journey: register, private org, team org, a second agent through an org invitation, a person joining, the move, the

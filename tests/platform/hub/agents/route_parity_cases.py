@@ -20,6 +20,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import LOG_POLICY
 from tests.platform.hub import subscription_addresses
 from tests.platform.hub.agents import own
+from tests.platform.hub.agents import test_orchestrator as orchestrator_suite
 from tests.platform.hub.agents.route_parity_stage import Side, Stage
 from tests.platform.hub.agents.route_parity_table import Role
 from tests.platform.hub.agents.support import (
@@ -28,6 +29,7 @@ from tests.platform.hub.agents.support import (
     certificate,
     gesture_client,
     handover,
+    new_agent,
     stored_agent,
 )
 from tests.platform.hub.automation import support as automation
@@ -548,8 +550,8 @@ GENERATION = 2
 
 def confirmation(stage: Stage, agent: TestAgent, by: Actor, access: str = "full") -> Handover:
     """The confirmation of a further agent of the person by `by`, the person or the person's agent with its own
-    certificate and chain (ADR-5003), for the kind of access the hub gives it: the agent enters the log of each organization of the person, with its copies of
-    the keys."""
+    certificate and chain (ADR-5003), for the kind of access the hub gives it: the agent enters the log of each
+    organization of the person, with its copies of the keys."""
     person, recipient, acting = stage.person, own.agent_actor(stage.hub, agent), None
     if by.kind == "agent":
         [joined] = [
@@ -596,6 +598,35 @@ def agent_connect(stage: Stage) -> None:
         # the person's fresh sign-in for exactly this pairing; the agent signs with its own key
         client = stage.also(gesture_client(stage.hub, UUID(stage.person.id), agent.agent_id))
     client.post("/v1/me/agents", json=made.body)
+
+
+def made_orchestrator(stage: Stage, access: str = "session") -> tuple[orchestrator_suite.Scene, TestAgent, Any]:
+    """A session of the person's private organization made an orchestrator by the one who acts, up to the handover."""
+    everywhere(stage)
+    person, client = stage.person, stage.actor.browser
+    device = stage.world.device("platform")
+    task, session = orchestrator_suite.insert_session(stage.hub, stage.private, person, device)
+    scene = orchestrator_suite.Scene(stage.world, stage.desk.fleet, person, stage.private, device, task, session)
+    client.post(scene.path, json={})
+    agent = new_agent(stage.hub)
+    keys = scene.device_client().post(
+        "/v1/device/orchestrator-pairings", json=orchestrator_suite.registration(scene, agent)
+    )
+    assert keys.status_code == 200, keys.text
+    made = confirmation(stage, agent, stage.actor, access)
+    if not stage.as_agent:
+        client = stage.also(gesture_client(stage.hub, UUID(person.id), agent.agent_id))
+    client.post("/v1/me/agents", json=made.body)
+    return scene, agent, made
+
+
+@case("writer", session_refused=True, apart=frozenset({"membership_entry"}))
+def orchestrator_make(stage: Stage) -> None:
+    """A session made an orchestrator, and its handover, signed by the one who confirmed it. The entry carries the
+    chain of an agent's confirmation as in `agent_connect`."""
+    scene, agent, made = made_orchestrator(stage)
+    body = orchestrator_suite.handover_body(scene, agent, made.secret, signer=stage.actor.identity)
+    stage.actor.browser.post(f"/v1/agent-pairings/{agent.agent_id}/orchestrator-handover", json=body)
 
 
 @case("writer", session_refused=True)

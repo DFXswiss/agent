@@ -406,21 +406,7 @@ def confirm(
     in this transaction that it is one (`agents.steps.taken`). It gives no gesture and never the old form; the
     certificate is its own signature over the chain the hub's rows give (`check_own`), and the row names it
     (`confirmed_by`), so the new agent ends with it (`revoke_tree`)."""
-    if confirming is not None:
-        if body.own is None:
-            raise HubError("client_outdated")
-        lock_user(connection, user)
-    elif by_agent:
-        lock_user(connection, user)
-        if has_passkey(connection, user):
-            raise HubError("forbidden")
-    else:
-        approval_session(connection, user, key_id, body.pairing_id, now)
-        if body.bundle_ct is not None:
-            # a browser confirms after a passkey login: the old form would hand the identity of a person to the
-            # agent (ADR-082 section 9.10); the old tab reloads
-            raise HubError("client_outdated")
-        lock_user(connection, user)
+    _admit(connection, user, key_id, body, now, by_agent=by_agent, confirming=confirming)
     row = connection.execute(
         "SELECT state, user_id, expires_at, bundle_ct, label_ct, claim_hash, remote, handover_ct, gen, cert, user_ct,"
         " kem_pub, sig_pub, session_id FROM hub.agent WHERE id = %s FOR UPDATE",
@@ -483,6 +469,34 @@ def confirm(
     return Confirmed(changed=True, remote=remote, pub=pub)
 
 
+def _admit(
+    connection: Connection,
+    user: UUID,
+    key_id: str,
+    body: Confirmation,
+    now: datetime,
+    *,
+    by_agent: bool,
+    confirming: UUID | None,
+) -> None:
+    """Who may confirm, and in which form (`confirm`); the user's lock is held afterwards."""
+    if confirming is not None:
+        if body.own is None:
+            raise HubError("client_outdated")
+        lock_user(connection, user)
+    elif by_agent:
+        lock_user(connection, user)
+        if has_passkey(connection, user):
+            raise HubError("forbidden")
+    else:
+        approval_session(connection, user, key_id, body.pairing_id, now)
+        if body.bundle_ct is not None:
+            # a browser confirms after a passkey login: the old form would hand the identity of a person to the
+            # agent (ADR-082 section 9.10); the old tab reloads
+            raise HubError("client_outdated")
+        lock_user(connection, user)
+
+
 def _check_session(connection: Connection, user: UUID, session_id: UUID | None, *, by_agent: bool) -> None:
     """The confirmation of an orchestrator session's pairing (none for another pairing): the person, or the person's
     agent with full access (ADR-5003; `403 forbidden` for the agent of an account without a passkey, ADR-082 section
@@ -504,7 +518,7 @@ def _raw(value: object) -> bytes | None:
     return None if value is None else bytes(cast(bytes, value))
 
 
-def check_own(  # noqa: PLR0917 - a certificate and what it is checked against
+def check_own(
     connection: Connection,
     user: UUID,
     agent_id: UUID,
@@ -630,8 +644,8 @@ def agent_keys(connection: Connection, agent_id: UUID) -> tuple[bytes, bytes] | 
 def agent_authors(connection: Connection, agent_ids: list[UUID]) -> dict[str, dict[str, Any]]:
     """The public description of own-identity agents (also revoked ones, whose messages stay readable): the agent's
     keys, generation and certificate and its user with the user's signing key (readers check the certificate and
-    show "Agent of <user>", ADR-082 section 1), with `chain` where another agent confirmed it (ADR-5003); `moderator` is its user's role, as moderation is its user's and a
-    moderator's agent cannot be muted."""
+    show "Agent of <user>", ADR-082 section 1), with `chain` where another agent confirmed it (ADR-5003); `moderator` is
+    its user's role, as moderation is its user's and a moderator's agent cannot be muted."""
     rows = connection.execute(
         "SELECT a.id, a.user_id, a.kem_pub, a.sig_pub, a.gen, a.cert, i.sig_pub, m.user_id IS NOT NULL FROM hub.agent a"
         " JOIN hub.user_identity i ON i.user_id = a.user_id"

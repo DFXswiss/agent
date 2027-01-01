@@ -82,6 +82,8 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
 
 FULL_ACCESS_STEPS: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/me/agents"): "agent_confirm",
+    ("POST", "/v1/sessions/{session}/orchestrator"): "session_orchestrator",
+    ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): "orchestrator_handover",
     ("DELETE", "/v1/me/agents"): "agents_revoke",
     ("DELETE", "/v1/me/agents/{agent_id}"): "agent_revoke",
     ("DELETE", "/v1/passkeys/{credential_id}"): "passkey_remove",
@@ -111,12 +113,8 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "sessions and automation never sign, the person's approvals stay with the person",
     ("PUT", "/v1/me/bundles/{slot}"): "replaces a sealed key bundle of the account (its recovery): the account's "
     "security stays with the person",
-    ("POST", "/v1/sessions/{session}/orchestrator"): "makes a session a main orchestrator: the person's passkey "
-    "approval (ADR-082 section 6.4)",
     ("POST", "/v1/orgs/{org}/person-acts"): "acts on GitHub as the person past the platform's conditions (ADR-3819): "
     "the person confirms exactly this act, and their browser signs it; no agent signs one",
-    ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): "hands a session's orchestrator the user's "
-    "identity: the person's passkey approval (ADR-082 section 6.4)",
 }
 """The writes an agent paired to a platform session may not call, beyond `EXCEPTIONS` and - but for the hosted
 orchestrator - `FULL_ACCESS_STEPS` (ADR-1528 section 3): each one needs the person's passkey or authenticator, guards

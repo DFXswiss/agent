@@ -107,31 +107,28 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group A: agents, sign-in and keys
 
-ADR-5003 opened A1, A2, A5, A8, A9, A11, A12 and the rotation of the credential key (A7).
+ADR-5003 opened A1, A2, A3, A5, A8, A9, A11, A12, the rotation of the credential key (A7) and the recovery to a new agent (A6).
 
-- **A3, making a session the main orchestrator, its handover, and the first start of the hosted orchestrator.**
-  Place: `agents/orchestrator.py:215` and `:503`, `agents/scope.py:111` and `:115`.
-  Blocks: `POST /v1/sessions/{session}/orchestrator` and `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` for every agent, also after the confirmation.
-  Set by: ADR-082 sections 6.4 and 8, [ADR-320](320-hosted-orchestrator.md) section 2, [ADR-763](763-one-hosted-orchestrator-per-user.md).
 - **A4, adding a passkey.**
   Place: `agents/scope.py:63` and `:64`, `auth/register.py:148` and `:187`; the command `passkey add` only opens the settings page.
   Blocks: `POST /v1/passkeys/register/begin` and `/finish` for every agent, and in the session of the hosted orchestrator the command as well (`src/agent_platform/relay.py:76`).
   Set by: ADR-056 section 4, ADR-563 section 10.5.
-- **A6, the recovery code and the recovery to a new agent.**
-  Place: `agents/scope.py:65`, `auth/recovery.py:229`; the command `recovery new` opens the settings page for an agent with an identity of its own.
-  Blocks: `POST /v1/me/recovery/begin` for every agent, and `POST /v1/recovery/finish` with an agent on an account with a passkey.
+- **A6, a new recovery code.**
+  Place: `agents/scope.py:65`; the command `recovery new` opens the settings page for an agent with an identity of its own.
+  Blocks: `POST /v1/me/recovery/begin` for every agent.
   In the session of the hosted orchestrator the tool refuses `recovery new` altogether (`src/agent_platform/relay.py:77`).
-  Set by: ADR-056 section 4, ADR-1528 section 3, [ADR-071](071-agent-own-account.md) section 3.
+  Why it is not open yet, with the attack: ADR-5003 section 8.
+  Set by: ADR-056 section 4, ADR-1528 section 3.
 - **A7, replacing the key bundle of a passkey or of the recovery code.**
   Place: `agents/scope.py:97`.
   Blocks: `PUT /v1/me/bundles/{slot}` until the confirmation.
-  Why it is not open yet, with the attack: [ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) section 6.
+  Why it is not open yet, with the attack: [ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) section 8.
   Set by: ADR-1528 section 3, ADR-1750 section 5.
 - **A10, the step confirmation itself.**
   Place: `agents/scope.py:67`, `stepconfirm/gate.py:255`.
   Blocks: `POST /v1/me/step-confirmations/{confirmation_id}/confirm` for every agent.
   Set by: ADR-1750 section 5.
-  It goes once no step is left behind it (ADR-5003 section 6).
+  It goes once no step is left behind it (ADR-5003 section 8).
 
 #### Group B: production
 

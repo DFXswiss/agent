@@ -328,7 +328,7 @@ The hub is operated as exactly one process
   - Right: anon
   - Request → Response: `{user_id,challenge,proof}` → `{ceremony_id,options}` (registration of a new passkey; continue with `register/finish`, then login).
     A `recovery` ceremony carrying `hub_value` (the proof ceremony of `recovery/begin`) is refused by `register/finish` with `400 ceremony_invalid` before it is consumed (KOR-01, A-14).
-    With `agent` (an account without a passkey, KOR-62): `proof` over the recover text and the new agent becomes the main orchestrator → `{user_id,agent_id}` (`11-agent-access.md` §4, §5.5)
+    With `agent` (KOR-62, ADR-5003): `proof` over the recover text and the new agent becomes a main orchestrator; only on an account without a passkey it replaces the others → `{user_id,agent_id}` (`11-agent-access.md` §4, §5.5)
 - Endpoint: `POST /v1/session/end`
   - Right: user
   - Request → Response: `{}` → `{}`
@@ -1433,7 +1433,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: task:write
   - Request → Response: `{action:"interrupt"|"stop"}` → `{}`; the hint `session.control` may be lost, so neither action depends on it (CONTROL-DELIVERY): `stop` moves a session with a device to `stopping` at once (every reconcile of the device stops it), an `interrupt` of a `working` session stays in the device state (`interrupt_at`) while the turn it was sent to lasts
 - Endpoint: `POST /v1/sessions/{session}/orchestrator`, `GET` the same
-  - Right: owner (the request: browser session of the task owner only; the `GET` also the owner's agent with full access, never the agent of a session)
+  - Right: owner (the task owner's browser session or their agent with full access and its own identity, ADR-5003; never the agent of a session)
   - Request → Response: the session as the user's main orchestrator on DFX hardware (KOR-57, ADR-082 §6): request → `{session_id,device_id,available,reason,requested_at,pairing}`, `409 orchestrator_unavailable`; `11-agent-access.md` §4 and §11
 - Endpoint: `GET /v1/sessions/{session}`
   - Right: task:read

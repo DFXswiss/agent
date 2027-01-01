@@ -28,8 +28,12 @@ proof; `agent_sig` covers the same text. A valid proof makes the new agent the u
 same transaction (`agents.store.install`, the previous one revoked), marks the proof ceremony used, audits
 `auth.recovery {step: finish}` and `agent.register {agent, method}`, notifies the user (`recovery_finished`, target
 the new agent) and answers `{user_id, agent_id}`. The agent then replaces the recovery code with its signed request
-(`PUT /v1/me/bundles/recovery`). An account with an active passkey is `403 forbidden` for this form before anything
-is consumed: its main orchestrator changes only with the person's passkey approval (concept idea 34).
+(`PUT /v1/me/bundles/recovery`).
+
+An account with an active passkey recovers to a new agent in the same form (ADR-5003): whoever proves the identity
+there could register a passkey and be the person, so an agent is less than what the same proof already gives. Nothing of
+the person is touched: the new agent comes beside the others (no agent revoked), and every passkey and the recovery
+code stay. The agent converts itself to an identity of its own before its first command (ADR-082 section 5).
 
 The used registration ceremony is what then allows the browser session signed in with the passkey it registered to
 replace the recovery slot with a new recovery code once (`PUT /v1/me/bundles/recovery {bundle_ct, new_recovery_id}`,
@@ -226,8 +230,6 @@ def finish(context: HubContext, body: RecoveryFinish) -> dict[str, Any]:
         if found is None:
             raise HubError("ceremony_invalid")
         ceremony_id, sig_pub = found
-        if agent is not None and agents.has_passkey(connection, user_id):
-            raise HubError("forbidden")
         if agent is None:
             try:
                 verify_proof(bytes(sig_pub), body.user_id, challenge, body.proof)
@@ -244,7 +246,8 @@ def finish(context: HubContext, body: RecoveryFinish) -> dict[str, Any]:
         elif agent is not None:
             connection.execute("UPDATE hub.ceremony SET used_at = %s WHERE id = %s", (now, ceremony_id))
             agents.lock_user(connection, user_id)
-            replaced = agents.install(connection, user_id, agent, now, replace=True)
+            alone = not agents.has_passkey(connection, user_id)  # the person's other agents stay (module docstring)
+            replaced = agents.install(connection, user_id, agent, now, replace=alone)
             _audit(connection, user_id, "finish", "ok", now)
             audit_register(connection, user_id, agent.agent_id, now, {"method": cast(RecoveryAgent, body.agent).method})
             notices = recovery_notice(connection, user_id, now, str(agent.agent_id))

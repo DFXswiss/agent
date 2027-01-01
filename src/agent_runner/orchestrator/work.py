@@ -25,9 +25,11 @@ stored) writes nothing.
 
 `handover(env, session_id, pairing_id)` - only for this device's own `registered` pairing of the session: the
 session view of the hub (`GET /v1/device/sessions/{id}/orchestrator`) must name this session, its task owner and this
-pairing with a stored handover `{ct, sig}`, and `sig` must verify under the task owner's signing key **from the
-verified log** over `orchestrator_handover_text(ct, pairing, session)`; anything else is `handover_refused` and nothing
-reaches the guest. The handover goes into the VM unopened with the owner's public keys from the log; the row is
+pairing with a stored handover `{ct, sig}`, and `sig` must verify over `orchestrator_handover_text(ct, pairing,
+session)` under the signing key **from the verified log** of who confirmed the pairing (`_signer`): the task owner, or
+the owner's agent with full access that signed the certificate of the session's agent (ADR-5003; the log names it, never
+the hub); anything else is `handover_refused` and nothing reaches the guest. While the log here does not hold the entry
+of the session's agent yet, an agent's handover is refused, and the hub lists it again. The handover goes into the VM unopened with the owner's public keys from the log; the row is
 `handed_over`.
 
 `revoked(env, session_id, pairing_id)` - the hub revoked this device's pairing. While the session goes on (replaced, or
@@ -59,6 +61,7 @@ from agent_runner.crypto import agent as agent_format
 from agent_runner.crypto import fields
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.log.state import OrgState, Principal
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.orchestrator import store
@@ -255,10 +258,26 @@ async def handover(env: OrchestratorEnv, session_id: str, pairing_id: str) -> st
     return _done(env, session_id, "handed_over")
 
 
+def _signer(state: OrgState, owner: Principal, pairing_id: str) -> Principal:
+    """Who signs the handover of the pairing: the owner, or - where the verified log says that an agent confirmed the
+    session's agent (`via`, ADR-5003) - that agent, while it is an active agent of the owner with full access."""
+    joined = state.principals.get(pairing_id)
+    if joined is None or not joined.via:
+        return owner
+    found = state.principals.get(joined.via[-1])
+    if found is None or not (joined.active and found.active):
+        raise CryptoError("signature_invalid")
+    if joined.parent != owner.id or found.parent != owner.id or found.access != agent_format.ACCESS_FULL:
+        raise CryptoError("signature_invalid")
+    return found
+
+
 async def _verified(env: OrchestratorEnv, session: LocalSession, pairing_id: str) -> dict[str, Any] | str:
-    """The guest's handover request when the hub's handover is the task owner's signed one, else the refusal."""
+    """The guest's handover request when the hub's handover is signed by who confirmed it (`_signer`), else the
+    refusal."""
     assert session.owner_id is not None  # fit
-    owner = env.book.log(session.org_id).state.member(session.owner_id)
+    state = env.book.log(session.org_id).state
+    owner = state.member(session.owner_id)
     view = await env.hub.request("GET", f"/v1/device/sessions/{session.id}/orchestrator")
     found = _handover_of(view, session, pairing_id)
     if found is None:
@@ -266,7 +285,7 @@ async def _verified(env: OrchestratorEnv, session: LocalSession, pairing_id: str
     ct, sig = found
     try:
         text = agent_format.orchestrator_handover_text(ct, pairing_id, session.id)
-        agent_format.verify_text(b64u_decode(owner.sig, 32), sig, text)
+        agent_format.verify_text(b64u_decode(_signer(state, owner, pairing_id).sig, 32), sig, text)
     except CryptoError:
         return "signature_invalid"
     return {

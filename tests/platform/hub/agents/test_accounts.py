@@ -560,26 +560,57 @@ def test_the_recovery_code_makes_a_new_agent_the_main_orchestrator(hub: HubHarne
     assert (again.status_code, again.json()) == (400, {"error": "ceremony_invalid"})
 
 
-def test_an_account_with_a_passkey_cannot_recover_with_an_agent(hub: HubHarness) -> None:
+def test_the_recovery_code_lets_a_new_agent_in_beside_the_persons_passkey_and_agents(hub: HubHarness) -> None:
+    """ADR-5003 (A6): the code of an account with a passkey opens it to a new agent; the passkey, the other agent and the
+    code stay, and the person is told."""
     browser = FakeBrowser(hub)
     person = browser.register(seed_invite(hub))
+    user = uuid.UUID(person.user_id)
+    other = stored_agent(hub, user)
+    before = rows(hub, "SELECT credential_id, removed_at FROM hub.passkey WHERE user_id = %s", user)
     started = begin(hub, person.recovery_code)
     identity = opened(started, person.recovery_code)
-    body = recover_body(started, identity, moved_agent(hub, person.user_id))
+    agent = moved_agent(hub, person.user_id)
+    body = recover_body(started, identity, agent)
     response = hub.anon.post("/v1/recovery/finish", json=body)
-    assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
-    assert agent_row(hub, uuid.UUID(body["agent"]["agent_id"])) is None
+    assert (response.status_code, response.json()) == (
+        200,
+        {"user_id": person.user_id, "agent_id": str(agent.agent_id)},
+    )
+    added, kept = agent_row(hub, agent.agent_id), agent_row(hub, other.agent_id)
+    assert added is not None
+    assert kept is not None
+    assert (added["state"], added["replaces"], kept["state"]) == ("active", None, "active")
+    assert rows(hub, "SELECT credential_id, removed_at FROM hub.passkey WHERE user_id = %s", user) == before
+    notices = rows(hub, "SELECT kind, org_id, ref FROM hub.notification WHERE recipient_id = %s", user)
+    assert ("agent.account_change", None, f"recovery_finished::{agent.agent_id}") in notices
+    # it converts itself first: until then it holds a copy of the identity
+    me = agent.client(hub).get("/v1/agent/me").json()
+    assert (me["identity"], me["migrate"]) == ("user", True)
+    # the challenge is used up, and the code is still the person's
+    again = hub.anon.post("/v1/recovery/finish", json=recover_body(started, identity, moved_agent(hub, person.user_id)))
+    assert (again.status_code, again.json()) == (400, {"error": "ceremony_invalid"})
+    assert (
+        hub.anon.post("/v1/recovery/begin", json={"recovery_id": recovery_id(person.recovery_code)}).status_code == 200
+    )
+
+
+def test_a_recovery_to_an_agent_needs_the_persons_own_identity(hub: HubHarness) -> None:
+    """Neither another person's identity nor a request altered to other agent keys lets an agent in; the person, their
+    passkey and their agents are untouched, and the proof is used up."""
+    browser = FakeBrowser(hub)
+    person, stranger = browser.register(seed_invite(hub)), browser.register(seed_invite(hub))
+    for altered in (False, True):
+        started = begin(hub, person.recovery_code)
+        identity = opened(started, person.recovery_code)
+        agent, signer = moved_agent(hub, person.user_id), identity if altered else stranger.identity
+        body = recover_body(started, identity, agent, id_signer=signer)
+        if altered:
+            body["agent"]["pub"] = moved_agent(hub, person.user_id).identity.public()
+        response = hub.anon.post("/v1/recovery/finish", json=body)
+        assert (response.status_code, response.json()) == (401, {"error": "signature_invalid"})
+        assert agent_row(hub, agent.agent_id) is None
     assert audit(hub, "agent.register") == []
-    # nothing was consumed: the same challenge still takes the person's proof
-    challenge = b64url_decode(started["challenge"]) or b""
-    proof = {
-        "user_id": started["user_id"],
-        "challenge": started["challenge"],
-        "proof": sign_proof(identity.sig, started["user_id"], challenge),
-    }
-    finished = hub.anon.post("/v1/recovery/finish", json=proof)
-    assert finished.status_code == 200, finished.text
-    assert set(finished.json()) >= {"ceremony_id", "options"}
 
 
 @pytest.mark.usefixtures("generous")

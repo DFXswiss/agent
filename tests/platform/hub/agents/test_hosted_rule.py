@@ -196,16 +196,13 @@ def test_the_orchestrator_exceptions_are_pinned() -> None:
     `EXCEPTIONS` - the passkey, the account's security and the person's approvals; the laptop bridge's handler refuses
     a session's agent itself (`hostbridge.service.require_personal`), so its routes are no entry."""
     assert frozenset(ORCHESTRATOR_EXCEPTIONS) == {
-        ("POST", "/v1/me/agents"),
         ("POST", "/v1/me/approval-passkeys/register/begin"),
         ("POST", "/v1/me/approval-passkeys/register/finish"),
         ("DELETE", "/v1/me/approval-passkeys/{credential_id}"),
         ("POST", "/v1/workgroups/{wg}/deploy-targets"),
         ("POST", "/v1/deploy-targets/{id}/signatures"),
         ("PUT", "/v1/me/bundles/{slot}"),
-        ("POST", "/v1/sessions/{session}/orchestrator"),
         ("POST", "/v1/orgs/{org}/person-acts"),
-        ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"),
     }
     assert all(reason.strip() for reason in ORCHESTRATOR_EXCEPTIONS.values())
     for method, path in ORCHESTRATOR_EXCEPTIONS:

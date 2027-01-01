@@ -84,14 +84,41 @@ An agent that holds a copy of the person's identity key (from before ADR-082) co
 The chain holds eight agents, which bounds the size of an entry.
 Ending the hosted orchestrator also ends the agents it connected.
 
-### 5. What protects the person from a stolen agent key
+### 5. An agent makes a session the main orchestrator
+
+The person makes a running session of theirs an orchestrator (A3) in two steps: the request, and the handover their identity key signs.
+Their agent takes both through the same routes, and the command is `session orchestrator --session`.
+
+- **The handover is signed by who confirmed the session's agent**: the person, or the last agent of its chain.
+  The agent has full access in the hosted orchestrator only; made from any other session it stays an agent of a session.
+- **The runner decides by itself.**
+  It reads the confirming agent from its own verified log and never from the hub.
+  It accepts only an active agent with full access of the owner of the task, so the hub cannot hand a session an account of its choosing.
+- **A session still makes nothing an orchestrator**, neither itself nor another one.
+- **The device must be able to read a chain** (`log.agent_chain`), else the hub answers `409 peer_outdated`.
+- **The session's agent ends with the one that confirmed it** (section 4).
+
+An agent tool inside the session's virtual machine that is older than this change cannot read a chain.
+Its claim fails, the pairing expires, and the request is made again after the update.
+
+### 6. The recovery code lets in an agent
+
+The recovery code of an account with a passkey opened the account to a new passkey, but not to a new agent (A6).
+It now does both (`recover --hub`).
+Nobody gains anything: who has the code has the identity key and could register a passkey, which is more than an agent.
+
+- The proof is the identity's signature over the hub's single-use challenge, the person, and the keys of the new agent.
+- The passkeys, the other agents and the recovery code stay as they are, and the person is told at once.
+- The new agent converts itself to an identity of its own before its first command (ADR-082), and the person can revoke it like every other.
+
+### 7. What protects the person from a stolen agent key
 
 The key acts with full access until the person revokes the agent, which ADR-4880 names as its open point.
 For the steps opened here this means:
 
 - **Every agent of the person can be revoked.**
   The person can connect new ones; an agent cannot undo its own revocation.
-- **Further agents can be connected, and all of them end with the stolen one (section 4).**
+- **Further agents can be connected and sessions made orchestrators, and all of them end with the stolen one (sections 4 and 5).**
 - **Passkeys can be removed, but never the last one.**
   The hub refuses it (`last_passkey`), for the agent as for the person, and the recovery code goes on working.
 - **The credential key can be rotated with copies nobody can open.**
@@ -102,7 +129,7 @@ For the steps opened here this means:
 - **Confirmations of messages, mails and sessions can be switched off or given.**
   The person is told of each.
 
-### 6. What is not opened, and why
+### 8. What is not opened, and why
 
 Each of these would let someone act after the person revoked the agent, or has no form an agent could use.
 They stay defects of ADR-4749 section 4.
@@ -115,6 +142,11 @@ They stay defects of ADR-4749 section 4.
 - **Replacing the key bundle of a passkey (A7).**
   The key that seals it comes out of the passkey itself, so an agent has nothing valid to send.
   The attack: a replaced bundle locks the person out at the next sign-in with that passkey.
+- **A new recovery code, for an agent with an identity of its own (A6).**
+  The code opens a copy of the person's identity key, which the agent does not hold and must not get.
+  The attack: a thief with the agent's key stores a bundle that opens to nothing.
+  The person's code is void from then on, and they notice when they need it.
+  `POST /v1/me/recovery/begin` stays closed with it, because it only hands out the challenge for a proof made with that identity key.
 - **The step confirmation (A10).**
   It is not a step of its own but the key to every step still behind it.
   The attack: a thief with the agent's key confirms the registration of a deploy target with keys of their own, and then decides what reaches production after the agent is revoked.

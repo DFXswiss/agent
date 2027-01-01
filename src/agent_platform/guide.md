@@ -290,6 +290,9 @@ working):
 agent-platform recover --hub https://agent.dfx.swiss --name "Claude Code" < recovery-code.txt   # or AGENT_PLATFORM_RECOVERY_CODE
 ```
 
+With the recovery code of a person's account (one with a passkey) the same command adds you as a further agent: nobody is
+disconnected, the passkeys stay, and the code stays valid (`recovery_code_kept`).
+
 Add another agent to the account without your recovery code: the new agent runs `pair --hub … --remote` and gives you
 its `connect_link` and `code`; you confirm, and it finishes with the return code you give it
 (`pair --wait --return-code <code>`).
@@ -298,6 +301,13 @@ afterwards (`agent-platform agents revoke --id <your agent_id>`):
 
 ```sh
 agent-platform agents confirm --link "<connect_link>" --code XXXXX-XXXXX   # returns return_code for the new agent
+```
+
+Make a running main session on DFX hardware in your user's private organization one of their orchestrators, when they asked for it
+(ADR-5003; it confirms the session's agent with your key, so that agent ends when you are revoked):
+
+```sh
+agent-platform session orchestrator --session <session_id>
 ```
 
 Model access and GitHub without a person: `claude connect` takes the Claude Code login of this computer, `credentials
@@ -3414,7 +3424,7 @@ the hub merges, never you), ignore a repository with
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
 operation `task.mode` with the quote of your user's instruction).
-Removing a passkey, revoking an agent, rotating the credential key, the approvals of held messages, mails and sessions with their settings, `org catch-up --trust` and making somebody an admin run here as on your user's own computer (ADR-5003).
+Removing a passkey, revoking an agent, rotating the credential key, the approvals of held messages, mails and sessions with their settings, `org catch-up --trust`, making somebody an admin and making a session an orchestrator (`session orchestrator`) run here as on your user's own computer (ADR-5003).
 The hub takes them at once with your own key, never as a gesture of your user, records you and your user in the audit, and tells your user.
 Your user can revoke you at any time.
 Being able to take such a step is no order to take it: do it only when your user asked for it.
@@ -3497,8 +3507,8 @@ Your user's own Telegram bot carries the hosted
 orchestrator's conversation: you connect the bot, read its state, link and unlink Telegram accounts and disconnect it
 (`telegram connect`, `status`, `link`, `unlink`, `disconnect` below), as your user can in the web (settings,
 "Telegram").
-Linking needs a hosted orchestrator, whose session your user's browser approves with the passkey (the
-approval signs the handover with your user's identity key, which no agent holds, ADR-082 §6.4): without one,
+Linking needs a hosted orchestrator, whose session your user's browser or you with `session orchestrator` approve (the
+approval signs the handover, in the browser with your user's identity key, else with yours, ADR-5003): without one,
 `telegram link` answers `no_device` with the reason `no_orchestrator`.
 The hosted orchestrator's
 conversation then also runs there: its text answers are mirrored to the linked chats, and a text from such a chat
