@@ -27,6 +27,7 @@ PENDING = (
     "20270101030500_core_branch_lock_order",
     "20270101030518_auto_merge_files_unread",
     f"20270101073000_{NAME}",
+    "20270101115900_merge_constraints_kept_rows_first",
     "20270101124500_ci_check_base",
     "20270101140428_community_reader",
     "20270101164500_step_wake_asleep",

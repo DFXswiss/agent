@@ -282,6 +282,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_count_close",),  # migration 20261227073011_audit_count_closed: moves the days that are over
             ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
+            # the task of a check of the hub's own queue (migration 20270101185500_ci_placement_task)
+            ("ci_placement_task",),
             # the stored community figures of each reader (ADR-4749, migration 20270101140428_community_reader)
             ("community_person",),
             ("community_reader_member",),
@@ -899,6 +901,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "community_reader_member",
         "community_reader_posted",
         "community_reader_removed",
+        "ci_placement_task",  # migration 20270101185500_ci_placement_task
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

@@ -924,6 +924,35 @@ def test_a_handshake_the_devices_end_cuts_off_is_named(
     assert capsys.readouterr().err.count("its handshake failed (step password, ended)\n") == 1
 
 
+def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(capsys: pytest.CaptureFixture[str]) -> None:
+    """The viewer already waits for its person's password when the upgrade fails: the command keeps that error."""
+    at_the_password = asyncio.Event()
+
+    class Refused:
+        async def __aenter__(self) -> Any:
+            await at_the_password.wait()
+            raise ConnectionRefusedError("the upgrade failed")
+
+        async def __aexit__(self, *error: object) -> None:
+            return None
+
+    def opener(port: int) -> str:
+        async def view() -> None:
+            reader, writer = await asyncio.open_connection(vnc.HOST, port)
+            writer.write(b"RFB 003.889\n\x02")
+            await reader.readexactly(12 + 2 + vnc.CHALLENGE_BYTES)
+            at_the_password.set()
+            await _until_closed(reader)
+            writer.close()
+
+        VIEWS.append(asyncio.ensure_future(view()))
+        return "viewer-double"
+
+    with pytest.raises(ConnectionRefusedError, match="the upgrade failed"):
+        _bridged(lambda url, headers: Refused(), opener)
+    assert capsys.readouterr().err.count("its handshake failed (step password, ended)\n") == 1
+
+
 @pytest.mark.parametrize("joined", [False, True])
 def test_a_connection_handled_after_the_listening_ended_gets_no_handshake(
     joined: bool, monkeypatch: pytest.MonkeyPatch

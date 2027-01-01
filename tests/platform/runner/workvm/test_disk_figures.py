@@ -19,7 +19,6 @@ import pytest
 
 from agent_runner import registry, vm_size
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vm import diskfit, tasks
 from agent_runner.workvm import capacity as workvm_capacity
@@ -35,9 +34,8 @@ GIB_BYTES = 1024**3
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    return World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    return World(dsn=migrated_dsn, tmp=tmp_path)
 
 
 def figures(world: World, free: int | None, *, ready: int = 0, agent_pool: int = 0, **settings: Any) -> dict[str, int]:
