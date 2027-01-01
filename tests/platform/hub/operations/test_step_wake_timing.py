@@ -23,6 +23,7 @@ import pytest
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_step_wake import later, main_of, newest_main, rest, step_of
 from tests.platform.hub.operations.test_task_todos_timing import BOUND_MS, V7
@@ -76,7 +77,7 @@ def _ends(ops: Ops, session: str) -> None:
     """One push with the results and the ends of `ENDS` operations of the session, which rests."""
     operations = [step_of(ops, session) for _ in range(ENDS)]
     rest(ops, session)
-    items = []
+    items: list[Json] = []
     for operation in operations:
         event = ops.scene.wg_event(ops.device, "operation.result", ref=operation)
         seq = ops.outbox.position() + 1 + len(items)
@@ -138,6 +139,6 @@ def test_the_wakes_of_a_task_are_written_within_100_ms_at_volume(
         )
         print(text)  # `pytest -s`
         job_summary(text)
-        if max(max(requests), longest.largest * 1000) > BOUND_MS:
+        if max(*requests, longest.largest * 1000) > BOUND_MS:
             over.append(text)
     assert not over, over

@@ -332,3 +332,29 @@ def test_given_up_wakes_leave_room_for_newer_pings(
     assert refs() == ["wake-1", "wake-2", "entry-1", "entry-2", "gave-up-1", "gave-up-2"]
     monkeypatch.setattr(pings, "STATE_LIMIT", 3)
     assert refs() == ["wake-1", "wake-2", "entry-1"]
+
+
+def test_more_given_up_wakes_than_a_page_holds_hide_no_newer_ping(board: Board, hub: HubHarness) -> None:
+    """More than `STATE_LIMIT` older wakes the hub gave up stay undelivered for good: the newest wake and the newest
+    whiteboard ping are listed all the same, and the given-up ones fill the rest of the page, the oldest first."""
+    scene = board.scene
+    _task, session = _session(scene)
+    given_up = pings.STATE_LIMIT + 100
+    insert = (
+        "INSERT INTO hub.session_ping"
+        " (id, session_id, kind, level, ref, created_at, attempts, gave_up_at, gave_up_reason)"
+    )
+    now = hub.clock()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            f"{insert} SELECT md5('given-up-' || n)::uuid, %s, 'operation.finished', NULL, 'given-up-' || n,"
+            " %s - make_interval(secs => 10000 - n), 3, %s, 'undelivered' FROM generate_series(1, %s) n",
+            (session, now, now, given_up),
+        )
+        for kind, level, ref in (("operation.finished", None, "wake"), ("whiteboard.entry", "workgroup", "entry")):
+            connection.execute(
+                f"{insert} VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, NULL)",
+                (new_id(), session, kind, level, ref, now, None if level else 1),
+            )
+        listed = [item["ref"] for item in pings.undelivered(connection, UUID(scene.device.id))]
+    assert listed == ["wake", "entry", *(f"given-up-{n}" for n in range(1, pings.STATE_LIMIT - 1))]
