@@ -111,7 +111,9 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
       (`steps.holds_sql`). Neither has an end of its own, and nobody takes them now. When the hold ends, the job asks
       for the wake and the ping is among the first.
     - Before and among these, wakes and whiteboard pings take turns (`place`), so each has half of a full page and the
-      room the other one leaves.
+      room the other one leaves. The ping that an open step of the session was closed counts as a wake, as it does for
+      the runner (`agent_runner.pings.wake`): its kind is the whiteboard's, its `ref` the task and no entry
+      (`agent_hub.notifications.rules.ping_asker`).
     - Of each kind every session has its turn (`turn`): the second ping of one comes after the first of every other. A
       resting session reads a whiteboard ping only with its next prompt, so in the same turn the others go first.
     - Then the newest first: the device stores a ping it was sent once, so the newest is the one it may not know yet.
@@ -124,12 +126,15 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
     return Read(
         "SELECT f.id, f.session_id, f.kind, f.level, f.ref, f.created_at FROM (SELECT t.*, row_number() OVER"
         " (PARTITION BY t.later, t.entry ORDER BY t.turn, t.entry AND t.rests, t.created_at DESC, t.id DESC) AS place"
-        " FROM (SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at, p.kind = %(entry)s AS entry,"
+        " FROM (SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at, e.entry,"
         " s.state = ANY(%(rests)s) AS rests, p.gave_up_at IS NOT NULL AS gave_up,"
         f" p.gave_up_at IS NOT NULL OR {steps.holds_sql()} AS later,"
-        " row_number() OVER (PARTITION BY p.session_id, p.kind = %(entry)s, p.gave_up_at IS NOT NULL"
+        " row_number() OVER (PARTITION BY p.session_id, e.entry, p.gave_up_at IS NOT NULL"
         " ORDER BY p.created_at DESC, p.id DESC) AS turn"
-        " FROM hub.session_ping p JOIN hub.session s ON s.id = p.session_id WHERE s.device_id = %(device)s"
+        " FROM hub.session_ping p JOIN hub.session s ON s.id = p.session_id"
+        " CROSS JOIN LATERAL (SELECT p.kind = %(entry)s AND NOT EXISTS (SELECT 1 FROM hub.task c WHERE c.id ="
+        " CASE WHEN p.kind = %(entry)s AND p.level = 'task' THEN p.ref::uuid END) AS entry OFFSET 0) e"
+        " WHERE s.device_id = %(device)s"
         " AND p.delivered_at IS NULL AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%(final)s)) t"
         " ORDER BY t.later, place, t.entry LIMIT %(limit)s) f ORDER BY f.gave_up, f.entry, f.created_at, f.id",
         {

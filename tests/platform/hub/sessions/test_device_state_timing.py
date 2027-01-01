@@ -295,7 +295,7 @@ INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, atte
 SELECT {V7}, CASE WHEN k.name = 'held' THEN l.held[1 + i %% cardinality(l.held)]
     ELSE l.free[1 + i %% cardinality(l.free)] END,
   CASE WHEN k.name = 'entry' THEN 'whiteboard.entry' ELSE 'operation.finished' END,
-  CASE WHEN k.name = 'entry' THEN 'workgroup' END, {V7}::text, %(now)s::timestamptz - make_interval(secs => i),
+  CASE WHEN k.name = 'entry' THEN 'task' END, {V7}::text, %(now)s::timestamptz - make_interval(secs => i),
   CASE WHEN k.name IN ('open', 'gave up') THEN 1 END,
   CASE WHEN k.name = 'gave up' THEN 'infinity'::timestamptz WHEN k.name <> 'entry' THEN %(now)s::timestamptz END,
   CASE WHEN k.name = 'gave up' THEN %(now)s::timestamptz END, CASE WHEN k.name = 'gave up' THEN 'undelivered' END

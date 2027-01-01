@@ -465,6 +465,27 @@ def test_every_kind_and_every_session_has_its_turn_on_a_full_page(
     assert _page(board, hub) == ["busy-wake-10", "busy-entry-10"]
 
 
+def test_the_close_of_an_open_step_is_listed_as_a_wake(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ping that a person closed a step a resting session recorded names the step's task and wakes the session:
+    newer whiteboard entries of other sessions hide it on no page, while a ping of an entry of a task stays one."""
+    step, _session_of_it = _session(board.scene)
+    _task, resting = _session(board.scene, state="idle")
+    _task, busy = _session(board.scene)
+    entry = new_id()
+    with hub.pool.connection() as connection, connection.transaction():
+        for ref in (step, entry):
+            connection.execute(
+                "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at)"
+                " VALUES (%s, %s, 'whiteboard.entry', 'task', %s, %s)",
+                (new_id(), resting, str(ref), hub.clock() - timedelta(hours=1)),
+            )
+    _waiting(hub, busy, "entry", 10, entry=True)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 2)
+    assert _page(board, hub) == [str(step), "entry-10"]
+
+
 def test_a_kind_alone_takes_the_whole_page(board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
     """The share of a kind is no fixed part: what the other kind does not need is not left empty."""
     _task, session = _session(board.scene)

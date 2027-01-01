@@ -95,7 +95,7 @@ def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, publis
         (ops.device.id, asking_task, ref)
     ]
     with ops.hub.pool.connection() as connection:
-        listed = pings.undelivered(connection, UUID(ops.device.id))
+        listed = pings.undelivered(connection, UUID(ops.device.id), ops.hub.clock())
     assert [(item["session_id"], item["ref"]) for item in listed] == [(session, ref)]
     # the person completes the task: the asking session hears of that too, once
     done = person.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"})

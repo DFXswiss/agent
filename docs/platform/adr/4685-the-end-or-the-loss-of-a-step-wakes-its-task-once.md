@@ -89,6 +89,7 @@ What the three tasks show:
 - Such a ping stays in the desired state, and the next main session takes it over, so a device that comes back still delivers it.
 - The desired state lists at most 1,000 pings of a device (`pings.undelivered_read`), and no kind and no session may hide another one for good.
   Wakes and whiteboard pings take turns, and of each kind every session has its turn, the newest ping first, since the device keeps a ping it was sent once.
+  The ping that a person closed an open step of the session counts as a wake, although its kind is the whiteboard's, because the runner wakes the session for it.
   What no session takes now gets only the room that is left: the wakes the hub gave up, and the pings of a session that holds its prompts on purpose, whose wakes stay open without an attempt and without an end.
   When the hold ends, the job asks for the wake, and its ping is among the first again.
 - Each attempt writes the audit row `session.wake` with its cause (`ended`, `carried`, `missed`, `again`), and giving up writes `session.wake_undelivered` with the reason.
@@ -160,7 +161,7 @@ What the three tasks show:
 - A step that ended costs at most one model turn more: a repeated attempt carries the same ping, the ends that wait together go out with one prompt, and a working session gets no prompt.
   Only a real result after the hub's expiry can cost a second one.
 - The device state reads the undelivered pings of the device's sessions in one statement, by `session_ping_undelivered`, and sends at most 1,000.
-  It is measured with more than a page of every kind and with successors after `runner_not_updated` (`tests/platform/hub/sessions/test_device_state_timing.py`).
+  It is measured with a full page of every kind and with successors after `runner_not_updated` (`tests/platform/hub/sessions/test_device_state_timing.py`).
 - The record reads two more lookups per refresh, by `session_ping_undelivered` and by the primary key of the device.
 - An offline or returning device adds the tasks with an open wake on it to those whose record follows, read by `session_ping_due`.
 - The search for lost operations reads the partial index `operation_executing`.
