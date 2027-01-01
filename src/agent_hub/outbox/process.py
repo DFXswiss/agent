@@ -101,6 +101,16 @@ to the first part of the push (rule 2); the route calls it again for the next pa
 3b. **Tasks once.** The tasks of the operation steps the part applied are settled after its last item, each once
    (`ItemContext.settles`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the
    scope heads. Settled per step they were most of the statements of a part, and the whole hub waits for that lock.
+3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
+   kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
+   item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
+   instead of three statements per item under the lock the whole hub waits for (ADR-1191). A kept row joins an earlier
+   append of the part on the same connection, before that one's rows, so every row keeps its place in the chain. The
+   kept rows are appended before every item of another kind and before a delivered ping is marked: what such an item
+   reads of the chain (the refused prompts a failed session leaves, `agent_hub.sessions.prompts`) holds the rows of
+   the items before it, as if each had appended its own. The first such row of a part that does not hold the lock yet
+   is appended alone and takes it, as before. When the database refuses a kept row as data, the part runs again with
+   savepoints (`SavepointsFirst`), where every row is appended by its own item.
 4. **Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
    items), then one receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` = the
    last stored item, in one statement (`RECEIPTS`) - all in the same transaction.
@@ -139,7 +149,15 @@ from uuid import UUID
 import psycopg
 import pydantic
 
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, AuditRowInvalid, append_audits
+from agent_hub.audit.chain import (
+    AUDIT_LOCK,
+    WAIT_AUDIT_LOCK,
+    AuditRow,
+    AuditRowInvalid,
+    append_audits,
+    append_held,
+    held,
+)
 from agent_hub.audit.eventbatch import BATCHED_KINDS
 from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
@@ -1032,6 +1050,8 @@ def _run_items(
                 if audits(entry.item):
                     push.before_report()
                     push.behind_shared_row()
+                if entry.item.item_kind != "audit":
+                    append_held(push.connection)  # rule 3c: its handler may read the chain
                 shared = push.shared
                 refusal = run_item(item, entry.item, parsed[seq])
                 if refusal is not None:
@@ -1052,6 +1072,19 @@ def _run_items(
         outcome.acked_through = seq
     push.before_report()  # no report ran its handlers: the lock still before the tasks, the audit rows and the heads
     return handled
+
+
+def _with_rows(push: PushContext, run: Callable[[], Handled]) -> Handled:
+    """Rule 3c: `run()`, the items of the part, with the audit rows they keep appended in one append at its end, before
+    the tasks are settled. Only a part without savepoints keeps rows. A kept row the database refuses as data ends the
+    part (`SavepointsFirst`): with savepoints every row is appended by its own item, which is then refused alone."""
+    if not push.bare:
+        return run()
+    try:
+        with held(push.connection):
+            return run()
+    except DATA_REFUSALS as error:
+        raise SavepointsFirst from error
 
 
 def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> Effects:
@@ -1191,7 +1224,10 @@ def process(
         # again `audited` may hold nothing but events by now, as another push stored the items before them: these may
         # have taken their heads already (rule 2b), behind the audit lock where they need it
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-    handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged)
+    handled = _with_rows(
+        push,
+        lambda: _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged),
+    )
     outcome = handled.outcome
     if handled.rejected:
         # `_book` waits for the audit lock: an item behind the refused one may have written a shared row (rule 2c)
