@@ -10,10 +10,10 @@ neither the hub nor the body alone and writes only when every check holds, in th
 
 1. the request was signed by the person's own identity (`Flow.person`), which is also so for what an agent asked and the
    person confirmed in their browser (`agent_hub.stepconfirm.gate.ACT`), or by the person's agent with full access
-   (ADR-4749, `_of_agent`): the verified logs of this device prove that kind for the key that signed. Nothing else of
-   the person is asked for. The hub's word alone admits no agent, so the agent of a session stays refused even by a hub
-   that lies, and a revoked one from the moment the logs show it. An agent that holds the person's identity signs with
-   it, as the person does; the hub names it in the act and judges its access there;
+   (ADR-4749, `_of_agent`): the executor takes the kind of access only from this device's own verified logs, for the
+   key that signed. Nothing else of the person is asked for. The agent of a session and a revoked agent are refused.
+   An agent that holds the person's identity signs with it, as the person does; the hub names it in the act and judges
+   its access there;
 2. the body has the form of its act (`_formed`), a re-run of the failed jobs alone with `failed_only`; the merge
    of a release of DFXswiss/agent carries the approval of the release text, which verifies as in
    `release_review` and names exactly this pull request and head, and no other act carries one (`_governed`);

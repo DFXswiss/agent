@@ -5,17 +5,18 @@ Additive: every request that was valid before is valid and means the same.
 
 - `api/org-person-acts-post.request.json`: `request` may also be a `github.person_act` the person's agent with full access signed itself.
   Such an agent names `account_id`.
-  New refusals of it: `409 peer_outdated` (the executor does not take it yet), `401 key_revoked`.
-  With `request` null the person confirms the act as before, and an agent of a session is refused as before.
-- `requests/github.person_act.request.json`: the form is unchanged; an executor from before refuses an agent's signature (`act_invalid`), so the hub asks for the runner feature first.
+  Its refusals: `409 peer_outdated` (the executor does not announce the runner feature), `401 key_revoked`.
+  With `request` null the person confirms the act, and an agent of a session is refused.
+- `requests/github.person_act.request.json`: the form is unchanged; the hub sends an agent's signed act only to an executor that announced the runner feature.
+  The executor takes the kind of access only from its own verified log.
 - `audit/pr.person_act.json`: the optional field that says an agent signed the act; the row names that agent.
 - The notification `agent.account_change` with `agent_act` names the act as `github_<act>`.
-- `api/me-agents-list.response.json`: the optional `full_access`; a hub from before leaves it out, and the client then offers nothing.
-- `release_base` no longer refuses an act in a repository the hub does not keep when its base is GitHub's default branch and neither `develop` nor `staging` exists; the codes stay.
+- `api/me-agents-list.response.json`: the optional `full_access`; where it is absent the client offers nothing.
+- `release_base` refuses an act on a pull request into `main`, `master` or `staging` of a repository the hub does not keep, unless that base is GitHub's default branch and neither `develop` nor `staging` exists; the codes stay.
 - Hub migration `20270101061500_person_pull_working_base` adds the nullable column `hub.person_pull.working_base`, and `20270101150226_person_act_agent` the nullable column `hub.person_act.agent_id`.
 - The web client writes the entry `agent_access` with `full` right after it confirmed a pairing at `/connect`, and an agent that converts itself (`POST /v1/agent/identity`) sends a certificate `v: 3` with `full`; both forms are of [ADR-4880.md](ADR-4880.md).
   Until every active device of the organization reads them the hub answers `409 peer_outdated`: the pairing stands without the entry, and the agent converts itself later.
-- `label_forbidden` is no longer answered to the main session of a hosted orchestrator for the label `ci`.
+- `label_forbidden` is the answer for the label `ci` before Review 1 to every session but the main session of a hosted orchestrator.
 
 ## Runner version
 

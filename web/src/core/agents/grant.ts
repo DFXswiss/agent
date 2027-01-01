@@ -1,7 +1,7 @@
 // The person confirms the full access of an agent (ADR-4749 group C, ADR-4880): the entry `agent_access {subject,
 // access: full}` in the verified log of every organization that names the agent and no kind of access for it, signed by
-// the person's own key. Receivers that do not trust the hub (the executor of acts on GitHub with the person's own
-// account) take an act of the agent's own key only with it; once given, nothing of the person is needed again.
+// the person's own key. The executor of acts on GitHub with the person's own account takes the kind of access only from
+// its own verified log, so it needs this entry; once given, nothing of the person is needed again.
 //
 // - `grantable(store, agentId)`: whether a log still names no kind for this active agent of the person. A log that says
 //   `session` is never changed here, and neither is an agent that any log calls revoked, whatever the hub lists.
@@ -13,8 +13,8 @@
 //
 // Only a page calls it, after the person confirmed there: `/connect` with the confirmation of the pairing itself, and
 // the dialog under "Connected agents", once for all of the person's agents whose access no log names. No job writes
-// this entry: what the hub alone says about an agent (that it is the hosted orchestrator, not one of a session) never
-// makes the browser sign it.
+// this entry: the browser signs it only after the person confirmed it on one of these two pages, and never from the list
+// of agents alone.
 import { verifiedLogs } from '../jobs/credential-rewrap';
 import type { OrgState } from '../log/state';
 import { revokedAgents } from '../log/wraps';

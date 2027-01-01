@@ -207,7 +207,7 @@ That an agent merges a release only when its person orders it is a working rule 
 - C1, the person's own act on GitHub: an agent with full access signs it itself.
   It seals `github.person_act` to the central executor, signs it with its own key and sends it to `POST /v1/orgs/{org}/person-acts` (`agents.scope.SELF_SIGNED`).
   The hub checks the agent in the transaction of the act (`agents.fullaccess`), every audit row names the agent and its person, and the person is told after the commit.
-  The central executor does not trust the hub for it: its own verified logs must name the agent's access `full`, and a revocation ends it there as soon as they show it.
+  The central executor takes the kind of access only from its own verified log, which must name it `full` and the agent as active.
   No open browser, no sign-in and no passkey of the person is needed, also not once a day.
   An agent that holds its person's identity (paired before [ADR-082](082-agent-own-identity.md), or still on that form) signs with that identity; the act names the agent (`hub.person_act.agent_id`), and the hub judges its access again before the write.
   It writes with the person's GitHub token, which the agent never receives.
@@ -216,8 +216,7 @@ That an agent merges a release only when its person orders it is a working rule 
   Two kinds of agents with a key of their own need one statement of the person under "Connected agents": one connected without a stated access, and a hosted orchestrator, which the browser starts without a dialog.
   One confirmation states the access of all of the person's agents that wait for it, in every organization the person's logs name them in (`web/src/core/agents/grant.ts`).
   Until then such an agent asks its person to confirm each act.
-  The signed record of a pairing does not stand for that statement: it names the agent, its key and its person and no kind of access (`agent_add`, `src/agent_hub/log/entries.py`), and it has the same form for an agent of an ordinary session.
-  So the central executor takes the kind only from an entry the person's key signed that names it, never from the hub's word.
+  The statement is an entry the person's key signed that names the kind of access; a record of a pairing that names no kind (`agent_add`, `src/agent_hub/log/entries.py`) is not that statement.
   The statement is one signature, like the pairing itself; nothing recurs, and it needs no passkey.
   An agent that holds its person's identity needs no statement and no person: it signs with that identity.
   While the central executor is of an older version, it takes only the person's own signature, so the agent asks for the confirmation until the platform updated it.

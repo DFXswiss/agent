@@ -5089,7 +5089,7 @@ It answers `done` with the outcome, which it also posts beside the sealed respon
 `github.person_act` (`agent_runner.github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) carries out one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
 Only a central executor carries it out (E-62); any other device answers `failed` `forbidden` before it reads anything.
 It refuses a request a session signed and a body that is not exactly the form of its act (`act_invalid`).
-A request the person's agent signed it takes only when its own verified logs name that key's access `full` (`require_full_agent`, ADR-4749 group C); the hub's word admits no agent.
+A request the person's agent signed it takes only when its own verified logs name that key's access `full` (`require_full_agent`, ADR-4749 group C).
 The merge of a release of DFXswiss/agent is not opened to such a request yet: it is open work for an agent with full access, which the pull request of group B of ADR-4749 opens together with the approval of a release.
 The runner announces it as `github.person_act_agent`.
 An act an agent only asked for reaches it signed by the person, because the person's browser signs it with the confirmation.

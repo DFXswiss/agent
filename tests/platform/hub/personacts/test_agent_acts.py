@@ -3,7 +3,7 @@ orchestrator - signs an act on GitHub with its own key, and the hub takes it lik
 
 Red on the old state: the hub took a request of the person's own key alone, so an agent waited for the person's browser.
 
-Attacks: an agent of an ordinary session, one that became a session's or was revoked between the order and the write,
+Refused: an agent of an ordinary session, one that became a session's or was revoked between the order and the write,
 another user's agent, a request signed by somebody else, one sent twice, the
 merge of a release. Each ends without an act, without a write and without a notice."""
 

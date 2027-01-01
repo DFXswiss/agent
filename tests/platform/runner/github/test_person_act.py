@@ -4,8 +4,8 @@ names the same act. GitHub's refusal, also of a right the account does not have,
 
 Red on the old state: the platform had no such request; what it refused, a person could do only on github.com.
 
-The person's agent with full access signs such a request itself (ADR-4749). The attacks: the agent of a session, one
-whose kind no log proves, a revoked one, one that brings the approval of a release."""
+The person's agent with full access signs such a request itself (ADR-4749). Refused: the agent of a session, one
+whose kind no log names, a revoked one, one that brings the approval of a release."""
 
 from __future__ import annotations
 
@@ -362,14 +362,14 @@ def removed() -> World:
 @pytest.mark.parametrize(
     ("world", "changes"),
     [
-        pytest.param(agent_world, {}, id="no kind proven, whatever the hub says"),
+        pytest.param(agent_world, {}, id="no kind in the log"),
         pytest.param(lambda: proven("session"), {}, id="the agent of a session"),
         pytest.param(proven, {"approval": {"text": "x"}}, id="with an approval"),
         pytest.param(proven, {"other": {}}, id="with a field no act has"),
     ],
 )
 def test_no_other_agent_of_the_person_acts(store_dsn: str, world: Callable[[], World], changes: Json) -> None:
-    """The hub names the act and would let it be written: the executor's own logs decide."""
+    """The executor takes the kind of access only from its own verified logs."""
     github, act, asked = GitHub(), act_of("merge"), list[Any]()
     body = {**sealed(act), **changes}
     ends(run(store_dsn, github, body, write(act), asked=asked, world=world(), **BY_BOT), "act_invalid")
