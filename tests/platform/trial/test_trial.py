@@ -4,6 +4,7 @@ GitHub, the order of its driver, its figures and its limits (`scripts/coordinato
 from __future__ import annotations
 
 import argparse
+import asyncio
 import importlib.util
 import json
 import logging
@@ -32,7 +33,7 @@ from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.http import timing
 from agent_hub.jobs import Job, runner
 from agent_hub.merging import jobs as merging_jobs
-from agent_hub.pulls import github_app
+from agent_hub.pulls import github_app, own_change, review_carry
 from tests.platform.hub.conftest import TEST_POSTGRES
 from tests.platform.hub.dfx_app.support import INSTALLATION
 from tests.platform.trial import actors, disturbances, figures, invariants, jobtext
@@ -65,6 +66,7 @@ from tests.platform.trial.github import (
     ACTIONS,
     BOT,
     DEFAULT,
+    LOGIN,
     LOST_RUNNER,
     OUR_APP,
     OUTSIDE,
@@ -77,6 +79,7 @@ from tests.platform.trial.github import (
     Run,
     UnknownRoute,
     _both,
+    blob_sha,
 )
 from tests.platform.trial.load import AuditLock
 from tests.platform.trial.memory import EXCEPT, Memory, modules, unheld
@@ -105,6 +108,54 @@ def _token(github: GitHub) -> str:
 def _ask(github: GitHub, method: str, path: str, **options: Any) -> httpx.Response:
     headers = {"Authorization": f"token {_token(github)}", **options.pop("headers", {})}
     return github.handle(httpx.Request(method, f"https://api.github.com{path}", headers=headers, **options))
+
+
+class _Reader:
+    """The client of the hub's reader, over the stand-in alone."""
+
+    def __init__(self, github: GitHub) -> None:
+        self.github = github
+
+    async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> github_app.RestAnswer:
+        answer = _ask(self.github, "GET", path, params=params or {})
+        assert answer.status_code == 200, (path, keep)
+        return github_app.RestAnswer(answer.json(), answer.headers.get("link", ""))
+
+    async def graphql(self, query: str, variables: Any = None) -> github_app.GraphQLAnswer:
+        answer = _ask(self.github, "POST", "/graphql", json={"query": query, "variables": variables}).json()
+        return github_app.GraphQLAnswer(answer["data"], github_app._issues(answer.get("errors")))
+
+
+def test_the_hub_compares_a_head_that_took_the_base_in() -> None:
+    """Red before: GitHub did not know the query for the files of both heads, nor the one for a change of the base
+    branch. Either ended the whole pass of the hub's reader, each time again, so no facts were built any more."""
+    _clock, github, repo = _world()
+    reviewed = _branch(repo, "one", {"src/trial/shared.py": "SHARED = 1\n", "src/one.py": "ONE = 1\n"})
+    pull = github.open_pull(repo, "one", "One", "", "dev-one")
+    repo.push(DEFAULT, {"src/other.py": "OTHER = 1\n"}, "Change another file.", "dev-two")
+    head = repo.take_base(pull, "dev-one")
+    ident = UUID(int=1)
+    due = review_carry.Due(ident, ident, REPO, pull.number, DEFAULT, head, 1, ident, reviewed)
+    judged = asyncio.run(review_carry.judge(cast(Any, _Reader(github)), due))
+    assert (judged.proof, judged.reason, judged.new_base) == (review_carry.PATCH, None, repo.branches[DEFAULT])
+    assert github.unknown == []
+
+
+def test_a_query_for_files_at_commits_is_answered_as_github_answers_it() -> None:
+    _clock, github, repo = _world()
+    before = repo.branches[DEFAULT]
+    after = _branch(repo, "one", {"src/one.py": "ONE = 1\n"})
+    files = [own_change.File(name, own_change.OPEN) for name in ("src/one.py", "src/trial", "README.md")]
+    answer = asyncio.run(_Reader(github).graphql(*review_carry._query(REPO, files, (before, after, "f" * 40))))
+    first, second, none = (answer.data["repository"][f"c{at}"] for at in range(3))
+    assert (first["oid"], second["oid"], none) == (before, after, None)
+    assert first["f0"] is None
+    assert second["f0"] == {"mode": 0o100644, "oid": blob_sha("ONE = 1\n")}
+    assert (first["f1"]["mode"], first["f1"]) == (0o040000, second["f1"])
+    assert first["f2"] == second["f2"] == {"mode": 0o100644, "oid": blob_sha(TREE["README.md"])}
+    assert [(issue.type, issue.path) for issue in answer.issues] == [("NOT_FOUND", ("repository", "c0", "f0"))]
+    with pytest.raises(UnknownRoute):
+        asyncio.run(_Reader(github).graphql("query($owner: String!) { x }", {"owner": LOGIN, "name": "agent"}))
 
 
 def test_a_conflict_follows_from_the_history_and_ends_with_a_merge_of_the_base() -> None:
@@ -1774,6 +1825,19 @@ def _script() -> Any:
     return script
 
 
+@pytest.mark.parametrize(
+    ("ended", "left", "over", "found"),
+    [(True, 0.0, True, (0.0, False)), (True, 2.0, True, (2.0, True)), (False, 0.0, True, (1500.0, True))],
+    ids=["observed to its end", "cut while it was observed", "cut before its last pull request ended"],
+)
+def test_only_a_trial_that_was_not_observed_to_its_end_was_cut(
+    ended: bool, left: float, over: bool, found: tuple[float, bool]
+) -> None:
+    """Red before: the clock was read once more after the figures were made, so a trial that had ended was named cut."""
+    driver = SimpleNamespace(run=lambda _until, _done: True, observe=lambda _seconds, _cut: left)
+    assert _script().watch(driver, 3600.0, lambda: over, lambda: ended) == found
+
+
 def test_the_times_of_shards_that_run_at_once_are_not_judged() -> None:
     """Red before: eight hubs shared the machine, and each was judged as if it had it for itself."""
     script = _script()
@@ -1877,6 +1941,25 @@ def test_a_refused_start_explains_only_what_follows_it() -> None:
     assert not _covered(crew, DISPATCH, 21)
     assert not _covered(crew, "agent_hub.coordinator.jobs task=x head=ab502cd failed")
     assert not _covered(crew, "agent_hub.prflow.live prflow.dispatch key=x failed ValueError('z')")
+
+
+def test_a_refused_start_explains_the_missing_start_of_its_own_head_only() -> None:
+    """Red before: nothing explained it. The hub counts a start as not carried out when one of its two workflows was
+    refused, and a late notice of the other one's run leaves it at that."""
+    crew, github, _repo = _disturbed("light_start_fails")
+
+    def missing(number: int, head: str) -> str:
+        said = "its light checks may start and none did after 120 s"
+        return f"agent_hub.prflow prflow start missing repo={REPO} number={number} head={head}: {said}"
+
+    path = f"/repos/{REPO}/actions/workflows/platform-static.yml/dispatches"
+    body = {"ref": "one", "inputs": {"pr": "5001", "head": "a" * 40}}
+    assert not _covered(crew, missing(5001, "a" * 40))
+    assert _ask(github, "POST", path, json=body).status_code == 502
+    told = missing(5001, "a" * 40)
+    assert [_covered(crew, told, after) for after in (0, 19, 21)] == [True, True, False]
+    assert not _covered(crew, missing(5001, "b" * 40))
+    assert not _covered(crew, missing(5002, "a" * 40))
 
 
 def _hub_asks(github: GitHub) -> int:
@@ -2247,6 +2330,29 @@ def test_a_set_judges_only_lines_it_wrote_itself(tmp_path: Path) -> None:
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts/coordinator_trial_all.sh"
 PASSES = {"BASH_FUNC_python%%": "() { echo 'verdict: pass'; }", "BASH_FUNC_nproc%%": "() { echo 4; }"}
 """A trial that passes and a machine of four cores, for the script."""
+
+
+def test_the_set_proof_runs_every_disturbance_within_one_test_run(tmp_path: Path) -> None:
+    """Red before: four trials were cut by their end in real time. `fast` runs alone and `all` is the longest beside it,
+    so the two decide how long the set takes; a test run has 88 minutes, the setup and the checks included."""
+    told = tmp_path / "told"
+    stubs = dict.fromkeys(("BASH_FUNC_ruff%%", "BASH_FUNC_mypy%%"), "() { :; }")
+    python = f"() {{ echo \"$*\" >> '{told}'; echo 'verdict: pass'; }}"
+    env = {**os.environ, **PASSES, **stubs, "BASH_FUNC_python%%": python}
+    found = subprocess.run(["bash", str(SCRIPT), "proof"], cwd=tmp_path, env=env, capture_output=True, check=False)
+    assert found.returncode == 0
+    parser = _script().arguments()
+    asked: dict[str, argparse.Namespace] = {}
+    for line in told.read_text(encoding="utf-8").splitlines():
+        if line.startswith("scripts/coordinator_trial.py "):
+            options = parser.parse_args(line.split()[1:])
+            assert options.profile not in asked
+            asked[options.profile] = options
+    assert asked.keys() == disturbances.PROFILES.keys()
+    beside = [options.minutes for name, options in asked.items() if name != "fast"]
+    assert [name for name, options in asked.items() if not options.beside] == ["fast"]
+    assert max(beside) == asked["all"].minutes
+    assert asked["fast"].minutes + asked["all"].minutes <= 75
 
 
 def _unwritable(root: Path, arguments: list[str], stream: str) -> int:

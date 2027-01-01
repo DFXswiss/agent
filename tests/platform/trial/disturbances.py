@@ -12,6 +12,8 @@ every result, which it does not meet or does not judge, and why.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
@@ -398,7 +400,9 @@ def _paused(crew: Crew, name: str, window: tuple[float, float]) -> Callable[[htt
 
 
 def _light_start_fails(crew: Crew, _alone: bool) -> None:
-    """Every third start of a light workflow is answered with an error, and no run begins."""
+    """Every third start of a light workflow is answered with an error, and no run begins. The hub starts two workflows
+    of a head at once and counts such a start as not carried out, though the other one runs. Until it has read that run,
+    which a lost or late notice delays, it calls the start of this head missing; of no other one."""
     asked = {"count": 0}
 
     def answer(request: httpx.Request) -> httpx.Response | None:
@@ -408,6 +412,10 @@ def _light_start_fails(crew: Crew, _alone: bool) -> None:
         if asked["count"] % 3 != 1:
             return None
         _excuse(crew, "light_start_fails", OF_LIGHT_STARTS, LATE_START)
+        inputs = json.loads(request.content).get("inputs") or {}
+        number, head = re.escape(str(inputs.get("pr"))), re.escape(str(inputs.get("head")))
+        missing = rf"^agent_hub\.prflow\S* prflow start missing repo=\S+ number={number} head={head}: "
+        _excuse(crew, "light_start_fails", missing, LATE_START)
         return httpx.Response(502, json={"message": "Bad Gateway"})
 
     _fault(crew, "a start of the light checks failed", answer)

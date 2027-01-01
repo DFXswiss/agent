@@ -103,14 +103,19 @@ case "$set" in
     check types mypy
     # a trial whose own logic is wrong proves nothing: it ends here
     check unit python -m pytest -q -p no:cacheprovider tests/platform/trial/test_trial.py --durations=0 || exit 1
-    run verdicts fast --profile fast --tasks 5 --pulls 10 --minutes 15
+    # the minutes are ends in real time, no limits of a criterion: a trial cut by one fails. fast and all follow each
+    # other and decide how long proof takes, 75 minutes at most, so that with the setup it stays inside one test run
+    run verdicts fast --profile fast --tasks 5 --pulls 10 --minutes 30
     {
+      # the longest ones first. Twelve rounds last half a virtual day whatever else there is, so all has 5 pull requests
+      # per task, enough for every disturbance; fast and full have 10
+      echo "verdicts all --profile all --tasks 5 --pulls 5 --minutes 45 --beside"
+      echo "verdicts twelve_rounds --profile twelve_rounds --tasks 1 --pulls 3 --minutes 25 --beside"
+      echo "verdicts hanging_turn --profile hanging_turn --tasks 2 --pulls 5 --minutes 25 --beside"
       [ "$set" = proof ] || echo "figures without --profile fast --tasks 5 --pulls 10 --minutes 20 --without --beside"
-      echo "verdicts all --profile all --tasks 5 --pulls 10 --minutes 30 --beside"
-      echo "verdicts twelve_rounds --profile twelve_rounds --tasks 1 --pulls 3 --minutes 15 --beside"
       echo "verdicts person --profile person --tasks 3 --pulls 5 --minutes 15 --beside"
       for profile in "${alone[@]}"; do
-        echo "verdicts $profile --profile $profile --tasks 2 --pulls 5 --minutes 12 --beside"
+        [ "$profile" = hanging_turn ] || echo "verdicts $profile --profile $profile --tasks 2 --pulls 5 --minutes 12 --beside"
       done
     } | xargs -P "$(($(nproc) * 3 / 4 + 1))" -I{} bash -c 'run {}' || unwritten=1  # 7 at once on 8 cores, 13 on 16
     [ "$set" = proof ] || run figures calibration --profile fast --tasks 100 --pulls 10 --minutes 8
