@@ -173,6 +173,8 @@ SPA_ROUTES = (
     "/o/{org}/repos/measuring/given/all",
     "/o/{org}/repos/{owner}/{name}",
     "/o/{org}/repos/{owner}/{name}/pulls",
+    # everything behind the red branches of the repository (ADR-4679)
+    "/o/{org}/repos/{owner}/{name}/branches",
     # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
     "/o/{org}/repos/{former}",
     # the former addresses of the open pull request overview (ADR-1516), which the web client leads to `/pulls`
