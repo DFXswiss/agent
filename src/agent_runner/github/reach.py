@@ -15,10 +15,12 @@ depends on what refused and on the kind of token (`client.token_kind`, from GitH
 - `403` naming that the organisation forbids "personal access token (classic)": `new_token` with a pre-filled
   fine-grained token for the owner (`fine_grained_url`);
 - `403` "Resource not accessible by ..." (the token lacks the right, typically at the first write): as a `404`;
-- `404` with an installation token of a company account's GitHub App (`client.company_app`, ADR-681 section 2), and a
-  repository that App is not installed on when its token is minted (`app.NotInstalled`, mapped by the pipeline):
-  `install_app` with `<web>/apps/<company slug>/installations/new` (`install_step`), the next step "install the App on
-  the repository";
+- a repository a company account's GitHub App is not installed on (`app.NotInstalled`, mapped by the pipeline; ADR-681
+  section 2): `install_app` with `<web>/apps/<company slug>/installations/new` (`install_step`), the next step "install
+  the App on the repository";
+- `404` with an installation token of such an App (`client.company_app`): no step here, since GitHub minted the token
+  for the repository; the App's client asks GitHub for the installation and raises `app.NotInstalled` only when GitHub
+  names none (`ops.app_client`);
 - `403` "Resource not accessible by integration" with such a token is no missing installation - the token was minted
   for the repository, so the installation reaches it - but a permission the token lacks: `permission_refusal` ends it
   `upstream_error` (never held: no connection step brings a permission) with its own sentence, which names what the
@@ -198,8 +200,6 @@ def install_step(web_url: str, slug: str, repo: str) -> dict[str, str]:
 def _missing(client: GitHubClient, repo: str, owner: str) -> dict[str, str]:
     """The step for a repository the token does not see (`404`)."""
     web = client.web_url
-    if client.company_app is not None:
-        return install_step(web, client.company_app, repo)
     if client.token_kind == "github_app":
         if client.oauth_client_id is None and client.app_slug is not None:
             return {"action": "install_app", "owner": owner, "url": f"{web}/apps/{client.app_slug}/installations/new"}
@@ -211,11 +211,14 @@ def _missing(client: GitHubClient, repo: str, owner: str) -> dict[str, str]:
 
 def next_step(client: GitHubClient, repo: str, error: GitHubError) -> dict[str, str] | None:
     """The next step of an access refusal (module docstring), or None when `error` is not one - also for a permission
-    a company account's App token lacks, which no step of a connection brings (`permission_refusal`)."""
+    a company account's App token lacks, which no step of a connection brings (`permission_refusal`), and for a `404`
+    with such a token, which alone does not say that the App is not installed (`ops.app_client` asks GitHub)."""
     owner = repo.split("/", 1)[0]
     web = client.web_url
     message = error.message.lower()
-    if client.company_app is not None and error.kind == "forbidden" and NOT_BY_INTEGRATION in message:
+    if client.company_app is not None and (
+        error.kind == "not_found" or (error.kind == "forbidden" and NOT_BY_INTEGRATION in message)
+    ):
         return None
     if error.kind == "forbidden" and error.sso:
         return {"action": "authorize_sso", "owner": owner, "url": error.sso_url or f"{web}/orgs/{owner}/sso"}

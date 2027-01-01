@@ -1213,7 +1213,10 @@ def test_the_bounds_are_pinned() -> None:
     assert redelivery.PER_HOUR / (redelivery.PER_PASS * 60 / ledger.PASS_SECONDS) == 30  # minutes for an hour's asks
     assert redelivery.PER_HOUR * 3 / 2 < 500  # the worst case at that pace, 360
     assert ledger.OWN_PER_HOUR == 1560 + 480 == 2040  # the most pages of an hour and its redeliveries' ceiling
-    assert 5000 - ledger.OWN_PER_HOUR >= 2 * ledger.BUDGET_FLOOR  # the room of the mints and the verification
+    # however often the job changes hands: 125 passes at most 29 seconds apart meet an hour, each with 13 pages
+    assert ledger.HANDED_PER_HOUR == 125 * (13 + redelivery.PER_PASS) == 2125
+    assert ledger.HANDED_PER_HOUR - 125 * 13 >= 2 * redelivery.PER_HOUR + 2  # an hour's redeliveries, two addresses
+    assert 5000 - ledger.HANDED_PER_HOUR >= 2 * ledger.BUDGET_FLOOR  # the room of the mints and the verification
 
 
 @pytest.mark.parametrize(("asked", "expected"), [(0, 120), (1, 900), (2, 7200), (3, 43200), (4, 900)])

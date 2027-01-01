@@ -940,6 +940,33 @@ RECORDS = {
         " and has given up. A prompt continues it."
     ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
+    ("blocked", "ended_early"): (
+        "The session ended its last turn with a question, an announced step or open work, and nothing continued it: the"
+        " task is not finished; a prompt starts the next turn."
+    ),
+    ("blocked", "end_unchecked"): (
+        "The session finished its turn; whether the work is finished is unknown, because nobody checked whether the"
+        " turn stopped early."
+    ),
+    ("blocked", "result_unread"): (
+        "The session finished its turn while an operation or a subagent was still at work, and has not read that result"
+        " yet; a prompt starts the next turn."
+    ),
+    ("blocked", "pull_missing"): (
+        "The session finished its turn, but it changed a repository and no pull request holds the changes; closing the"
+        " task would lose them."
+    ),
+    ("blocked", "terminal_open"): (
+        "The session finished its turn; a terminal is attached to it, so the hub does not close the task before it is"
+        " detached."
+    ),
+    ("blocked", "files_unsaved"): (
+        "The session finished its turn, but it holds files git does not; closing the task would lose them."
+    ),
+    ("blocked", "files_unknown"): (
+        "The session finished its turn; whether git holds all its files is unknown, because its computer has not said"
+        " so or a subagent is still open, so the hub does not close the task."
+    ),
 }
 """What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for
 the person at the window, by category and reason."""

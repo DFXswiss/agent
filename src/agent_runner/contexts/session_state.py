@@ -58,7 +58,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         wg_id=session.wg_id,
         at=at,
     )
-    await store.turn_ended(conn, session.id)
+    await store.turn_ended(conn, session.id, rests=body.get("state") != "idle")
     found = existing(env.context)
     if found is not None:
         found.wake.set()
