@@ -169,6 +169,7 @@ BOUNDS: dict[str, str] = {
     # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "capped:1000",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
+    "/v1/device/core-writer/{owner}/{name}": ONE,  # HOT-33 addendum of 2026-12-31 (`pulls.device_writer`)
     # ADR-2032 S9b and S9c: one pull request; pages of its comments and reviews (`ghmirror.sessionread.PAGE`, 100)
     "/v1/device/github-mirror/{owner}/{name}/pulls/{number}": ONE,
     "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments": "capped:100",

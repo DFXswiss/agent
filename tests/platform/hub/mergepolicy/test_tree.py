@@ -519,6 +519,24 @@ def test_a_pull_request_moved_to_another_base_shows_nothing_of_the_decision_for_
         assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.MET, "the hub's own rows say it"
 
 
+@pytest.mark.parametrize(("stage", "base"), [(tree.FEATURE, "main"), (tree.MAIN, "develop")])
+def test_a_new_decision_on_the_facts_of_the_old_base_shows_nothing_of_them(stage: str, base: str) -> None:
+    """Review 2 of #4664. Red before: the decision after the move names the new base while the facts it used were built
+    for the old one, so its rules, its stage and their time showed as those of the new base. The background says so with
+    a view that has no time (`evaluation.decide.view_of`)."""
+    rules = {**rules_of(stage), "base": base}
+    nothing = tree.view(tree.of_branches((), HEAD), base)
+    found = answer(source(stage, base=base, rules=rules, shown_rules=nothing, shown_at=None))
+    assert_shape(found)
+    assert (found["stage"], found["facts_built_at"]) == (tree.guessed(base), None)
+    hidden = set(tree.STAGE_RULES[tree.guessed(base)]) - {*OF_THE_ROW, *OF_THE_LINK, "merge_blockers", "merge_criteria"}
+    for code in hidden:
+        entry = path_of(found, tree.PLACES[code])[-1]
+        assert (entry["state"], entry["found"]["code"], entry["read_at"]) == (tree.UNKNOWN, "never_read", None), code
+    assert path_of(found, "path")[-1]["state"] == tree.UNKNOWN
+    assert path_of(found, "fresh_facts")[-1]["state"] == tree.RUNNING, "the facts of the new base are still to come"
+
+
 def test_a_decision_from_before_the_base_was_kept_counts_by_the_base_of_its_view() -> None:
     bare = {key: value for key, value in rules_of(tree.FEATURE).items() if key != "base"}
     given = source(rules=bare, shown_rules=tree.view(bare, "develop"), shown_at=AGED)
@@ -1173,7 +1191,8 @@ def test_nothing_the_pull_request_does_not_touch_is_needed_and_still_counts_as_m
     found = answer(source(rules=rules_of(tree.FEATURE, migrations=("pass", "untouched"))))
     entry = path_of(found, "migrations")[-1]
     assert (entry["state"], entry["found"]["code"]) == (tree.NOT_NEEDED, "migrations_untouched")
-    assert path_of(found, "files")[-1]["found"]["values"] == {"done": 3, "total": 3}
+    # the migrations, the protected paths, the two entries on rules documents (ADR-4767) and the class
+    assert path_of(found, "files")[-1]["found"]["values"] == {"done": 5, "total": 5}
 
 
 @pytest.mark.parametrize("stage", [tree.MAIN, tree.DIRECT])

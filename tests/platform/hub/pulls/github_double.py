@@ -403,15 +403,16 @@ class GitHub:
             if name.startswith(("list", "production"))
         }
 
-    @staticmethod
-    def _ref(branch: FakeBranch | None) -> dict[str, Any] | None:
+    def _ref(self, branch: FakeBranch | None) -> dict[str, Any] | None:
+        """A listed branch with the first page of its head's contexts."""
         if branch is None or branch.head_sha is None:
             return None
         rollup = None
         if branch.rollup is not None:
+            nodes, info = _page(branch.contexts, None, self.page)
             rollup = {
                 "state": branch.rollup,
-                "contexts": {"pageInfo": {"hasNextPage": False}, "nodes": branch.contexts},
+                "contexts": {"pageInfo": {"hasNextPage": info["hasNextPage"]}, "nodes": nodes},
             }
         return {"target": {"oid": branch.head_sha, "statusCheckRollup": rollup}}
 

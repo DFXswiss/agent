@@ -474,8 +474,14 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 - A total exists only where a figure with exactly the list's filters is stored, also one for the list of each task; in every other list the field `total` is absent, never null.
   The list of a task and its total read the same stored watching task, so they change together.
 - The lists by state have the order of the organization's list, newest first by GitHub's opening.
+- Every commit that changed a stored list or figure is followed by the live frame `pr_links` of the workgroup, so a client needs no timer of its own to learn of it ([E-105](../KONZEPT.md#e-105)).
+  The events `contracts/changes/PULLS-LINKS-FRAME.md` names begin a pass at once, among them a member's change of a link, another person or the end of its task, a task asked to work on it, the workgroups a company account of GitHub is enabled for, a merge obligation, an outcome, a report of a watch, an auto-merge decision, a merge order, and a pull request GitHub opened or ended.
+  Every other input of a link's stored row follows at the next pass of the job's interval, such as what time alone changes, a repository that is listed or no longer listed or whose reader fails or works again, what a failed pass left, and the main session and the device presence behind the reason of `untold`, which change too often to begin a pass.
+  A change on a link that is stored as ended follows in the walk over the ended links.
 - There is no new feature switch.
 
+Rejected: the frame `pulls` of the organization for this: every reader of the organization would then read the figures of the repositories again for each change of a link, and a client could not tell which workgroup changed.
+Rejected: the stored state inside the frame `pr_watch`: it leaves before the states are stored and says nothing of the lists a link enters or leaves, nor of the figures.
 Rejected: marks set by triggers on every input table, as `hub.core_pull.responsible_task` has them.
 The state of a link follows from more than ten tables, among them the watch and the auto-merge state that devices write all the time; a pass over the links that go on reads less and cannot miss an input.
 Rejected: a migration that works the states out: it would hold its locks for as long as the pass runs, so it writes no link's row, and the job `contexts.link_states_fill` makes and fills them.
@@ -499,6 +505,8 @@ The page `/o/:org/pulls` is an overview:
 - The figures of the linked ones: open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen.
   "With a conflict" is not repeated there, because the state "Conflict" stands above, and neither is an age.
 - With a person chosen every figure counts within one workgroup, as the hub counts a person; the workgroup tabs then stand above all of them, else above the linked ones, which alone depend on the workgroup.
+- The figures of the linked ones and every list of them on the screen are read again at the frame `pr_links` of the workgroup (section 14) and after a reconnect; the page reads them on no interval.
+- A workgroup of the address goes out with a person only once the organization's log confirms it, on the overview, on the way from a former address and on the list of every open pull request; an unknown one is said to be not found, and none takes its place.
 - What acts on a list stands on that list: "Link a pull request" on the open linked ones, the entry of the production release on the release pull requests.
 - An address with a filter, an order or a search of a former list on the page leads to that list page, and one with the fragment of a former section shows the part that took its place.
   Where it names choices of several lists, the list it opens offers a link to each other one with its choices.

@@ -3,7 +3,9 @@
 
 - **Asked** (`ask`, `POST /v1/workgroups/{wg}/coordinator-figures`, `wg:read`): the request computes nothing. It answers
   the newest stored answer to the same question while that is no older than `KEPT`; else it stores the question, once
-  while it waits, and says that it is being computed. Every task has to be one of the workgroup.
+  while it waits, and says that it is being computed. Every task has to be one of the workgroup. A workgroup stores one
+  question at a time (`ADMISSION_LOCK`), so two requests cannot both take the last of its `WAITING` places; the second
+  is answered `rate_limited` at once and comes again.
 - **Withheld** (`_seen`): the waits of the whole hub for GitHub's budget count every identity and organization, so only
   a platform admin (`platform:admin`) sees them. They are never stored with an answer, which every reader of the
   workgroup gets and the export of its organization holds: the stored figure is `withheld`, and an answer to an admin
@@ -13,6 +15,13 @@
   rows; what is longer is `cut`, and a figure it may make too small is not measured (`figures.TOO_SMALL`).
 - **Kept** (rule E-66): an answer is never changed; asking again later stores a new question beside it. A question
   whose computing failed `TRIES` times is `failed`, and may be asked again.
+
+- **As of the merge**: what a merge lacked is judged by what stood then. `hub.core_check` keeps one row per name, which
+  a run begun after the merge replaces; the mirror of GitHub keeps every run and status under an ID of its own, so the
+  one before it is read there (`_before_merge`), and the attempts of a light workflow likewise (`_light_runs`). What
+  the hub knew then but keeps nowhere is `figures.Pull.unknown`.
+- **Since when**: the waits for GitHub's budget are kept since the first hour of `hub.github_budget_hour`; a period that
+  begins earlier has no such figure (`_FIRST_HOUR`).
 
 The rows of the coordinator and the waits of a task for GitHub's budget come from `hub.audit` through the partial index
 `audit_task_driver`, by task, action and time.
@@ -33,12 +42,12 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import owners
 from agent_hub.crypto.encoding import format_time
-from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.ids import uuid7, uuid7_ms
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
 from agent_hub.orgs import rights
-from agent_hub.pulls.derive import HUB_STATUSES
+from agent_hub.pulls.derive import APART, HUB_STATUSES
 
 from . import carry, figures, light, store
 
@@ -53,6 +62,8 @@ PERIOD = timedelta(days=62)
 """The longest period of one question."""
 WAITING = 10
 """The questions of one workgroup that may wait at a time."""
+ADMISSION_LOCK = 742184694
+"""The advisory lock, with the workgroup, under which `ask` counts the waiting questions and stores one more."""
 TRIES = 3
 ROWS = 2000
 """The rows one statement reads at most; one more says that there are more."""
@@ -66,6 +77,8 @@ _NEWEST = (
     "SELECT state, asked_at, computed_at, figures FROM hub.coordinator_figures WHERE wg_id = %s AND question = %s"
     " ORDER BY asked_at DESC LIMIT 1"
 )
+_ADMIT = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s, hashtext(%s))"
+"""Without waiting: a second request at the same moment is told to come again."""
 _ASK = (
     "INSERT INTO hub.coordinator_figures (id, org_id, wg_id, question, tasks, since, until, asked_by, asked_at, state)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'asked')"
@@ -80,7 +93,8 @@ _END = "UPDATE hub.coordinator_figures SET state = %s, computed_at = %s, figures
 
 _PULLS = (
     "SELECT DISTINCT p.created_at, p.repo_id, p.number, r.full_name, r.github_id, p.head_sha, p.merged_at, p.closed_at,"
-    " p.release FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " p.release, p.review2_model FROM hub.core_pull_task ct"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
     " JOIN hub.core_repo r ON r.id = p.repo_id WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title')"
     " AND p.created_at < %s ORDER BY p.created_at, p.repo_id, p.number LIMIT %s"
 )
@@ -104,8 +118,8 @@ _CHANGES = (
     " AND kind IN ('opened', 'head', 'draft', 'review', 'merged', 'closed', 'reopened') ORDER BY at, id LIMIT %s"
 )
 _REVIEWS = (
-    "SELECT v.at, v.run, v.head_sha, v.result, v.record_id IS NOT NULL, COALESCE(s.first_working_at, s.created_at)"
-    " FROM hub.core_review v LEFT JOIN hub.pull_record c ON c.id = v.record_id"
+    "SELECT v.at, v.run, v.head_sha, v.result, v.record_id IS NOT NULL, COALESCE(s.first_working_at, s.created_at),"
+    " v.model, v.model_read FROM hub.core_review v LEFT JOIN hub.pull_record c ON c.id = v.record_id"
     " LEFT JOIN hub.session s ON s.id = c.session_id WHERE v.repo_id = %s AND v.number = %s AND v.head_sha IS NOT NULL"
     " ORDER BY v.at LIMIT %s"
 )
@@ -124,8 +138,9 @@ _CARRIED = (
 )
 _MEASURED = (
     "SELECT EXISTS (SELECT 1 FROM hub.measuring_run WHERE repo_id = %s AND number = %s AND state = 'done'"
-    " AND ended_at <= %s)"
+    " AND commit_sha = %s AND ended_at <= %s)"
 )
+"""Whether a measuring run wrote the merged head itself: a commit after it, or one before, is no measured one."""
 
 
 def _then(column: str) -> str:
@@ -150,24 +165,46 @@ _LATER = (
 """Whether the setting of the repository let Review 2 follow the merge when the pull request was merged
 (`agent_hub.automerge.mergerules`; its `FACT` knows only the present setting)."""
 _ORDERED = (
-    "SELECT created_at, head_sha, checks FROM hub.ci_start WHERE wg_id = %s AND repo = %s AND number = %s"
-    " AND state IN ('open', 'taken') AND rerun IS NOT TRUE ORDER BY created_at DESC, id DESC LIMIT %s"
+    "SELECT created_at, head_sha, checks, actor_id IS NULL FROM hub.ci_start"
+    " WHERE wg_id = %s AND repo = %s AND number = %s AND state IN ('open', 'taken') AND rerun IS NOT TRUE"
+    " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
+_RESTARTS = (
+    "SELECT i.head_sha, i.recorded_at FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s"
+    " AND (i.kind = 'ci_recover' OR (i.kind = 'ci_dispatch' AND COALESCE(i.detail ->> 'cycle', '0') <> '0'))"
+    " AND EXISTS (SELECT 1 FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key"
+    " AND split_part(x.outcome, ':', 1) IN ('stale', 'refused')) ORDER BY i.recorded_at, i.id LIMIT %s"
+)
+"""The hub's further starts of the light checks of a head that it carried out: its recovery, and the start after the
+pull request was opened again (`agent_hub.prflow.plan`)."""
 _CHECKS = (
     "SELECT name, conclusion, COALESCE(started_at, updated_at), COALESCE(completed_at, CASE WHEN status = 'completed'"
-    " THEN COALESCE(updated_at, started_at) END), workflow, github_id FROM hub.core_check WHERE repo_id = %s"
+    " THEN COALESCE(updated_at, started_at) END), workflow, github_id, kind, id FROM hub.core_check WHERE repo_id = %s"
     " AND head_sha = %s AND (kind = 'check_run' OR (kind = 'status' AND name <> ALL(%s))) LIMIT %s"
 )
 """The check runs and the commit statuses of a head without the hub's own (`HUB_STATUSES`). A status has no time of its
 completion: its last update is it."""
-_LIGHT = (
-    "SELECT DISTINCT ON (workflow_file) workflow_file, conclusion, created_at, CASE WHEN conclusion IS NOT NULL"
-    " THEN as_of END FROM hub.gh_workflow_run WHERE repository_id = %s AND head_sha = %s AND owner = %s"
-    " AND workflow_file = ANY(%s) AND created_at <= %s AND conclusion IS DISTINCT FROM 'skipped'"
-    " ORDER BY workflow_file, id DESC, attempt DESC LIMIT %s"
+_EARLIER_RUNS = (
+    "SELECT c.name, c.conclusion, CASE WHEN c.status = 'completed' THEN c.as_of END, c.id, COALESCE((SELECT"
+    " w.workflow_name FROM hub.gh_workflow_run w WHERE w.repository_id = c.repository_id AND w.check_suite_id ="
+    " c.suite_id AND w.owner = c.owner ORDER BY w.id DESC, w.attempt DESC LIMIT 1), '') FROM hub.gh_check_run c"
+    " WHERE c.repository_id = %s AND c.head_sha = %s AND c.owner = %s AND c.name = ANY(%s) AND c.as_of <= %s"
+    " ORDER BY c.id DESC LIMIT %s"
 )
-"""The newest run of each light workflow at the merged head until the merge: a check run the hub learned of by a
-delivery names no workflow."""
+_EARLIER_STATUSES = (
+    "SELECT context, CASE WHEN state <> 'pending' THEN state END, CASE WHEN state <> 'pending' THEN as_of END, id, ''"
+    " FROM hub.gh_status WHERE repository_id = %s AND sha = %s AND owner = %s AND context = ANY(%s) AND as_of <= %s"
+    " ORDER BY id DESC LIMIT %s"
+)
+"""The runs and statuses of a name as the mirror keeps them, the newest first, that stood at the merge."""
+_LIGHT = (
+    "SELECT workflow_file, id, attempt, conclusion, created_at, as_of FROM hub.gh_workflow_run WHERE repository_id = %s"
+    " AND head_sha = %s AND owner = %s AND workflow_file = ANY(%s) AND created_at <= %s"
+    " AND conclusion IS DISTINCT FROM 'skipped' ORDER BY workflow_file, id DESC, attempt DESC LIMIT %s"
+)
+"""The attempts of the light workflows' runs created at the merged head until the merge, the newest first: a check run
+the hub learned of by a delivery names no workflow. A re-run is a further attempt with the time the run was created."""
 _RUNS = (
     "SELECT created_at, workflow_file FROM hub.gh_workflow_run WHERE repository_id = %s AND head_sha = %s"
     " AND owner = %s AND attempt = 1 AND event = 'workflow_dispatch' AND workflow_file IS NOT NULL"
@@ -178,6 +215,9 @@ _HUB = (
     " max(GREATEST(longest_write, longest_read, longest_background)) FROM hub.github_budget_hour"
     " WHERE hour > %s AND hour < %s"
 )
+_FIRST_HOUR = "SELECT min(hour) FROM hub.github_budget_hour"
+"""The first hour the hub kept waits for: the hours and the audit rows of the sessions' waits came with one migration
+(`20261221151506_github_capacity`)."""
 
 
 @dataclass(frozen=True)
@@ -202,6 +242,8 @@ class _Row:
     merged: datetime | None
     closed: datetime | None
     release: bool
+    model: str | None
+    """The model the hub counted its Review 2 by (`hub.core_pull.review2_model`)."""
 
     @property
     def owner(self) -> str:
@@ -228,6 +270,12 @@ def question_of(tasks: Sequence[UUID], since: datetime, until: datetime) -> str:
     return hashlib.sha256("\n".join(named).encode()).hexdigest()
 
 
+def _waits_kept(connection: Connection, since: datetime) -> bool:
+    """The hub kept the waits for GitHub's budget since the beginning of the period (`_FIRST_HOUR`)."""
+    row = connection.execute(_FIRST_HOUR).fetchone()
+    return row is not None and row[0] is not None and row[0] <= since
+
+
 def _seen(connection: Connection, user: UUID, period: tuple[datetime, datetime], answer: Any) -> Any:
     """The stored figures, for a platform admin with the waits of the whole hub by the hours that touch the period
     (module docstring, "Withheld")."""
@@ -239,6 +287,8 @@ def _seen(connection: Connection, user: UUID, period: tuple[datetime, datetime],
     row = connection.execute(_HUB, (since - timedelta(hours=1), until)).fetchone()
     count, longest = (0, None) if row is None else row
     waits = figures.hub_waits(int(count), longest if count else None)
+    if not _waits_kept(connection, since):
+        waits = figures.not_stored()
     return {**answer, "hub": {**answer["hub"], "github_waits": waits}}
 
 
@@ -269,6 +319,10 @@ def ask(
     if row is not None and (row[0] == "asked" or row[2] > now - KEPT):
         state, at, computed, answer = row
         return _shown(state, at, computed, _seen(connection, user, (since, until), answer)), state == "asked"
+    admitted = connection.execute(_ADMIT, (ADMISSION_LOCK, str(wg))).fetchone()
+    if admitted is None or not admitted[0]:
+        raise HubError("rate_limited")
+    # a statement after the lock, so it sees what the request that held it before has committed
     waiting = connection.execute(
         "SELECT count(*) FROM hub.coordinator_figures WHERE wg_id = %s AND state = 'asked'", (wg,)
     ).fetchone()
@@ -288,6 +342,7 @@ def _step(at: datetime, actor: str, detail: dict[str, Any]) -> figures.Step:
         reason=detail.get("reason"),
         delivery=actor == "device",
         mid=detail.get("mid") is True,
+        cause=detail.get("cause"),
     )
 
 
@@ -297,7 +352,7 @@ def _at_merge(connection: Connection, row: _Row, merged: datetime) -> dict[str, 
     key = (row.repo, row.number)
     own = connection.execute(_CARRIED, (*key, row.head)).fetchall()
     later = connection.execute(_LATER, {"merged": merged, "repo": row.repo, "number": row.number}).fetchone()
-    measured = connection.execute(_MEASURED, (*key, merged)).fetchone()
+    measured = connection.execute(_MEASURED, (*key, row.head, merged)).fetchone()
     return {
         "carried": (*carry.carried_at(connection, *key), *((int(run), at) for run, at in own)),
         "later": later is not None,
@@ -305,17 +360,65 @@ def _at_merge(connection: Connection, row: _Row, merged: datetime) -> dict[str, 
     }
 
 
-def _light_runs(reads: _Reads, row: _Row, merged: datetime) -> list[figures.Check]:
-    """The runs of the light workflows of the merged head as checks, each by the name of its workflow (`_LIGHT`)."""
+AtMerge = tuple[list[figures.Check], bool]
+"""Checks of the merged head as they stood at the merge, and whether one is missing the hub keeps no longer."""
+
+
+def _light_runs(reads: _Reads, row: _Row, merged: datetime) -> AtMerge:
+    """The newest run of each light workflow at the merged head as a check by the workflow's name (`_LIGHT`): its newest
+    attempt that ended or was last seen until the merge, else its first one, which began with the run."""
     files = [f".github/workflows/{file}" for file in light.workflows_of(row.name)]
     names = dict(zip(files, light.runs_of(row.name), strict=True))
     if not names:
-        return []
-    found = reads.rows(_LIGHT, row.github_id, row.head, row.owner, files, merged)
-    return [
-        figures.Check(row.head, names[file], conclusion, began, ended, names[file])
-        for file, conclusion, began, ended in found
-    ]
+        return [], False
+    runs: dict[str, tuple[int, list[tuple[Any, ...]]]] = {}
+    for file, run, *rest in reads.rows(_LIGHT, row.github_id, row.head, row.owner, files, merged):
+        newest, attempts = runs.setdefault(file, (run, []))
+        if run == newest:
+            attempts.append(tuple(rest))
+    checks: list[figures.Check] = []
+    unknown = False
+    for file, (_, attempts) in runs.items():
+        attempt, conclusion, began, seen = next((one for one in attempts if one[3] <= merged), attempts[-1])
+        if seen > merged and attempt != 1:
+            unknown = True
+            continue
+        ended = None if conclusion is None else seen
+        checks.append(figures.Check(row.head, names[file], conclusion, began, ended, names[file]))
+    return checks, unknown
+
+
+def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[tuple[Any, ...]]) -> AtMerge:
+    """For each check of the merged head whose row (`kept`, `_CHECKS`) is of a run begun after the merge, the newest one
+    of its name and workflow that stood at the merge. Without one in the mirror the check did not exist yet if the row
+    is younger than the merge, else it is unknown how it stood."""
+    late = [one for one in kept if one[2] is not None and one[2] > merged and not one[4].startswith(APART)]
+    if not late:
+        return [], False
+    key = (row.github_id, row.head, row.owner, [one[0] for one in late], merged)
+    stood = {"check_run": reads.rows(_EARLIER_RUNS, *key), "status": reads.rows(_EARLIER_STATUSES, *key)}
+    checks: list[figures.Check] = []
+    unknown = False
+    for name, _, _, _, workflow, number, kind, own in late:
+        before = [one for one in stood[kind] if one[0] == name and one[3] < number]
+        same = [one for one in before if not workflow or one[4] in ("", workflow)]
+        if same:
+            _, conclusion, ended, run, _ = same[0]
+            checks.append(figures.Check(row.head, name, conclusion, None, ended, workflow, run))
+        elif uuid7_ms(str(own)) <= merged.timestamp() * 1000:
+            unknown = True
+    return checks, unknown
+
+
+def _counted(row: _Row, changes: Sequence[figures.Change], run: int, model: str | None, read: bool) -> bool:
+    """Whether the review is of a model the hub counts. The model it counts by (`_Row.model`) may be newer than the
+    merge, so a Review 2 of another one counts as none only if the hub's own word about the reviews at the merge
+    (`agent_hub.pulls.store.review_text`) shows no clean Review 2 of the head; without that word the rule of then is
+    not known."""
+    if run != 2 or not read or row.merged is None or row.model in (None, model):
+        return True
+    word = next((one.after for one in reversed(changes) if one.kind == "review" and one.at <= row.merged), None)
+    return word is None or f"2:{figures.CLEAN}@head" in word
 
 
 def _pull(connection: Connection, period: Period, row: _Row) -> figures.Pull:
@@ -326,17 +429,19 @@ def _pull(connection: Connection, period: Period, row: _Row) -> figures.Pull:
     heads = list(dict.fromkeys([*named, row.head]))
     checks: list[figures.Check] = []
     starts = [
-        figures.Start(at, head, ",".join(sorted(names)) or "every_heavy_check", ordered=True)
-        for at, head, names in reads.rows(_ORDERED, period.wg, row.name.lower(), row.number)
+        figures.Start(at, head, ",".join(sorted(names)) or "every_heavy_check", ordered=True, hub=hub)
+        for at, head, names, hub in reads.rows(_ORDERED, period.wg, row.name.lower(), row.number)
     ]
+    merge: dict[str, Any] = {} if row.merged is None else _at_merge(connection, row, row.merged)
     for head in heads[:HEADS]:
-        checks += [figures.Check(head, *check) for check in reads.rows(_CHECKS, row.repo, head, [*HUB_STATUSES])]
+        kept = reads.rows(_CHECKS, row.repo, head, [*HUB_STATUSES])
+        checks += [figures.Check(head, *check[:6]) for check in kept]
         runs = reads.rows(_RUNS, row.github_id, head, row.owner)
         starts += [figures.Start(at, head, str(file)) for at, file in runs]
-    merge: dict[str, Any] = {}
-    if row.merged is not None:
-        merge = _at_merge(connection, row, row.merged)
-        checks += _light_runs(reads, row, row.merged)
+        if row.merged is not None and head == row.head:
+            stood = (_before_merge(reads, row, row.merged, kept), _light_runs(reads, row, row.merged))
+            checks += [check for found, _ in stood for check in found]
+            merge["unknown"] = any(unknown for _, unknown in stood)
     return figures.Pull(
         name=f"{row.name}#{row.number}",
         number=row.number,
@@ -346,12 +451,16 @@ def _pull(connection: Connection, period: Period, row: _Row) -> figures.Pull:
         closed=row.closed,
         release=row.release,
         changes=changes,
-        reviews=tuple(figures.Review(*review) for review in reads.rows(_REVIEWS, *key)),
+        reviews=tuple(
+            replace(figures.Review(*review), counts=_counted(row, changes, review[1], model, read))
+            for *review, model, read in reads.rows(_REVIEWS, *key)
+        ),
         review_sessions=tuple(created for _, created in reads.rows(_REVIEW_SESSIONS, *key)),
         same=frozenset(str(head) for (head,) in reads.rows(_SAME, *key)),
         light=(light.STATUS,) if light.platform_runs(row.name) else light.runs_of(row.name),
         checks=tuple(checks),
         starts=tuple(sorted(starts, key=lambda start: start.at)),
+        restarts=tuple((str(head), at) for head, at in reads.rows(_RESTARTS, *key)),
         cut=reads.cut or len(heads) > HEADS,
         **merge,
     )
@@ -368,6 +477,7 @@ def read_task(pool: Any, period: Period, task: UUID) -> figures.Task:
         sessions = mains.rows(_MAINS, task)
         begun = turns.rows(_TURNS, [session for session, _ in sessions], *span)
         held = waits.rows(_WAITS, task, *span)
+        waits_kept = _waits_kept(connection, period.since)
         named = {"pulls": pulls, "steps": steps, "sessions": mains, "prompts": turns, "github_waits": waits}
         cut = [name for name, read in named.items() if read.cut]
     inside = [row for row in rows if row.created >= period.since]
@@ -380,11 +490,16 @@ def read_task(pool: Any, period: Period, task: UUID) -> figures.Task:
         id=str(task),
         mode=on or bool(led),
         pulls=tuple(found),
-        outside=tuple(figures.Outside(row.number, row.created) for row in rows if row.created < period.since),
+        outside=tuple(
+            figures.Outside(row.number, row.created, f"{row.name}#{row.number}")
+            for row in rows
+            if row.created < period.since
+        ),
         steps=tuple(_step(*row) for row in led),
         replaced=sum(period.since <= created < period.until for _, created in sessions[1:]),
         turns=len(begun),
         waits=tuple((int(detail["held"]), int(detail["seconds"])) for (detail,) in held),
+        waits_kept=waits_kept,
         cut=tuple(cut),
     )
 

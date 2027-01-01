@@ -186,6 +186,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   HubUnknown: 'src/ui/screens/pulls/PullsHubLists.tsx',
   UnknownLink: 'src/ui/screens/pulls/PullsHubLists.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
+  // ADR-4679: since when and why a branch of a repository is red, on the page of that repository only; the table of the
+  // repositories names the causes in a word each
+  Lights: 'src/ui/screens/repos/RepoScreen.tsx',
   // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
   MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
   MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
@@ -1585,6 +1588,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/repos/:owner/:name/pulls': {
     landing: '/o/:org/repos/:owner/:name',
     module: 'src/ui/screens/repos/RepoListScreen.tsx',
+  },
+  // everything behind the red branches of one repository (ADR-4679)
+  '/o/:org/repos/:owner/:name/branches': {
+    landing: '/o/:org/repos/:owner/:name',
+    module: 'src/ui/screens/repos/BranchListScreen.tsx',
   },
   // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
   // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests

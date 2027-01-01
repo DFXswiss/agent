@@ -7,7 +7,8 @@
 //   list's own (`OPEN_FILTER_KEYS`). This page has no defaults: a filter the address does not name is "All".
 // - With a person chosen the list holds that person's pull requests of every workgroup the reader reads, exactly those
 //   of their bar on the one page; "Without a responsible person" and "In a workgroup you cannot read" are choices as
-//   well (ADR-1516 section 16). Without a person it holds every repository of the setting.
+//   well (ADR-1516 section 16). No read names a workgroup, so none of the address goes out. Without a person it
+//   holds every counted repository.
 // - The list of the release pull requests holds the entry of the production release (`ReleaseCard`) for a person who may
 //   release: it acts on these pull requests.
 // - The hub filters, orders and counts. The one number of the page is the total the hub stored for exactly these

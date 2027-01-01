@@ -576,6 +576,21 @@ CORE_SETTINGS = {
         "verified_rows",
         "database_notice",
     ),
+    # ADR-4679 (migration `20261231070500_core_branch_red`): what the check names of a repository mean for the judge of
+    # the red branches, one row per organization and repository and one for every organization; it names no pull request
+    "core_branch_rule": (
+        "id",
+        "org_id",
+        "repo",
+        "tests_check",
+        "times_check",
+        "list_branches",
+        "carriers",
+        "ignored_checks",
+        "stuck_minutes",
+        "lists_after_checks",
+        "set_at",
+    ),
 }
 """The `hub.core_*` tables that are no pull request table: an organization's setting, each with exactly these columns
 and no foreign key, so none can come to hold a second copy of the pull request state of `CORE_PULL_TABLES`."""
@@ -690,6 +705,13 @@ CORE_COUNTS: dict[str, tuple[str, ...]] = {
 }
 """The `hub.core_*` tables of hub-wide counts, no pull request table: each with exactly these columns and no foreign
 key, so it names no organization, no repository and no pull request."""
+CORE_BRANCHES = {
+    "core_branch_head": "core_branch",
+    "core_branch_red": "core_branch",
+    "core_branch_red_cause": "core_branch_red",
+}
+"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`) with the one table
+each references: no pull request table. A cause names the numbers of the pull requests merged between two commits."""
 CORE_LISTS = ("core_list", "core_list_row", "core_skip", "core_skip_read")
 """The `hub.core_*` tables of the lists of test runs and response times (ADR-2784, migration
 `20261226090000_core_lists`) and of the tests the code skips (ADR-3234, `20261227094500_core_skips`): no pull request
@@ -831,10 +853,17 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])
     # the core repositories' tables of ADR-1137, the settings of `CORE_SETTINGS`, the records of `CORE_RECORDS`, the
-    # lists of `CORE_LISTS`, the hub-wide counts of `CORE_COUNTS`, and no other `core_*` table
+    # lists of `CORE_LISTS`, the red branches of `CORE_BRANCHES`, the hub-wide counts of `CORE_COUNTS`, and no other
+    # `core_*` table
     core = ops.desk.rows(HUB_RELATIONS + " AND c.relname LIKE 'core\\_%%'")
-    every = sorted((*CORE_PULL_TABLES, *CORE_SETTINGS, *CORE_RECORDS, *CORE_LISTS))
+    every = sorted((*CORE_PULL_TABLES, *CORE_SETTINGS, *CORE_RECORDS, *CORE_LISTS, *CORE_BRANCHES))
     assert sorted(name for (name,) in core) == sorted((*every, *CORE_COUNTS))
+    for table, target in CORE_BRANCHES.items():
+        assert ops.desk.rows(
+            "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
+            " WHERE c.contype = 'f' AND c.conrelid = %s::regclass",
+            f"hub.{table}",
+        ) == [(target,)], table
     listed = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
         " WHERE c.contype = 'f' AND c.conrelid = 'hub.core_list_row'::regclass"
@@ -892,7 +921,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
     assert {name for (name,) in by_pull} >= BOUND_BY_PULL
     assert not {name for (name,) in by_pull} & NAMES_PULL
     owned = ops.desk.rows(HUB_COLUMNS + " AND c.relname LIKE 'core\\_%%' AND a.attname = 'org_id' AND a.attnotnull")
-    assert sorted(name for (name, _) in owned) == every
+    # `core_branch_rule` alone may have a row without one, which holds for every organization (ADR-4679)
+    assert sorted(name for (name, _) in owned) == [name for name in every if name != "core_branch_rule"]
     referrers_owned = ops.desk.rows(
         HUB_COLUMNS + " AND c.relname = ANY(%s) AND a.attname = 'org_id' AND a.attnotnull", list(CORE_REPO_REFERRERS)
     )
