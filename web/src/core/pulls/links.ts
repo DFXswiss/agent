@@ -446,7 +446,7 @@ function beginRead(store: Store, key: string): () => boolean {
  * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`); a list that is loading
  * or has no further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
  * comment). With `again` as many pages are read as the list holds and shown at once, so a reader further down keeps the
- * place (`core/pulls/queries.ts` `watchList`).
+ * place (`core/pulls/queries.ts` `watchQuery`).
  */
 export async function loadLinks(
   context: TasksContext,

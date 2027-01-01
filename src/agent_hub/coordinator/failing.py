@@ -4,29 +4,32 @@
 one part of that decision for every pull request it concerns: all of them in one savepoint, and only where one of them
 raises each again in a savepoint of its own. So one that raises - an unreadable kept state, a statement that timed out -
 keeps its old state while the others go on. A pass without a failure costs two statements for each of these parts that
-has something to do, however many pull requests the task has: the decisions, the hand-backs, the kept pull requests
-that are no longer open (one part for those whose delivered job may still run, one for their end), the turns of the
-delivered jobs, the closing records and, while the hub leads, the reviews that gave their verdict (`given`: one part to
-find them, one to end them). The start of a session is tried for one job after the other, so it costs two statements
-for each job that waits for its delivery.
+has something to do, however many pull requests the task has: the decisions, what the hand-backs of the task share, the
+reads of each hand-back, the kept pull requests that are no longer open (one part for those whose delivered job may
+still run, one for their end), the turns of the delivered jobs, the closing records and, while the hub leads, the
+reviews that gave their verdict (`given`: one part to find them, one to end them). The start of a session is tried for
+one job after the other, so it costs two statements for each job that waits for its delivery.
 
 What failed is counted in the driver state under `FAILED`, by the pull request's key (`store.key_of`, `store.hand_key`;
 the end of the reviews by `given.KEY`), with the class of its error, never its text, which may hold data. A pass writes
 only the failures it met, so the first success clears an entry by itself. From `LIMIT` failures in a row on an entry is
 shown as the pull request's next step (`nextstep`) and is audited once. The count stops there, so a failure that stays
-writes nothing more.
+writes nothing more, but for the turn of the starts (`TRIED`) while several jobs of the task wait for a session.
 
-A kept state the machine cannot read does not recover by itself. It stays as it is stored for `UNREAD_WAIT` after its
-first failure, so a hub that can read it again finds it whole, and until then it counts as one with a job
-(`store._holding`). Then the next pass goes on without it (`Failures.over`): an open pull request from the state
-`machine.rebuilt`, which waits for the review that may be running instead of ordering one, and a closed one from the
-same state straight to `closed`. One the task no longer has is dropped, and a hand-back is given once more.
+A kept state the machine cannot read does not recover by itself. It stays as it is stored for `UNREAD_WAIT` after the
+first pass that could not read it (`UNREAD_SINCE`; failures of another kind before it use up nothing of that wait), so
+a hub that can read it again finds it whole, and until then it counts as one with a job (`store._holding`). Then the
+next pass goes on without it (`Failures.over`): an open pull request from the state `machine.rebuilt`, which waits for
+the review that may be running instead of ordering one, and a closed one from the same state straight to `closed`. One
+the task no longer has is dropped, and a hand-back is given once more. A state under a malformed key, one that names no
+pull request (`store.pull_of`), is kept, counted and given up in the same way, and is dropped then.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -51,10 +54,47 @@ LIMIT = 3
 UNREAD_WAIT = DELIVERY_BOUND
 """How long a kept state the machine cannot read stays before the hub goes on without it: as long as the turn of a job
 it may hold can still be about to begin (`store._running`)."""
+UNREAD_SINCE = "unreadable_since"
+"""The key of an entry that keeps since when the kept state cannot be read, pass after pass; none in an entry of another
+failure and in one of a hub before this key, whose wait begins with the next pass that cannot read the state."""
+TRIED = "tried_at"
+"""The key of an entry that keeps when the start of a session for its job was tried last and failed, only while another
+job of the task waits for one too (`store._one_wake`)."""
 STEP_FAILED = "step_failed"
 """The reason in the audit and the next step of a pull request whose decision fails."""
 NAME_MAX = 64
 """The longest name of an error's class (`audit/task.mode_driver.json`, `error`)."""
+
+
+class Unread(Exception):
+    """A kept state the machine cannot read, or one under a key that names no pull request (`store.pull_of`); its cause
+    is the error, whose class is counted (`Failures.count`)."""
+
+
+def state_of(value: Mapping[str, Any] | None) -> State:
+    """The kept state `value` as `store.step` reads it: one the machine cannot read raises `Unread`."""
+    try:
+        return State.of(value)
+    except Exception as error:
+        raise Unread from error
+
+
+def outage(error: Exception) -> bool:
+    """The database was not there (no connection, or the server ended it), so nothing about the task failed."""
+    state = getattr(error, "sqlstate", None)
+    return isinstance(error, psycopg.OperationalError) and (state is None or state.startswith(("08", "57P")))
+
+
+@contextmanager
+def apart(part: str, task_id: UUID) -> Iterator[None]:
+    """One task's `part` of a pass over several tasks: an error in it is logged with the task's ID, and the pass goes on
+    with the next task. An outage of the database (`outage`) would meet each of them, so it ends the pass."""
+    try:
+        yield
+    except Exception as error:
+        if outage(error):
+            raise
+        LOG.exception("%s task=%s failed", part, task_id)
 
 
 def readable(value: Mapping[str, Any] | None) -> State | None:
@@ -117,29 +157,48 @@ class Failures:
         """How often in a row `key` failed before this pass, at most `LIMIT`."""
         return _count(self.kept.get(key, {}))
 
+    def turn(self, key: str) -> tuple[int, str]:
+        """The place of `key` among the jobs a session is to be started for: the one that failed least often first, of
+        those that failed equally often the one tried longest ago. The count alone names no order any more once it
+        reached `LIMIT` for several."""
+        return self.times(key), str(self.kept.get(key, {}).get(TRIED) or "")
+
+    def tried(self, key: str) -> None:
+        """The start for `key` failed in this pass: another job of the task comes before it in the next one (`turn`)."""
+        self.found[key] = {**self.found[key], TRIED: format_time(self.now)}
+
     def over(self, key: str) -> bool:
-        """`key` fails for longer than `UNREAD_WAIT`: a kept state of it that cannot be read is given up."""
+        """The kept state of `key` cannot be read for longer than `UNREAD_WAIT`: it is given up."""
         entry = self.kept.get(key)
-        if entry is None:
+        if entry is None or UNREAD_SINCE not in entry:
             return False
         try:
-            since = parse_time(entry.get("since"))
+            since = parse_time(entry[UNREAD_SINCE])
         except Exception:  # an entry nobody can read tells no time to wait for
             return True
         return self.now - since > UNREAD_WAIT
 
     def keep(self, key: str) -> None:
-        """What failed for `key` before stays counted: this pass did not try it again."""
-        if key in self.kept:
+        """What failed for `key` before stays counted: this pass did not try it again. Not the entry of a kept
+        state that could not be read: this pass has read it or gone on without it."""
+        if key in self.kept and UNREAD_SINCE not in self.kept[key]:
             self.found.setdefault(key, self.kept[key])
+
+    def still(self, key: str) -> None:
+        """The state of `key` that was given up is kept as it is stored after this pass too: what failed for it before
+        stays counted, and it stays given up, whatever else failed for it in this pass."""
+        if self.over(key):
+            self.found[key] = {**self.found.get(key, self.kept[key]), UNREAD_SINCE: self.kept[key][UNREAD_SINCE]}
 
     def count(self, key: str, error: Exception) -> None:
         """Count the failure `error` of `key`, once a pass."""
         before = self.kept.get(key, {})
+        unread = isinstance(error, Unread)
         self.found[key] = {
             "count": min(_count(before) + 1, LIMIT),
-            "error": type(error).__name__[:NAME_MAX],
+            "error": type(error.__cause__ if unread else error).__name__[:NAME_MAX],
             "since": before.get("since") or format_time(self.now),
+            **({UNREAD_SINCE: before.get(UNREAD_SINCE) or format_time(self.now)} if unread else {}),
         }
 
     def _met(self, key: str, error: Exception) -> None:
@@ -152,11 +211,15 @@ class Failures:
         found: dict[str, State] = {}
         for key, value in values.items():
             try:
-                found[key] = State.of(value)
-            except Exception as error:
-                if not self.over(key):
-                    self._met(key, error)
+                found[key] = state_of(value)
+            except Unread as error:
+                self.unread(key, error)
         return found
+
+    def unread(self, key: str, error: Unread) -> None:
+        """What is kept under `key` cannot be used: counted until it is given up (`over`)."""
+        if not self.over(key):
+            self._met(key, error)
 
     def each[T](self, actions: Mapping[str, Callable[[], T]]) -> dict[str, T]:
         """What the `actions` answer, by key; one that raises is undone, counted and left out. An action may run twice,

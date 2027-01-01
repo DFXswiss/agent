@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.scheduler import diskroom
@@ -135,6 +136,41 @@ def test_an_older_measurement_never_moves_the_device_s_figure_back(scene: Scene,
             assert presence.record_load(connection, device, at, use, use, figures=found)
     assert on_device(hub, str(device)) == (119, "disk", now)
     assert [row[1:3] for row in history(hub, str(device))] == [(10, "cpu"), (119, "disk")]
+
+
+@pytest.mark.parametrize(
+    ("stored_s", "shares"),
+    [
+        (0, (338, "disk", 1000, 1000, 338)),
+        (INTERVAL_S, (None, None, 1000, 1000, None)),  # a newer connection's heartbeat measured the disk again
+        (-INTERVAL_S, (None, None, 1000, 1000, None)),  # the heartbeat that waited was the first with its figures
+    ],
+    ids=["same", "newer", "older"],
+)
+def test_a_measurement_of_an_ended_connection_has_a_free_figure_only_beside_its_own_disk_figures(
+    scene: Scene, hub: HubHarness, stored_s: int, shares: tuple[Any, ...]
+) -> None:
+    """The reservations are counted from the stored capacity: beside another heartbeat's disk figures they would count
+    a VM twice, or take the whole disk share while the hub counts the image builds."""
+    device = uuid.UUID(scene.device.id)
+    at = hub.clock()
+    stored = figures(100 * GIB, 0, at + timedelta(seconds=stored_s))
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.device SET capacity = %s, updated_at = %s, owner_org = %s WHERE id = %s",
+            (Jsonb({**CAPACITY, **stored}), at, scene.org, device),
+        )
+        beat = presence.heartbeat(
+            connection,
+            device,
+            instance="ended",
+            connected_at=at,
+            now=at,
+            capacity=measured(0, 0, **figures(100 * GIB, 0, at)),
+        )
+    assert beat == presence.Heartbeat(current=False, capacity_changed=True)
+    assert history(hub, str(device)) == [(at, *shares)]
+    assert on_device(hub, str(device)) == (*shares[:2], at)
 
 
 def test_the_hub_s_reservations_count_against_the_disk_share(scene: Scene, hub: HubHarness, live: LiveHub) -> None:

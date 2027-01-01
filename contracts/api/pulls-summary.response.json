@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-summary.response.json",
   "title": "GET /v1/orgs/{org}/pulls/summary response",
-  "description": "body of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state; the counts are the caller's: the open pull requests the caller ignores (ADR-1035 amendment 1) are left out, and each repository and the answer name how many (ignored)",
+  "description": "body of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI and the hub's verdict on each, blocked (a red develop or staging: by that verdict, by the CI only while there is none) and its reader state; the counts are the caller's: the open pull requests the caller ignores (ADR-1035 amendment 1) are left out, and each repository and the answer name how many (ignored)",
   "type": "object",
   "properties": {
     "repos": {
@@ -183,6 +183,209 @@
                     },
                     {
                       "type": "null"
+                    }
+                  ]
+                },
+                "light": {
+                  "description": "the hub's last verdict on the branch (ADR-4679), null until there is one; it stays while the checks of a newer head run",
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "green",
+                            "red"
+                          ]
+                        },
+                        "since": {
+                          "$ref": "../common.json#/$defs/time"
+                        },
+                        "red": {
+                          "description": "the open red phase, null for a green branch",
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "since": {
+                                  "$ref": "../common.json#/$defs/time"
+                                },
+                                "checks": {
+                                  "description": "the names of the red checks of the newest judged head, the first 10 of checks_total, with evidence=all every one",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "checks_total": {
+                                  "description": "the red checks the hub keeps, at most 200",
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "causes": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "code",
+                                          "rows",
+                                          "infrastructure",
+                                          "unclear"
+                                        ]
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "failed_check",
+                                          "list_check_failed",
+                                          "row_expired",
+                                          "stopped_run",
+                                          "unfinished_run",
+                                          "cancelled",
+                                          "check_error",
+                                          "passed_before",
+                                          "rows_unjudged"
+                                        ]
+                                      },
+                                      "since": {
+                                        "$ref": "../common.json#/$defs/time"
+                                      },
+                                      "entries": {
+                                        "description": "rows of the lists of test runs and response times that do not pass, the first 10 of entries_total, with evidence=all every one the hub keeps (at most 200)",
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "list": {
+                                              "type": "string",
+                                              "enum": [
+                                                "test-results",
+                                                "response-times"
+                                              ]
+                                            },
+                                            "entry": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            }
+                                          },
+                                          "required": [
+                                            "list",
+                                            "entry"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "entries_total": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "first_red_sha": {
+                                        "description": "the commit that brought the cause, null when no commit did",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "last_good_sha": {
+                                        "description": "the last commit without the cause, null while the hub does not know it",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "unjudged": {
+                                        "description": "the commits between the two that say nothing about the cause, each of which may have brought it",
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "pulls": {
+                                        "description": "the pull requests in question, merged between the two: the first 10 of pulls_total, with evidence=all every one; empty where no pull request brought the cause, as always for infrastructure; null while the hub does not know them",
+                                        "anyOf": [
+                                          {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "integer",
+                                              "minimum": 1
+                                            }
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "pulls_total": {
+                                        "description": "the pull requests in question, null while the hub does not know them",
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "minimum": 0
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "pulls_unnamed": {
+                                        "description": "the commits between the two whose pull request the hub does not know",
+                                        "type": "integer",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "reason",
+                                      "since",
+                                      "entries",
+                                      "entries_total",
+                                      "first_red_sha",
+                                      "last_good_sha",
+                                      "unjudged",
+                                      "pulls",
+                                      "pulls_total",
+                                      "pulls_unnamed"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "since",
+                                "checks",
+                                "checks_total",
+                                "causes"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "since",
+                        "red"
+                      ],
+                      "additionalProperties": false
                     }
                   ]
                 }

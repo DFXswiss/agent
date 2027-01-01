@@ -37,7 +37,14 @@
         "wake_undelivered",
         "wake_pending",
         "wake_unknown",
-        "pulls_unheard"
+        "pulls_unheard",
+        "ended_early",
+        "end_unchecked",
+        "result_unread",
+        "pull_missing",
+        "terminal_open",
+        "files_unsaved",
+        "files_unknown"
       ]
     },
     {

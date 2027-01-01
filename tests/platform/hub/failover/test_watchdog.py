@@ -495,6 +495,30 @@ def test_a_report_on_time_and_a_device_without_a_report_have_no_lag(desk: Desk) 
         assert watchdog.report_lag(connection, UUID(str(device.id)), context(desk).clock()) == timedelta(0)
 
 
+def test_the_delays_of_all_connected_devices_are_read_at_once_as_for_each(desk: Desk) -> None:
+    """`report_lags` names every connected device with what `report_lag` says of it, and no other device: one that is
+    late, one beyond the cap, one on time and, once the report is no longer fresh, none."""
+    _task, first = desk.started()
+    device = placed_on(desk, first)
+    both = {str(desk.scene.device.id), str(desk.scene.other_device.id)}
+    keep_online(desk)
+    steps = (("vm_assigning", 300, 300), ("vm_ready", 18_000, watchdog.LAG_CAP_SECONDS), ("sandbox_ready", 10, 0))
+    for state, late, expected in steps:
+        now = context(desk).clock()
+        desk.transition(first, state, device=device, at=now - timedelta(seconds=late))
+        with desk.hub.pool.connection() as connection:
+            found = watchdog.report_lags(connection, now, now - timedelta(seconds=30))
+            assert found == {item: watchdog.report_lag(connection, UUID(item), now) for item in both}
+        assert found == {**dict.fromkeys(both, timedelta(0)), str(device.id): timedelta(seconds=expected)}
+    desk.transition(first, "agent_starting", device=device, at=now - timedelta(seconds=300))
+    with desk.hub.pool.connection() as connection:
+        fresh = timedelta(seconds=watchdog.LAG_FRESH_SECONDS)
+        assert watchdog.report_lags(connection, now, now - timedelta(seconds=30))[str(device.id)] > timedelta(0)
+        old = watchdog.report_lags(connection, now + fresh, now - timedelta(seconds=30))
+        assert old == dict.fromkeys(both, timedelta(0))
+        assert watchdog.report_lags(connection, now, now) == {}  # no heartbeat after the moment: not connected
+
+
 def test_which_state_is_judged_later_by_the_delay_of_the_reports(desk: Desk) -> None:
     """The delay moves the age of the states the hub counts from a moment the device acts on at once (`LAGGING`) and
     of a state an operation moved; a state between two reports of the device is late at both ends alike."""
