@@ -810,6 +810,9 @@ The code of points 1 to 4 came with #5080; this addendum records it.
    No answer within 5 s and an unreadable answer count as a running job.
    The next pass of task `vm-pool` tries again, so the child is ended once the job has ended.
    The rule holds for every resting child, also for one whose parent runs on the same device.
+   The sessions below the child count with it, because its end ends them: a job of one of them, or in a work VM of one, keeps the child (`subagents.store.below`).
+   Another session of the task that is `stopping` does not keep the task VM: it may end before the child's teardown, which then deletes that VM.
+   Which work VMs would go is read again once they answered, and one that came in meanwhile is asked before the end.
 3. **Why both ask:** a device reports jobs only for a child whose parent runs elsewhere, and the report can be older than the job.
 4. **The notice of the end** has an ID of its own also when the parent's device never saw the child `suspended`: it is enough that this device sent the notice of the child's last turn and that no `subagent.stop` of the parent asked for the end.
    An end before the notice of the last turn keeps that turn's ID and wakes the parent, as before.

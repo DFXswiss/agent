@@ -423,7 +423,7 @@
   "one.kinds.info": "A release pull request is one whose head branch is develop or staging, whatever its base; every other one is a feature pull request.",
   "one.kinds.no-task": "Without a responsible task",
   "one.repos": "Counted repositories",
-  "one.uncounted": "Repositories without a current read: {count}. Their pull requests are in no figure until the hub reads them again.",
+  "one.uncounted": "Repositories without a current read: {count}. Of their pull requests only the ones the platform created are in the figures until the hub reads them again.",
   "one.linked.info": "Only the pull requests linked to a task of this workgroup count here, also those in repositories the figures above do not count, so the two differ.",
   "one.linked.nobody": "None: a pull request linked to a task of this workgroup always has a responsible person you can see.",
   "one.linked.people": "Responsible people",
