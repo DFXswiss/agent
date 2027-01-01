@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterable
+from typing import Final
 from uuid import UUID
 
 from agent_hub.jobs import wake
@@ -44,13 +45,22 @@ def _bounded[T](kept: dict[T, None]) -> None:
         del kept[next(iter(kept))]
 
 
+def _put_back[T](kept: dict[T, None], older: Iterable[T]) -> None:
+    """Put `older` in front of the entries of `kept`, which it changes in place."""
+    whole = dict.fromkeys(item for item in older if item not in kept) | kept
+    kept.clear()
+    kept.update(whole)
+    _bounded(kept)
+
+
 class Noted:
-    """The notes since the last pass (module docstring)."""
+    """The notes since the last pass (module docstring). Its two dictionaries are changed under the lock and never
+    replaced: a note names its one before it holds the lock (`_put`), and one replaced meanwhile would lose the note."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._pulls: dict[Key, None] = {}
-        self._tasks: dict[UUID, None] = {}
+        self._pulls: Final[dict[Key, None]] = {}
+        self._tasks: Final[dict[UUID, None]] = {}
         self._called = False
         """A note since the last `take` woke the job; notes put back (`back`) do not count."""
 
@@ -85,10 +95,8 @@ class Noted:
         again since keeps the place of that newer note. The pass wakes the job for them itself, and the next new note
         still wakes it as the first one."""
         with self._lock:
-            self._pulls = dict.fromkeys(key for key in pulls if key not in self._pulls) | self._pulls
-            self._tasks = dict.fromkeys(key for key in tasks if key not in self._tasks) | self._tasks
-            _bounded(self._pulls)
-            _bounded(self._tasks)
+            _put_back(self._pulls, pulls)
+            _put_back(self._tasks, tasks)
 
 
 NOTED = Noted()

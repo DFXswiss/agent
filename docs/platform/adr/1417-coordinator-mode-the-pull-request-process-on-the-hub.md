@@ -77,8 +77,8 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 
 ### 2. Where it runs: only on the hub
 
-- The job `coordinator.sweep` of the hub (`agent_hub.coordinator.jobs`) decides every task with the mode on once a minute, each task in a transaction of its own, so no request waits behind it longer than one decision (ADR-1191 section 3).
-  It takes at most 500 tasks a pass, each pass going on after the last task of the one before, so none starves.
+- The job `coordinator.sweep` of the hub (`agent_hub.coordinator.jobs`) decides the tasks with the mode on, at most 500 in a pass, 60 seconds after its last pass ended, each task in a transaction of its own, so no request waits behind it longer than one decision (ADR-1191 section 3).
+  With more than 500 tasks each pass goes on after the last task of the one before, and a new process starts at the first one.
   Amended on 2026-12-27 ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md)): the tasks of a pull request that changed are decided right after the hub built its facts, without waiting for that minute.
 - It reads only the hub's own tables (section "Context"); it calls no device and reads nothing on GitHub itself.
 - It keeps its state in `hub.task_mode.driver_state` of the task's mode row: the step, the pull request, the head, the round counter, the tries of a review run, the time the step began, whether the head got its closing comment, and the current job.
@@ -208,7 +208,7 @@ The session does not decide the next step; it ends its turn after each job.
     A scoped Review 1 ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) names its scope in its record, so the session posts it as before.
   - **Ready** comes with the open pull request #1939 (WP-29b): there the hub decides and writes the session's `github.update_pull_request` with `draft: false` and auto-merge's Ready of a finished draft.
     Until it is merged, the closing job keeps the session's Ready step of section 5.
-    Amended on 2026-12-31: #1939 is merged since 2026-12-23 ([ADR-1939](1939-the-hub-decides-and-writes-ready.md)), and since #4711 the closing job comes only where Ready is left to its session ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) point 7).
+    Amended on 2026-12-31: #1939 is merged since 2026-12-23 ([ADR-1939](1939-the-hub-decides-and-writes-ready.md)), and since #4711, while the hub leads and its closing record alone counts, the closing job comes only where Ready is left to its session ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) point 7).
   - **Review comments.**
     The reviewer's text and verdict are sealed for the hub (`agent_hub.operations.reviews`) and the hub keeps no text ([E-67](../KONZEPT.md#e-67));
     so the review comment the hub posts is the A38 record of a run without any defect, built from facts.

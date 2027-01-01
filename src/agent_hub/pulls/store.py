@@ -138,6 +138,15 @@ def set_read_error(connection: Any, repo: Repo, error: str, now: datetime) -> bo
     return bool(written.rowcount) and repo.read_error != error
 
 
+def last_reconciled(connection: Any, repos: list[UUID]) -> dict[UUID, datetime]:
+    """When the newest complete reconciliation of each of these repositories began (`write_reconciled`); without those
+    that have none."""
+    rows = connection.execute(
+        "SELECT id, reconciled_at FROM hub.core_repo WHERE id = ANY(%s::uuid[]) AND reconciled_at IS NOT NULL", (repos,)
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
 def write_reconciled(connection: Any, repo: Repo, started: datetime) -> None:
     """Mark a completed reconciliation of the repository (`hub.core_repo.reconciled_at`, ADR-1490): `started` is the
     time the reconciliation began; a later mark is never moved back. Only the reader calls it, once every page was
