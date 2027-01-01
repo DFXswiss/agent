@@ -42,8 +42,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    lock another push waits for, or only behind the audit lock (`_free`): a part with such `REPORTS` takes that lock
    before its first item that may need it (`audits`, `PushContext.before_report`), so the measurements ahead of it
    run before the lock the whole hub waits for. An item that names an event before it in the part finds it in
-   `PushContext.arriving`. The lock order is the one of a registration (`agent_hub.operations.register`): organization rows, the audit lock (for
-   `REPORTS`, a rejected item or an event with an audit row of its own), the rows of the items, scope heads, the common
+   `PushContext.arriving`. The lock order is the one of a registration (`agent_hub.operations.register`):
+   organization rows, the audit lock (for `REPORTS`, a rejected item or an event with an audit row of its own), the rows of the items, scope heads, the common
    rows. When it cannot be kept after all - an event is refused or asks for a reseal, another call stored
    one of the events since the checks, a `usage` item wrote the limit of an access - the part is rolled back and run
    again shorter (`EventsFirst`, `apart`): the leading events alone, or the leading items without an event.
