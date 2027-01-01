@@ -993,8 +993,12 @@ def test_a_difference_that_is_not_contested_is_never_shown_as_current(
     assert (found["state"], found["reason"], found["cause"]) == (None, "constraints_differ", "no_write_access")
     assert (len(sent_constraints(hub, wg)), row["disputed"]) == (sent, False)
     refuse(hub, wg, conflict("not_settings_author"))
-    found = tool.run("wg", "settings", "--wg", wg)[1]["merge_constraints"]
+    code, shown = tool.run("wg", "settings", "--wg", wg)
+    found = shown["merge_constraints"]
     assert (found["state"], found["reason"], found["cause"]) == (None, "constraints_differ", "not_settings_author")
+    named = [(item["step"], item["reason"]) for item in shown["refused"]]
+    assert (code, shown["error"]) == (1, "partly_refused")
+    assert named == [("contest_merge_constraints", "not_settings_author")]
     code, failed = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
     assert (code, failed["error"], failed["reason"]) == (1, "constraints_unpublished", "constraints_differ"), failed
     assert (failed["cause"], failed["changed"], failed["stored"]) == ("not_settings_author", False, True)
