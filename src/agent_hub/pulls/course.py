@@ -275,7 +275,7 @@ def build(connection: Connection, org_id: UUID, now: datetime, *, other: bool = 
     else:
         same = False
     begins = ends - (SLOTS - 1) * SLOT
-    past = lives.follow(connection, org_id, repos, read, begins, now=now)
+    past = lives.follow(connection, org_id, page, read, begins, now=now)
     cells = steps(past.pulls, begins)
     wgs = sorted({wg for wg, _person, _older in cells if wg is not None})
     sets = _reaches(connection, org_id, wgs)

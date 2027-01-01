@@ -381,6 +381,19 @@ def test_what_the_platform_created_elsewhere_counts_in_the_whole_past(story: Sto
     assert story.github.queries == []
 
 
+@pytest.mark.parametrize("coordinated", [True, False])
+def test_a_core_repository_s_pull_request_counts_once_beside_a_row_of_the_platform(
+    story: Story, coordinated: bool
+) -> None:
+    """Its core rows hold it, also where the hub reads the repository only for the page (ADR-1516 section 2)."""
+    change = "UPDATE hub.core_repo SET coordinated = %(coordinated)s WHERE full_name = %(name)s"
+    story.seed.run(change, {"coordinated": coordinated, "name": CORE})
+    twice = story.seed.covered(CORE, only_created=True, state="not_installed", read_at=None, reconciled_at=None)
+    story.seed.covered_pull(twice, 99, platform=True, created_at=story.start - timedelta(hours=400))
+    story.complete()
+    check_all(story, story.desk.scene.writer)
+
+
 def test_a_changed_access_shows_no_line_of_the_access_before(story: Story) -> None:
     story.complete()
     kept = "SELECT DISTINCT reach FROM hub.pull_course_line ORDER BY reach"

@@ -1891,6 +1891,8 @@ WORK pr_outcomes.page_at_volume,0,0,,500,
 
 WORK pr_outcomes.statement_at_volume,0,0,,500,
 
+WORK pulls.course,0,0,,500,
+
 WORK pulls.open_history,0,0,,500,
 
 WORK read_log.admit_sweep_flush,0,0,,500,

@@ -153,16 +153,28 @@ CREATED: LiteralString = (
     "SELECT c.id FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.id <> ALL(%(repos)s::uuid[])"
     " AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.repo_id = c.id AND p.platform)"
     " AND (c.state <> 'retired' OR NOT EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.repo_id = c.id"
-    " AND p.state = 'open')) AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = c.org_id"
-    " AND r.full_name = c.full_name AND r.unlisted_at IS NULL) ORDER BY c.id"
+    " AND p.state = 'open')) AND c.full_name <> ALL(%(core)s::text[]) AND NOT EXISTS (SELECT 1 FROM hub.core_repo r"
+    " WHERE r.org_id = c.org_id AND r.full_name = c.full_name AND r.unlisted_at IS NULL AND r.coordinated)"
+    " ORDER BY c.id"
 )
 """The repositories the page does not count as a whole that hold a pull request the platform created, open or ended:
-these pull requests alone count (`shown`, ADR-4675), at every time."""
+these pull requests alone count (`shown`, ADR-4675), at every time. None of a core repository, whose own rows hold them:
+neither a coordinated one nor one of `core`, those the page shows by their core row (`_core_names`), which are the ones
+read only for it."""
 
 
 def whole(found: shown.Counted) -> dict[UUID, Mapping[str, Any]]:
     """The repositories of which every pull request counts now, by the ID of their row."""
     return {UUID(repo["id"]): repo for repo in found.repos if repo["current"] and not repo.get("only_created")}
+
+
+def _core_names(page: shown.Counted) -> list[str]:
+    """The names of the repositories the page shows by their row of `hub.core_repo`, with or without a current count."""
+    return [
+        str(repo["name"]).lower()
+        for repo in page.repos
+        if repo["id"] is not None and shown.source_of(repo) is shown.CORE
+    ]
 
 
 def counted(connection: Connection, org_id: UUID) -> dict[UUID, Mapping[str, Any]]:
@@ -371,13 +383,13 @@ class Past(NamedTuple):
 def follow(
     connection: Connection,
     org_id: UUID,
-    repos: Mapping[UUID, Mapping[str, Any]],
+    page: shown.Counted,
     read: Mapping[UUID, datetime],
     since: datetime,
     *,
     now: datetime,
 ) -> Past:
-    """Every pull request of `repos` that was open at some time since `since`, after what the hub's own rows say of them
+    """Every pull request of the repositories `page` counts as a whole (`whole`) that was open at some time since `since`, after what the hub's own rows say of them
     was stored (`merged`). `read` is the time of the newest read of each repository (`note`).
 
     One GitHub answered as open that the hub does not keep as open or ended since is left out: it is in no figure of the
@@ -385,7 +397,9 @@ def follow(
     rows alone: its reader asks GitHub for each of them."""
     lives: dict[Key, tuple[Times, Owner]] = {}
     kept: dict[Key, Kept] = {}
-    others = [row[0] for row in connection.execute(CREATED, {"org": org_id, "repos": list(repos)}).fetchall()]
+    repos = whole(page)
+    asked = {"org": org_id, "repos": list(repos), "core": _core_names(page)}
+    others = [row[0] for row in connection.execute(CREATED, asked).fetchall()]
     sources = {repo: shown.source_of(entry) for repo, entry in repos.items()} | dict.fromkeys(others, shown.CREATED)
     for repo, source in sources.items():
         for number, created, opened, closed, wg, person in _pages(connection, LIVES, repo, since):
