@@ -513,7 +513,7 @@ def test_an_overrun_the_row_has_left_hands_its_time_to_no_later_one(tmp_path: Pa
     assert text == HEADER + f"GET /v1/me,630.0,2026-12-24T10:00:00.000Z,{until}\n"
 
 
-REAL ="2026-12-24T08:58:05.583Z"
+REAL = "2026-12-24T08:58:05.583Z"
 """When production measured its value in the tests of `--keep-production`."""
 
 
