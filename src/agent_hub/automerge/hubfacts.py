@@ -139,7 +139,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `develop` starves none. The facts keep the tip read last (`BASE_TIP`), and the merge executor writes no merge while
   the hub knows another head of a listed base (`at_tip`, #4601). A build that left out skipped runs of deleted
   workflows also reads the pull request at GitHub and raises `Moved` for every other tip and for another default
-  branch, in any repository; one read of the base's tip serves both.
+  branch, in any repository; one read of the base's tip serves both, and its facts keep that tip as well, so a push
+  that brings the workflow back stops the merge before the next build.
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
   since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
@@ -1284,10 +1285,25 @@ class Ask:
     params: tuple[tuple[str, Any], ...] = ()
     key: str | None = None
     max_pages: int = 0
+    alone: bool = field(default=False, compare=False)
+    """Every time the build asked it, only what stands at its own head was the reason (`_only_here`)."""
 
 
 ASKS: contextvars.ContextVar[dict[Ask, None] | None] = contextvars.ContextVar("hubfacts_asks", default=None)
 """The reads of the build that runs in this context, in their order; None outside one."""
+ALONE: contextvars.ContextVar[bool] = contextvars.ContextVar("hubfacts_alone", default=False)
+"""Whether only what stands at the head of this build is the reason of its reads in this context (`_only_here`)."""
+
+
+@contextlib.contextmanager
+def _only_here(alone: bool) -> Iterator[None]:
+    """The reads within are asked, where `alone`, only because a check run of this very head is skipped: they say
+    nothing of what the build of another head will ask, so they are not learned (`learn`)."""
+    token = ALONE.set(alone)
+    try:
+        yield
+    finally:
+        ALONE.reset(token)
 
 
 def _changes_said() -> int:
@@ -1386,9 +1402,13 @@ def _asked(params: Params | None) -> tuple[tuple[str, Any], ...]:
 
 
 def _note(ask: Ask) -> None:
-    asks = ASKS.get()
-    if asks is not None:
-        asks[ask] = None
+    """Note the read for the build in this context (`ASKS`); one reason beside its own head makes it no `alone` one."""
+    asks, alone = ASKS.get(), ALONE.get()
+    if asks is None:
+        return
+    if not alone:
+        asks.pop(ask, None)  # a key that is there already would stay as it was noted
+    asks[replace(ask, alone=alone)] = None
 
 
 def _filled(ask: Ask, values: Mapping[str, str]) -> Ask:
@@ -1421,7 +1441,8 @@ def _ahead(ask: Ask) -> bool:
 def learn(repo: str, number: int, pull: Mapping[str, Any], asks: Iterable[Ask]) -> None:
     """Keep the reads of a build as the shape of the repository's next one (`SHAPES`); a read that names any other
     commit, a git blob or the jobs of a skipped run (`_jobs_of`) belongs to that pull request alone and is left out, and
-    so is a page after the first of a list read page by page (`_ahead`)."""
+    so is one asked only because a check run of its head is skipped (`_only_here`) and a page after the first of a list
+    read page by page (`_ahead`)."""
     base = f"/repos/{repo}"
     own = f"{base}/pulls/{number}"
     values = _pull_values(pull)
@@ -1441,7 +1462,7 @@ def learn(repo: str, number: int, pull: Mapping[str, Any], asks: Iterable[Ask]) 
             )
             shape = replace(shape, params=params)
         named = " ".join([shape.path, *(str(value) for _name, value in shape.params)])
-        if shape.kind == "one" and _JOBS_RE.fullmatch(shape.path) is not None:
+        if shape.alone or (shape.kind == "one" and _JOBS_RE.fullmatch(shape.path) is not None):
             continue
         if BLOBS not in shape.path and _SHA_IN.search(named) is None and not _ahead(shape):
             kept.append(shape)
@@ -2089,11 +2110,12 @@ async def _suites_left_out(
     named = _ignored_suites(ignored_names, runs, others)
     if named is None or runs is None or cut:  # a cut list may lack a failed run of the suite
         return LeftOut(named)
-    deleted, tips = await _left_out(
-        read, repo, head, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config,
-        trusted=partial(rules["guard_config"].trusted, read, repo), ignored=named, runs=[*runs, *others],
-        check_runs=check_runs,
-    )  # fmt: skip
+    with _only_here(True):
+        deleted, tips = await _left_out(
+            read, repo, head, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config,
+            trusted=partial(rules["guard_config"].trusted, read, repo), ignored=named, runs=[*runs, *others],
+            check_runs=check_runs,
+        )  # fmt: skip
     return LeftOut(named, deleted, tips)
 
 
@@ -2601,16 +2623,18 @@ def _notice_failed(facts: dict[str, Any], notice: database_notice.Judged) -> Non
 
 
 async def _runs_of(
-    read: Any, repo: str, number: int, shas: tuple[str, ...], cut: set[str]
+    read: Any, repo: str, number: int, shas: tuple[str, ...], cut: set[str], *, alone: bool
 ) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None, list[dict[str, Any]]]:
     """The workflow runs of the head, the first of `shas`, those of all of them, and the runs of all of them GitHub
     links only to other pull requests (`_commit_runs`, which notes a cut list in `cut`); None, None and none when one
     does not read, and for no `shas`, a build that needs none of them. The rows of the heavy runs belong to the head
-    alone, so a run of the merge commit owes no verdict on them."""
+    alone, so a run of the merge commit owes no verdict on them. `alone`: only a skipped check run needs them
+    (`_only_here`)."""
     if not shas:
         return None, None, []
     try:
-        listed = [await _commit_runs(read, repo, sha, number, cut) for sha in shas]
+        with _only_here(alone):
+            listed = [await _commit_runs(read, repo, sha, number, cut) for sha in shas]
     except GitHubAppError as error:
         _swallow(error)
         return None, None, []
@@ -2679,8 +2703,10 @@ async def _check_facts(
         shas = (head,) if other == head else (head, other)
         workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
         ignored_names = set(_obj(config.get("lifecycle")).get("ignored_workflows", []))
-        needed = bool(workflows or ignored_names or owes) or _skips(both[0])
-        own_runs, runs, others = await _runs_of(read, repo, number, shas if needed else (), cut)
+        named = bool(workflows or ignored_names or owes)
+        own_runs, runs, others = await _runs_of(
+            read, repo, number, shas if named or _skips(both[0]) else (), cut, alone=not named
+        )
         workflows, names = _lifecycle_judged(
             notice, (workflows, names), runs, config=config, base_ref=base_ref, pull=pull
         )
@@ -3029,20 +3055,24 @@ notice. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 
 BASE_TIP = "base_tip"
 """The kept fact of the tip of the base branch at which a build judged the aggregate of the light checks the platform
-runs (`_tip_judged`, #4601), None where the definition did not read; no other repository has it. The hub's merge
-executor writes no merge on facts of another tip than the one the hub knows (`at_tip`). No part of the facts key or a
-decision (`UNKEYED`, `facts_of`)."""
+runs (`_tip_judged`, #4601), None where the definition did not read. In any other repository only the facts of a build
+that left out a skipped run of a workflow the base deleted have it (`_left_out`): the commit whose tree, configuration
+and comparison allowed that. The hub's merge executor writes no merge on facts of another tip than the one the hub knows
+(`at_tip`). No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 
 
 def at_tip(facts: Mapping[str, Any], repo: str, tip: str | None) -> bool:
-    """Whether the kept `facts` of a pull request of `repo` judged the aggregate of its light checks at `tip`, the head
-    of its base the hub keeps (`hub.core_branch.head_sha`). A push whose delivery was lost or is late moves that head
-    by the reader's next read (`agent_hub.pulls.store.write_branch`), and a merge of the hub itself moves the branch
-    before either says so: whichever of the facts and the kept head is newer, they differ until both know the same
-    commit. True where nothing is to compare: a repository whose light checks the platform does not run, and a base the
-    hub keeps no head of (it is not listed), whose facts only a delivered push, a merge of the hub and their age
+    """Whether the kept `facts` of a pull request of `repo` hold at `tip`, the head of its base the hub keeps
+    (`hub.core_branch.head_sha`): they judged the aggregate of its light checks there, or left out a run of a workflow
+    that commit does not have (`BASE_TIP`). A push whose delivery was lost or is late moves that head by the reader's
+    next read (`agent_hub.pulls.store.write_branch`), and a merge of the hub itself moves the branch before either says
+    so: whichever of the facts and the kept head is newer, they differ until both know the same commit. True where
+    nothing is to compare: facts without a tip in a repository whose light checks the platform does not run, and a base
+    the hub keeps no head of (it is not listed), whose facts only a delivered push, a merge of the hub and their age
     (`MAX_AGE_S`) end."""
-    return tip is None or not platform_light.platform_runs(repo) or facts.get(BASE_TIP) == tip
+    if tip is None or not (platform_light.platform_runs(repo) or BASE_TIP in facts):
+        return True
+    return facts.get(BASE_TIP) == tip
 
 
 def evidence_owed(repo: str | None, facts: Mapping[str, Any] | None = None) -> bool:
@@ -3537,7 +3567,8 @@ async def _still(
     answer does not name the `default` branch whose configuration it judged them by: another one may require the
     workflow. The base's tip is read once for both. A build whose base the notice's rule selects is also moved where
     its base moved to a merge base with other files than it judged (`_files_moved`). The answer is the fact `BASE_TIP`,
-    the tip of the base the aggregate was judged at; no fact where the platform runs no light checks."""
+    the tip of the base the aggregate was judged at, or, where the platform runs no light checks, the one the runs were
+    left out at; no fact where neither was judged."""
     platform = platform_light.platform_runs(repo)
     judged = platform or bool(noticing) or bool(tips)
     again = await _last_read(read, f"/repos/{repo}/pulls/{number}", whole=judged)
@@ -3545,16 +3576,19 @@ async def _still(
         raise Moved
     if tips and _obj(_obj(again.get("base")).get("repo")).get("default_branch") != default:
         raise Moved
-    now = await _tip(read, repo, base_ref) if tips or (platform and definition is not None) else None
-    moved, judged_at = await _tip_judged(read, repo, now, tip, definition) if platform else (False, None)
+    aggregate = platform and definition is not None
+    with _only_here(not aggregate):
+        now = await _tip(read, repo, base_ref) if tips or aggregate else None
+    moved, judged_at = await _tip_judged(read, repo, now, tip, definition) if platform else (False, tips.get(base_ref))
     if moved:
         raise Moved
-    for branch, at in tips.items():
-        if at != (now if branch == base_ref else await _tip(read, repo, branch)):
-            raise Moved
+    with _only_here(True):
+        for branch, at in tips.items():
+            if at != (now if branch == base_ref else await _tip(read, repo, branch)):
+                raise Moved
     if base_ref in noticing and await _files_moved(read, repo, files, pull, again):
         raise Moved
-    return {BASE_TIP: judged_at} if platform else {}
+    return {BASE_TIP: judged_at} if platform or tips else {}
 
 
 # ---------------------------------------------------------------------------------------------- kept and due

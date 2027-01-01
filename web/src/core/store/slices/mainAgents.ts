@@ -15,6 +15,10 @@ export interface PersonRow {
   readonly needs_decision: number;
   readonly blocked: number;
   readonly working: number;
+  /** The agents that wait and go on by themselves, and those whose device does not answer (ADR-4759); absent from an
+   *  older hub. */
+  readonly pending?: number;
+  readonly unknown?: number;
   readonly subagents_active: number;
 }
 

@@ -11,7 +11,8 @@
   "primary_key": ["job_id", "placement"],
   "indexes": [
     "(asked_at) WHERE wanted",
-    "(fetched_at) WHERE (links IS NOT NULL)"
+    "(fetched_at) WHERE (links IS NOT NULL)",
+    "(org_id, asked_at)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

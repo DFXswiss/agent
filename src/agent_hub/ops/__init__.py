@@ -9,7 +9,7 @@
 - `jobs` - the jobs `ops.collect`, `ops.sources`, `ops.alerts` and `ops.log_access`;
 - `signals` - a device that came or went, reported another capacity or changed whether it is reachable wakes the
   collection at once;
-- `routes` - `GET /v1/platform/operations`.
+- `routes` - `GET /v1/platform/operations` and its search.
 
 This module holds only names, so every area may import it to wake the collection.
 """

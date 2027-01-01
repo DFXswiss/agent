@@ -22,7 +22,8 @@
     ["left_devices", "ARRAY"],
     ["left_placements", "ARRAY"],
     ["left_starts", "ARRAY"],
-    ["lost_started_at", "timestamp with time zone"]
+    ["lost_started_at", "timestamp with time zone"],
+    ["refused_why", "text"]
   ],
   "indexes": [
     "(run_id)",
@@ -30,7 +31,9 @@
     "(device_id) WHERE (state = 'placed'::text)",
     "(org_id, started_at) WHERE (started_at IS NOT NULL)",
     "((left_starts[1])) WHERE (left_starts[1] IS NOT NULL)",
-    "(org_id, lost_started_at) WHERE (lost_started_at IS NOT NULL)"
+    "(org_id, lost_started_at) WHERE (lost_started_at IS NOT NULL)",
+    "(org_id, waits_since) WHERE (lost_started_at IS NOT NULL)",
+    "(org_id, ended_at) WHERE ((started_at IS NOT NULL) AND (ended_at IS NOT NULL))"
   ],
   "closed": [
     ["kind", ["test", "time", "enter"]],
@@ -41,7 +44,8 @@
     "columns": [
       "ADR-2852, migration 20261226105500_measuring_runs: one VM of a measuring run; its placement, claim, session and losses since",
       "20261226190000_measuring_placements; 20261230110000_measuring_capacity_bound: the started VMs the hub gave up;",
-      "20261230130300_measuring_bounds_hold: when the VM started that was lost first"
+      "20261230130300_measuring_bounds_hold: when the VM started that was lost first;",
+      "20270101113000_measuring_standstill_repairs: the code of the last refusal"
     ],
     "writer": [
       "a job moves from state to state and is never deleted (E-66)"

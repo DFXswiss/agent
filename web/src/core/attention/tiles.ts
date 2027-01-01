@@ -9,7 +9,9 @@
 //   (`open_decision`: a connection, credit, a device or model quota), "Stuck" (`open_stuck`: somebody must push it),
 //   "Paused" (`open_paused`: it waits for model quota and continues by itself), "Pull request open" (`open_pull`:
 //   its pull request lacks something else), "Result ready" (`open_result`: the agent ended its turn and nobody booked the
-//   task done), "No agent started" (`open_todo`) and "Running" (`open_working`). Each tile's words are those of the card
+//   task done), "No agent started" (`open_todo`), "Not known" (`open_unknown`: its device does not answer), "Goes on by
+//   itself" (`open_pending`: it waits for something other than a person) and "Running" (`open_working`: a part of it
+//   really works, ADR-4759). Each tile's words are those of the card
 //   state of its tasks (`core/attention/agent-state.ts`, #376), so tile, list heading, counter, filter and card agree. Every task that is not closed counts in
 //   exactly one of them, so their sum, the hub's `open_total`, is every open task – the same numbers as the task
 //   overview and `task overview`.
@@ -61,9 +63,14 @@ export const TILE_FIELD: Readonly<Record<Tile, keyof AttentionSummary>> = {
   pull: 'open_pull',
   result: 'open_result',
   todo: 'open_todo',
+  unknown: 'open_unknown',
+  pending: 'open_pending',
   working: 'open_working',
   done: 'closed_since',
 };
+
+/** The hub's counter of `tile`; 0 for one an older hub does not name, because it names no such task (ADR-4759). */
+const tileField = (summary: AttentionSummary, tile: Tile): number => summary[TILE_FIELD[tile]] ?? 0;
 
 /** A tile's number split into the shown org (`here`, what its list shows) and every org of the tile (`total`). */
 export interface TileSplit {
@@ -82,7 +89,7 @@ export function tileSplit(tile: Tile, org: string, across: AttentionAcross | nul
   if (across === null) return null;
   const shown = across.orgs.find((entry) => entry.org_id === org);
   if (shown === undefined) return null;
-  return { here: shown.summary[TILE_FIELD[tile]] + lead, total: across.total[TILE_FIELD[tile]] + lead };
+  return { here: tileField(shown.summary, tile) + lead, total: tileField(across.total, tile) + lead };
 }
 
 /**
@@ -98,7 +105,7 @@ export function tileSplit(tile: Tile, org: string, across: AttentionAcross | nul
  * them). Counting them here needs that counter field of the summary, a contract change of its own.
  */
 export function tileCount(tile: Tile, counts: AttentionSummary | null, requests: number): number | null {
-  return counts === null ? null : counts[TILE_FIELD[tile]] + (tile === 'decision' ? requests : 0);
+  return counts === null ? null : tileField(counts, tile) + (tile === 'decision' ? requests : 0);
 }
 
 /** The list of one org that shows exactly the tasks of `tile` at `now` (`_userId`: the signed-in user; no tile narrows
