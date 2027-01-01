@@ -61,8 +61,9 @@ def test_a_lane_that_fails_while_it_migrates_lets_the_next_one_go() -> None:
     assert time.monotonic() - started < 5
 
 
-def test_the_test_hub_runs_every_job_but_the_pull_reader() -> None:
-    """The pull reader without a GitHub App would write each seeded repository back to `not_configured`."""
+def test_the_test_hub_runs_every_job_but_the_pull_reader_and_the_merge_holds() -> None:
+    """Without a GitHub App the pull reader would write each seeded repository back to `not_configured`, and the job of
+    the merge holds would hold each seeded pull request with `executor_unavailable`."""
     start = "runpy.run_module('agent_hub', run_name='__main__', alter_sys=True)\n"
     launch: str = server().LAUNCH
     assert launch.endswith(start)
@@ -73,8 +74,10 @@ def test_the_test_hub_runs_every_job_but_the_pull_reader() -> None:
     printed = subprocess.run(
         [sys.executable, "-c", program, "1", "1", "1"], capture_output=True, text=True, check=True
     ).stdout.split()
-    assert printed == [job.name for job in concat_sequences(JOBS) if job.name != "pulls.read"]
-    assert "pulls.sync_repos" in printed
+    left_out = {"pulls.read", "evaluation.hold"}
+    assert left_out <= {job.name for job in concat_sequences(JOBS)}
+    assert printed == [job.name for job in concat_sequences(JOBS) if job.name not in left_out]
+    assert {"pulls.sync_repos", "evaluation.decide"} <= set(printed)
 
 
 INHERITED = {

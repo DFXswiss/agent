@@ -18,7 +18,7 @@ import pytest
 from agent_runner.cli import run_cli
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.vm.lifecycle import UNHEALTHY_LIMIT, VmManager
-from agent_runner.vm.lima import LimaNotFound
+from agent_runner.vm.lima import Lima, LimaNotFound
 from agent_runner.vm.records import VmRow
 
 from .conftest import STATE_ENV, FakeLimactl, install_binary
@@ -254,6 +254,75 @@ def test_a_vm_somebody_works_on_waits_for_the_next_pass(harness: Harness) -> Non
         return busy, await manager.missing_pass()
 
     assert harness.run(body, reconcile=False) == ([], [old.id])
+
+
+def after_the_listing(monkeypatch: pytest.MonkeyPatch, step: Callable[[], None]) -> list[int]:
+    """Run `step` once, directly after the pass listed all instances and before it judges a VM; the listings so far."""
+    real = Lima.list
+    seen: list[int] = []
+
+    def listed(self: Lima) -> Any:
+        found = real(self)
+        seen.append(1)
+        if len(seen) == 1:
+            step()
+        return found
+
+    monkeypatch.setattr(Lima, "list", listed)
+    return seen
+
+
+@pytest.mark.parametrize("case", ["shutdown", "running", "deleted", "row_gone", "reappeared", "lookup_failed"])
+def test_what_changes_after_the_listing_of_a_pass_deletes_nothing(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Review 2 of #4761: the listing names the instance of a stopped VM no more, and before the VM counts as gone the
+    daemon shuts down, somebody started or deleted the VM, the instance is back, or the second look at it fails. The
+    pass deletes no row, reports nothing missing and loses no instance; once nothing is in its way, a later pass still
+    finds a VM whose instance really is gone."""
+    old = stop_vm_of(harness_with_golden(harness))
+    kept = harness.fake.instances.pop(old.lima_name)
+    state: dict[str, Any] = {}
+
+    def step() -> None:
+        if case == "shutdown":
+            state["manager"].env.stopping = lambda: True
+        elif case in ("running", "deleted"):
+            harness.sql("UPDATE runner.vm SET state = %s WHERE id = %s", (case, old.id))
+        elif case == "row_gone":
+            harness.sql("DELETE FROM runner.vm WHERE id = %s", (old.id,))
+        elif case == "reappeared":
+            harness.fake.instances[old.lima_name] = kept
+        elif case == "lookup_failed":
+            harness.fake.fail["list"] = (1, "", "boom\n")  # the look at the one instance, which follows the listing
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str]]:
+        manager._reconciled.set()
+        state["manager"] = manager
+        seen = after_the_listing(monkeypatch, step)
+        first = await manager.missing_pass()
+        assert seen == [1]
+        rows = {row["id"]: row["state"] for row in harness.vms()}
+        assert rows == {
+            "running": {old.id: "running"},
+            "deleted": {old.id: "deleted"},
+            "row_gone": {},
+        }.get(case, {old.id: "stopped"})
+        assert "vm.instance_missing" not in names(harness)
+        assert harness.unreachable == []
+        assert manager._rebuild == {}
+        assert "delete" not in harness.fake.ops()
+        assert ("list" in harness.fake.fail) is False  # the failing look was the pass's own second one
+        manager.env.stopping = lambda: False
+        return first, await manager.missing_pass()
+
+    first, later = harness.run(body, reconcile=False)
+    assert first == []
+    # a pass without anything in its way: only the VM that is still stopped without an instance is found
+    assert later == ([old.id] if case in ("shutdown", "lookup_failed") else [])
+    if case == "reappeared":
+        assert old.lima_name in harness.fake.instances
+        assert [(row["id"], row["state"]) for row in harness.live()] == [(old.id, "stopped")]
 
 
 def test_without_a_stopped_workgroup_vm_nothing_is_listed(harness: Harness) -> None:

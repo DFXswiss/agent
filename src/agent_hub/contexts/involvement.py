@@ -78,7 +78,6 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
-from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, store, watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -89,6 +88,7 @@ from agent_hub.pulls import linked, tasks
 from agent_hub.pulls.covered import created
 from agent_hub.records import contained, outside, outside_hold
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.work import served
 from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
@@ -565,8 +565,8 @@ _ROWS = (
 """The involvement rows of every named place, oldest first, at most `INVOLVED_MAX + 1` each (`pr_involvement_pull`)."""
 _SESSIONS = (
     "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
-    f" {label_sql('s.model_id')} FROM unnest(%s::uuid[]) AS t(id)"
-    " CROSS JOIN LATERAL (SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at"
+    f" {label_sql('s.model_id')}, s.meaning FROM unnest(%s::uuid[]) AS t(id)"
+    " CROSS JOIN LATERAL (SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at, meaning"
     " FROM hub.session WHERE task_id = t.id ORDER BY created_at, id LIMIT %s) s"
 )
 """The sessions of every listed task, oldest first, at most `SESSIONS_MAX + 1` each (`session_task`)."""
@@ -588,6 +588,7 @@ def session_json(row: tuple[Any, ...]) -> dict[str, Any]:
         "parent_session_id": None if row[2] is None else str(row[2]),
         "depth": row[3],
         "state": row[4],
+        "meaning": served(row[4], row[9]),
         "model_id": row[5],
         "model_label": row[8],
         "created_at": format_time(row[6]),
@@ -601,12 +602,12 @@ def columns(places: list[Place]) -> tuple[list[UUID], list[int], list[str]]:
 
 def links(connection: Connection, places: list[Place], *, now: datetime, online_seconds: int) -> dict[Place, Any]:
     """The `link` of every place that has one, with its `watch`, `untold` (ADR-608), `auto_merge` (ADR-695 section 10)
-    and `obligation` (ADR-1153 decision 8) as the link routes answer them: one statement for the links, one each for
-    the auto-merge states and the obligations of all of them, the two watch reads once per workgroup."""
+    and `obligation` (ADR-1153 decision 8) as the link routes answer them: one statement for the links, one for the
+    obligations of all of them, the two watch reads and the stored states once per workgroup. `auto_merge` is what the
+    job `contexts.link_states` stored (`store.states`, KONZEPT E-101), absent for a link it has not looked at yet."""
     found: dict[Place, Any] = store.tag_links(connection, places)
     if not found:
         return found
-    merges = automerge.links(connection, ((str(wg), epoch, tag) for wg, epoch, tag in found))
     owed = {
         (str(key[0]), key[1], key[2]): built for key, built in obligations.find_links(connection, list(found)).items()
     }
@@ -616,11 +617,13 @@ def links(connection: Connection, places: list[Place], *, now: datetime, online_
     for wg, keys in by_wg.items():
         watched = watch.watches(connection, wg, keys, now=now)
         untold = watch.untold(connection, wg, keys, now=now, online_seconds=online_seconds)
+        stored = store.states(connection, wg, keys)
         for key in keys:
             link = found[(wg, *key)]
             link["watch"] = watched.get(key)
             link["untold"] = untold.get(key)
-            link["auto_merge"] = automerge.view(merges[(str(wg), *key)])
+            if "auto_merge" in stored.get(key, {}):
+                link["auto_merge"] = stored[key]["auto_merge"]
             built = owed.get((str(wg), *key))
             link["obligation"] = None if built is None else obligations.view(built)
     return found

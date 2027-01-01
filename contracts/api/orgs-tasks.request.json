@@ -59,6 +59,8 @@
       "type": "string",
       "enum": [
         "working",
+        "pending",
+        "unknown",
         "waiting",
         "no_agent"
       ],
@@ -76,6 +78,8 @@
         "pull",
         "result",
         "todo",
+        "unknown",
+        "pending",
         "working"
       ],
       "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"
@@ -86,6 +90,8 @@
         "merge",
         "waiting",
         "working",
+        "pending",
+        "unknown",
         "noagent",
         "done"
       ],

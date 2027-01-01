@@ -662,6 +662,64 @@ def test_a_shared_pull_request_counts_once_in_a_group() -> None:
     assert found["all"]["figures"]["waits"]["count"] == 0  # the one of the task with the mode
 
 
+OPEN: dict[str, Any] = {"merged": None, "closed": None, "changes": _led_pull().changes[:2]}
+
+
+def _sharing(steps: tuple[Step, ...], first: tuple[Step, ...] = STEPS, **changes: Any) -> dict[str, Any]:
+    """The figures of two tasks with the mode that share a pull request: the second one with `steps`."""
+    pull = _led_pull(**changes)
+    return _compute(_led(pull, first), Task("task-second", mode=True, pulls=(pull,), steps=steps))
+
+
+def _in_every_view(found: dict[str, Any], name: str) -> Any:
+    """The figure, which is the same in both groups and for both tasks."""
+    views = [found["mode"], found["all"], *found["tasks"]]
+    assert [view["figures"][name] for view in views] == [views[0]["figures"][name]] * 4
+    return views[0]["figures"][name]
+
+
+def test_a_lost_job_of_a_second_task_with_the_pull_request_is_found() -> None:
+    """Also while the first task goes on: its rows follow no job of the second one."""
+    found = _sharing((Step(at(62), "review_1", "review_1", SECOND),), **OPEN)
+    assert _in_every_view(found, "lost") == _some(1)
+    [lost] = [item for item in found["items"] if item["kind"] == "lost"]
+    assert (lost["task"], lost["what"], lost["head"]) == ("task-second", "job_review_1", SECOND)
+    assert (lost["at"], lost["pull"]) == ("2026-12-01T09:02:00.000Z", "invented-org/invented-core#41")
+
+
+def test_a_doubled_job_of_a_second_task_with_the_pull_request_is_found() -> None:
+    """A step of the first task between the two does not make the second one a job on purpose."""
+    twice = (Step(at(61), "fixing", "fix_checks", SECOND), Step(at(90), "fixing", "fix_checks", SECOND))
+    found = _sharing(twice)
+    assert _in_every_view(found, "doubled") == _some(1)
+    assert _in_every_view(found, "repeated") == _some(0)
+    [item] = [item for item in found["items"] if item["kind"] == "doubled"]
+    assert (item["task"], item["what"], item["count"]) == ("task-second", "job_fix_checks", 2)
+
+
+def test_the_same_job_ordered_by_two_tasks_is_doubled() -> None:
+    found = _sharing((Step(at(65), "review_1", "review_1", SECOND),))
+    assert _in_every_view(found, "doubled") == _some(1)
+    assert _in_every_view(found, "jobs_at_once") == _some(5, max=2)
+    [item] = [item for item in found["items"] if item["kind"] == "doubled"]
+    assert (item["task"], item["what"], item["head"]) == ("task-second", "job_review_1", SECOND)
+
+
+def test_a_row_of_a_second_task_that_may_mean_two_pull_requests_leaves_the_group_not_measured() -> None:
+    other = _led_pull(name="invented-org/invented-app#41", head=FIRST, changes=())
+    unclear = Task("task-second", mode=True, pulls=(_led_pull(), other), steps=(Step(at(6), "checks", number=41),))
+    found = _compute(_led(), unclear)
+    for name in figures.OF_STEPS:
+        assert found["mode"]["figures"][name] == found["all"]["figures"][name] == _none("not_stored", 2), name
+        assert found["tasks"][0]["figures"][name] == _none("not_stored", 1), name
+
+
+@pytest.mark.parametrize(("mark", "name", "why"), [("cut", "merge", "cut"), ("unknown", "skipped", "not_stored")])
+def test_a_mark_of_a_second_task_holds_for_the_shared_pull_request(mark: str, name: str, why: str) -> None:
+    second = Task("task-second", mode=True, pulls=(_led_pull(**{mark: True}),))
+    assert _in_every_view(_compute(_led(), second), name) == _none(why, 1)
+
+
 def test_a_cut_pull_request_is_left_out() -> None:
     found = _compute(_led(_led_pull(cut=True)))
     assert found["all"]["figures"]["merge"] == _none("cut", 1)

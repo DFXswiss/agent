@@ -179,6 +179,25 @@ def test_a_push_while_the_writer_fetches_its_token_sends_nothing(
     assert state(checkpoints, ident) == WAITING
 
 
+def test_a_push_that_restores_a_workflow_holds_a_merge_outside_the_platform_s_repositories(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The facts left out a run of a workflow the base had deleted, so they name the tip (ADR-695, addendum of
+    2026-12-31). Red before: where the platform runs no light checks no tip was compared, so a push that brought the
+    workflow back while the merge state was not current left them decidable until they aged."""
+    monkeypatch.setattr(light, "platform_runs", lambda _repo: False)
+    engine, ident = scened(checkpoints)
+    tip(checkpoints, MOVED)
+    writer = Sending()
+    run(checkpoints, engine, writer)
+    assert writer.calls == []
+    assert state(checkpoints, ident)[0] == "queued"
+    judged(checkpoints, MOVED)
+    again(checkpoints, engine, writer)
+    assert writer.sent == [ident]
+    assert state(checkpoints, ident) == MERGED
+
+
 def test_unchanged_facts_are_sent_once(checkpoints: Checkpoints) -> None:
     engine, ident = scened(checkpoints)
     writer = Sending()

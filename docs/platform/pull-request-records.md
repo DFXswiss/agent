@@ -1103,7 +1103,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   The links are found by their names (`hub.pr_link_pull`).
   A link tied to another core pull request by what its task did there is that one's, whatever its name says (`requests.tie_allows`), so its `off` holds only there.
   One tied to this very pull request, from when the organization listed the repository, holds it also without a name.
-  An `off` of a link without a name holds as well while that link is marked same as a named one or belongs to a task the hub knows worked on the pull request, since the hub cannot tell which pull request it is.
+  An `off` of a link without a name holds as well while that link is marked same as a named one or as one tied to this pull request (#4999), or belongs to a task the hub knows worked on the pull request, since the hub cannot tell which pull request it is.
   Such a task is the row's, the one of a named link, one in a working role under a named link (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person, `requests.OWNING_ROLES`), or one that gave a record of it.
   Once the organization lists the repository, only the named links of the old row count beside the core pull request's own.
   Once nothing else is open the row is held `held:opt_out` and a person can still merge it.
@@ -1113,7 +1113,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head the hub asked for before turns `held:asked` then, since the hub asks once per head and a person merges it.
   A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request, tied to it or marked same in the workgroup, also when the link itself has no name.
   Where the names of links marked same contradict each other, or the hub's own records tie one of them to another pull request or several of them to different ones, a link without a name is no pull request for certain, so its setting reaches no other link (`requests.LINK_PULL`).
-  Every link of the pull request shows an `off` that holds through names or marks as its own setting.
+  While no link of such a group has a name, their common tie to a pull request of a repository the organization took off its list names it.
+  Every link of the pull request shows an `off` that holds through names, ties or marks as its own setting.
   It leaves the `off` of a link without a name that only shares the task: a person sets that link itself, or names it first (`agent-platform pr name`).
   The merge executor asks the same again right before every send of its write, also after it renewed its token, and refuses with `opt_out`; the hub asks once per head, so a person merges that head then.
   The page of the pull request shows that reason and who can merge it: a person, or the hub once nothing is open any more (`hold` of the first page of its records).
@@ -1124,7 +1125,14 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A person also does while a link of the pull request is set `off`.
   Who can merge follows the settings and the roles (#4956): the setting of a link and the entry that makes another person an admin, or takes that role, write it again in their own transaction for at most 50 held pull requests, and the open page hears of it at once.
   A setting that ends holds writes only these, and the job does the rest.
-  The job `records.outside_follow` writes what is left and what a name, a mark or a merged link changed right after it (`agent_hub.records.outside_follow.settle`), and each pass of `records.outside_merge` does it again for a wake a restart lost.
+  The job `records.outside_follow` writes what is left and what a name, a mark or a merged link changed right after it (`agent_hub.records.outside_follow.settle`); every setting and every change of the admins wakes it as well, also when it moved no hold itself.
+  No statement waits for a row another transaction holds: the job looks again after 0.1 to 0.8 seconds until nothing is left (#4999, `outside_follow.LEFT`, `outside_merge.RETRIES`).
+  Its timed pass every ten seconds is only the safety net: what it alone corrects was announced by nobody and is logged as a defect of the event path (`outside_merge.LOST`), except in the first pass of a process, which takes over what changed while the hub was stopped.
+  A wake within two seconds after that pass (`outside_merge.WAKE_SECONDS`) may belong to such a correction or to another change, so the line then says that it is in doubt (`outside_merge.IN_DOUBT`); a later one belongs to another change.
+  A pass that lists a repository or takes it off the list wakes the job too, because that decides which `off` counts (`agent_hub.pulls.sync`).
+  The hold `held:not_admin` ends the same way once the person is an admin or a merge owner, without a build and also while the pull request is not ready (`outside_follow.ADMIT`).
+  A hold from before these two parts were kept apart is judged again once from the facts of its row, without a read of GitHub (`outside_merge.judge_again`, migration `20270101062000_pull_record_pull_judged_again`); one of a pull request closed at the upgrade once it is reopened.
+  A hold that is not shown, as of a closed pull request, does not follow; the write that shows it again wakes the job (`outside_hold.announced`).
   Each hold is audited `pr.merge_held {number, reason, merged_by}` on the row, in its workgroup and task: once while the next builds find the same reason again.
   The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.

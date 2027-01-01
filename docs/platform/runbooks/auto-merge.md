@@ -444,7 +444,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy for `disputed`, and for `stale` when that person is not there: a person with `wg:write` saves the workgroup's settings again
   - The hub then takes the waiting merges up again by itself, and with them every merge a person ordered that was refused only for this since the constraints stopped being current; nobody orders it again
   - One is left refused when its head or base moved, the pull request closed, another rule refused it as well, or a newer request of the pull request exists: order that merge again
-  - The admins are told once per settings event, 60 seconds after a save whose publication did not come, also when no merge waits
+  - The admins are told once per settings event and cause, also when no merge waits: 60 seconds after a save whose publication did not come, and at once of a dispute
 - Shown: `merging` for a round or longer
   - Meaning: the hub's executor holds the request (queued, running, or in a base's merge queue), or a device still holds an attempt an older hub ordered before WP-29a whose outcome it has not reported
   - Remedy: nothing to do; the executor's end or the device's report settles it; an attempt a device holds without an outcome is settled from the pull request with the merge account, so it stays `merging` only while the merge account cannot read the pull request (step 1)

@@ -5,7 +5,15 @@
 import '../../../core/i18n/lazy/measuring';
 import { useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
-import { nameOf, type Run, type RunState, type Standstill, stopRun, UNDER_WAY } from '../../../core/measuring/runs';
+import {
+  nameOf,
+  type Run,
+  type RunState,
+  type StandsFailure,
+  type Standstill,
+  stopRun,
+  UNDER_WAY,
+} from '../../../core/measuring/runs';
 import { Disclosure } from '../../calm/Disclosure';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -45,6 +53,7 @@ const STANDS_REASONS: ReadonlySet<string> = new Set([
   'not_published',
   'no_task',
   'no_device',
+  'no_order',
   'not_started',
   'not_placed',
   'vm_silent',
@@ -155,6 +164,19 @@ function Stands({ stands }: { readonly stands: Standstill }) {
   );
 }
 
+/** That the hub cannot write whether the run stands still, since when, and the code of its error on demand. */
+function StandsFailed({ failed }: { readonly failed: StandsFailure }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-col text-sm text-gray-900">
+      <p data-testid="measuring.run.stands.failed" data-code={failed.reason}>
+        {t('measuring.stands.failed')} <TimeLabel at={Date.parse(failed.since)} />
+      </p>
+      <Code code={failed.reason} />
+    </div>
+  );
+}
+
 /** One run, as both pages show it. */
 export function RunLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
@@ -164,7 +186,7 @@ export function RunLine({ item }: RowProps<Item>) {
         <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{nameOf(item)}</span>
         <StateLabel
           label={t(`measuring.state.${item.state}`)}
-          tone={item.stands === null ? TONE[item.state] : 'warn'}
+          tone={item.stands === null && item.standsFailed === null ? TONE[item.state] : 'warn'}
           code={item.state}
         />
         <PullLink repo={item.repo} number={item.number} testId="measuring.run.pull" />
@@ -183,6 +205,7 @@ export function RunLine({ item }: RowProps<Item>) {
       </div>
       {item.reason !== null && <Reason code={item.reason} />}
       {item.stands !== null && <Stands stands={item.stands} />}
+      {item.standsFailed !== null && <StandsFailed failed={item.standsFailed} />}
       <Counts item={item} />
       <Facts item={item} />
     </div>

@@ -35,7 +35,11 @@ KINDS = (
     ("done", "idle", "idle"),
     ("done", "unstarted", "idle"),
     ("working", "working", "working"),
-    ("working", "starting", "starting"),
+    ("working", "operation", "working"),
+    ("pending", "starting", "starting"),
+    ("pending", "queued", "scheduling"),
+    ("pending", "test_vm", "pending"),
+    ("unknown", "device_silent", "unknown"),
     ("done", "closed", "closed"),
 )
 """The attention record and the state of the tasks `_many` writes: every situation, task state and state has one. Their

@@ -1194,7 +1194,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: platform-ops-sources
   - Screen: screens/platform-ops-sources (the registered hub environments and live tests with their newest results on `/platform/operations/sources`, for platform admins; ADR-4755)
-  - Command: `platform source list`; `platform source add --kind --name [--origin]` and `platform source retire <id>` are commands of platform operators alone, the page has no form for them
+  - Command: `platform source list`; `platform source add --kind --name [--origin] [--no-log-store] [--interval-seconds]` and `platform source retire <id>` are commands of platform operators alone, the page has no form for them
   - State: done
 - Action: platform-github-quota
   - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
@@ -2235,6 +2235,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: devices-assign, platform-invites, platform-fleet
 - Route: `GET /v1/platform/operations`
   - Actions: platform-operations
+- Route: `POST /v1/platform/operations/search`
+  - Actions: platform-operations
 - Route: `GET /v1/platform/ops-sources`
   - Actions: platform-ops-sources
 - Route: `POST /v1/recovery/begin`
@@ -2622,6 +2624,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
 - Step: action:person-acts
   - Way without a person: `merge request`, `workflow-run rerun` (in a repository the hub keeps, the hub merges by a merge grant and re-runs under the platform's conditions; an act past them, or in any other repository, is the person's own on GitHub and needs their passkey, ADR-3819) – defect to be opened, group C, ADR-4749 C1; Ready and a merge asked as an operation: C3 and C4
   - Kind: outside
+- Step: next:task_needs_person
+  - Way without a person: `task show --task` names the reason, and `task prompt --task --text` answers the task or has it go on (an agent that may write in the workgroup does both with its own key; a step at a third party, such as a sign-in of a model subscription, has its own row here)
+  - Kind: built
 - Step: next:not_paired
   - Way without a person: `register --own-account`, `recover --hub`
   - Kind: built
@@ -2696,6 +2701,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: next:confirmation_declined
   - Way without a person: `confirmations list` (the person's decision stands until the confirmation expires; an account of an agent alone is never asked, ADR-1750 gap G1)
+  - Kind: built
+- Step: next:task_confirmation
+  - Way without a person: `vault held` (the sends that wait and until when), `vault decide` (the agent tool of the account that sends, outside a session, decides the held send, as the step next:not_in_session says); without a decision the send is not made after 15 minutes and the task goes on by itself (ADR-4759)
   - Kind: built
 - Step: next:remote.NEXT_WAITING
   - Way without a person: `agents confirm` (an account of an agent alone)

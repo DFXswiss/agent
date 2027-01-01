@@ -26,8 +26,8 @@ export interface HubFilter {
   /** Only the open tasks (`OPEN`: status `todo` or `inProgress`; the hub's query `OPEN_QUERY`, 06-web.md section 5.1a,
    * only while the hub has `work_management` on). */
   readonly open?: string | null;
-  /** One of the five task states of the design DFX Work (`WORK_STATES` of `./workStates`: `merge`, `waiting`,
-   * `working`, `noagent`, `done`; DFX-WORK-STATES): the hub's query `work_state`, read from the tasks' attention
+  /** One of the seven task states of the design DFX Work (`WORK_STATES` of `./workStates`: `merge`, `waiting`,
+   * `working`, `pending`, `unknown`, `noagent`, `done`; DFX-WORK-STATES): the hub's query `work_state`, read from the tasks' attention
    * records, so the list holds exactly the tasks `by_work_state` counts for it. */
   readonly work_state?: string | null;
   /** "Finished today" (DFX-WORK-STATES): the zone of the reader's day (`UTC`, `Europe/Zurich`), the hub's query
@@ -84,13 +84,15 @@ export const OVERVIEWS = [
   'pull',
   'result',
   'todo',
+  'unknown',
+  'pending',
   'working',
 ] as const;
 export type Overview = (typeof OVERVIEWS)[number];
 
 /**
- * The two overviews of the open tasks that are no situation (`waiting` and `no_agent` span several; `working` is both):
- * a saved view's `overview` may name them (the contract's closed list is the three overviews and the situations,
+ * The two overviews of the open tasks that are no situation (`waiting` and `no_agent` span several; `working`,
+ * `pending` and `unknown` are both): a saved view's `overview` may name them (the contract's closed list is the overviews and the situations,
  * ADR-455 section 6), and the hub reads them as its query `overview`.
  */
 export const COARSE = ['waiting', 'no_agent'] as const;

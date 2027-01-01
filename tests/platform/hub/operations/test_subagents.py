@@ -133,7 +133,8 @@ def test_accepted_request_creates_the_child_session(ops: Ops, published: MemoryP
         "operation.accepted",
     ]
     assert hints(published, ops.device, "session.start") == [{"type": "session.start", "session_id": child}]
-    assert [frame["session"]["session_id"] for frame in frames(published, "session")] == [child]
+    # the main session's own frame follows: what it does is stored with this write for the first time (ADR-4759)
+    assert [frame["session"]["session_id"] for frame in frames(published, "session")] == [child, session]
     assert [frame["task_id"] for frame in frames(published, "task")] == [task]
     state = ops.fleet.client(ops.device).get("/v1/device/state")
     assert state.status_code == 200, state.text

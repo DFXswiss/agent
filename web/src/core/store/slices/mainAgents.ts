@@ -15,6 +15,10 @@ export interface PersonRow {
   readonly needs_decision: number;
   readonly blocked: number;
   readonly working: number;
+  /** The agents that wait and go on by themselves, and those whose device does not answer (ADR-4759); absent from an
+   *  older hub. */
+  readonly pending?: number;
+  readonly unknown?: number;
   readonly subagents_active: number;
 }
 
@@ -26,9 +30,9 @@ export interface PeopleList {
   readonly rows: Readonly<Record<string, PersonRow>>;
   /** The cursor of the next page (`next_after`), null at the end. */
   readonly nextAfter: string | null;
-  /** The number of the read the list started over with (`core/agents/state.ts` `nextRead`), 0 before the first one. */
+  /** The number of the read the list started over with (`core/lists/reads.ts`), 0 before the first one. */
   readonly read: number;
-  /** The read that starts the list over failed: the rows held are those of an earlier one. */
+  /** That read has not answered or failed: the rows held are those of an earlier one. */
   readonly stale: boolean;
   readonly status: ListStatus;
   readonly code: string | null;
@@ -40,7 +44,7 @@ export interface AgentList {
   readonly nextBefore: string | null;
   /** As in `PeopleList`. */
   readonly read: number;
-  /** The read that starts the list over failed: the rows held are those of an earlier one. */
+  /** As in `PeopleList`. */
   readonly stale: boolean;
   readonly status: ListStatus;
   readonly code: string | null;

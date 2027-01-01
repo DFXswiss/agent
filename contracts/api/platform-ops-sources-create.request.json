@@ -24,6 +24,10 @@
           "description": "https, a lower-case host name with a dot, an optional port up to 65535; no path, user or query",
           "maxLength": 267,
           "pattern": "^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+(:[1-9][0-9]{0,4})?$"
+        },
+        "log_store": {
+          "type": "boolean",
+          "description": "Whether the environment has a log store (default true). Without one the source has no result `log_access`."
         }
       },
       "required": [
@@ -41,6 +45,12 @@
         },
         "name": {
           "$ref": "#/$defs/name"
+        },
+        "interval_seconds": {
+          "type": "integer",
+          "description": "How often the live tests run (default a day). A run counts for three intervals, at most 26 hours.",
+          "minimum": 60,
+          "maximum": 86400
         }
       },
       "required": [

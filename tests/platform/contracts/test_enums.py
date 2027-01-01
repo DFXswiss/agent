@@ -360,6 +360,7 @@ RULE_SWITCH_AUDIT = "rule.switch"
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 SUPERVISION_AUDIT = "task.supervision"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
+STANDSTILL_AUDIT = "task.standstill"  # contracts/changes/ADR-4783.md: a task with open work stands still
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
 MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
 MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
@@ -431,7 +432,8 @@ ADR904_S2B_AUDIT = "vault.telegram vault.send vault.decision"
 confirmation per message switched on or off, and the owner's decision on a held send."""
 # ADR-904 stage S4a: the laptop bridge (its use, the owner's switch and the release to a workgroup)
 ADR904_S4A_AUDIT = "host.use host.switch host.release"
-SPEC_TASK_STATES = "scheduling starting working idle failed closed"
+# pending and unknown: ADR-4759 (contracts/changes/TASK-WAITS.md)
+SPEC_TASK_STATES = "scheduling starting working pending unknown idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
@@ -445,7 +447,8 @@ SPEC_ATTENTION = {
         "since_asc",
         # ADR-351 (assigned), HOT-53 (merge)
         "question approval connection_missing credit_empty device_missing quota_choice assigned merge"
-        " model_refused",  # ADR-4581; ADR-4686: it waits for a person (before: blocked)
+        " model_refused"  # ADR-4581, moved here by ADR-4759 (contracts/changes/TASK-WAITS.md)
+        " confirmation",  # ADR-4759: a send waits until a person confirms it
     ),
     "blocked": (
         "since_desc",
@@ -464,7 +467,14 @@ SPEC_ATTENTION = {
         " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
         " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
+    "working": ("since_desc", "working operation subagents"),
+    # ADR-4759 (contracts/changes/TASK-WAITS.md): what goes on by itself, and a device that does not answer
+    "pending": (
+        "since_desc",
+        "queued starting operation test_vm work_vm github_wait checks mail host subagent quota_wait"
+        " urgency_hold device",
+    ),
+    "unknown": ("since_desc", "device_silent test_unreported"),
     "done": (
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted
@@ -960,9 +970,10 @@ def test_attention_categories(contracts: Contracts) -> None:
     assert [row["category"] for row in rows] == list(SPEC_ATTENTION)
     assert common_enum(contracts, "attention_category") == list(SPEC_ATTENTION)
     row_schema = contracts.schemas["api/objects.json"]["$defs"]["attention_row"]
-    # every field is required except `wait_until` (ADR-081 section 5: only quota records carry it, KOR-50) and
-    # `work_state` (DFX-WORK-STATES: additive, absent from an older hub)
-    optional = {"wait_until", "work_state"}
+    # every field is required except `wait_until` (ADR-4783: only a record that stores a time carries it), `work_state`
+    # (DFX-WORK-STATES), `hub_next` and `stands_since` (ADR-4783), all additive and absent from an older hub, and
+    # `pulls_unfinished` (ADR-1517 section 10: only the record of a failed task whose wakes are used up carries it)
+    optional = {"wait_until", "work_state", "hub_next", "stands_since", "pulls_unfinished"}
     assert row_schema["required"] == [name for name in row_schema["properties"] if name not in optional]
     for row in rows:
         for reason in row["reasons"]:
