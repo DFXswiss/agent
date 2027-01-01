@@ -1715,8 +1715,9 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
 
     A head without a change is observed: no review is ordered for it (`_without_change`), so none is waited for. So is
     a head other than the one `value` names, or one it names for another pull request, while its changed files are not
-    counted: no job was given for it. A state that does not say which pull request it is of may be of this one, so a
-    review of its head may run. Without facts it is the start."""
+    counted: no job was given for it. The same holds for the head a state of exactly this pull request only observed
+    (`_only_observed`). A state that does not say which pull request it is of may be of this one, so a review of its
+    head may run. Without facts it is the start."""
     if facts is None:
         return State()
     head = value.get("head") == facts.head
@@ -1754,7 +1755,8 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,
     )
-    if facts.unchanged or not (maybe or facts.change_read):
+    given = maybe and not (same and _only_observed(value))  # a job of this head may have been given
+    if facts.unchanged or not (given or facts.change_read):
         return replace(state, step=OBSERVE, tries=0)
     first = _carried(facts, state, 1)
     if first is None or first.result != NO_DEFECT:
@@ -1763,9 +1765,14 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     # or was awaited then, though one runs again now. A review older than the result of the Review 1 the head counts, a
     # carried one too, is that run itself
     runs = _of_run(replace(facts, review1=first), 2, facts.reviewing_since) is not None
-    given = runs or (maybe and _second_given(value))
-    second = given or not _light_open(facts, state, {1: first, 2: None})
+    second = runs or (maybe and _second_given(value)) or not _light_open(facts, state, {1: first, 2: None})
     return replace(state, step=REVIEW_2 if second else REVIEW_1)
+
+
+def _only_observed(value: Mapping[str, Any]) -> bool:
+    """Whether the unreadable state `value` says that its head was observed and nothing in it names a job or a run of a
+    review (`rebuilt`): an unread order, run or count of starts may stand for one."""
+    return value.get("step") == OBSERVE and not any(value.get(key) for key in ("order", "running", "tries"))
 
 
 def _second_given(value: Mapping[str, Any]) -> bool:
