@@ -209,7 +209,7 @@ async def append_log(body: AppendRequest, context: Context, request: Request) ->
         signals.emit("device.decertified", device=UUID(device))
     for _seq, entry in result.appended:
         if entry["type"] == "device_certify":
-            signals.emit("device.certified", device=UUID(cast(dict[str, str], entry["body"])["device"]))
+            signals.emit("device.certified", device=UUID(cast(str, entry["device"])))
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(list(result.hints))
