@@ -1537,8 +1537,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_life": (
             "3c",
             "when a pull request of a counted repository was open, replaced when it ends, is reopened or GitHub names"
-            " its times again (20261231104300_pull_course); derived from GitHub, which the job pulls.lives asks again,"
-            " and from core_pull and covered_pull, which keep their own history",
+            " its times again, and removed once another repository took the name (20261231104300_pull_course); derived"
+            " from GitHub, which the job pulls.lives asks again, and from core_pull and covered_pull, which keep their"
+            " own history",
         ),
         "pull_life_repo": (
             "3c",
@@ -1552,8 +1553,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pull_course_line": (
             "3c",
-            "the lines of that course, replaced when the job pulls.course counts another one"
-            " (20261231104300_pull_course); derived as pull_course",
+            "the lines of that course, replaced when the job pulls.course counts another one and removed once nothing"
+            " counts for one (20261231104300_pull_course); derived as pull_course",
         ),
         "core_pull_acts": (
             "3c",

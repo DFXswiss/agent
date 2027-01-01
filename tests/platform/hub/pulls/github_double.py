@@ -420,7 +420,10 @@ class GitHub:
         """The pull requests in every state, the one changed last first, with their events."""
         latest = sorted(repo.pulls.values(), key=lambda pull: pull.updated, reverse=True)
         nodes, info = _page(latest, variables.get("cursor"), self.page)
-        return {"pullRequests": {"pageInfo": info, "nodes": [pull.lived() for pull in nodes]}}
+        return {
+            "databaseId": repo.github_id,
+            "pullRequests": {"pageInfo": info, "nodes": [pull.lived() for pull in nodes]},
+        }
 
     def _pull(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
         pull = repo.pulls.get(variables["number"])

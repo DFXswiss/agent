@@ -5,7 +5,7 @@
 // - `loadOpenHistory`: `GET /v1/orgs/{org}/pulls/open-history?form=3&days=&person=&age=`. The answer names the filter
 //   its points count (`counts`), and one of another filter than the page asked for is refused. While the hub works out
 //   the past of the repositories that count now it answers `building` without a point
-//   (contracts/changes/PULLS-COURSE.md).
+//   and since when GitHub gives no usable answer, if it does not (contracts/changes/PULLS-COURSE.md).
 // - `historyChartData`: the points as the shared chart takes them.
 import type { ChartData } from '../monitoring/series';
 import { isRecord } from '../registry';
@@ -32,6 +32,9 @@ export interface HistoryPoint {
 /** The answer of the hub (module comment). */
 export interface OpenHistory {
   readonly state: HistoryState;
+  /** Since when the hub gets no usable answer from GitHub for a past it still needs, in Unix milliseconds; null while
+   *  none fails and unless `state` is `building`. */
+  readonly failedSince: number | null;
   /** Oldest first, the page's total as the last one; empty unless `state` is `ready`. */
   readonly points: readonly HistoryPoint[];
 }
@@ -43,11 +46,15 @@ function invalid(): never {
 const STATES: readonly HistoryState[] = ['ready', 'building', 'none'];
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
 
-function point(value: unknown): HistoryPoint {
-  if (!isRecord(value) || typeof value.at !== 'string' || !isCount(value.open)) invalid();
-  const at = Date.parse(value.at);
+function time(value: unknown): number {
+  const at = typeof value === 'string' ? Date.parse(value) : NaN;
   if (Number.isNaN(at)) invalid();
-  return { at, open: value.open };
+  return at;
+}
+
+function point(value: unknown): HistoryPoint {
+  if (!isRecord(value) || !isCount(value.open)) invalid();
+  return { at: time(value.at), open: value.open };
 }
 
 /** The address of the read of `org` for the window, the person (an ID or one of the two groups without one, null for
@@ -80,7 +87,11 @@ export async function loadOpenHistory(
   ) {
     invalid();
   }
-  return { state: body.state as HistoryState, points: body.points.map(point) };
+  return {
+    state: body.state as HistoryState,
+    failedSince: body.failed_since === null ? null : time(body.failed_since),
+    points: body.points.map(point),
+  };
 }
 
 /** The points as the shared chart draws them: Unix seconds and one series. */

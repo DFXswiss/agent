@@ -8,7 +8,8 @@
 //   one choice of the chart alone: the rest of the page has no window.
 // - With a person one sentence says for whom a pull request counts in the past.
 // - While the hub works out the past, for example after another repository began to count, the page says so and draws no
-//   line; the live frame `pulls` brings the line once it is there.
+//   line; the live frame `pulls` brings the line once it is there. Where GitHub gives the hub no usable answer for that
+//   past, the page says since when.
 // - The shared chart (`ui/charts/Chart`): the full width of its card (ADR-3670, ADR-3757), no legend, because the title
 //   names the one line, and "Data table" as the accessible alternative, in sight once it has the keyboard focus. It is
 //   the compact card of the start page, so the page keeps the height of calm rule C2 on a phone.
@@ -109,6 +110,11 @@ export function OpenPullHistory({ org, age }: { readonly org: string; readonly a
       {answer !== null && answer.state !== 'ready' && (
         <p className="text-sm text-gray-700" role="status" data-testid={`open-pulls.history.${answer.state}`}>
           {t(answer.state === 'building' ? 'repos.open.history.building' : 'repos.open.history.none')}
+          {answer.failedSince !== null && (
+            <span className="block" data-testid="open-pulls.history.building-failed">
+              {t('repos.open.history.building-failed', { time: units.time(answer.failedSince) })}
+            </span>
+          )}
         </p>
       )}
       {data !== null && person !== null && (

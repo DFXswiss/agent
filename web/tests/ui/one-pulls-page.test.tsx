@@ -119,6 +119,7 @@ async function scene(t: TaskWorld) {
     days: Number(queryIn(target).get('days')),
     counts: { person: queryIn(target).get('person'), age: queryIn(target).get('age') },
     state: 'building',
+    failed_since: null,
     points: [],
   }));
   const old = { ...(await sealedRow(t, { task: TASK, ref: A })), stale: true, person_id: t.me.id };

@@ -15,7 +15,7 @@
   "plaintext_allowed": [
     "repo_id"
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "when a pull request of a counted repository was open (ADR-1516 section 17, migration",

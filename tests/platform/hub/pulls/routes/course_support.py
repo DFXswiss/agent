@@ -105,9 +105,10 @@ class Story:
     def add_repo(self, name: str, *, covered: bool) -> None:
         now = self.desk.hub.clock()
         self.seed.now = now
-        times: dict[str, Any] = {"read_at": now, "reconciled_at": now}
-        self.repos[name] = self.seed.covered(name, **times) if covered else self.seed.repo(name, **times)
-        self.github.repos[name] = FakeRepo()
+        github_id = 7001 + len(self.repos)
+        values: dict[str, Any] = {"read_at": now, "reconciled_at": now, "github_id": github_id}
+        self.repos[name] = self.seed.covered(name, **values) if covered else self.seed.repo(name, **values)
+        self.github.repos[name] = FakeRepo(github_id=github_id)
         self.scope._publish(self.scope._number(), 0.0, (frozenset(self.repos), False))
 
     def add(
@@ -188,6 +189,15 @@ class Story:
             },
         )
         return after
+
+    def due(self, name: str) -> None:
+        """GitHub is to be asked for the repository with the next pass of the reader."""
+        now = {"now": self.desk.hub.clock(), "repo": self.repos[name]}
+        self.seed.run("UPDATE hub.pull_life_repo SET due_at = %(now)s WHERE repo_id = %(repo)s", now)
+
+    def assign(self, task: str, person: str) -> None:
+        """Another person is responsible for the task, and nobody tells the course."""
+        self.seed.run("UPDATE hub.task SET assignee_id = %(person)s WHERE id = %(id)s", {"person": person, "id": task})
 
     # --- the jobs
 

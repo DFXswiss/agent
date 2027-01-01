@@ -5,7 +5,9 @@
     ["read_at", "timestamp with time zone"],
     ["due_at", "timestamp with time zone"],
     ["counted_at", "timestamp with time zone"],
-    ["failure", "text"]
+    ["failure", "text"],
+    ["failed_at", "timestamp with time zone"],
+    ["github_id", "bigint"]
   ],
   "primary_key": ["repo_id"],
   "plaintext_allowed": [

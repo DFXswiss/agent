@@ -608,13 +608,19 @@ The job `pulls.lives` asks GitHub, as part of the central synchronizer ([KONZEPT
   For about 77 repositories that is an estimated 100 to 150 requests once and again each day, of 5,000 points an hour.
 - A repository is read when it counts for the first time, daily, after a reopening, and before its past is shown again when it did not count for more than 15 minutes.
 - Every other opening and end follows from the hub's own rows without a request to GitHub.
+- A read that fails is tried again after five minutes.
+  While a past the chart waits for is not known because of it, the answer names since when (`failed_since`) and the page says so.
+- **Another repository under the name.**
+  The read asks by name and keeps GitHub's ID of the repository it got.
+  An answer for another repository than the hub's row names is refused; once the row names another one, the past is not known, and the next read deletes the former times and starts anew.
 
 The job `pulls.course` counts the lines from these times:
 
-- It counts anew when the slot, the repositories, a read, a reach or the responsible person of a counted pull request changed, and stores all lines with the set they count in one transaction.
-- The event begins its pass ([E-105](../KONZEPT.md#e-105)): the commit of `coordinator.next_steps` or `coordinator.readers` that changed what the page counts, and each finished read of `pulls.lives`, which it wakes in turn as soon as it lacks the past of a repository.
-  A look every five seconds and a count every 60 seconds are the safety net only.
-- A new or an ended pull request needs no count: it changes no slot that began before, and the last point is the page's total.
+- It counts anew when the slot, the repositories, a read, a reach, a counted pull request or its responsible person changed, or something about a task, and stores all lines with the set they count in one transaction.
+  It deletes the lines nothing counts for any more.
+- The event begins its pass ([E-105](../KONZEPT.md#e-105)): the commit of `coordinator.next_steps` or `coordinator.readers` that changed what the page counts, the signal `task.links`, for a task whose pull requests all ended, and each finished read of `pulls.lives`.
+  It wakes that read in turn as soon as it lacks the past of a repository or a reopening needs GitHub's exact time.
+  A look every five seconds and a count every 60 seconds are the safety net only; a line only the latter finds changed is logged as a lost event.
 - **A changed set.**
   The answer compares the stored set with the one the total counts.
   While they differ, a repository's past is not read yet, the reader's reach is not counted yet or the job stands still, the answer is `building` without a point.

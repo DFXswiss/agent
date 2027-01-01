@@ -76,6 +76,7 @@ function serve(t: TaskWorld, hold: { readonly wait: Promise<void> | null } = { w
       counts: { wg: null, person, age: query.get('age') },
       state: 'ready',
       counted_at: '2026-12-31T10:12:00.000Z',
+      failed_since: null,
       points: [
         { at: '2026-12-31T09:30:00.000Z', open: base + 420 + days },
         { at: '2026-12-31T10:00:00.000Z', open: base + 460 + days },

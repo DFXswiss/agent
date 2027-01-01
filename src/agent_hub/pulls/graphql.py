@@ -971,6 +971,7 @@ def parse_pull(node: Any, *, comments: bool = True, contexts: bool = True) -> Pu
 LIVES_QUERY = """query Lives($owner: String!, $name: String!, $cursor: String) {
   rateLimit { remaining resetAt }
   repository(owner: $owner, name: $name) {
+    databaseId
     pullRequests(first: 100, after: $cursor, orderBy: { field: UPDATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
       nodes {
@@ -1005,7 +1006,8 @@ class Life:
 
 def _life(node: Any) -> Life:
     """The times of one pull request from its events. Its present state decides over events that contradict it (GitHub
-    answers only the newest 100): an open one was not closed last, and one that is not open ended at `closedAt`."""
+    answers only the newest 100): an open one was not closed last, and one that is not open ended at `closedAt`, the time
+    the hub's own row has as well, whatever its last event says."""
     created, is_open = _time(node, "createdAt"), _text(node, "state") == "OPEN"
     events = [(_time(item, "createdAt"), _text(item, "__typename")) for item in _list(node, "timelineItems", "nodes")]
     opened, closed = [created], list[datetime]()
@@ -1015,10 +1017,8 @@ def _life(node: Any) -> Life:
             opened.append(at)
         elif kind != REOPENED and running:
             closed.append(max(at, opened[-1]))
-    running = len(opened) > len(closed)
-    if is_open and not running:
-        closed.pop()
-    elif running and not is_open:
+    del closed[len(opened) - 1 :]
+    if not is_open:
         closed.append(max(_time(node, "closedAt"), opened[-1]))
     return Life(
         number=_id(node, "number", top=NUMBER_MAX),
@@ -1037,6 +1037,11 @@ def parse_lives(answer: GraphQLAnswer) -> tuple[tuple[Life, ...], str | None]:
     info = _get(pulls, "pageInfo")
     cursor = _optional_text(info, "endCursor") if _bool(info, "hasNextPage") else None
     return tuple(_life(node) for node in _list(pulls, "nodes")), cursor
+
+
+def lives_repository(answer: GraphQLAnswer) -> int:
+    """GitHub's ID of the repository whose page `answer` is: a name can be another repository's by now (#4914)."""
+    return _id(_get(answer.data, "repository"), "databaseId")
 
 
 def pull_of(answer: GraphQLAnswer) -> Any:

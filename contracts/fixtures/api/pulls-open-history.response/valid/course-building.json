@@ -4,5 +4,6 @@
   "counts": { "wg": null, "person": null, "age": null },
   "state": "building",
   "counted_at": null,
+  "failed_since": "2026-12-31T09:58:00.000Z",
   "points": []
 }

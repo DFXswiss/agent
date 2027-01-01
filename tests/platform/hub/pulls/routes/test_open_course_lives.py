@@ -17,7 +17,7 @@ from agent_hub import github_access
 from agent_hub.pulls import lives
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer
-from agent_hub.pulls.graphql import AnswerInvalid, parse_lives
+from agent_hub.pulls.graphql import AnswerInvalid, lives_repository, parse_lives
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, Story, tell
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
@@ -126,6 +126,42 @@ def test_a_hold_of_the_budget_leaves_the_repository_due(story: Story, monkeypatc
     assert state(story, CORE) == (False, 0, None)
 
 
+def test_the_budget_is_asked_before_every_page(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A repository of many pages stops where the installation has no point left for it, and is due again."""
+    left = iter((True, True))
+    monkeypatch.setattr(covered_reader.Budget, "admits", lambda *_asked: next(left, False))
+    story.github.page = 1
+    assert story.read() == 0
+    assert len(story.github.queries) == 2
+    [asked] = {name for name in (CORE, COVERED) if name.endswith(f"/{story.github.queries[0][1]['name']}")}
+    assert (state(story, asked), numbers(story, asked)) == ((False, 0, None), set())
+
+
+def test_an_answer_of_another_repository_than_the_hub_s_is_refused(story: Story) -> None:
+    story.github.repos[COVERED].github_id = 9999
+    assert story.read() == 1
+    assert state(story, COVERED) == (False, lives.RETRY.total_seconds(), lives.OTHER)
+    assert numbers(story, COVERED) == set()
+    # the hub's row names it now, as after the next list of the repositories
+    story.seed.run("UPDATE hub.covered_repo SET github_id = 9999 WHERE full_name = %(name)s", {"name": COVERED})
+    story.later(lives.RETRY.total_seconds())
+    assert story.read() == 1
+    assert state(story, COVERED)[0]
+
+
+def test_a_name_taken_between_two_pages_is_refused(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
+    ask, answered = story.reader._page, iter(range(9000, 9100))
+
+    async def page(*asked: Any) -> Any:
+        _github_id, *rest = await ask(*asked)
+        return next(answered), *rest
+
+    monkeypatch.setattr(story.reader, "_page", page)
+    story.github.page = 2
+    assert story.read() == 0
+    assert state(story, CORE)[2] == lives.OTHER
+
+
 def test_a_pass_ends_after_its_time(story: Story) -> None:
     times = iter((0.0, 0.0, lives.PASS_LIMIT_SECONDS))
     story.reader.monotonic = lambda: next(times)
@@ -202,7 +238,7 @@ def answer(*events: tuple[str, float], state: str = "OPEN", closed: float | None
         "timelineItems": {"nodes": [{"__typename": kind, "createdAt": at(when).isoformat()} for kind, when in events]},
     }
     info = {"hasNextPage": more, "endCursor": "next" if more else None}
-    data = {"repository": {"pullRequests": {"pageInfo": info, "nodes": [node]}}}
+    data = {"repository": {"databaseId": 4242, "pullRequests": {"pageInfo": info, "nodes": [node]}}}
     return GraphQLAnswer(data, ())
 
 
@@ -221,6 +257,8 @@ CLOSED, MERGED, REOPENED = "ClosedEvent", "MergedEvent", "ReopenedEvent"
         (((REOPENED, -30), (CLOSED, -20)), "OPEN", None, ((-50,), ())),
         (((CLOSED, -20), (REOPENED, -10)), "CLOSED", -5, ((-50, -10), (-20, -5))),
         ((), "CLOSED", -5, ((-50,), (-5,))),
+        # the end of one that is not open is the time the hub's own row has as well
+        (((CLOSED, -20), (REOPENED, -10), (CLOSED, -7)), "CLOSED", -5, ((-50, -10), (-20, -5))),
     ],
 )
 def test_the_times_of_githubs_events(events: Any, present: str, closed: float | None, times: Any) -> None:
@@ -235,5 +273,8 @@ def test_the_times_of_githubs_events(events: Any, present: str, closed: float | 
 
 def test_a_page_names_the_next_one_and_a_broken_one_is_refused() -> None:
     assert parse_lives(answer(more=True))[1] == "next"
+    assert lives_repository(answer()) == 4242
+    with pytest.raises(AnswerInvalid):
+        lives_repository(GraphQLAnswer({"repository": {}}, ()))
     with pytest.raises(AnswerInvalid):
         parse_lives(answer(state="CLOSED"))  # ended, and GitHub names no time

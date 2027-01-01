@@ -13,7 +13,7 @@
   "closed": [
     ["age", ["all", "24h", "3d", "7d"]]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "the line of one filter of the page Pull Requests (ADR-1516 section 17, KONZEPT E-101, migration",

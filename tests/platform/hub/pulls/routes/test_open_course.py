@@ -9,7 +9,12 @@ its past is known the answer is `building` without a point."""
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import partial
 from itertools import pairwise
 from typing import Any
 from uuid import UUID
@@ -18,12 +23,13 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.http import limits
-from agent_hub.pulls import course, frames, history, lives, persons, shown
+from agent_hub.pulls import course, frames, history, lives, persons, shown, signals
+from agent_hub.pulls.covered import store as covered_store
 from agent_hub.pulls.jobs import JOBS
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.github_double import FakeRepo
 from tests.platform.hub.pulls.routes.bars_support import bar as ask
-from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, FREE, HOURS, LATER, Story, tell
+from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, FREE, HOURS, LATER, Past, Story, tell
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
 from tests.platform.hub.pulls.routes.test_pull_overview import count
 
@@ -121,16 +127,149 @@ def test_a_new_an_ended_and_a_reopened_one_follow_without_a_request_to_github(st
     check_all(story, story.desk.scene.writer)
     assert story.read() == 1
     assert [asked["name"] for _operation, asked in story.github.queries] == ["app"]
-    story.later(60)
     story.count()
     check_all(story, story.desk.scene.writer)
+
+
+def test_a_reopening_asks_github_at_once(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-105: the exact time of the reopening does not wait for the next look of the reader."""
+    story.complete()
+    woken: list[str] = []
+    monkeypatch.setattr(course, "wake", woken.append)
+    story.later(60)
+    story.change(ended_of(story, CORE), opened=True)
+    story.count()
+    assert woken == [lives.JOB]
+
+
+def ended_of(story: Story, repo: str) -> Past:
+    """An ended pull request the hub keeps itself."""
+    return next(past for past in story.pasts if past.kept and not past.is_open and past.repo == repo)
+
+
+def test_a_finished_read_counts_at_once_also_after_a_count_while_github_was_asked(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read names the time it asked; a count between that and its last page must not hide what it found."""
+    story.complete()
+    story.later(600)
+    past = next(past for past in story.pasts if past.repo == CORE and len(past.closed) == 2)
+    found = replace(past, closed=(past.closed[0], past.closed[1] - timedelta(hours=30)))
+    story.pasts[story.pasts.index(past)] = found
+    story.github.repos[CORE].pulls[past.number] = found.at_github()
+    story.due(CORE)
+    ask_github = story.reader._page
+
+    async def page(*asked: Any) -> Any:
+        answered = await ask_github(*asked)
+        story.desk.hub.clock.advance(1)
+        course.run_job(story.context)
+        return answered
+
+    monkeypatch.setattr(story.reader, "_page", page)
+    assert story.read() == 1
+    assert course.run_job(story.context) == 1
+    check_all(story, story.desk.scene.writer)
+
+
+def test_another_person_of_a_task_whose_pull_requests_all_ended_counts_with_the_event(
+    story: Story, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No figure of the page names these pull requests, so the signal of the task begins the count."""
+    scene = story.desk.scene
+    wg, reader, admin = str(scene.wg), str(scene.reader.id), str(scene.admin.id)
+    story.add(CORE, (200,), (100,), whose=(wg, reader))
+    story.add(COVERED, (150,), (50,), whose=(wg, reader), kept=False)
+    story.complete()
+    task = story.tasks[wg, reader]
+    story.assign(task, admin)
+    story.pasts = [replace(past, person=admin) if past.person == reader else past for past in story.pasts]
+    signals.on_task_links(signals.LINKS_SIGNAL, {"task_id": task})
+    assert course.run_job(story.context) == 1
+    check_all(story, scene.admin)
+    assert "event lost" not in caplog.text
+    # without the event the safety net counts it and says so
+    story.assign(task, reader)
+    assert course.run_job(story.context) == 0
+    story.later(course.COUNT_SECONDS)
+    assert course.run_job(story.context) == 1
+    assert "event lost: the course of organization" in caplog.text
+
+
+@pytest.mark.parametrize("job", ["course", "reader"])
+def test_the_course_and_the_reader_take_the_rows_in_one_order(
+    story: Story, caplog: pytest.LogCaptureFixture, job: str
+) -> None:
+    """Whoever holds the row of a repository may write its pull requests: the other job waits before it holds one."""
+    story.complete()
+    story.later(60)
+    story.change(ended_of(story, CORE), opened=True)
+    count(story.desk)
+    story.due(CORE)
+    repo = story.repos[CORE]
+    blocked = "SELECT count(*) FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY(pg_blocking_pids(l.pid))"
+    with story.desk.hub.pool.connection() as other, ThreadPoolExecutor(1) as threads:
+        with other.transaction():
+            other.execute(lives.HOLD, (repo,))
+            running = threads.submit(story.read if job == "reader" else partial(course.run_job, story.context))
+            wait_until(lambda: other.execute(blocked).fetchone() != (0,))
+            other.execute("UPDATE hub.pull_life SET stored_at = stored_at WHERE repo_id = %s", (repo,))
+        running.result(30)
+    assert "failed" not in caplog.text
+
+
+def wait_until(reached: Callable[[], bool]) -> None:
+    ends = time.monotonic() + 10
+    while not reached():
+        assert time.monotonic() < ends, "nothing waits"
+        time.sleep(0.01)
+
+
+def test_another_repository_under_the_name_starts_the_past_anew(story: Story) -> None:
+    """Nothing of the repository that had the name before counts, neither its stored times nor the hub's rows of it."""
+    story.complete()
+    story.pasts = [past for past in story.pasts if past.repo == CORE]
+    story.github.repos[COVERED] = FakeRepo(github_id=9999)
+    new = story.add(COVERED, (200,), (30,), kept=False)
+    now = story.desk.hub.clock()
+    story.seed.run(covered_store.OTHER, {"org": story.seed.org, "names": [COVERED], "now": now})
+    story.seed.run("UPDATE hub.covered_repo SET github_id = 9999 WHERE full_name = %(name)s", {"name": COVERED})
+    story.later(shown.AGE_SECONDS + 1)
+    story.count()
+    assert read(story)["state"] == "building"
+    assert story.read() == 1
+    story.count()
+    check_all(story, story.desk.scene.writer)
+    kept = story.desk.fleet.rows("SELECT number FROM hub.pull_life WHERE repo_id = %s", story.repos[COVERED])
+    assert kept == [(new.number,)]
+
+
+def test_a_past_github_does_not_answer_for_is_said_with_its_time(story: Story, sent: list[list[Any]]) -> None:
+    story.count()
+    assert (read(story)["state"], read(story)["failed_since"]) == ("building", None)
+    story.github.errors[CORE] = "FORBIDDEN"
+    first = story.desk.hub.clock()
+    assert story.read() == 1  # the other repository
+    assert sent[-1] == [str(story.seed.org)]  # a page that waits is told
+    for _again in range(2):
+        story.count()
+        answer = read(story)
+        assert (answer["state"], answer["points"]) == ("building", [])
+        assert timedelta() <= first - datetime.fromisoformat(answer["failed_since"]) < timedelta(milliseconds=1)
+        story.later(lives.RETRY.total_seconds())
+        story.read()
+    story.github.errors.clear()
+    story.later(lives.RETRY.total_seconds())
+    assert story.read() == 1
+    story.count()
+    assert (read(story)["state"], read(story)["failed_since"]) == ("ready", None)
 
 
 def test_the_past_of_a_pull_request_counts_for_the_person_responsible_today(story: Story) -> None:
     story.complete()
     writer, admin = str(story.desk.scene.writer.id), str(story.desk.scene.admin.id)
     for task in story.tasks.values():
-        story.seed.run("UPDATE hub.task SET assignee_id = %(admin)s WHERE id = %(id)s", {"admin": admin, "id": task})
+        story.assign(task, admin)
     assert story.count() == 1  # with the figures, and not only once the count is `COUNT_SECONDS` old
     story.later(shown.AGE_SECONDS + 1)
     story.count()  # the covered ones, whose rows are worked out again after `shown.AGE_SECONDS`
@@ -210,6 +349,8 @@ def test_what_the_platform_created_elsewhere_counts_in_the_whole_past(story: Sto
 
 def test_a_changed_access_shows_no_line_of_the_access_before(story: Story) -> None:
     story.complete()
+    kept = "SELECT DISTINCT reach FROM hub.pull_course_line ORDER BY reach"
+    before = story.desk.fleet.rows(kept)
     reader, wg = story.desk.scene.reader, str(story.desk.scene.wg)
     writer = str(story.desk.scene.writer.id)
     revoke = "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s"
@@ -221,6 +362,12 @@ def test_a_changed_access_shows_no_line_of_the_access_before(story: Story) -> No
     wgs = reads(story, reader)
     for who in (writer, persons.HIDDEN):
         check(story, reader, who, 30, age=None, wgs=wgs)
+    # the lines of an access nobody has any more go with it
+    assert len(story.desk.fleet.rows(kept)) == len(before) + 1
+    grant = "UPDATE hub.wg_access SET revoked_seq = NULL WHERE wg_id = %(wg)s AND user_id = %(user)s"
+    story.seed.run(grant, {"wg": wg, "user": str(reader.id)})
+    assert story.count() == 1
+    assert story.desk.fleet.rows(kept) == before
 
 
 def test_a_course_that_stands_still_or_was_never_counted_is_no_line(story: Story, desk: Desk) -> None:
@@ -256,6 +403,7 @@ def test_a_page_without_a_repository_and_a_refused_query(desk: Desk) -> None:
         "counts": {"wg": None, "person": None, "age": None},
         "state": "none",
         "counted_at": answer["counted_at"],
+        "failed_since": None,
         "points": [],
     }
     for name, value in (("wg", str(desk.scene.wg)), ("person", "nobody"), ("days", "90"), ("form", "4")):

@@ -15,15 +15,20 @@
 --
 -- `pull_life_repo`: per repository when GitHub last answered all of its pull requests changed within the chart's longest
 -- window (`read_at`, null while its past is not known), when that is read again (`due_at`), when the repository last
--- counted (`counted_at`) and why the newest read failed.
+-- counted (`counted_at`), GitHub's ID of the repository that read answered for (`github_id`: another one under the same
+-- name starts the past anew), why the newest read failed and since when each one does (`failure`, `failed_at`).
 --
 -- `pull_course`: per organization the counted course: `repos` a value made of the IDs of the repositories it counts,
 -- `wgs` the workgroups of the responsible tasks in it, `reaches` the sets of them its members read
--- (`core_pull_person_figure.reach`), `ends_at` the newest slot, `ready` whether the past of every repository is known.
+-- (`core_pull_person_figure.reach`), `ends_at` the newest slot, `ready` whether the past of every repository is known,
+-- `reads` a value made of the newest read of each repository, so a finished read is counted whenever it asked.
 --
 -- `pull_course_line`: the line of one filter: `reach`, `who` and `age` as in `core_pull_person_figure`, everybody's under
 -- the reach of no workgroup; `points` the open pull requests at the start of each of the 1,440 slots of 30 minutes up to
--- `pull_course.ends_at`, empty for a line that is 0 throughout.
+-- `pull_course.ends_at`. A line that is 0 throughout has no row.
+--
+-- The hub deletes the lines of a reach, a person or a filter nothing counts for any more, and the times of a repository
+-- whose name another one took.
 --
 -- Back-fill: none here. The jobs `pulls.lives` and `pulls.course` fill the tables after the start, from GitHub within the
 -- budget of its installations; until then the chart says that its past is being worked out. The previous hub code runs
@@ -52,7 +57,10 @@ CREATE TABLE hub.pull_life_repo (
   read_at    timestamptz,
   due_at     timestamptz NOT NULL,
   counted_at timestamptz NOT NULL,
-  failure    text        CHECK (failure ~ '^[a-z_]{1,32}$')
+  failure    text        CHECK (failure ~ '^[a-z_]{1,32}$'),
+  failed_at  timestamptz,
+  github_id  bigint,
+  CHECK ((failure IS NULL) = (failed_at IS NULL))
 );
 
 CREATE TABLE hub.pull_course (
@@ -62,7 +70,8 @@ CREATE TABLE hub.pull_course (
   reaches  uuid[]      NOT NULL,
   ends_at  timestamptz NOT NULL,
   ready    boolean     NOT NULL,
-  built_at timestamptz NOT NULL
+  built_at timestamptz NOT NULL,
+  reads    uuid        NOT NULL
 );
 
 CREATE TABLE hub.pull_course_line (
@@ -71,10 +80,11 @@ CREATE TABLE hub.pull_course_line (
   reach     uuid        NOT NULL,
   who       text        NOT NULL,
   age       text        NOT NULL CHECK (age IN ('all', '24h', '3d', '7d')),
-  points    integer[]   NOT NULL CHECK (cardinality(points) IN (0, 1440)),
+  points    integer[]   NOT NULL CHECK (cardinality(points) = 1440),
   stored_at timestamptz NOT NULL,
   CONSTRAINT pull_course_line_once UNIQUE (org_id, reach, who, age)
 );
 
 REVOKE ALL ON hub.pull_life, hub.pull_life_repo, hub.pull_course, hub.pull_course_line FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.pull_life, hub.pull_life_repo, hub.pull_course, hub.pull_course_line TO {writer};
+GRANT DELETE ON hub.pull_life, hub.pull_course_line TO {writer};

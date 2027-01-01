@@ -152,6 +152,7 @@
   "open.history.loading": "Der Verlauf der offenen Pull Requests wird gelesen…",
   "open.history.failed": "Der Verlauf der offenen Pull Requests konnte nicht gelesen werden: {reason}",
   "open.history.building": "Der Hub rechnet die Vergangenheit für diese Auswahl noch aus. Die Linie erscheint hier, sobald sie vollständig ist.",
+  "open.history.building-failed": "Seit {time} bekommt der Hub von GitHub dafür keine brauchbare Antwort. Er fragt alle fünf Minuten erneut.",
   "open.history.none": "Der Hub zählt noch kein Repository, darum gibt es keine Linie.",
   "open.history.person-note": "Jeder Pull Request zählt für die Person, die heute für ihn verantwortlich ist, auch in der Vergangenheit.",
   "open.age.label": "Alter",

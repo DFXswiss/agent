@@ -739,7 +739,9 @@ core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code a
 pull_life: coveredpulls | repo_id:uuid number:number org_id:uuid created_at:time opened:times closed:times
   ended_at:time task_id:uuid stored_at:time
 pull_life_repo: coveredpulls | repo_id:uuid org_id:uuid read_at:time due_at:time counted_at:time failure:code
+  failed_at:time github_id:number
 pull_course: corepulls | org_id:uuid repos:uuid wgs:uuids reaches:uuids ends_at:time ready:flag built_at:time
+  reads:uuid
 pull_course_line: corepulls | id:number org_id:uuid reach:uuid who:code age:code points:numbers stored_at:time
 core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:code
 core_pull_open_point: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid slot:time open:number

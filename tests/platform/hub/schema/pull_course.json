@@ -6,7 +6,8 @@
     ["reaches", "ARRAY"],
     ["ends_at", "timestamp with time zone"],
     ["ready", "boolean"],
-    ["built_at", "timestamp with time zone"]
+    ["built_at", "timestamp with time zone"],
+    ["reads", "uuid"]
   ],
   "primary_key": ["org_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],

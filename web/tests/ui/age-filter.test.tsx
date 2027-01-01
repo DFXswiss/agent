@@ -58,6 +58,7 @@ function history(age: string, query: URLSearchParams) {
     counts: { wg: null, person: query.get('person'), age: query.get('age') },
     state: 'ready',
     counted_at: new Date(START + SLOT).toISOString(),
+    failed_since: null,
     points: [
       { at: new Date(START).toISOString(), open: 3 },
       { at: new Date(START + SLOT).toISOString(), open: OPEN[age] },

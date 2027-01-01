@@ -4,6 +4,7 @@
   "counts": { "wg": null, "person": "hidden", "age": "24h" },
   "state": "ready",
   "counted_at": "2026-12-31T10:12:03.456Z",
+  "failed_since": null,
   "points": [
     { "at": "2026-12-31T09:30:00.000Z", "open": 41 },
     { "at": "2026-12-31T10:00:00.000Z", "open": 0 },

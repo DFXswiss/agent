@@ -52,6 +52,7 @@ const course = (query: URLSearchParams, values: readonly number[], state = 'read
   counts: { wg: null, person: query.get('person'), age: query.get('age') },
   state,
   counted_at: slot(values.length),
+  failed_since: null as string | null,
   points: values.map((open, index) => ({ at: slot(index), open })),
 });
 
@@ -153,6 +154,20 @@ describe('the course of the open pull requests over time', () => {
     expect(screen.queryByTestId(`open-pulls.history.${state}`)).toBeNull();
   });
 
+  it('says since when GitHub gives no usable answer for a past the line waits for', async () => {
+    const t = await taskWorld();
+    let failed: string | null = null;
+    serve(t, (query) => ({ ...course(query, [], 'building'), failed_since: failed }));
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    const said = await screen.findByTestId('open-pulls.history.building');
+    expect(screen.queryByTestId('open-pulls.history.building-failed')).toBeNull();
+    failed = slot(0);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    const sentence = await screen.findByTestId('open-pulls.history.building-failed');
+    expect(said).toContainElement(sentence);
+    expect(sentence).toHaveTextContent(/^Since .*\d.* the hub has had no usable answer from GitHub for it\./);
+  });
+
   it('takes the default window for an unknown one and writes no window for the default', async () => {
     const t = await taskWorld();
     const queries = serve(t, (query) => course(query, LINE));
@@ -242,6 +257,8 @@ describe('the core read of the course', () => {
       { ...good, counts: { ...good.counts, person: null } },
       { ...good, counts: { ...good.counts, age: null } },
       { ...good, state: 'complete' },
+      { ...good, failed_since: undefined },
+      { ...good, failed_since: 'x' },
       { ...good, points: 'x' },
       { ...good, points: [] },
       { ...good, state: 'building' },
