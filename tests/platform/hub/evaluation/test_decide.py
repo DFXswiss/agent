@@ -19,7 +19,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import check_details, holds, hubfacts, review_columns
+from agent_hub.automerge import check_details, holds, hubfacts, mergereleases, mergerules, review_columns, selfmerge
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide, hold
@@ -117,13 +117,15 @@ ROWS = {decide.row_statement(classes=classes, records=records) for classes, reco
 
 
 class FakePool:
-    """Answers `decide._OPEN` with `opened`, each statement of `ROWS` with `rows` by number and counts `decide._END`."""
+    """Answers `decide._OPEN` with `opened`, each statement of `ROWS` with `rows` by number, `release` as the last
+    column of each (`decide._RELEASE`), and counts `decide._END`."""
 
     def __init__(
         self, opened: list[tuple[UUID, int]], rows: dict[int, tuple[Any, ...] | None], ended: int = 0, written: int = 1
     ) -> None:
         self.opened = opened
         self.rows = rows
+        self.release: dict[str, Any] | None = None
         self.ended = ended
         self.ended_view: dict[str, Any] | None = None
         """The view `decide._END` returns with each decision it ended: one that says its facts are current."""
@@ -171,7 +173,8 @@ class FakePool:
                         fetchone=lambda: pool.kept if sql == decide._KEPT_VIEW else pool.ended_reviews
                     )
                 if sql in ROWS:
-                    return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
+                    found = pool.rows.get(params[1])
+                    return SimpleNamespace(fetchone=lambda: None if found is None else (*found, pool.release))
                 if sql == decide._END:
                     ended = [(REPO_ID, n, pool.ended_view, ORG_ID) for n in range(pool.ended)]
                     return SimpleNamespace(fetchall=lambda: ended)
@@ -495,8 +498,8 @@ def test_with_records_the_stored_verdict_follows_the_record_not_the_comment(reco
 def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched_one_adds_the_review_columns() -> None:
     """Review 2 of #2296, defect 4: with the switch off the job reads exactly the statement from before the switch
     (`_ROW`, `REVIEWS` columns); only with it on does it read `_ROW_RECORDED`, the same statement with the review
-    columns appended (`review_columns.COLUMNS`)."""
-    columns, rest = decide._ROW.split(FROM, 1)
+    columns appended (`review_columns.COLUMNS`). The last column of each is the admin's release (ADR-1153)."""
+    columns, rest = parts()
     assert len(columns.replace(holds.FACTS, "facts").split(",")) == decide.REVIEWS
     assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
     assert "open_blockers" not in decide._ROW + decide._ROW_RECORDED
@@ -506,7 +509,7 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     assert "pull_record" not in decide._ROW_RECORDED.replace(review_columns.COLUMNS, "")
     assert "merge_freeze" not in decide._ROW + decide._ROW_BLOCKERS
     assert "decision_revision" not in decide._ROW + decide._ROW_BLOCKERS
-    assert columns + ", " + review_columns.COLUMNS + FREEZE + FROM + frozen(rest) == decide._ROW_RECORDED
+    assert columns + ", " + review_columns.COLUMNS + FREEZE + RELEASE + FROM + frozen(rest) == decide._ROW_RECORDED
     assert decide.row_statement(classes=False, records=False) == decide._ROW
     assert decide.row_statement(classes=False, records=True) == decide._ROW_RECORDED
 
@@ -514,14 +517,23 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
 FROM = " FROM hub.core_pull p "
 """Where the tables of the statement begin: the kept facts (`holds.FACTS`) hold reads of their own."""
 FREEZE = ", z.frozen, COALESCE(z.revision, 0), r.decision_revision"
-"""The freeze and its revision (ADR-2363), then the repository's revision (#2383), the last three columns of the
-statements of the switch `records_decide`."""
+"""The freeze and its revision (ADR-2363), then the repository's revision (#2383), before the release the last three
+columns of the statements of the switch `records_decide`."""
+RELEASE = ", " + mergereleases.STANDING
+"""The admin's release that holds for the pull request, the last column of every statement (ADR-1153)."""
 HEAD_BLOCKERS = (
     "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
     " AND b.head_sha = p.head_sha AND b.kind IN ('review', 'carried_review'))"
 )
 """The merge blockers of the review records at the head the statement reads, counted by key (#2383): the executor and
 the stored decision read the same expression, never the kept `p.open_blockers`."""
+
+
+def parts() -> tuple[str, str]:
+    """The columns of `decide._ROW` before the release, and what follows `FROM`."""
+    columns, rest = decide._ROW.split(FROM, 1)
+    assert columns.endswith(RELEASE)
+    return columns.removesuffix(RELEASE), rest
 
 
 def frozen(rest: str) -> str:
@@ -535,11 +547,11 @@ def test_the_statements_of_finding_classes_add_open_blockers_before_the_review_c
     of the review records at the head it reads (`HEAD_BLOCKERS`, the executor's own expression), at `OPEN_BLOCKERS`,
     never the kept `p.open_blockers`; the review columns of `records_decide` follow it (`reviews_at`), then the freeze
     (`frozen_at`, ADR-2363) and the repository's revision (`repo_revision_at`)."""
-    columns, rest = decide._ROW.split(FROM, 1)
+    columns, rest = parts()
     assert engine.HEAD_BLOCKERS == HEAD_BLOCKERS
-    assert decide.row_statement(classes=True, records=False) == columns + ", " + HEAD_BLOCKERS + FROM + rest
+    assert decide.row_statement(classes=True, records=False) == columns + ", " + HEAD_BLOCKERS + RELEASE + FROM + rest
     assert decide.row_statement(classes=True, records=True) == (
-        columns + ", " + HEAD_BLOCKERS + ", " + review_columns.COLUMNS + FREEZE + FROM + frozen(rest)
+        columns + ", " + HEAD_BLOCKERS + ", " + review_columns.COLUMNS + FREEZE + RELEASE + FROM + frozen(rest)
     )
     assert all("open_blockers" not in statement for statement in ROWS)
     assert decide.OPEN_BLOCKERS == decide.REVIEWS
@@ -899,6 +911,62 @@ def test_the_decision_keeps_the_outcome_of_every_rule_and_never_a_text(change_cl
     assert [rule[:2] for rule in unread.rules["rules"]] == [["facts", "unknown"]]
     failed = decide.decision_of(row({"head_at": "never", checks.ROWS: "success"}), APP.name, "develop", NOW)
     assert (failed.blockers, failed.rules) == ((decide.FAILED,), None)
+
+
+STANDING = {"level": "task", "set_by": "01a28a0c-0000-7000-8000-000000000003", "set_at": NOW.isoformat(),
+            "task_id": "01a28a0c-0000-7000-8000-000000000004", "wg_id": None}  # fmt: skip
+
+
+@pytest.mark.parametrize("built", [timedelta(minutes=1), timedelta(hours=1)], ids=["fresh facts", "facts too old"])
+@pytest.mark.parametrize(
+    ("follows", "review2", "release"),
+    [("develop", "missing", STANDING), ("develop", "missing", None), (None, "missing", STANDING),
+     ("develop", "clean", STANDING)],
+    ids=["by a release", "by the setting", "waits", "given"],
+)  # fmt: skip
+def test_the_decision_keeps_the_release_it_was_taken_with(
+    monkeypatch: pytest.MonkeyPatch, follows: str | None, review2: str, release: Any, built: timedelta
+) -> None:
+    """ADR-1153: where Review 2 follows by an admin's release the stored outcomes name its level, its person and its
+    time, without the task, whose ID not every reader may see; nowhere else, and never the release of a later moment."""
+    monkeypatch.setattr(selfmerge, "_BOUND", [True])
+    facts = {**stored(feature_facts(APP, change_class="tests", review2=review2)), mergerules.KEY: follows}
+    pool = FakePool([], {42: aged(facts, built_at=NOW - built, source_at=NOW - built)})
+    pool.release = release
+    with pool.connection() as connection:
+        found = decide.decided(
+            connection, REPO_ID, 42, NOW, Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+        )
+    assert found is not None
+    lifted = follows is not None and review2 == "missing"
+    fresh = built < timedelta(minutes=10)
+    assert found.follows is (lifted and fresh)
+    kept = {key: format_time(NOW) if key == "set_at" else STANDING[key] for key in ("level", "set_by", "set_at")}
+    named = kept if lifted and release is not None else None
+    assert found.shown is not None
+    assert found.shown.get("release") == named
+    view = pool.written()[0][13].obj  # the view of the page keeps it, also while the hub reads the facts again
+    assert (view.get("release"), view["refreshing"]) == (named, not fresh)
+    assert (found.rules or {}).get("release") == (named if fresh else None)
+
+
+@pytest.mark.parametrize(("classes", "records"), SWITCHED)
+def test_the_release_at_the_end_of_the_row_moves_no_column_of_the_generation(classes: bool, records: bool) -> None:
+    """#4721 and ADR-1153: the decision names the generation of the facts it read (`engine.generation_of`, by position)
+    in each state of the switches, whether the last column holds a release or none."""
+    columns = [column.strip() for column in parts()[0].replace(holds.FACTS, "facts").split(",")]
+    assert columns[7:9] == ["f.built_at", "f.source_read_at"]
+    built, source = NOW - timedelta(minutes=2), NOW - timedelta(minutes=3)
+    found = aged(stored(feature_facts(APP, change_class="tests")), built_at=built, source_at=source)
+    pool = FakePool([], {42: (*found, *((0,) if classes else ()), *(RECORDED if records else ()))})
+    on = (*((FINDING_CLASSES,) if classes else ()), *((RECORDS_DECIDE,) if records else ()))
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB, *on}))
+    for release in (None, STANDING):
+        pool.release = release
+        with pool.connection() as connection:
+            decision = decide.decided(connection, REPO_ID, 42, NOW, switches)
+        assert decision is not None
+        assert decision.generation == (built, source)
 
 
 def test_the_decision_keeps_the_condition_that_holds_the_head() -> None:

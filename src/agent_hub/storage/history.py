@@ -407,6 +407,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # whose pull requests the hub merges at once, overwritten or ended by an admin's change (ADR-695)
         "org_merge_owner": (Kept(ORG, ("org_id", "person_id")),),
+        "core_pull_merge_release": (Kept(ORG, ("repo_id", "number")),),
+        "task_merge_release": (Kept(ORG, ("task_id",)),),
         # the org's release branches, overwritten by an admin's change (ADR-3800)
         "org_release_branches": (Kept(ORG, ("org_id",)),),
         # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
@@ -1018,7 +1020,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none,
         # nor one of the times of the newest reads that named the kept head (20261229161742_pull_record_pull_head_read),
         # nor the hold the page shows, which its trigger derives from the others, and who can merge
-        # (20261231183000_pull_record_pull_hold)
+        # (20261231183000_pull_record_pull_hold, 20270101014500_pull_record_pull_by_person)
         "pull_record_pull": (
             Kept(
                 ORG,
@@ -1041,6 +1043,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "merge_by",
                     "refused_by",
                     "hold_moved_at",
+                    "by_person",
                 ),
             ),
         ),
@@ -1227,6 +1230,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "an open decision per occasion, subject and trigger, made open again by the next change and closed by its"
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
+        ),
+        "hub_wait": (
+            "3c",
+            "a measurement of the running process: which lock or queue its own work waited for, and which work held it;"
+            " a ring that overwrites its oldest row, as the log of the process does (agent_hub.db.lockwatch, migration"
+            " 20261231143000_hub_wait)",
         ),
         "access_candidate": (
             "3c",
@@ -1498,6 +1507,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "what a list shows of an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (pulls.shown, 20261229140500_pull_figures); derived from tables that keep their own history",
+        ),
+        "core_pull_merge_after": (
+            "3c",
+            "by which level Review 2 follows the merge of a core pull request as its page shows it, replaced when the"
+            " job automerge.merge_after, coordinator.next_steps or a changed release works out another answer"
+            " (20261231233800_merge_after_stored); derived from tables that keep their own history",
         ),
         "core_pull_wait": (
             "3c",

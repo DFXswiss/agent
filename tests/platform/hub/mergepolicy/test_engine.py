@@ -17,7 +17,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import holds, hubfacts, review_columns
+from agent_hub.automerge import holds, hubfacts, mergerules, review_columns, selfmerge
 from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
@@ -436,7 +436,8 @@ class DecidedPool:
             return self.found
         if sql == decide._KEPT_VIEW:  # no facts of the base and no stored view
             return (None, None, None)
-        return self.pulled if sql in DECIDE_ROWS else None
+        # the decision's last column: no admin's release (`decide._RELEASE`)
+        return (*self.pulled, None) if sql in DECIDE_ROWS and self.pulled is not None else None
 
     @contextmanager
     def connection(self) -> Iterator[Any]:
@@ -538,6 +539,36 @@ def test_the_stored_decision_answers_as_the_executors_own_assessment(
             {engine._ROW_RECORDED, decide._ROW_RECORDED, decide._WRITE_GUARDED} if decided else {engine._ROW_RECORDED}
         )
     assert answers[1] == answers[0]
+
+
+@pytest.mark.parametrize("decided", [False, True])
+@pytest.mark.parametrize(
+    ("after", "review2", "passes", "follows"),
+    [("develop", None, True, True), (None, None, False, False), ("develop", "no_defect", True, False)],
+    ids=["released", "waits", "given"],
+)
+def test_a_pass_before_review_2_says_that_it_rests_on_what_lets_it_follow(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    decided: bool,
+    after: str | None,
+    review2: str | None,
+    passes: bool,
+    follows: bool,
+) -> None:
+    """ADR-1153: the executor asks a release or the setting again right before each send only of such a pass
+    (`executor._follow_gone`), whichever way the assessment came."""
+    monkeypatch.setattr(selfmerge, "_BOUND", [True])
+    pool = decided_pool({**stored(CASES[0][2]), mergerules.KEY: after}, origin="auto_merge")
+    assert pool.found is not None
+    assert pool.pulled is not None
+    for name, start in (("found", len(pool.found) - len(RECORDED)), ("pulled", 20)):
+        columns = list(getattr(pool, name))
+        assert tuple(columns[start : start + len(RECORDED)]) == RECORDED
+        columns[start + 2 : start + 4] = [review2, review2 is not None]
+        setattr(pool, name, tuple(columns))
+    found = decided_assessor(pool, decided=decided).assess(request())
+    assert (found.passes, found.follows) == (passes, follows)
 
 
 @pytest.mark.parametrize("written", [1, 0])

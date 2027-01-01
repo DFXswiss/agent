@@ -36,7 +36,7 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID
@@ -228,6 +228,11 @@ class DirtyQueue:
             self._last_read.pop(item.key, None)
             needed = max(item.needed, arrived.needed)
             return self._add(item.key, set(item.reasons) | arrived.reasons, self._clock(), needed)
+
+    def holds(self, keys: Iterable[Key]) -> bool:
+        """Whether every one of `keys` waits here or is being read: a read of each is still to come."""
+        with self._lock:
+            return all(key in self._waiting or key in self._reading for key in keys)
 
     def next_due(self) -> float | None:
         """Seconds until the earliest waiting key is due (0 when one is due now); None when nothing waits."""

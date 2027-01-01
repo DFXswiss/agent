@@ -199,6 +199,11 @@ def failing(found: contract.Assessment) -> tuple[str, ...]:
     return tuple(rule.code for rule in found.rules if rule.outcome in ("fail", "unknown"))
 
 
+def follows(found: contract.Assessment) -> bool:
+    """Whether Review 2 is not there yet and follows the merge (`assess._feature_rules`)."""
+    return any(rule.code == "review2" and rule.outcome == "not_applicable" for rule in found.rules)
+
+
 AUTHORS = ("from_admin", "from_owner")
 """The words of the provenance that say the hub may merge the pull request by itself whatever its author's role
 (`assess._provenance`): an admin's, or a person's whose pull requests the hub merges at once."""
@@ -335,7 +340,8 @@ def judged(decision: Decision | None, request: Pinned, origin: str, refused: str
     if refused is not None:
         return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *decision.blockers))
     if decision.assessed_sha == request.head_sha and admitted(decision, origin):
-        return Assessment(True, request.head_sha, VERSION, decision.method, (), owned=decision.owned)
+        owned, after = decision.owned, decision.follows
+        return Assessment(True, request.head_sha, VERSION, decision.method, (), owned=owned, follows=after)
     reason = decision.blockers[0] if decision.blockers else withheld(decision.verdict, _from_admin(decision))
     head = decision.assessed_sha if decision.assessed_sha is not None else ""
     return Assessment(False, head, VERSION, None, (reason,), blockers=decision.blockers or (reason,))
@@ -414,7 +420,8 @@ class HubAssessor:
             return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
             owned = found.provenance.get("from_owner") is True  # the merge owner's exemption was lifted
-            return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), (), owned=owned)
+            method = found.provenance.get("merge_method")
+            return Assessment(True, request.head_sha, VERSION, method, (), owned=owned, follows=follows(found))
         own = found.stage != "feature" or any(found.provenance.get(name) is True for name in AUTHORS)
         reason = found.first_failing or withheld(found.verdict, own)
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))

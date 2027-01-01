@@ -46,9 +46,10 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   without an attempt.
 - **The check right before every send** (follow-up of #4526, point S4): every write carries the executor's check of what
   it rests on (`Pinned.check`): the conditions on rules documents, no link set `off` for a merge the hub asked for by
-  itself (`opt_out`), a merge owner's exemption and the kept facts of the head; the writer calls it after the token it
-  fetched and right before each send of the merge write - the merge call, its send again after a `401`, the one write
-  more with `workflows` and the enqueue mutation -, never before a read or a dequeue. It reads the hub's own facts in a
+  itself (`opt_out`), a merge owner's exemption, the word that lets Review 2 follow the merge (ADR-1153) and the kept
+  facts of the head; the writer calls it after the token it fetched and right before each send of the merge write - the
+  merge call, its send again after a `401`, the one write more with `workflows` and the enqueue mutation -, never before
+  a read or a dequeue. It reads the hub's own facts in a
   transaction of its own that ends before the send (no lock and no transaction is held across the network call, and
   GitHub is not read, E-93); `policy.ProofLost` sends nothing.
 - **A base with a merge queue** (ADR-1471): GitHub refuses the direct merge (`405` naming the merge queue); the writer
@@ -344,7 +345,7 @@ class AppWriter:
     ) -> httpx.Response:
         """One call with a token of the request's repository and `scope` - `minted` when the caller took it for exactly
         this call (`_chosen`), else asked here; a 401 drops that token at the provider and asks once more. A `write` of
-        the merge (the merge call, the enqueue) calls the request's check of the exemption (`Pinned.check`) after the
+        the merge (the merge call, the enqueue) calls the request's check of what it rests on (`Pinned.check`) after the
         token and right before each send, the second after a `401` too: `policy.ProofLost` sends nothing."""
         token, identity = minted or self._token(request, scope)
         if write and request.check is not None:

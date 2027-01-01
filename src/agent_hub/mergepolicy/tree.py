@@ -162,6 +162,7 @@ PLACES: Mapping[str, str] = {
     "link_conditions": "last_attempt",
     "link_opened": "last_attempt",  # an owner's merge a link that is open again takes over (ADR-695)
     "owner_changed": "same_policy",  # a merge owner's exemption that no longer holds: assessed again (ADR-695)
+    "review_rule_changed": "same_policy",  # Review 2 no longer follows the merge: assessed again (ADR-1153)
     "github_refused": "last_attempt",
     "workflows_permission_missing": "last_attempt",  # ADR-1759 section 3: GitHub's refusal of a workflow change
     # a refusal that may hide a merge waits for the hub's own facts (`merging.executor.UNCONFIRMED`, KONZEPT E-93); it
@@ -488,9 +489,13 @@ BY_RELEASE = "by_release"
 this head (`agent_hub.automerge.rulesrelease`): the entry shows `rules_released`, not an admin."""
 
 
-def stored(found: Assessment, inputs: Inputs, head_sha: str, base: str) -> dict[str, Any]:
+def stored(
+    found: Assessment, inputs: Inputs, head_sha: str, base: str, release: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """The rules of an assessment as `hub.core_pull_decision.rules` keeps them, with the head and the base they judged:
-    codes and words only (E-67)."""
+    codes and words only (E-67). Where Review 2 follows the merge while an admin's `release` stands
+    (`agent_hub.automerge.mergereleases.shown`), its level, the ID of its person and its time are kept as `release`, so
+    the entry names the release the decision was taken with, never one that came later."""
     facts = inputs.facts
     rules: list[list[str | None]] = []
     for rule in found.rules:
@@ -518,8 +523,9 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str, base: str) -> dict[
             rules.append([NOT_ADMIN, "pass", BY_RELEASE])
         else:
             rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
-    kept = {"head": head_sha, "base": base, "stage": found.stage, "authorization": found.authorization}
-    return {**kept, "rules": rules}
+    kept = {"head": head_sha, "base": base, "stage": found.stage, "authorization": found.authorization, "rules": rules}
+    follows = any(rule[:2] == ["review2", "not_applicable"] for rule in rules)
+    return {**kept, "release": dict(release)} if release is not None and follows else kept
 
 
 HELD, UNASKED = "held", "unasked"
@@ -704,6 +710,7 @@ FOUND: frozenset[str] = frozenset(
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
         "text_ok", "text_broken",
         "review_clean", "review_blocked", "review_missing", "review_follows", "review_found",
+        "review_released_pull", "review_released_task",
         "reviews_not_asked", "no_blockers", "blockers", "blockers_after",
         "harm_build", "harm_regression", "harm_security", "harm_data", "harm_money", "harm_rule", "harm_false_rule",
         "verdict_ok", "verdict_by_reviews", "verdict_failed", "verdict_pending", "verdict_missing",
@@ -781,6 +788,10 @@ class Tree:
         self.refreshing = found.get("refreshing") is True
         """The hub reads the facts behind `rules` again, as the background stored it."""
         self.rules: dict[str, tuple[str, str | None]] = _outcomes(found)
+        release = found.get("release")
+        self.release: Mapping[str, Any] | None = release if isinstance(release, Mapping) else None
+        """The admin's release the shown outcomes were taken with (`stored`): None without one, then the setting of the
+        repository and base says that Review 2 follows."""
         self.excused: Excused = {
             (kind, ident, status, conclusion): (outcome, word)
             for kind, ident, status, conclusion, outcome, word in found.get("excused", ())
@@ -912,7 +923,12 @@ class Tree:
             given = self.rule(f"review{run}", "review_clean", "review_missing", words=words, link=link)
             if self.rules.get(f"review{run}", ("", None))[0] in NOT_ASKED:  # it follows the merge
                 blocked = given.found == "review_blocked"  # (`Conditions.review2_after`)
-                given = replace(given, found="review_found" if blocked else "review_follows")
+                release = self.release
+                if blocked or release is None:
+                    given = replace(given, found="review_found" if blocked else "review_follows")
+                else:  # an admin's release is why, with who set it and when, as the decision was taken (`stored`)
+                    named = {"by": release["set_by"], "at": release["set_at"]}
+                    given = replace(given, found=f"review_released_{release['level']}", values=named)
         found = [given]
         if "merge_blockers" in self.rules or "review1" not in self.rules:  # not while its switch leaves the rule out
             found.append(self.blockers(run))
