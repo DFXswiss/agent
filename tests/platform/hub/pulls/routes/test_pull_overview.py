@@ -290,6 +290,8 @@ def test_the_core_organizations_setting_reaches_the_readers_list_within_a_pass(
     del core_org
     hub = desk.hub.app.state.hub
     sync.sync_repos(hub)  # the file's repositories, as at the hub's start
+    assert len(frames(published)) == 1  # their branches are listed now
+    published.clear()
     assert put(desk, ["example-org/extra", "DFXswiss/agent"], counted=False)["list_pending"] is True
     assert get(desk, setting_path(desk))["list_pending"] is True
     assert sync.sync_overview(hub) is not None
@@ -655,6 +657,65 @@ def test_a_short_answer_names_the_first_repositories_and_the_figures_of_the_whol
     refused = {"error": "request_invalid", "detail": {"pointers": ["/limit"]}}
     for value in ("", "0", "51", "-1", "01", "x", "1" * 4301):
         assert short(status=400, limit=value) == refused, value[:60]
+
+
+def test_the_hub_names_exactly_the_repositories_without_a_current_count(desk: Desk, seed: Seed) -> None:
+    """`show=uncounted` (contracts/changes/PULLS-UNCOUNTED-REPOS.md, a review finding of #4408): `repos` holds only the
+    repositories without a current count, as many as `uncounted`, selected by the mark the pass stored with each
+    entry; every other field is that of the whole setting."""
+
+    def only(status: int = 200, **params: str) -> Json:
+        extensions = NOT_CONTRACT if status != 200 else {}
+        query = formed({"show": "uncounted", **params})
+        response = desk.scene.reader.browser.get(counts_path(desk), params=query, extensions=extensions)
+        assert response.status_code == status, response.text
+        return dict(response.json())
+
+    def names(answer: Json) -> list[str]:
+        assert all(row["open"] is None for row in answer["repos"])
+        return [row["repo"] for row in answer["repos"]]
+
+    assert plain(only()) == {"repos": [], "total": None, "uncounted": 0}
+    for index, name in enumerate(("app", "lib"), start=1):
+        repo = seed.repo(f"example-org/{name}", read_at=seed.now, reconciled_at=seed.now)
+        for number in range(1, index + 1):
+            seed.pull(repo, number)
+    setting = ["example-org/lib", "example-org/never", "example-org/app", "example-org/late"]
+    # before the first pass no repository of the setting is counted: the save stored each as one of them
+    put(desk, setting, counted=False)
+    first = only()
+    assert (names(first), first["uncounted"]) == (setting, 4)
+    count(desk)
+    whole = get(desk, counts_path(desk))
+    assert (whole["total"], whole["uncounted"]) == (3, 2)
+    found = only()
+    assert names(found) == ["example-org/never", "example-org/late"]
+    assert len(found["repos"]) == found["uncounted"]
+    assert {**found, "repos": whole["repos"]} == whole
+    # with `limit` the first of them, and the number of all repositories
+    short = only(limit="1")
+    assert (names(short), short["repos_total"], short["uncounted"]) == (["example-org/never"], 4, 2)
+    # a person changes the figures, never which repositories have no current count
+    person = only(wg=desk.scene.wg, person=str(desk.scene.writer.id))
+    assert (names(person), person["total"], person["uncounted"]) == (names(found), 0, 2)
+    # a repository that gets its count is none of them from that pass on
+    late = seed.repo("example-org/late", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(late, 1)
+    count(desk)
+    after = only()
+    assert (names(after), after["total"], after["uncounted"]) == (["example-org/never"], 4, 1)
+    # a row a hub from before stored marks no entry: the answer names none until the next pass stored the marks
+    seed.run(
+        "UPDATE hub.core_pull_counted SET repos = (SELECT jsonb_agg(e - 'uncounted' ORDER BY n)"
+        " FROM jsonb_array_elements(repos) WITH ORDINALITY AS t(e, n))",
+        {},
+    )
+    assert (names(only()), only()["uncounted"]) == ([], 1)
+    count(desk)
+    assert names(only()) == ["example-org/never"]
+    refused = {"error": "request_invalid", "detail": {"pointers": ["/show"]}}
+    for value in ("", "all", "counted", "true"):
+        assert only(status=400, show=value) == refused, value
 
 
 def people_world(desk: Desk, seed: Seed) -> dict[str, str]:

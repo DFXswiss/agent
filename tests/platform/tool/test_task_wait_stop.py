@@ -332,6 +332,86 @@ def test_the_stop_of_a_subagent_the_row_of_the_task_does_not_name(tool: Tool, hu
         assert tasks.provider_stop(answer) is None
 
 
+EARLIER, LATER = "01930099-0000-7000-8000-00000000000a", "01930099-0000-7000-8000-00000000000b"
+
+
+def _siblings(hub: HubFake, task: str, *classes: str | None) -> dict[str, Any]:
+    """The answer of an open task whose own row names no stop, with two subagents whose rows name `classes`."""
+    answer: dict[str, Any] = hub.tasks[task]
+    answer["task"] |= {"state": "idle", "state_reason": None, "state_at": STOPPED_AT}
+    answer["sessions"][0]["session"]["state_reason"] = None
+    for session, reason in zip((EARLIER, LATER), classes, strict=True):
+        answer["sessions"].append({"session": {"session_id": session, "state": "idle", "state_reason": reason}})
+    answer["main_stop"] = None
+    return answer
+
+
+def _waits(*sessions: str | None) -> list[dict[str, str | None]]:
+    """The waits of a task: a test of the earlier subagent, and the continuation of each of `sessions`."""
+    retried = [{"cause": "model_retry", "session_id": session} for session in sessions]
+    return [{"cause": "test_vm", "session_id": EARLIER}, *retried]
+
+
+@pytest.mark.parametrize(
+    ("classes", "waiting", "reason"),
+    [
+        (("model_billing_error", "model_rate_limit"), [LATER], "model_rate_limit"),
+        (("model_overloaded", "model_rate_limit"), [LATER], "model_rate_limit"),
+        (("model_rate_limit", "model_rate_limit"), [EARLIER, LATER], "model_rate_limit"),
+        (("model_overloaded", "model_rate_limit"), [EARLIER, LATER], None),
+        (("model_overloaded", None), [LATER], None),  # its row names no class: a sibling's is not its own
+        (("model_overloaded", "model_rate_limit"), [None], None),
+        # no wait names the continuation, as from an older hub: want of credit is never continued
+        (("model_billing_error", "model_rate_limit"), [], "model_rate_limit"),
+        (("model_overloaded", "model_rate_limit"), [], None),
+        (("model_billing_error", None), [], None),
+    ],
+)
+def test_the_class_of_a_stop_is_the_one_of_the_session_that_is_continued(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    *,
+    classes: tuple[str | None, str | None],
+    waiting: list[str | None],
+    reason: str | None,
+) -> None:
+    """The time of a continuation is never paired with the class of a sibling, whichever comes first in the tree, and
+    also not on a task that is `pending` for the continuation alone."""
+    task, _write = working_task(tool, hub, account)
+    answer = _siblings(hub, task, *classes)
+    answer["task"]["waits"] = _waits(*waiting)
+    record(hub, task, "blocked", "model_retry", since=STOPPED_AT, wait_until=RETRY_AT)
+    told = {"reason": reason, "at": STOPPED_AT, "retry_at": RETRY_AT, "continues": True}
+    assert tasks.provider_stop(answer) == told
+    answer["task"] |= {"state": "pending", "state_reason": "model_retry"}
+    assert tasks.provider_stop(answer) == told
+
+
+def test_the_class_of_a_stop_beside_a_refused_main_session(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub names the class of the main session in `main_stop`, whatever its row says: it counts when that session
+    is the one continued. Of a stop nothing continues every class counts, and two of them leave it open."""
+    task, _write = working_task(tool, hub, account)
+    answer = _siblings(hub, task, "model_rate_limit", None)
+    answer["main_stop"] = "model_overloaded"
+    record(hub, task, "blocked", "model_retry", since=STOPPED_AT, wait_until=RETRY_AT)
+
+    def named() -> object:
+        found = tasks.provider_stop(answer)
+        assert found is not None
+        return found["reason"]
+
+    for session, reason in ((EARLIER, "model_rate_limit"), (answer["task"]["main_session_id"], "model_overloaded")):
+        answer["task"]["waits"] = _waits(session)
+        assert named() == reason
+    record(hub, task, "needs_decision", "model_refused", since=STOPPED_AT)
+    assert named() is None
+    answer["main_stop"] = None
+    assert named() == "model_rate_limit"
+    answer["sessions"][1]["session"]["state_reason"] = "model_billing_error"
+    assert named() == "model_billing_error"
+
+
 def test_the_stop_reads_the_time_of_the_continuation(tool: Tool, hub: HubFake, account: User) -> None:
     """The record `model_retry` names the time itself and wins; without a record, with a null or with an answer of a
     hub before the field the task's `retry_at` alone decides; a task that is not refused names no stop at all."""

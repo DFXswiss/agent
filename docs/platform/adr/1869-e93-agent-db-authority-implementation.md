@@ -43,16 +43,20 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Facts built for another base count as none for the view, also fresh ones a new decision was made on: it stores a view without a time of facts then (#4848), and the decision itself stays as it was.
    With them it holds each check the passed rule of all checks excused (`tree.excused`, read by `decide._EXCUSED`), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
    The request only reads these and compares no age or time for them; the background turns the flag.
-   Every pass of the job begins with an ageing step over all live decisions (`decide.age`): it stores each view whose facts can no longer decide as being read again, and changes neither the verdict nor the blockers.
+   A pass of the job begins with an ageing step over all live decisions (`decide.age`): it stores each view whose facts can no longer decide as being read again, and changes neither the verdict nor the blockers.
    A pass begins when the next stored view reaches 600 s, and within 0.25 s after a change or an unreadable repository outdated kept facts (`decide.outdated`), or right after a pass that still runs.
+   Amended on 2027-01-01 (#5145): a running pass repeats the ageing step between two decisions once the last one is 0.5 s ago, and the wait for the next expiry counts from the last ageing step, so a view that ages during a pass waits for no interval.
+   A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
+   A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.
    When a repository can be read again, the step back (`decide._readable`) stores each view of the very same facts as before its mark, 100 per transaction, so all its pages follow within a second; the decisions follow one after the other.
-   It restores only a view whose facts `hubfacts.fresh` accepts again, of the present head and base.
+   It restores only a view whose facts `hubfacts.decidable` accepts again, the decision's own test (#5145), of the present head and base.
    A decision of the pass commits without waiting for the disk (`synchronous_commit` off for its transaction only, #4848), so many of them never add up the waits of a slow one; what a crash of the database loses, the next cycle decides again, and the merge executor's transaction keeps waiting.
    Until then the card may name such facts as current, while every merge still refuses them at once.
    The card always shows the stored time of these facts.
    What the request still puts together from the hub's rows of now, such as the groups, the pull request's own row, the checks, the workgroup's constraints and a link's conditions, is listed in `contracts/changes/HUB-MERGE-REQUESTS.md`.
    An error while the view is built costs only the view (`decide.page_view`): the decision is stored unchanged, the view of before stays as being read again, and the error is logged.
+   Without a view of before for this head and base it stores one without a time of facts, unless the kept facts are known to be of this base (#5145): the card then shows nothing of a decision whose facts may be of the base before.
    A row the hub before wrote has no flag and counts as no view until its next decision, so no migration changes it.
    The hub does not delete (E-66): the writer holds no DELETE, `hub.keep_row()` keeps every overwritten row, and a pass that changes only the times keeps no version.
 2. **The job `evaluation.decide`** (`agent_hub.evaluation.decide`), every 60 s while the switch is on:

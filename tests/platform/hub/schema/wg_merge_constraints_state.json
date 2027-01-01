@@ -23,7 +23,9 @@
       "what the kept merge constraints of a workgroup are worth now (KONZEPT E-101, ADR-1316 D-7, migration",
       "20261231214800_merge_constraints_state); newest_seq, newest_ts and newest_id name the settings event the",
       "clients select (migration 20270101120000_merge_constraints_selected_event); held_id is the last refused",
-      "request taken up again at held_since (migration 20270101124100_merge_constraints_dispute_told)"
+      "request taken up again at held_since (migration 20270101124100_merge_constraints_dispute_told); the state",
+      "follows every write of the kept row, and newest_seq is 0 without a selected event (migration",
+      "20270101170500_merge_constraints_kept_follow_selected)"
     ],
     "indexes": [
       "the workgroups whose admins were not told yet, and those whose refused merges are to be taken up again"

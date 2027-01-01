@@ -3,8 +3,9 @@ own record that decides whether a client of `measuring.results` may finish what 
 
 A client that finishes a refresh reads nothing at GitHub (E-93), so it cannot know the commit and the pull request from
 there. It never takes them from its caller either: `provider.ScopedClient` asks `pending_of` for exactly this
-organization, repository, commit and number, when a recovery begins and again before each of its two writes, and refuses
-every pair the hub did not record. The record is one only while
+organization, repository, commit and number, when a recovery begins, again before each of its two writes and once more
+before a write GitHub answered with `401` is repeated, and refuses every pair the hub did not record. The record is one
+only while
 
 - the run is done, ended less than `SERVES` ago (`SERVING`), and its commit still waits for its text, or the time has
   come to send that text once more (`OPEN`, `measuring.store.told`),
@@ -33,11 +34,10 @@ SERVES = timedelta(hours=72)
 """How long the results of a run serve a release: an older pull request gets neither a new commit nor a text."""
 SERVING = "m.ended_at > %s"
 """The run ended after the time given, which is `SERVES` ago."""
-OPEN = (
-    "(m.text_sha = m.commit_sha"
-    " AND CASE WHEN m.text_again_at IS NULL THEN m.text_base IS NOT NULL ELSE m.text_again_at <= %s END)"
-)
-"""The text of the run's commit is to be sent at the time given."""
+OPEN = "(m.text_sha = m.commit_sha AND (m.text_base IS NOT NULL OR m.text_again_at <= %s))"
+"""The text of the run's commit is to be sent at the time given: at once while GitHub did not take it (`text_base`), and
+once more when its time has come. A time beside `text_base` is a stale one of an earlier commit and holds nothing back:
+the hub of an earlier version, back after a rollback, keeps a newer commit and leaves that time as it was."""
 OWN = (
     f"(p.state = 'open' AND p.base = '{BASE}' AND p.head = '{BRANCH}' AND p.head_sha IN (m.commit_sha, m.follows_sha))"
 )

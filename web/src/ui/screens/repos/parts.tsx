@@ -21,6 +21,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
 import { CauseWords } from './light';
+import { RedSince } from './verdicts';
 
 export const CI_TONE: Readonly<Record<CiState, string>> = {
   success: 'text-green-800',
@@ -93,6 +94,7 @@ export function Branches({ row, unjudged = false }: { readonly row: RepoRow; rea
         <span key={branch}>
           <span className="text-gray-700">{branch} </span>
           <CiLabel state={branchState(row, branch)} branch={branch} />
+          <RedSince light={row.lights.find((light) => light.branch === branch)} />
           {index < shown.length - 1 && <span aria-hidden="true"> / </span>}
         </span>
       ))}
@@ -186,6 +188,7 @@ export function useColumns(org: string): Column<RepoRow>[] {
       <>
         <CiLabel state={branchState(row, name)} branch={name} />
         <CauseWords light={row.lights.find((light) => light.branch === name)} />
+        <RedSince light={row.lights.find((light) => light.branch === name)} />
       </>
     ),
   });
