@@ -966,19 +966,22 @@ def settings_of(repo: str, number: str) -> str:
     )
 
 
-def off_at(alias: str, repo: str, number: str) -> str:
+def off_at(alias: str, repo: str, number: str, *, watched: bool = True) -> str:
     """Whether a link set `off` and not `merged` holds the core pull request `repo` `number` (SQL expressions): a
     setting row `off` of one of its links (`settings_of`), found by the pull request - never the set of every link held
     `off` in the hub nor every involvement row of the pull request (Review 2 of #2085 at 982bf3ce). A merged pull
     request is final and holds nothing any more, while a link's `closed` may be stale - a pull request closed and
     reopened keeps it until the device reads it again, or for ever without a device (Review 1 of #2085 at e06df2f9) - so
     it still holds. A row keeps its pull request when newer involvement rows without a task link push the task link out
-    of `NEWEST_ROWS`: the `off` holds on. `alias` prefixes the aliases."""
+    of `NEWEST_ROWS`: the `off` holds on. `alias` prefixes the aliases; without `watched` only the rows that keep the
+    pull request count, one probe of `pr_link_auto_merge_off`."""
     a = alias
+    rows = settings_of(repo, number) if watched else "hub.pr_link_auto_merge"
+    kept = "" if watched else f"{a}s.repo_id = {repo} AND {a}s.number = {number} AND "
     return (
-        f"EXISTS (SELECT 1 FROM {settings_of(repo, number)} {a}s JOIN hub.pr_link {a}l ON {a}l.wg_id = {a}s.wg_id"
+        f"EXISTS (SELECT 1 FROM {rows} {a}s JOIN hub.pr_link {a}l ON {a}l.wg_id = {a}s.wg_id"
         f" AND {a}l.epoch = {a}s.epoch AND {a}l.tag = {a}s.tag AND {a}l.outcome IS DISTINCT FROM 'merged'"
-        f" WHERE {a}s.setting = 'off')"
+        f" WHERE {kept}{a}s.setting = 'off')"
     )
 
 
@@ -1023,11 +1026,13 @@ _NAMED_OFF = (
 """A link named as the pull request `p` is set `off`."""
 _TIED_OFF = (
     "EXISTS (SELECT 1 FROM hub.core_repo tr WHERE tr.org_id = p.org_id AND tr.full_name = p.repo AND "
-    + off_at("t", "tr.id", "p.number")
+    + off_at("t", "tr.id", "p.number", watched=False)
     + ")"
 )
 """A link tied to exactly the pull request `p` from when the organization listed the repository is set `off`, with or
-without a name: what `PULL_OFF` asks of the core pull request of that name right before the executor's write."""
+without a name: what `PULL_OFF` asks of the core pull request of that name right before the executor's write. A link
+tied by its watch row alone is left to `TIED_LINKS` (`_MARKED_OFF`), which finds it by its tie as well: the second
+search here, asked of every held row, only makes a pass over many of them dear."""
 _TIE_OF = NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
 """`{newest}` of the ties of `agent_hub.pulls.held`."""
 TIE = held.TIE.format().replace("{newest}", _TIE_OF)
