@@ -874,6 +874,36 @@ def test_a_rest_the_device_reports_late_decides_over_an_end_read_before(ops: Ops
     assert [row[:3] for row in pings(ops, session)] == ([("subagent.finished", child, 1)] if missed else [])
 
 
+@pytest.mark.parametrize("who", ["subagent", "parent", "both"])
+@pytest.mark.parametrize("after", [60, 210], ids=["before-the-pass", "after-the-pass"])
+def test_a_late_rest_tells_the_end_of_a_subagent_suspended_since(ops: Ops, who: str, after: int) -> None:
+    """The late report of the parent's rest brings back a subagent that ended hours ago. A session suspended a moment
+    later has a newer transition than the pass looks at, and the end is told all the same: once, whichever pass reads
+    it, also when every pass runs twice, as with two hub processes. All the job knows is in the database, so a hub that
+    starts again in between goes on alike."""
+    _task, session = main_of(ops)
+    child = child_of(ops, session)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.scene.other_device.id, child)
+    later(ops, 60)
+    before = ops.hub.clock()
+    later(ops, 60)
+    ops.desk.transition(child, "idle", device=ops.scene.other_device)
+    later(ops, 3 * steps.MISSED_WINDOW.total_seconds())
+    assert steps.wake_due(context(ops)) == 0  # the cursor is hours past the end of the subagent
+    ops.desk.transition(session, "idle", at=before)
+    for passed in range(30, 601, 30):  # every pass of the job for ten minutes
+        later(ops, 30)
+        if passed == after:
+            if who != "parent":
+                ops.desk.transition(child, "suspended", device=ops.scene.other_device)
+            if who != "subagent":
+                ops.desk.transition(session, "suspended")
+        steps.wake_due(context(ops))
+        steps.wake_due(context(ops))
+    assert [row[:2] for row in pings(ops, session)] == [("subagent.finished", child)]
+    assert [(step, cause) for step, cause, _attempt in wakes(ops)].count((child, "missed")) == 1
+
+
 def looks(ops: Ops) -> dict[str, Any]:
     """The parameters of the safety net for a pass now."""
     with ops.hub.pool.connection() as connection:

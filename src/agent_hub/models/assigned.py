@@ -16,12 +16,14 @@ and does not wait, and
 - it is on its way into work: one of `STARTING`, the states of 02-data-model.md section 2.4.1 between the placement or
   the resume and `working`; or
 - the hub gave it a further order and its interrupted turn goes on under that by itself: it is `idle` or `suspended`,
-  the order is not its first (`seq`) and younger than `CONTINUES_WITHIN`, and a continuation is due. The hub knows
-  that from its runner: `retry_wait_until` is set as long as the runner has a turn to continue (the outbox item
-  `session_wait` with the cause `model_retry`), and a pause for its access (`PAUSES`) cut a turn when the session left
-  `working` with the pause or within `CUT` before it (`_TURN_CUT`). The periodic review of a session that has nothing to
-  continue sets neither, so its order counts nowhere. The bound is the longest wait of a continuation of its own
-  (`agent_runner.model.retry.backoff`, `limits.PROBE`): a session that never goes on stops counting then.
+  the order is not its first (`seq`), and a continuation is due. The hub knows that in two ways. `retry_wait_until`
+  names when the turn a refusal ended is continued (the outbox item `session_wait` with the cause `model_retry`, or
+  `agent_hub.sessions.model_wake`): it counts until `derive.RETRY_STARTS_S` after that time, as everywhere, so one that
+  was handed over or given up, whose time stays as it was, does not count again with every new order; and the order is
+  younger than `RETRIES_WITHIN`, the longest wait of the schedule. And a pause for its access (`PAUSES`) cut a turn when
+  the session left `working` with the pause or within `CUT` before it (`_TURN_CUT`), for an order younger than
+  `CONTINUES_WITHIN`, the longest time until the runner asks the access again. The periodic review of a session that has
+  nothing to continue sets neither, so its order counts nowhere; a session that never goes on stops counting then.
 
 Every other session counts from the moment its state says that it works or starts again. A task whose program the hub
 chose for a subscription counts there too until its first session has an order (`WAITING`): the choice assigned it
@@ -39,7 +41,8 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.models import limits
+from agent_hub.models import limits, refusals
+from agent_hub.sessions.derive import RETRY_STARTS_S
 from agent_hub.subscription_kinds import SUBSCRIPTIONS
 from agent_hub.subscriptions.reported import by_owner
 
@@ -58,7 +61,9 @@ PAUSES = ("model_quota_exhausted", "model_switched")
 """The reasons of a suspension the runner makes for the session's access and ends by itself once the order names one
 without a wait (`agent_runner.model.fallback`)."""
 CONTINUES_WITHIN = limits.PROBE
-"""How long after its order a session whose continuation is due counts (module docstring)."""
+"""How long after its order a session whose turn a pause cut counts (module docstring)."""
+RETRIES_WITHIN = timedelta(seconds=sum(refusals.WAITS[-1]))
+"""How long after its order a session whose refused turn is continued counts (module docstring)."""
 CUT = timedelta(seconds=60)
 """How long before the suspension the turn a pause cut may have ended: the runner interrupts it first, and the guest
 reports that end by itself."""
@@ -77,9 +82,10 @@ _TURN_CUT = (
 `active_at`) or at most `CUT` before; read by the primary key of `hub.session_transition`."""
 COUNTS = (
     "(a.wait IS NULL AND (s.state = 'working' OR s.state IN (" + _listed(STARTING) + ")"
-    " OR (s.state IN ('idle', 'suspended') AND a.seq > 1 AND a.decided_at > %(moved)s"
-    " AND (s.retry_wait_until IS NOT NULL"
-    " OR (s.state = 'suspended' AND s.state_reason IN (" + _listed(PAUSES) + ") AND " + _TURN_CUT + ")))))"
+    " OR (s.state IN ('idle', 'suspended') AND a.seq > 1"
+    " AND ((a.decided_at > %(retried)s AND COALESCE(s.retry_wait_until > %(started)s, false))"
+    " OR (a.decided_at > %(paused)s AND s.state = 'suspended' AND s.state_reason IN (" + _listed(PAUSES) + ")"
+    " AND " + _TURN_CUT + ")))))"
 )
 """SQL over a session `s` and its applied order `a`: the session counts (module docstring)."""
 WAITING = (
@@ -191,7 +197,9 @@ def values(
         "records": [key for key in keys if limits.RECORD_RE.fullmatch(key)],
         "owners": [limits.owned(key)[1] for key in keys if key.startswith(limits.OWN)],
         "session": session,
-        "moved": now - CONTINUES_WITHIN,
+        "retried": now - RETRIES_WITHIN,
+        "started": now - timedelta(seconds=RETRY_STARTS_S),
+        "paused": now - CONTINUES_WITHIN,
         "cut": CUT,
     }
 

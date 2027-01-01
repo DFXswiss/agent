@@ -503,6 +503,7 @@ Confirmed with it:
   the release pull request a release rule of the repository names (the repository's own branch, exactly a configured
   head and base branch, never a fork) runs whoever opened it, under the repository's fixed task, without the Review 1
   hold.
+  **Extended 2027-01-01** (§18.1c): the hub's own CI controller also runs the light checks of a pull request no task leads, from a branch of the repository itself, without the Review 1 hold.
 
 So every job has a task, a workgroup and an organization: it is a workload of that task, like a test run
 ([A9](../KONZEPT.md#a-9)), not an infrastructure workload and not a technical workgroup.
@@ -1574,6 +1575,7 @@ read rights (configuration `push_attribution`) is a decision of the client.
   - Decision or tendency: **Decided 2026-11-27: none of (a)–(c); a CI job runs only when its pull request was started through agent.dfx.swiss, and belongs to that pull request's task** (wording and confirmations in §6.4): push after the merge → the merged pull request's task; scheduled runs and deploys → a fixed task per repository in its workgroup;
     a pull request a person opens on GitHub does not run.
     **Extended 2026-12-06:** a release rule of the repository (§18.2) serves the release pull request from the repository's own branch, whoever opened it, under the fixed task and without the Review 1 hold
+    **Extended 2027-01-01:** the hub's own CI controller runs the light checks of a pull request no task leads as well (§18.1c, [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md))
 - ID: D-13
   - Decision: Billing
   - Options: (a) internal exemption; (b) internal cost centre
@@ -2407,7 +2409,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    That holds for a later state of the check as well: it goes out only when the hub lets the open creation be sent once more.
    Where the hub does not decide for the device, or GitHub refuses check runs (`403`, `ci.check_run_forbidden`), the hub answers `status`: the report goes out as a commit status (`ci.check_run_as_status`), and the unfinished check run of the name gets the same report.
    Without that answer the controller changes the form of no report, and after a `403` it writes no check run of that name on the commit, also after a restart; it asks the hub again.
-   Where the report went out as a commit status meanwhile (`both`, `statuses`), the first poll after the answer writes its check run.
+   Where the last report of a name waited for that answer and went out as a commit status meanwhile (`both`, `statuses`), the first poll after the answer writes its check run, once.
+   A report the hub answered with `status` stays a status until the next report.
+   While `check-runs.json` cannot be written no check run is created, since a restart would make it a second time; what changes or ends a check run that stands goes out.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
@@ -2649,7 +2653,8 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    An urgent VM no free device takes goes to a device that test runs alone wait for, beyond the share below and without its pause (`agent_hub.measuring.place._preferred`).
    It does so on one device per repository at a time: the one its run has its VMs on, any one while it has none, and no further one while it has VMs on two.
    A device a CI check waits for stays closed to it, and it needs the same room as every measuring VM: nothing is ended and no device is kept free for it.
-   When no device took it for an hour, its rows stand in `given_up` with the reason `not_placed` until one does (`renewal.PATIENT`).
+   When it is not there for an hour (`renewal.PATIENT`), its rows stand in `given_up` with the reason `not_placed` until its device asks for its source, or with that of its end once the hub gave it up.
+   A VM repeated after a loss is urgent only for rows it still has to measure.
    The guaranteed share is the other exception: while an organization has fewer placed measuring VMs than half of its `total_vms`, rounded up, the next one is placed although something waits (`Bounds.guaranteed`, 4 of the default 8).
    It goes to a device nothing waits for when one has room, else to one that is waited for.
    The latter gets it only while it hosts no measuring VM of any organization, also none the hub gave up, and none ended there within the last 60 seconds (`agent_hub.measuring.place.FREED`).
@@ -2667,7 +2672,10 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
    It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above the maximum).
    That maximum is the one the endpoint's row names in the list (`max_ms`), else the one the line names (`maximum`), else the default of 500 ms (ADR-4525).
-   A row without such a line has no result, and nothing runs twice.
+   A row without such a line has no result, and no row runs twice.
+   It may also name a command `ready`, which the program runs once after a red test run, for at most 30 seconds (`READY_LIMIT_S`).
+   When that fails, the VM was at fault: the row has no result, and the VM is lost with the reason `setup_failed`, as after a failed `setup`; otherwise the red result stands.
+   A program that does not know a key of the file ignores it, and the hub never reads the file.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
 3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).
@@ -2692,17 +2700,31 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    A VM of the run that is there, is lost or ends moves it, and while it waits for VMs one of any run of its organization does as well, a loss from its own time.
    A VM is there once its device asked for its source; the claim before it moves nothing, since the device can still refuse the VM.
    A run that waits for its pull request counts from the end of its last VM, also of one given up without a start.
-   The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification` after the commit.
+   The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification`.
+   An end and a loss count from their own time, however long ago the VM started; a VM whose run was stopped between the claim and the VM counts as none.
    That the job finds the begin by its timer has no event to replace it: a standstill is that no event came.
    The end is an event: after its commit the signal `measuring.moved` has the notification worker judge the runs of the organization (`agent_hub.measuring.signals`), and the job is the safety net, which logs each end it still finds 15 seconds after the movement or later as a defect of the event path.
    A begin and an end send the frame `pulls` with `measuring` to the organization's browsers.
-   Both looks read without a lock and write only when a standstill begins or is over.
+   The transaction of the change sends this frame and that of the notice itself (`agent_hub.stream.bus.tell`), so they reach every hub process with the commit, also when the writing one stops right after it.
+   Both looks read without a lock and write only when a standstill begins or is over, or when the error of such a write begins, changes or is over: the run keeps it as `stands_failed` with its time.
 
 ### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
 
 Since #4534 the hub runs the controller itself (`agent_hub.cicontrol`), and the service `agent-ci` of a device is no longer needed.
 The rules of the steps of section 18.1 hold for the light checks: which heads are checked, the definition from the base branch, the Review 1 before the checks, the statuses and their words.
 The hub runs no heavy check, on a release head and on an order neither ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)): a start that names one, or none, ends `refused` with `unknown_check`.
+
+One rule goes beyond section 18.1 ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), amendment of 2027-01-01): a pull request no task leads gets its light checks too, without a Review 1, because nobody orders one for it.
+
+- No open task is linked to it, and five minutes passed since it was opened (`agent_hub.prflow.unled.IS_ONE`).
+- Its head is proven to lie in the repository itself, by the kept facts or by the mirror of GitHub (`cicontrol.store.OWN`); a fork's head, or one nobody has proven yet, gets no check.
+- The task it still has bears the checks, also a closed one, else the fixed task of the organization, with the audit basis `repository_task`.
+
+**Security review of that rule.**
+Whoever can push a branch to the repository decides what runs in the CI VM of such a pull request, without a review.
+The bounds are those of the release rule (section 18.2): a fresh VM of scope `ci` without any secret, which gets the head's archive alone and is deleted after the check, and a result that grants no right.
+What an attacker with push rights can do is spend CI minutes of the fixed task, within the admission of the devices, the timeouts of `.agent/ci.json` and the credit of the organization, and run code in an isolated VM.
+Accepted, because the same person can push to `develop` or open a pull request through a session, whose code runs in the same kind of VM; a fork never qualifies, so nobody without push rights gains anything.
 
 1. **Who leads**: the hub does nothing while a device's controller asks for its starts (`GET /v1/device/ci-starts`); it leads once none has asked for 5 minutes (`cicontrol.lead`).
    The question counts only from a platform device with a workgroup in an organization whose repository the platform checks; an organization's own device never silences the hub.

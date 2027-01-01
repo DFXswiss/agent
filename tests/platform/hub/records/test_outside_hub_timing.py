@@ -17,7 +17,8 @@ reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside
 `PENDING_EVERY`-th row's 40th and 45th left), and `outside_light.SETTLE`;
 and the statements of the hub's merge
 (#2558, every `MERGE_EVERY`-th open row ready for it, half of them with a build): the reader pass's
-`outside_merge.BUILD_DUE` and `outside_merge.KEEP`, the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
+`outside_merge.BUILD_DUE` and `outside_merge.KEEP`, those of a head without any check after its read
+(`outside_merge.UNCHECKED`, `BARE` and `CHECKED`), the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
 `outside_merge.ROW`, `outside_merge.HOLD` and `outside_merge.ASKED`, and the executor's `requests.OUTSIDE_PULL`; and
 `outside_merge.BUILD_DUE` and `outside_merge.ROW` again while every pull request ready for the merge is one of a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person;
@@ -475,6 +476,20 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("asked", []).append(ms)
         _orgs, ms = _timed(partial(outside_hold.moved, connection))
         took.setdefault("hold moved", []).append(ms)
+        found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
+        assert found.fetchone() == (None,)
+        took.setdefault("unchecked", []).append(ms)
+        connection.execute(
+            "UPDATE hub.pull_record_pull SET merge_asked = NULL, facts = facts || %s WHERE id = %s",
+            (Jsonb({"checks": "none", "base_ref": "develop"}), row[0]),
+        )
+        found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
+        assert found.fetchone() == ("hold",)
+        took.setdefault("unchecked, to hold", []).append(ms)
+        _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
+        took.setdefault("bare", []).append(ms)
+        _cursor, ms = _timed(partial(connection.execute, outside_merge.CHECKED, (row[0],)))
+        took.setdefault("checked", []).append(ms)
 
 
 OWNER_EVERY = 4
@@ -662,6 +677,9 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
             setting = {"setting": "inherit", "user": ops.scene.writer.id, "now": now}
             _cursor, ms = _timed(partial(connection.execute, store._TAKE_BACK_NAMED, {**setting, **key}))
             took.setdefault("take back", []).append(ms)
+    # Review 2 of #4791: the two statements of the owner's case above, here past the links' settings and no row due
+    measured_work("outside_hold.opt_out_build_due", max(took["build due, all held"]) / 1000, "outside_merge.BUILD_DUE")
+    measured_work("outside_hold.opt_out_row", max(took["row"]) / 1000, "outside_merge.ROW")
     _within(took)
 
 

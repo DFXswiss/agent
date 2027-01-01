@@ -20,6 +20,7 @@ from agent_hub.coordinator import failing, machine, nextstep, store
 from agent_hub.coordinator.machine import State
 from agent_hub.coordinator.nextstep import Around, Live, Next, Pull, Request, Session, Task, derive
 from agent_hub.crypto.encoding import format_time
+from agent_hub.mergepolicy import tree
 from agent_hub.openpulls import store as openpulls
 from agent_hub.pulls import every
 from agent_hub.pulls import shown as facts
@@ -368,15 +369,25 @@ def test_the_merge_of_a_held_pull_request_is_not_next() -> None:
     decision waits for the merge and where nobody has the step. Whoever has another step keeps it, and so does a merge
     that is queued or runs."""
 
-    def next_of(pull: Pull, kept: dict[str, Any] | None, live: Any = None, *, held: bool = True) -> str:
+    def next_of(
+        pull: Pull, kept: dict[str, Any] | None, live: Any = None, *, held: str | None = "aggregate_earlier"
+    ) -> str:
         work = derive(pull, kept, live, NOW).json(NOW)
-        return nextstep.actor(work, ready=not held, release=False, task=True, held=held)
+        return nextstep.actor(work, ready=held is None, release=False, task=True, held=held)
 
     pending = state("done", ago(minutes=5), wait_reason="merge_pending")
     decided = Pull(HEAD, leads=False, verdict="merge", changed=ago(minutes=5))
-    for pull, kept in ((Pull(HEAD), pending), (decided, None), (Pull(HEAD, leads=False), None)):
+    waiting = ((Pull(HEAD), pending), (decided, None), (Pull(HEAD, leads=False), None))
+    for pull, kept in waiting:
         assert next_of(pull, kept) == "hub"
-        assert next_of(pull, kept, held=False) == "merge"
+        assert next_of(pull, kept, held=None) == "merge"
+    # red on the old state: the hub was named also where it can do nothing until a person did something
+    for code in sorted(nextstep.HELD_BY_PERSON):
+        assert code in tree.FOUND
+        for pull, kept in waiting:
+            assert next_of(pull, kept, held=code) == "person", code
+        assert next_of(Pull(HEAD), None, LIVE, held=code) == "session"
+        assert next_of(Pull(HEAD, request=Request(False, ago(minutes=2), None)), None, held=code) == "merge"
     assert next_of(Pull(HEAD, verdict="person"), None) == "person"
     assert next_of(Pull(HEAD), None, LIVE) == "session"
     assert next_of(Pull(HEAD, request=Request(False, ago(minutes=2), None)), None) == "merge"
@@ -536,6 +547,25 @@ def test_a_job_that_waits_for_the_end_of_a_turn_says_so() -> None:
         assert shown(derive(Pull(HEAD), kept, None, NOW, main=main))[:2] == ("idle", "conflict")
 
 
+def test_the_time_of_a_job_that_waited_for_a_turn_begins_with_the_end_of_that_turn() -> None:
+    """ADR-4700 point 6, as `machine.retold` counts it. Red before: after a turn longer than `DELIVERY_BOUND` a job just
+    offered was shown as `idle` and overdue."""
+    at, offered = ago(hours=1), ago(minutes=1)
+    kept = state("conflict", at, order=order("conflict", at, offered=format_time(offered)))
+    found = derive(Pull(HEAD), kept, None, NOW, main=session())
+    assert shown(found) == ("ordered", "conflict", "hub", *times(offered, offered + DELIVERY_BOUND))
+    assert found.json(NOW)["overdue"] is False
+    late = found.json(offered + DELIVERY_BOUND + timedelta(minutes=1))
+    assert (late["kind"], late["overdue"]) == ("idle", True)
+    # what keeps the hub from replacing the session holds the job since it was offered as well
+    held = {**kept, "order": {**kept["order"], "held": "session_busy"}}
+    waits = derive(Pull(HEAD), held, None, NOW, main=session())
+    assert shown(waits) == ("waiting", "session_busy", "hub", *times(offered, None))
+    # once a session has the job, it is shown since its order as before
+    given = {**kept, "order": {**kept["order"], "delivered_at": format_time(NOW)}}
+    assert derive(Pull(HEAD), given, None, NOW, given=session()).since == at
+
+
 @pytest.mark.parametrize("held", machine.TAKE_HOLDS)
 def test_a_job_its_session_does_not_take_says_what_keeps_the_hub_from_replacing_it(held: str) -> None:
     """ADR-4700: also while that session is in a turn, which hangs; other work on the pull request still shows."""
@@ -560,6 +590,23 @@ def test_a_review_without_a_device_waits_for_one() -> None:
             *("waiting", "review_waits_device", "review"),
             *times(at, None),
         )
+
+
+def test_a_review_a_limit_refused_waits_for_its_next_order() -> None:
+    """ADR-4700: it was shown as a review job nobody works on. Once its time passed it rests, as every wait does."""
+    at, until = ago(minutes=20), NOW + timedelta(minutes=10)
+    kept = job("review_1", at, wait_reason="review_refused", wait_until=format_time(until))
+    waits = derive(Pull(HEAD), kept, None, NOW)
+    assert shown(waits) == ("waiting", "review_refused", "hub", *times(at, until))
+    assert waits.json(until + timedelta(minutes=1))["kind"] == "idle"
+
+
+def test_the_pause_after_many_rounds_begins_when_the_head_came() -> None:
+    came, until = ago(minutes=20), NOW + timedelta(minutes=10)
+    kept = state("observe", ago(minutes=1), wait_reason="rounds_pause", wait_until=format_time(until))
+    paused = derive(Pull(HEAD), {**kept, "arrived": format_time(came)}, None, NOW)
+    assert shown(paused) == ("waiting", "rounds_pause", "hub", *times(came, until))
+    assert derive(Pull(HEAD), kept, None, NOW).since == ago(minutes=1)  # a state stored before that time
 
 
 def test_an_order_nobody_took_in_time_is_idle() -> None:
@@ -1111,6 +1158,21 @@ def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
     assert around(busy, rests=False, reviews=True).live == Live(nextstep.SESSION, MAIN, ago(minutes=20))
 
 
+def test_a_subagent_that_may_be_for_either_of_two_jobs_is_shown_at_both() -> None:
+    """As the machine counts it (`store.Touches.may_fix`). Red before: nothing seemed to work on either."""
+    fixer = session(SUB, "working", main=False, created_at=ago(minutes=55), moved=ago(minutes=30))
+    main = session(moved=ago(minutes=40))
+    newest, other = job("fix_review", ago(hours=1)), {**job("fix_review", ago(minutes=58)), "number": 8}
+
+    def live(number: int, now: datetime) -> Live | None:
+        task = Task(newest, {store.key_of(REPO, 8): other}).with_work([], {MAIN: main, SUB: fixer}, [], [], now)
+        return task.around(store.key_of(REPO, number), True, task.lives(), (False, None)).live
+
+    for number in (7, 8):
+        assert live(number, NOW) == Live(nextstep.SESSION, SUB, ago(minutes=30))
+        assert live(number, NOW + machine.FIX_WAIT) is None  # the hub orders each again then
+
+
 def elsewhere(given: State, *sessions: Session, operations: Any = ()) -> Around:
     """What counts for pull request 7 in the state `given`, where the hub does not lead, of a task whose subagents and
     main session work on pull request 9."""
@@ -1391,7 +1453,8 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             at + machine.CHECKS_WAIT,
         ),
         "unread review beside its running job": (
-            replace(unread, helpers_read=True, helper_busy_since=at),
+            # after the result of Review 1, so it is none of that run
+            replace(unread, review1=cases.clean(1, at - minute), helpers_read=True, helper_busy_since=at),
             second_review,
             10 * minute,
             "review2_unread",
@@ -1696,7 +1759,8 @@ def test_the_first_job_of_review_2_waits_in_the_step_of_review_1(leads: bool) ->
     led = Pull(found.head, hub=leads)
     shows = derive(led, kept.value, task.tied(kept, key, works), later, given=session(), around=around)
     assert (shows.kind, shows.step, shows.by, shows.id) == ("running", "review_running", "review", REVIEW)
-    assert shows.until == cases.NOW + machine.REVIEW_WAIT
+    # where the hub leads, the four hours count from the start of the review, else from the start of the step
+    assert shows.until == (began if leads else cases.NOW) + machine.REVIEW_WAIT
     nobody = derive(led, kept.value, None, later, given=session())
     assert (nobody.kind, nobody.step) == ("idle", "review_running")
     # the wait for Review 1 itself, and the job once it is given, name no held run

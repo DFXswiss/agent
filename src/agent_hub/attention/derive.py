@@ -15,6 +15,8 @@ record of rule 2b (ADR-4759):
    that reason beside its own (`Attention.need`), so the people who can help are told
    (`agent_hub.attention.store`, step 4);
 2. task `failed` → by the main session's reason (`FAILED_REASONS`, default `blocked/session_failed`; ref: the session);
+   while the hub also gave up waking it for an open pull request (`Inputs.pulls_unfinished`, rule 6), a `blocked`
+   record says that beside its reason (`Attention.need`, served as `pulls_unfinished`, ADR-1517 section 10);
 2a. the main session is live (not `stopped`/`failed`) and waits (while another part of the task works, or the hub cannot
    know about a part, only the `needs_decision` records of this rule count; the wait itself stands in the task's
    `waits`, ADR-4759):
@@ -62,18 +64,19 @@ record of rule 2b (ADR-4759):
    `unknown` → `unknown/device_silent` (the device that carries a part does not answer) or `unknown/test_unreported`
    (the runner of a test does not say whether it runs); neither names an object, and `since` is when the wait began,
    the device went away or the test was requested;
-3d. task `idle` and a subagent with something left to do waits for a model access that does not exist - a deleted
-   credential, a refused sign-in - (`Inputs.access_missing_since`, ADR-4686) → `blocked/model_access_missing` (ref: the
-   main session) with `since` the beginning of that wait and no time: it goes on by itself only once an access serves
-   it, which a person must provide; else task `idle` and the platform continues a turn the model provider refused - the
-   runner by the hub's schedule, or the hub (`agent_hub.sessions.model_wake`) - at a known time (`Inputs.retry_until`)
-   → `blocked/model_retry` (`MODEL_RETRY`, ADR-4686) with that time and `since` the stop: "Paused" and never
-   "In progress", for `agent_hub.sessions.work.RETRY_STARTS` past its time, while the turn starts. Such a task keeps
-   its state and the reason of its stop, which the hub's continuation finds it by; the wait stands in
-   `hub.task.waits` with the cause `model_retry`. A subagent without an access and an instruction that waits behind a
-   subagent that stands still are no wait that goes on by itself
-   (`agent_hub.sessions.derive.instruction_waits_sql`), so the task is `idle` and this rule or rule 6 names what holds
-   it;
+3d. task `idle`, or `pending` for nothing but the continuation of a refused turn, and a subagent with something left
+   to do waits for a model access that does not exist - a deleted credential, a refused sign-in -
+   (`Inputs.access_missing_since`, ADR-4686) → `blocked/model_access_missing` (ref: the main session) with `since` the
+   beginning of that wait and no time: it goes on by itself only once an access serves it, which a person must
+   provide; else the platform continues a turn the model provider refused - the runner by the hub's schedule, or the
+   hub (`agent_hub.sessions.model_wake`) - at a known time (`Inputs.retry_until`) → `blocked/model_retry`
+   (`MODEL_RETRY`, ADR-4686) with that time and `since` the stop: "Paused" and never "In progress", for
+   `agent_hub.sessions.work.RETRY_STARTS` past its time, while the turn starts. Such a task is `pending` with the
+   reason `model_retry`; the hub's continuation finds it in that state as well
+   (`agent_hub.sessions.derive.stands_still`), and the inputs name it `idle` with the class of its stop. A subagent
+   without an access and an instruction that waits behind a subagent that stands still are no wait that goes on by
+   itself (`agent_hub.sessions.derive.instruction_waits_sql`), so the task is `idle` and this rule or rule 6 names
+   what holds it;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `pending/queued`;
@@ -152,12 +155,15 @@ ATTENTION-STATE.md): the one state word of the task (`agent_state`, `AGENT_STATE
 (`SINCE_KINDS`), the next step a person may take (`next_action`, `NEXT_ACTIONS`; `waiting_action` for a task that waits
 for a place to run) and the person the record waits for (`waits_for`, the list filter `mine`). The clients map these
 values to their words and derive none of them.
+
+What the hub itself does next with the task (`hub_next`, `HUB_NEXT`, ADR-4783) needs the inputs too, so it is derived
+with the record and stored beside it (`agent_hub.attention.store`), never while a request is answered.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any
@@ -171,6 +177,7 @@ from agent_hub.sessions.work import (
     DEVICE_SILENT,
     QUEUED,
     STARTING,
+    TEST_UNREPORTED,
     UNKNOWNS,
 )
 from agent_hub.sessions.work import MODEL_RETRY as RETRY
@@ -269,10 +276,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
         WORKING: (DESCENDING, ("working", "operation", "subagents")),
         PENDING: (DESCENDING, GOES_ON),
         UNKNOWN: (DESCENDING, UNKNOWNS),
-        DONE: (
-            DESCENDING,
-            ("idle", "closed", "unstarted", *PULL_LACKS),
-        ),
+        DONE: (DESCENDING, ("idle", "closed", "unstarted", *PULL_LACKS)),
     }
 )
 """Category → (list order, reasons): a copy of `contracts/enums/attention.json` (a test compares them)."""
@@ -432,6 +436,9 @@ it. No agent works yet and the task is not finished: a wait of its own, which en
 the attempts are used up, as `WAKE_UNDELIVERED`."""
 WAKE_UNKNOWN: Outcome = (BLOCKED, "wake_unknown")
 """The same while the device of the main session is offline or retired: whether the agent works is unknown."""
+WAKES = frozenset({WAKE_PENDING, WAKE_UNKNOWN})
+"""The wait for the wake of an agent, which begins with the end of the step the agent is woken for
+(`Inputs.wake_since`)."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -457,10 +464,12 @@ BEFORE_4759 = frozenset(
 MODEL_RETRY: Outcome = (BLOCKED, RETRY)
 """The platform continues by itself at `wait_until` a turn a refusal of the model provider ended (FIX-02 amendment
 2026-12-11, ADR-4686). Nothing works until then: a wait with its cause and its beginning, never "In progress" (KONZEPT
-E-106). The task is `pending` with that cause (rule 3c); its record stays the one of ADR-4686."""
+E-106). The task is `pending` with that cause; its record (rule 3d) stays the one of ADR-4686."""
 QUIET_WAITS = frozenset({WAKE_PENDING, WAKE_UNKNOWN, MODEL_RETRY})
 """Records of a wait that ends by itself: no occasion of theirs notifies a person (`agent_hub.attention.store`), wakes
 an orchestrator (`agent_hub.orchestration.events`) or closes the task (`agent_hub.tasks.completion`)."""
+PAUSED_REASONS = (QUOTA_WAIT[1], URGENCY_HOLD[1], *sorted(reason for _category, reason in QUIET_WAITS))
+"""The `blocked` reasons of a task that goes on by itself: the situation and the state word `paused`."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
@@ -497,10 +506,7 @@ SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
         SITUATION_MERGE: (NEEDS_DECISION, (MERGE[1],)),
         SITUATION_DECISION: (NEEDS_DECISION, None),
         SITUATION_STUCK: (BLOCKED, None),
-        SITUATION_PAUSED: (
-            BLOCKED,
-            (QUOTA_WAIT[1], URGENCY_HOLD[1], WAKE_PENDING[1], WAKE_UNKNOWN[1], MODEL_RETRY[1]),
-        ),
+        SITUATION_PAUSED: (BLOCKED, PAUSED_REASONS),
         SITUATION_PULL: (DONE, PULL_LACKS),
         SITUATION_RESULT: (DONE, None),
         SITUATION_TODO: (DONE, (UNSTARTED,)),
@@ -556,9 +562,9 @@ AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
         # `blocked/pulls_unheard`: nobody knows whether the agent failed, so it is never called so (KONZEPT E-106)
         BLOCKED: MappingProxyType(
             {
-                **dict.fromkeys(
-                    (QUOTA_WAIT[1], URGENCY_HOLD[1], WAKE_PENDING[1], WAKE_UNKNOWN[1], MODEL_RETRY[1]), "paused"
-                ),
+                # the session stands still until the platform goes on with it (P1 of 2026-12-22: a task refused with a
+                # `429` must not say `working` while nothing runs)
+                **dict.fromkeys(PAUSED_REASONS, "paused"),
                 **dict.fromkeys((PULLS_UNHEARD[1], *UNPROVEN), "unknown"),
                 "": "failed",
             }
@@ -662,6 +668,24 @@ device while none is; let the platform choose for a task that still waits with `
 `placement_offline` (no longer given since rule E-78, kept for tasks stored with them); nothing for `device_failed`,
 and nothing for `device_outdated` (ADR-641 section 2 as amended: the platform already chooses among every device, a
 chosen one included, so only an updated device or a cleared model helps)."""
+
+
+HUB_WORKS, HUB_CONTINUES, HUB_PERSON = "works", "continues", "person"
+HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN = "merges", "watches_pull", "nothing", "unknown"
+HUB_NEXT = (HUB_WORKS, HUB_CONTINUES, HUB_PERSON, HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN)
+"""What the hub does next with an open task (ADR-4783, `hub_next`): `works` (an agent works, nothing stands still),
+`continues` (the task goes on by itself, at `wait_until` where the record names it; also a resting task whose session
+gets a prompt nobody took yet or may still be woken for a result it has not read (`RESULT_UNREAD`), or which the hub is
+about to book as finished), `person` (a person has the next step),
+`merges` (the hub merges the pull request), `watches_pull` (the hub follows the resting task's open pull request),
+`nothing` (the hub starts nothing by itself) and `unknown` (nobody knows: the device it depends on is silent, or its
+runner does not say whether a test runs, `Inputs.untold`; also a record not derived since the column exists, for which
+nothing is stored)."""
+UNNAMED_REASONS = frozenset({IDLE, "pull_late_silent", "pull_undecided", "pull_unread"})
+"""The reasons that do not say why a task stands still (ADR-4783): with open work such a record is a standstill without
+a named reason. The reasons of `working` are not among them: such a task works and stands nowhere (`Inputs.works`), and
+every wait has its cause as its reason (ADR-4759). A reason a later release adds counts as named unless it stands
+here."""
 
 
 def agent_state(category: str, reason: str) -> str:
@@ -858,12 +882,34 @@ class Inputs:
     confirmed (ADR-4685, rule 6), None while it is not."""
     main_device_away: bool = False
     """The main session's device is offline or retired: what the session does is unknown (KONZEPT E-106)."""
+    pull_open: bool = False
+    """The task opened a pull request that is neither merged nor closed (`hub_next`); of an idle task not one the hub
+    already knows as merged or closed although its link has no outcome yet."""
+    silent_since: datetime | None = None
+    """Since when a device is offline or retired on which the task's turn, start, operation, test, wake or own wait
+    depends: nobody knows whether it goes on (ADR-4783). None while none is."""
+    prompt_waits: bool = False
+    """The task rests, its main session is live and holds a prompt that no turn took yet: the hub hands it on."""
+    closes: bool = False
+    """The task rests and nothing keeps it open any more: the hub books it as finished within its next passes
+    (`agent_hub.tasks.completion.closes_sql`)."""
+
+    @property
+    def works(self) -> bool:
+        """Something of the task works now: its state says so, since a wait alone never makes it work (ADR-4759)."""
+        return self.task_state == WORKING
+
+    @property
+    def untold(self) -> bool:
+        """The runner of a test does not say whether it waits or runs, so nobody can tell whether the task works."""
+        return self.task_state == UNKNOWN and self.task_reason == TEST_UNREPORTED
 
 
 @dataclass(frozen=True)
 class Attention:
     """A derived record: category, reason, the object the next action refers to, for a wait with a known end, when the
-    task continues by itself, and for an open step what the agent on it waits for (rule 1a)."""
+    task continues by itself, and as `need` for an open step what the agent on it waits for (rule 1a), for a failed task
+    that the hub's wakes for its pull request are used up (rule 2, `pulls_unfinished`)."""
 
     category: str
     reason: str
@@ -1038,8 +1084,9 @@ def _by_state(inputs: Inputs) -> Attention:
 
 
 def _continues(inputs: Inputs) -> Attention | None:
-    """Rule 3d: an idle task goes on by itself at a time, or no time is known because a subagent has no model
-    access."""
+    """Rule 3d: a task that stands still goes on by itself at a time, or no time is known because a subagent has no
+    model access. The task is `pending` meanwhile; the inputs name it `idle` with the class of its stop, as it is once
+    nothing continues it (`agent_hub.attention.store`)."""
     if inputs.task_state != "idle":
         return None
     if inputs.access_missing_since is not None:
@@ -1050,10 +1097,14 @@ def _continues(inputs: Inputs) -> Attention | None:
 
 
 def _ended(inputs: Inputs) -> Attention | None:
-    """Rules 2 and 2a: the task failed, or its main session waits for model quota."""
+    """Rules 2 and 2a: the task failed (beside its reason `need` says that the hub's wakes for its pull request are used
+    up, so no further session starts by itself), or its main session waits for model quota."""
     if inputs.task_state == "failed":
         reason = inputs.main_reason or inputs.task_reason or ""
-        return _session(FAILED_REASONS.get(reason, FAILED_DEFAULT), inputs.main_id)
+        failed = _session(FAILED_REASONS.get(reason, FAILED_DEFAULT), inputs.main_id)
+        # a failure that waits for a person's decision names that decision alone
+        tells = inputs.pulls_unfinished and failed.category == BLOCKED
+        return replace(failed, need=PULLS_UNFINISHED[1]) if tells else failed
     found = None
     if inputs.main_held and live(inputs.main_state):
         found = _held(inputs)
@@ -1092,3 +1143,72 @@ def derive(inputs: Inputs) -> Attention:
     if asked is None or needed or held:
         return rest
     return asked
+
+
+def hub_next(inputs: Inputs, record: Attention) -> str | None:
+    """What the hub does next with the task of the derived `record` (`HUB_NEXT`), None for a closed task. It follows
+    the facts, the category and the state word, and names a reason only where these do not tell, so a reason a later
+    release adds has a next step too."""
+    word = agent_state(record.category, record.reason)
+    if word == "closed":
+        return None
+    # its device or the runner of its test says nothing, or the device of its agent takes no notice: nobody knows
+    if record.category == UNKNOWN or (record.category, record.reason) == PULLS_UNHEARD:
+        return HUB_UNKNOWN
+    # the task that waits for model quota goes on by itself, also while its owner may choose DFX access before that
+    if record.category == NEEDS_DECISION and record.reason != QUOTA_CHOICE[1]:
+        return HUB_PERSON
+    if record.category == WORKING:
+        return HUB_WORKS
+    # the wake for an unread result may still come, and its bound ends the record (`agent_hub.tasks.pending.WAKE_BOUND`)
+    unread = (record.category, record.reason) == RESULT_UNREAD
+    waiting = record.wait_until is not None or word == "paused" or unread
+    placed_later = inputs.task_state in ("scheduling", "starting")  # the scheduler tries again by itself
+    if record.category not in (BLOCKED, DONE) or waiting or placed_later:
+        # what it waits for depends on a device: of a silent one nobody knows whether it goes on
+        return HUB_CONTINUES if inputs.silent_since is None else HUB_UNKNOWN
+    # a blocked one is stuck, or its end is not proven (`UNPROVEN`): whether a guard of its pull request wakes it
+    # depends on the repository
+    return HUB_PERSON if record.category == BLOCKED else _at_rest(inputs, record)
+
+
+NEXT_OF_PULL: Mapping[str, str] = MappingProxyType({"pull_hub_merge": HUB_MERGES, "pull_person": HUB_PERSON})
+"""The next step of a resting task whose pull request already names who has it: the hub's merge, or a named person."""
+_BY_ITSELF = (HUB_CONTINUES, HUB_UNKNOWN)
+NEXT_STEPS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {
+        NEEDS_DECISION: MappingProxyType({QUOTA_CHOICE[1]: _BY_ITSELF, "": (HUB_PERSON,)}),
+        BLOCKED: MappingProxyType(
+            {
+                **dict.fromkeys((*PAUSED_REASONS, RESULT_UNREAD[1]), _BY_ITSELF),
+                PULLS_UNHEARD[1]: (HUB_UNKNOWN,),
+                "": (HUB_PERSON, *_BY_ITSELF),
+            }
+        ),
+        WORKING: MappingProxyType({"": (HUB_WORKS,)}),
+        PENDING: MappingProxyType({"": _BY_ITSELF}),
+        UNKNOWN: MappingProxyType({"": (HUB_UNKNOWN,)}),
+        DONE: MappingProxyType(
+            {
+                **{reason: (step,) for reason, step in NEXT_OF_PULL.items()},
+                **dict.fromkeys((IDLE, UNSTARTED), (HUB_NOTHING, *_BY_ITSELF)),
+                "": (HUB_WATCHES, HUB_NOTHING, *_BY_ITSELF),
+            }
+        ),
+    }
+)
+"""The next steps `hub_next` can give an open record: category → reason → steps, `""` every other reason of the category
+(a test compares them with the derivation). A stored record with another one was written by a hub that does not know the
+column (`agent_hub.attention.standstill`)."""
+
+
+def _at_rest(inputs: Inputs, record: Attention) -> str:
+    """`hub_next` of a `done` record: the task rests and waits for nothing."""
+    named = NEXT_OF_PULL.get(record.reason)
+    if named is not None:
+        return named
+    if inputs.silent_since is not None:  # an operation, a prompt or a wake of it depends on a device nobody hears
+        return HUB_UNKNOWN
+    if inputs.prompt_waits or inputs.closes:
+        return HUB_CONTINUES
+    return HUB_WATCHES if inputs.pull_open else HUB_NOTHING

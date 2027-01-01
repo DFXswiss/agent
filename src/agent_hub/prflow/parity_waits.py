@@ -138,9 +138,10 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     machine.QUICK_RUNNING: (_held("review_1"), {}),  # the job before Review 1 until ADR-3486
     # a review's own job, or the first job of a review while one runs or waits for a device already; no row says which
     # run that one is. A Review 2 waits only for a review created after the result of Review 1: an older one is that
-    # Review 1, whose subagent may run on after its result (`machine._of_run`)
+    # Review 1, whose subagent may run on after its result (`machine._of_run`). A refused one keeps its job until that
+    # is ordered again
     **dict.fromkeys(
-        (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE),
+        (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.REVIEW_REFUSED),
         (
             _held("review_1", unsure={"review_2"}),
             {machine.REVIEW_2: _held("review_2", unsure={"review_1"})},
@@ -335,8 +336,8 @@ class Standing(NamedTuple):
     def reviews(self, kind: str, head: str, at: datetime) -> bool:
         """While this stands at `at`, a session has the coordinator's job of the review `kind` for `head`, and no row
         leaves open when it was given or whether it still ran: the hub led, so an ended reason would have a row."""
-        reasons = (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.TURN_OPEN)
-        runs = self.job is None and self.reason in reasons
+        given = (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.REVIEW_REFUSED, machine.TURN_OPEN)
+        runs = self.job is None and self.reason in given
         mine = (self.step, self.own, self.head) == (kind, kind, head) and self.given is not None
         return runs and mine and any(begin <= at and (end is None or at < end) for begin, end in self.led)
 

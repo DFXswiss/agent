@@ -65,18 +65,44 @@ def body(seq: int = 0, event: str | None = None, **values: Any) -> dict[str, Any
     }
 
 
+def ref_of(payload: dict[str, Any]) -> str:
+    """The signed `ref` of a settings event whose merge constraints are those of the publication `payload`."""
+    criteria = payload["merge_criteria"]
+    return constraints.reference(
+        constraints.Constraints(
+            criteria["passed_verdicts"],
+            criteria["verdict_profile"],
+            criteria["checks_green"],
+            criteria["github_approvals"],
+            payload["separate_duties"],
+            tuple(payload["protected_branches"]),
+        )
+    )
+
+
 def settings_event(
-    checkpoints: Checkpoints, wg: str | None = None, *, author: Any = None, kind: str = "user"
+    checkpoints: Checkpoints,
+    wg: str | None = None,
+    *,
+    author: Any = None,
+    kind: str = "user",
+    ahead_s: int = 0,
+    ref: str | None = None,
 ) -> tuple[int, str]:
-    """A `settings.workgroup` event of the workgroup scope as the hub holds it, numbered next; `(scope_seq, ID)`. The
-    hub reads only its number, kind, ID and author (the body is sealed): the scene's writer, or `author` of `kind`."""
+    """A `settings.workgroup` event of the workgroup scope as the hub holds it, numbered next and signed now, so
+    after every earlier one, or `ahead_s` seconds from now; `(scope_seq, ID)`. The hub reads only its number, kind,
+    ID, signed time, author and `ref` (the body is sealed): the scene's writer, or `author` of `kind`; `ref` as given,
+    else none for a person's event and the digest of the default constraints (`body()`) for any other author's."""
     desk = checkpoints.outbox.desk
     scope, event = wg or desk.wg, uuid7()
+    if ref is None:
+        ref = "" if kind == "user" else ref_of(body())
     desk.execute(
         "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref,"
         " epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT %s, COALESCE(max(scope_seq), 0) + 1, %s,"
         " 'wg', %s,"
-        " %s, %s, %s, 'settings.workgroup', '', 1, now(), 0, '', '', %s, 0, now() FROM hub.event"
+        " %s, %s, %s, 'settings.workgroup', %s, 1, clock_timestamp() + make_interval(secs => %s), 0, '', '', %s, 0,"
+        " clock_timestamp() FROM hub.event"
         " WHERE scope_id = %s",
         scope,
         event,
@@ -84,6 +110,8 @@ def settings_event(
         scope,
         author or checkpoints.scene.writer.id,
         kind,
+        ref,
+        ahead_s,
         bytes(64),
         scope,
     )
@@ -351,7 +379,7 @@ def test_a_save_by_the_persons_connected_agent_takes_effect_like_their_own(
     pinned = request(checkpoints, 63)
     assert publish(checkpoints, body(), person)[0] == 200  # the state before the save: the defaults
     actor = person if saved_by == "person" else connected_agent(checkpoints)
-    event = scene_.wg_event(actor)
+    event = scene_.wg_event(actor, ref=ref_of(body(merge_criteria=STRICT, protected_branches=["main"])))
     stored = scene_.post(actor, event)
     assert stored.status_code == 200, stored.text
     [(seq, ident, kind)] = desk.rows(
@@ -397,6 +425,78 @@ def test_the_agents_save_is_published_again_later_by_either(checkpoints: Checkpo
     assert state(checkpoints) == "current"
 
 
+def test_the_digest_of_the_constraints_is_the_one_every_client_builds() -> None:
+    """`constraints.reference` on fixed values: the tool's and the web client's tests hold the same two digests."""
+    assert ref_of(body()) == "mc1:deb6065397e7c59616ac33c47ccc317306d2e42b2816c1fdaf3929745c52276b"
+    strict = body(
+        merge_criteria={"passed_verdicts": 1, "checks_green": True, "github_approvals": 2},
+        separate_duties=True,
+        protected_branches=["main", "release/*"],
+    )
+    assert ref_of(strict) == "mc1:f7fc62578af52012121bbdb733faee5c2e9db03a6c40252aafb38b6a73a6b4cd"
+
+
+@pytest.mark.parametrize("saved_by", ["person", "agent"])
+def test_the_hub_sets_only_the_constraints_the_settings_event_names(checkpoints: Checkpoints, saved_by: str) -> None:
+    """A settings event names the digest of its merge constraints in its signed header, sent through the hub's route
+    of the events by the person or by their connected agent. A publication with other constraints than those - weaker
+    ones, or the patterns in another order - sets nothing for the event and is `constraints_mismatch`: no kept row, the
+    state stays `stale` and the merges stay refused `merge_criteria`. The publication with exactly those is kept. Red
+    without the comparison: the first publication, whatever it holds, is kept and judged."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    person = scene_.admin
+    pull(checkpoints, 66)
+    pinned = request(checkpoints, 66)
+    actor = person if saved_by == "person" else connected_agent(checkpoints)
+    named = body(merge_criteria=STRICT, protected_branches=["main", "release/*"])
+    stored = scene_.post(actor, scene_.wg_event(actor, ref=ref_of(named)))
+    assert stored.status_code == 200, stored.text
+    [(seq, ident)] = desk.rows(
+        "SELECT scope_seq, id::text FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'", scene_.wg
+    )
+    for other in (body(), body(merge_criteria=STRICT, protected_branches=["release/*", "main"])):
+        for publisher in (actor, person):
+            assert publish(checkpoints, {**other, "scope_seq": int(seq), "event_id": ident}, publisher) == MISMATCH
+    assert desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
+    assert state(checkpoints) == "stale"
+    assert check(checkpoints, pinned) == constraints.CRITERIA
+    status, kept = publish(checkpoints, {**named, "scope_seq": int(seq), "event_id": ident}, actor)
+    assert status == 200, kept
+    assert (kept["merge_criteria"], kept["protected_branches"]) == (STRICT, ["main", "release/*"])
+    assert (kept["current"], kept["disputed"], state(checkpoints)) == (True, False, "current")
+
+
+def test_an_agents_event_that_names_no_constraints_sets_nothing_and_kept_ones_stay(checkpoints: Checkpoints) -> None:
+    """A settings event of the person's connected agent without the digest of its constraints, stored before the hub
+    asked an agent's event for one (`agent_hub.events.store`, check 6b): no publication sets its row
+    (`not_settings_author`), neither the person's nor the agent's, and the next save that names the digest is kept.
+    Constraints the hub kept for such an event before stay as they are: the same publication confirms them, the
+    state stays `current` and the merge is judged on them."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    pull(checkpoints, 67)
+    pinned = request(checkpoints, 67)
+    agent = stored_agent(checkpoints.outbox.hub, UUID(scene_.writer.id))
+    not_author = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent", ref="")
+    for publisher in (None, local_client(checkpoints, scene_.writer.id)):
+        assert publish(checkpoints, body(seq, event), publisher) == not_author
+    assert desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
+    assert state(checkpoints) == "stale"
+    later, newer = settings_event(checkpoints, author=agent.agent_id, kind="agent")
+    assert publish(checkpoints, body(later, newer))[0] == 200
+    assert state(checkpoints) == "current"
+    # kept before: the row of an agent's event without the digest, as the hub set it until now
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent", ref="")
+    desk.execute(
+        "UPDATE hub.wg_merge_constraints SET scope_seq = %s, event_id = %s WHERE wg_id = %s", seq, event, scene_.wg
+    )
+    assert state(checkpoints) == "current"
+    status, kept = publish(checkpoints, body(seq, event))
+    assert (status, kept["current"], kept["disputed"]) == (200, True, False), kept
+    assert state(checkpoints) == "current"
+    assert check(checkpoints, pinned) is None
+
+
 @pytest.mark.parametrize("author", ["another_persons_agent", "sessions_agent", "unknown_agent", "device"])
 def test_an_event_of_no_connected_agent_of_the_person_is_not_theirs(checkpoints: Checkpoints, author: str) -> None:
     """The hub's own rows decide whose agent wrote the settings: an agent of another person, an agent of a session (a
@@ -430,7 +530,7 @@ def test_the_hosted_orchestrator_saves_for_its_person(checkpoints: Checkpoints) 
 EVENT = (
     "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref, epoch,"
     " ts, lh, header_text, ct, sig, size, received_at) VALUES (%(wg)s, %(seq)s, %(id)s, 'wg', %(wg)s, %(wg)s, %(wg)s,"
-    " 'user', %(kind)s, '', 1, %(at)s, 0, '', '', %(sig)s, 0, %(at)s)"
+    " 'user', %(kind)s, '', 1, %(ts)s, 0, '', '', %(sig)s, 0, %(at)s)"
 )
 KEPT = (
     "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,"
@@ -444,10 +544,22 @@ AT = datetime(2026, 12, 31, 9, 0, tzinfo=UTC)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
-def took(run: Callable[..., Any], wg: UUID, seq: int, minute: int, kind: str = "settings.workgroup") -> None:
-    """The hub takes an event of the workgroup scope `minute` minutes after `AT`."""
-    at = AT + timedelta(minutes=minute)
-    run(EVENT, {"wg": wg, "seq": seq, "id": UUID(str(uuid7())), "kind": kind, "at": at, "sig": bytes(64)})
+def took(
+    run: Callable[..., Any],
+    wg: UUID,
+    seq: int,
+    minute: int,
+    kind: str = "settings.workgroup",
+    *,
+    signed: float | None = None,
+    ident: UUID | None = None,
+) -> UUID:
+    """The hub takes an event of the workgroup scope `minute` minutes after `AT`, signed then or at the minute
+    `signed`; its ID."""
+    at, event = AT + timedelta(minutes=minute), ident or UUID(str(uuid7()))
+    ts = at if signed is None else AT + timedelta(minutes=signed)
+    run(EVENT, {"wg": wg, "seq": seq, "id": event, "kind": kind, "at": at, "ts": ts, "sig": bytes(64)})
+    return event
 
 
 def kept_for(run: Callable[..., Any], wg: UUID, seq: int, minute: int, *, disputed: int | None = None) -> None:
@@ -519,6 +631,40 @@ def test_the_stored_state_keeps_since_when_merges_may_have_been_refused(owner: p
     assert stored() == ("disputed", 3, at(5), at(1))
 
 
+def test_the_place_of_the_refused_merges_keeps_its_request_only_with_its_time(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """`held_id` belongs to `held_since`: a settings event, a publication and a dispute keep both while merges are to be
+    taken up again, and a time they set anew names no request, whatever ID was left beside none."""
+    wg, request_ = UUID(str(uuid7())), UUID(str(uuid7()))
+    place = "UPDATE hub.wg_merge_constraints_state SET held_since = %s, held_id = %s WHERE wg_id = %s"
+
+    def held() -> tuple[Any, ...]:
+        row = owner.execute(
+            "SELECT state, held_since, held_id FROM hub.wg_merge_constraints_state WHERE wg_id = %s", (wg,)
+        ).fetchone()
+        assert row is not None
+        return tuple(row)
+
+    took(owner.execute, wg, 1, 1)
+    assert held() == ("stale", EPOCH, None)
+    kept_for(owner.execute, wg, 1, 2)
+    owner.execute(place, (AT, request_, wg))
+    kept_for(owner.execute, wg, 1, 2, disputed=3)
+    assert held() == ("disputed", AT, request_)
+    took(owner.execute, wg, 2, 4)
+    assert held() == ("stale", AT, request_)
+    kept_for(owner.execute, wg, 2, 5)
+    assert held() == ("current", AT, request_)
+    owner.execute(place, (None, request_, wg))
+    kept_for(owner.execute, wg, 2, 5, disputed=6)
+    assert held() == ("disputed", AT + timedelta(minutes=6), None)
+    kept_for(owner.execute, wg, 2, 7)
+    owner.execute(place, (None, request_, wg))
+    took(owner.execute, wg, 3, 8)
+    assert held() == ("stale", AT + timedelta(minutes=8), None)
+
+
 def test_the_existing_workgroups_get_their_state_with_the_migration(hub_db: HubDatabase, tmp_path: Path) -> None:
     """MIG-01 for migration `20261231214800_merge_constraints_state`: on the schema before it, a workgroup of every
     kind; afterwards each has the state the triggers would have stored, one without settings and publication no row."""
@@ -572,6 +718,198 @@ def test_the_existing_workgroups_get_their_state_with_the_migration(hub_db: HubD
         "older": ("stale", 5, None, 5, 4),  # since the first event after the kept one
         "disputed": ("disputed", 1, None, 6, 6),
     }
+
+
+SELECTED = "SELECT state, newest_seq, newest_id, since, held_since FROM hub.wg_merge_constraints_state WHERE wg_id = %s"
+
+
+def test_the_selected_settings_event_is_the_latest_signed_one_in_any_order_of_arrival(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """The stored state names the settings event the clients select (`agent_platform.wgsettings.current`, ADR-039):
+    the latest by the signed time and then by the ID, whichever the hub received last, and never one signed more than
+    120 seconds after the hub received it. Only the constraints of that event make the workgroup current."""
+    wg = UUID(str(uuid7()))
+
+    def stored() -> tuple[Any, ...]:
+        [row] = owner.execute(SELECTED, (wg,)).fetchall()
+        return tuple(row[:3])
+
+    late = took(owner.execute, wg, 1, 5)
+    took(owner.execute, wg, 2, 6, signed=3)  # received last, signed first: no reader takes it as the settings
+    assert stored() == ("stale", 1, late)
+    kept_for(owner.execute, wg, 2, 7)  # the constraints of the event nobody reads
+    assert stored() == ("stale", 1, late)
+    kept_for(owner.execute, wg, 1, 8)
+    assert stored() == ("current", 1, late)
+    took(owner.execute, wg, 3, 9, signed=11.5)  # signed 150 seconds after the hub received it: left out
+    assert stored() == ("current", 1, late)
+    edge = took(owner.execute, wg, 4, 9, signed=11)  # 120 seconds: still in time
+    assert stored() == ("stale", 4, edge)
+    low, high = sorted((UUID(str(uuid7())), UUID(str(uuid7()))), key=str)
+    took(owner.execute, wg, 5, 12, ident=high)
+    took(owner.execute, wg, 6, 12, ident=low)  # the same signed time: the greater ID, as for the clients
+    assert stored() == ("stale", 5, high)
+    took(owner.execute, wg, 7, 13, signed=12.5)
+    kept_for(owner.execute, wg, 7, 14)
+    assert stored()[:2] == ("current", 7)
+
+
+def test_the_hub_keeps_the_constraints_of_the_settings_every_member_reads(checkpoints: Checkpoints) -> None:
+    """A publication is kept for the settings event the clients select, in whatever order the hub received the events:
+    the one signed last, never one signed out of time. The merges of the workgroup are judged by those constraints."""
+    scene_ = checkpoints.scene
+    pull(checkpoints, 64)
+    pinned = request(checkpoints, 64)
+    seq, event = settings_event(checkpoints)
+    earlier, old = settings_event(checkpoints, ahead_s=-60)  # received last, signed a minute before the first
+    ahead, future = settings_event(checkpoints, ahead_s=121)  # signed out of time
+    assert seq < earlier < ahead
+    listed = error(scene_.reader.browser.get(path(checkpoints)))[1]
+    assert (listed["newest_seq"], listed["state"]) == (seq, "stale")
+    assert publish(checkpoints, body(earlier, old)) == STALE
+    assert publish(checkpoints, body(ahead, future)) == STALE
+    assert check(checkpoints, pinned) == constraints.CRITERIA
+    status, kept = publish(checkpoints, body(seq, event, merge_criteria=STRICT))
+    assert (status, kept["scope_seq"], kept["current"]) == (200, seq, True), kept
+    assert state(checkpoints) == "current"
+    assert check(checkpoints, pinned) == constraints.UNREAD  # judged by the strict criteria of the selected event
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert constraints.judged(connection, [UUID(str(scene_.wg))]) == {UUID(str(scene_.wg))}
+        assert constraints.newest(connection, UUID(str(scene_.wg))).event_id == UUID(event)
+
+
+def test_the_existing_workgroups_keep_the_selected_event_with_the_migration(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """MIG-01 for migration `20270101120000_merge_constraints_selected_event`: on the schema before it, a workgroup
+    whose newest settings event is the same by number and by signed time stays exactly as it is, also with a number as
+    large as a long-lived scope has; one whose events arrived against their signed order gets the event its clients
+    select and is stale for it; one whose only event was signed out of time has none selected."""
+    name = "20270101120000_merge_constraints_selected_event"
+    source = Path(migrate.__file__).with_name("migrations")
+
+    def migrated(*, through: bool) -> int:
+        directory = tmp_path / str(through)
+        directory.mkdir()
+        for path in sorted(source.glob("*.sql")):
+            if path.stem < name or (through and path.stem == name):
+                shutil.copy(path, directory / path.name)
+        return run_migrate(hub_db.migrate_env(), directory=directory)[1]
+
+    assert migrated(through=False) == 0
+    wgs = {kind: UUID(str(uuid7())) for kind in ("never", "defaults", "long", "reversed", "late", "unpublished")}
+    events: dict[str, UUID] = {}
+    large = 21135305
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        kept_for(owner.execute, wgs["defaults"], 0, 3)
+        took(owner.execute, wgs["long"], large - 1, 1)
+        events["long"] = took(owner.execute, wgs["long"], large, 2)
+        kept_for(owner.execute, wgs["long"], large, 3)
+        events["reversed"] = took(owner.execute, wgs["reversed"], 1, 5)
+        took(owner.execute, wgs["reversed"], 2, 6, signed=3)
+        kept_for(owner.execute, wgs["reversed"], 2, 7)  # current by the number, of settings no client reads
+        owner.execute(
+            "UPDATE hub.wg_merge_constraints_state SET held_since = NULL, told_seq = %s WHERE wg_id = ANY(%s)",
+            (large - 1, [wgs["long"], wgs["reversed"]]),
+        )
+        took(owner.execute, wgs["late"], 1, 1, signed=4)
+        kept_for(owner.execute, wgs["late"], 1, 2)
+        took(owner.execute, wgs["unpublished"], 1, 1)
+        events["unpublished"] = took(owner.execute, wgs["unpublished"], 2, 2)
+    assert migrated(through=True) == 0
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        found = {}
+        for kind, wg in wgs.items():
+            row = owner.execute(SELECTED, (wg,)).fetchone()
+            minutes = [
+                None if at is None else at if at == EPOCH else (at - AT).total_seconds() / 60
+                for at in (row[3:5] if row is not None else ())
+            ]
+            found[kind] = None if row is None else (*row[:3], *minutes)
+        [(told,)] = owner.execute(
+            "SELECT told_seq FROM hub.wg_merge_constraints_state WHERE wg_id = %s", (wgs["long"],)
+        ).fetchall()
+        [(unmatched,)] = owner.execute(
+            "SELECT count(*) FROM hub.wg_merge_constraints_state s WHERE s.newest_id IS NOT NULL AND NOT EXISTS (SELECT"
+            " 1 FROM hub.event e WHERE e.scope_id = s.wg_id AND e.scope_seq = s.newest_seq AND e.id = s.newest_id"
+            " AND e.ts = s.newest_ts)"
+        ).fetchall()
+    assert found == {
+        "never": None,
+        "defaults": ("current", 0, None, 3, EPOCH),
+        "long": ("current", large, events["long"], 3, None),  # nothing moved: its merges go on
+        "reversed": ("stale", 1, events["reversed"], 5, 5),
+        "late": ("stale", 0, None, 2, EPOCH),
+        "unpublished": ("stale", 2, events["unpublished"], 2, EPOCH),
+    }
+    assert (told, unmatched) == (large - 1, 0)
+
+
+def test_a_dispute_told_only_as_stale_is_to_be_told_after_the_migration(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """MIG-01 for migration `20270101124100_merge_constraints_dispute_told`: on the schema before it, a dispute keeps
+    `told_seq` of the stale notice. Afterwards only the states nobody was told of are to be told, and a new dispute
+    clears `told_seq` itself, while constraints of another event than the selected one still move nothing."""
+    name = "20270101124100_merge_constraints_dispute_told"
+    source = Path(migrate.__file__).with_name("migrations")
+    tell = "UPDATE hub.wg_merge_constraints_state SET told_seq = 1 WHERE wg_id = %s"
+
+    def migrated(*, through: bool) -> int:
+        directory = tmp_path / str(through)
+        directory.mkdir()
+        for path in sorted(source.glob("*.sql")):
+            if path.stem < name or (through and path.stem == name):
+                shutil.copy(path, directory / path.name)
+        return run_migrate(hub_db.migrate_env(), directory=directory)[1]
+
+    def told(owner: psycopg.Connection[Any]) -> dict[str, tuple[str, int | None]]:
+        rows = {kind: owner.execute(STORED, (wg,)).fetchall() for kind, wg in wgs.items()}
+        return {kind: (row[0], row[3]) for kind, [row] in rows.items()}
+
+    assert migrated(through=False) == 0
+    causes = {
+        "stale": "stale",
+        "stale_then_disputed": "stale",
+        "disputed": "disputed",
+        "selected_again": "disputed",  # told as disputed, and stale since the hub selects by the signed time
+        "later": "stale",
+    }
+    wgs = {kind: UUID(str(uuid7())) for kind in causes}
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        for kind, wg in wgs.items():
+            took(owner.execute, wg, 1, 1)
+            owner.execute(tell, (wg,))
+            owner.execute(
+                "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, ref, created_at)"
+                " VALUES (%s, %s, 'workgroup.merge_constraints', %s, %s, %s, %s)",
+                (UUID(str(uuid7())), wg, wg, wg, f"{causes[kind]}:1", AT),
+            )
+            if kind.endswith("disputed"):
+                kept_for(owner.execute, wg, 1, 2, disputed=3)
+        assert told(owner)["stale_then_disputed"] == ("disputed", 1)  # on the schema before: still the stale notice
+    assert migrated(through=True) == 0
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        later = wgs["later"]
+        kept_for(owner.execute, later, 2, 2, disputed=3)  # of another event than the selected one
+        assert told(owner) == {
+            "stale": ("stale", 1),
+            "stale_then_disputed": ("disputed", None),
+            "disputed": ("disputed", 1),
+            "selected_again": ("stale", None),
+            "later": ("stale", 1),
+        }
+        kept_for(owner.execute, later, 1, 4)
+        kept_for(owner.execute, later, 1, 4, disputed=5)
+        assert told(owner)["later"] == ("disputed", None)
+        owner.execute(tell, (later,))
+        kept_for(owner.execute, later, 1, 4, disputed=6)  # the same dispute again
+        assert told(owner)["later"] == ("disputed", 1)
+        # a restore writes the disputed constraints before their event, and the admins are told in between
+        wgs["restored"] = UUID(str(uuid7()))
+        kept_for(owner.execute, wgs["restored"], 1, 2, disputed=3)
+        owner.execute(tell, (wgs["restored"],))
+        took(owner.execute, wgs["restored"], 1, 1)
+        assert told(owner)["restored"] == ("disputed", 1)
 
 
 # ---------------------------------------------------------------------------------------------- the check

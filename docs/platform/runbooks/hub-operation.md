@@ -40,6 +40,9 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   token every request `401`.
 - **Keep the hub's clock right by slewing, and do not pause its host.**
   The hub says how old an admin's start past the review rule is, and the CI controller tells by it whether the pull request closed after the start (ADR-4463).
+  Hub and every device with a CI controller slew their clock by at most 500 ppm: that bound is a requirement of this runbook, and the controller's allowance of 0.2 % is built on it (`CLOCK_DRIFT`).
+  `ntpd` and `systemd-timesyncd` keep the bound by themselves, as the kernel's own slewing does.
+  `chronyd` does not: its default is about 83333 ppm, so set `maxslewrate 500` in `chrony.conf` on both sides.
   A wall clock set back alone makes no start younger, nor does a suspended Linux host.
   Two cases are not covered: a hypervisor that stops every clock of the guest while the wall clock afterwards is behind by less than the start's true age, and clocks of hub and device that run apart by more than 0.2 %.
   On a system without `CLOCK_BOOTTIME` a suspended host counts like the first one.
@@ -580,12 +583,17 @@ The mirror's TLS key is the one deliberate exception to "no secret on disk", bec
 - That only root can write the directory, and how the key is made, is built by the companion change of the infrastructure repository.
 - It is not backed up and never copied: a rebuild of the VM makes a new key and gets a new certificate.
   The rebuild does not revoke the old certificate.
-- Whoever holds the key and can pose as the mirror in the local network receives the runners' bearer tickets until the certificate ends, each good at the real mirror for the one repository it names and for at most 300 s.
+- Whoever holds the key and can pose as the mirror in the local network receives the runners' bearer tickets until the certificate ends, each good at the real mirror for the one repository it names and for at most 330 s (next paragraph).
   Contents cannot be forged that way: the runner takes only objects that have the IDs it asked for.
   After a theft have the old certificate revoked where it was issued, and remove `AGENT_HUB_GIT_MIRROR_ORIGIN` until the mirror has a new name or the old certificate has ended, because the runner does not ask whether a certificate was revoked.
 
 Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
-Tickets already given end within 300 seconds.
+From then on the hub gives no ticket and sends no signal.
+A ticket already given is taken by the mirror for up to 330 seconds after it was given, while the clocks agree: the hub signs a read ticket for 300 seconds (`FETCH_S` of `agent_hub.gitmirror.ticket`), and the mirror takes one until 30 seconds after its end, its allowance for a difference between the two clocks (`SKEW_SECONDS` of `agent_gitmirror.ticket`).
+The 330 seconds hold while the two clocks agree: the mirror judges the end of a ticket by its own clock, so a mirror whose clock runs behind the hub's takes a ticket longer by exactly that lag.
+So wait 330 seconds after the restart, and as much longer as the mirror's clock runs behind (compare `date -u` on the hub's host and in the mirror's VM), before you count on no device reading from the mirror; a read that began before goes on to its end.
+Where the wait must not depend on a clock, stop the mirror's service instead: then no ticket is taken at all.
+The mirror's service itself runs on and keeps fetching from GitHub until it is stopped.
 
 How to read whether it works:
 
@@ -650,7 +658,7 @@ It is no second hub process: it answers no request of the Agent API and sends no
   When the mirror process ends, however it ends, the hub takes them back by itself.
   So the service may be added, stopped, restarted or removed at any time, and nothing is set for it at the hub.
 - `agent_hub_mirror_duty{holder="hub"}` or `{holder="mirror"}` is 1 for the process that runs them now.
-  In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process, the keys 1 to 5 by the process that runs each job, and key 1000 by every process that is connected, the hub included.
+  In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process, the keys 1 to 5 by the process that runs each job, key 999 for a moment by the mirror process that writes its metrics file, and key 1000 by every process that is connected, the hub included.
 - A reader holds a shared lock of each reconciliation it has under way, named by the repository and its begin, so a dropped one is repeated only when nobody works on the one that overtook it any more (ADR-4716 section 4).
   Who works on the newest read of a repository: `SELECT l.pid FROM hub.core_repo r JOIN pg_locks l ON (l.classid::bigint << 32 | l.objid::bigint) = hashtextextended('core_repo_reconcile:' || r.id::text || ':' || (extract(epoch FROM r.read_at) * 1000000)::bigint::text, 0) WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND r.id = '<id of hub.core_repo>'`.
   Ending such a session loses no work: the reader goes on and takes the lock again.
@@ -658,7 +666,8 @@ It is no second hub process: it answers no request of the Agent API and sends no
 - Each takeover stands in the log of the process: `mirror duty: role=<hub or mirror> took <job>`, and `left` or `gave up` when it ends.
 - A second mirror process is a standby: it takes over the moment the first one ends.
   During a release, start the new one before the old one stops.
-  Only the one that runs `pulls.reconcile` writes `agent_hub_mirror.prom`, so the file shows the new one within a minute of its takeover.
+  Only the one that runs `pulls.reconcile` writes `agent_hub_mirror.prom`, so the file shows the new one within a minute of its takeover, and a minute later when both tried to write at the same moment.
+  Each write asks the database first whether the process still has that duty, so one that lost it replaces nothing of the new one.
 - `mirror link: <n> of <m> processes named no quota` in the log: another process is connected but did not answer within 2 seconds; this one goes on and learns its quota with the next message.
 - **A pass that never ends** ends the mirror process, which starts anew, but not the hub: the hub answers requests and does not end itself for one job.
   While it runs the jobs itself, such a pass holds the duty of that one job, and no mirror process gets it; the other four jobs and all requests go on.
@@ -771,6 +780,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over its maximum | slow statement, lock wait, a held request | §7 |
 | alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
+| alert `agent-hub-start-unmeasured` | the job `sessions.first_start` has not measured for 2 minutes, so the alert above is blind | the log line `job sessions.first_start failed`; without it a pass hangs or the jobs stand still: restart the hub |
 | alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 | alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
 
