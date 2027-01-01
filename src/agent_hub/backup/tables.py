@@ -1331,6 +1331,14 @@ EXCLUDED: Mapping[str, str] = {
         " 20261230190000_subscription_overview), derived from the subscriptions, their readings and their use: a"
         " restored hub holds none and its job subscriptions.overview computes them"
     ),
+    "alert_state": (
+        "the states of the platform's alert rules (ADR-4754), derived from the hub's own figures and the devices'"
+        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute"
+    ),
+    "alert_input": (
+        "the measured values the windows of the alert rules read (ADR-4754): a restored hub measures again, and a rule"
+        " without its past values has no data until then"
+    ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"
         " 20261229204500_list_totals), derived from the devices, their assignments and VMs: a restored hub holds none"

@@ -298,6 +298,12 @@
    "MAX_OPEN_PER_SOURCE": "open",
    "NETWORK_LIMITS": "rate"
   },
+  "src/agent_hub/alerts/evaluate.py": {
+   "SERIES_MAX": "answer"
+  },
+  "src/agent_hub/alerts/routes.py": {
+   "ALERTS_MAX": "answer"
+  },
   "src/agent_hub/analysis/reads.py": {
    "LIST_MAX": "page",
    "MAX_DAYS": "page",
@@ -5530,6 +5536,9 @@
   },
   "contracts/api/personal-rules-list.response.json": {
    "/properties/personal_rules/maxItems": "open"
+  },
+  "contracts/api/platform-alerts.response.json": {
+   "/properties/alerts/maxItems": "answer"
   },
   "contracts/api/platform-build-rules-get.response.json": {
    "/properties/published/maxItems": "page",

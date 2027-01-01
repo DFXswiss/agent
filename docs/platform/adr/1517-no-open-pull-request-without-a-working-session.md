@@ -175,6 +175,10 @@ Nobody saw that these wakes changed nothing.
   A push to the base moves none of these times, although it moves the newest change of the pull request (`hub.core_pull.changed_at`).
   It also sends a finished head back to GitHub's merge state, so that state, Ready and the merge by the hub count as one wait.
   The task's last turn says nothing of it, so a task that rests for days is not woken for a step that began just now.
+  A pull request that was closed and opened again starts its wait anew, since no pass looked at it meanwhile.
+- **Its merge is held**: the hub keeps the condition that holds the merge of a finished head (`hub.core_pull_shown.merge_hold`).
+  One the hub meets by itself (`wakes.HUB_HOLDS`: it has yet to judge, read or assess the head again, or carries out another merge into the base) counts as running, for at most an hour as well.
+  Every other one is the session's: its notice names the condition as it is when the notice is handed.
 - **It waits**: while the main session goes on by itself at a known time (model quota, GitHub's quota, the repetition after a model error), the guard orders nothing until then.
   A session suspended for model quota without a known end is left alone while the attention record of its task names that wait.
 - **Stopped**: after a person stopped the newest main session of an open task or interrupted its last turn, the guard orders nothing until the next turn a person starts.
@@ -184,12 +188,14 @@ Nobody saw that these wakes changed nothing.
   A push after a rebase is work, and so is one after a merge of the base when the task made more than the one commit of that merge since its head before.
   Limits, from what the hub stores of a commit: a repair inside the commit of the merge does not count, and a commit the task made in another repository meanwhile does.
   One state gets two wakes (`wakes.MAX_WAKES`), the number of ADR-1490, and all steps together six (`wakes.MAX_TOTAL`), so steps that take turns end as well; then the guard records the order `limit` once, audited `pr.unattended` with the open step.
+  Only wakes of this rule count, which are the orders that keep a step, or `unknown` where the hub knew none (`wakes.UNKNOWN`): the hourly notices from before the release have neither, and would have ended the wakes of a task at once.
 - **Shown**: while `limit` is the newest order of an open pull request of the idle task, its attention record is `blocked/pulls_unfinished` ([ADR-076](076-situation-view-and-attention-categories.md) rule 6).
   It ends with a person's input, work the task pushed, another wake, the end of the pull request, or once no agent has the next step.
   A closed task shows nothing, so the guard opens it again for its `limit`, without a session; when a person closes it once more, it stays closed.
 - **A silent device**: a notice the session's device did not take within an hour woke nobody, so it does not count as a wake.
   The silence begins with the latest of the first notice the device did not take since it last took one, the end of the session's own wait and the end of its last turn.
   That first notice may be one of an earlier head, so a head somebody else moves does not start the silence anew; the record shows only an order of the present head.
+  The notice of the present head is on offer for ten minutes (`GUARD_AFTER`) before the silence is recorded, so a device that is back takes it first.
   The guard records it once per silence and head as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
   The hub derives the state word `unknown` for it, never `failed`, so page, CLI and API say the same, and `diagnose` names it as a finding instead of a running task.
   It wakes no hosted orchestrator, since none of its events says unknown; the next pass by its schedule reads the state.
@@ -204,6 +210,8 @@ Nobody saw that these wakes changed nothing.
   The guard asks for the open pull request and for what runs, never for the task state `idle`, so it still fires once a waiting task has a state of its own.
 - The decision needs neither the working mode `coordinator` nor the switch `pull_supervision`; rule 5 (section 5) holds unchanged.
 - No job is added: the pass of every minute stays, with one read by keys more per own pull request, a write of one row when its wait changed, one indexed read more for a task that may be woken and one more when a wake is due.
+- **Locks**: `hub.core_pull_wait` names its pull request without a foreign key, because the check of one locked the row of `hub.core_pull` while the guard waited for the audit lock, and the registration of a review record takes those two the other way round.
+  Every decision waits for a lock only for a moment; one left over is rolled back whole and comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
 - Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
 
 ### 11. Amendment of 2026-12-31: a pull request the hub takes the base into
