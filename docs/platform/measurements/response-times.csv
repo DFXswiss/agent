@@ -189,6 +189,8 @@ GET /o/{org}/repos/all,0.5,2026-12-26T09:30:36.546Z,,500,
 
 GET /o/{org}/repos/measuring,0.3,2026-12-27T11:13:58.414Z,,500,
 
+GET /o/{org}/repos/measuring/given/all,0,0,,500,
+
 GET /o/{org}/repos/measuring/nights/all,0,0,,500,
 
 GET /o/{org}/repos/measuring/runs/all,0.2,2026-12-27T11:14:01.967Z,,500,
@@ -1789,6 +1791,8 @@ WORK covered.release_kept,0,0,,500,
 
 WORK decisions.STORED_SQL,0,0,,500,
 
+WORK delivery.behind,0,0,,500,
+
 WORK dfx_app.ready_paused,0,0,,500,
 
 WORK earlystop.handed_job,0,0,,500,
@@ -1891,6 +1895,8 @@ WORK pr_outcomes.statement_at_volume,0,0,,500,
 
 WORK pulls.open_history,0,0,,500,
 
+WORK pulls.red_notices,0,0,,500,
+
 WORK read_log.admit_sweep_flush,0,0,,500,
 
 WORK readying.long_outage,0,0,,500,
@@ -1900,6 +1906,10 @@ WORK review_carry.outside_statements,0,0,,500,
 WORK review_carry.statements,0,0,,500,
 
 WORK run_placements.beside_audit_lock,0,0,,500,
+
+WORK step_wake.attention,0,0,,500,
+
+WORK step_wake.missed,0,0,,500,
 
 WORK subscriptions.overview,0,0,,500,
 

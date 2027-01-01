@@ -44,7 +44,7 @@ from typing import Any
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agent_platform import windowfiles
+from agent_platform import refusals, windowfiles
 from agent_platform.account import Account
 from agent_platform.devicereq import TERMINAL_KIND, Keys, finish, submit, wait
 from agent_platform.errors import PlatformError
@@ -251,8 +251,10 @@ def attach(
             # gives this terminal back (raw mode, threads, the resize handler)
             status = _end_ssh(started[0]) if started else None
     ended: dict[str, Any] | None = None
-    with contextlib.suppress(PlatformError):  # the device's final word is only reported; a hub away changes nothing
+    try:
         ended = finish(prepared, wait(account, prepared, END_WAIT_S, ENDED))
+    except PlatformError as error:  # the device's final word is only reported; a hub away changes nothing
+        refusals.not_read("device_ended", error)
     return Attached(str(prepared["id"]), joined, status, ended)
 
 

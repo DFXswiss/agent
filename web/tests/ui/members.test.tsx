@@ -615,7 +615,7 @@ describe("the hub's counts per member", () => {
       </I18nProvider>,
     );
   const cells = (id: string) => screen.getAllByTestId(id).map((cell) => cell.textContent);
-  const states = { merge: 0, waiting: 2, working: 0, noagent: 0, done: 0 };
+  const states = { merge: 0, waiting: 2, working: 0, pending: 0, unknown: 0, noagent: 0, done: 0 };
 
   it('shows "–" for a member the hub did not name when it cut its people, and says so', () => {
     showList({

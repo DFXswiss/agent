@@ -24,6 +24,7 @@
 //   person before an act, and the order carries its number, so another account by then refuses it (`account_changed`).
 // - `nameAccountId`: tells the hub which GitHub account is the person's, so it can read the account's rights. The name
 //   proves nothing: the executor confirms it from the record before every write.
+// - `reportAccount`: the same where nothing waits for it; a failure is named to the person.
 // - `nameAccount`: the same at the start of the app, so the right is known before a page asks for it; an account an
 //   operator installed is never named.
 import type { Envelope } from '../crypto/request';
@@ -39,9 +40,11 @@ import {
   prepareRequest,
   readRequest,
   RequestError,
+  requestErrorCode,
   type RequestsContext,
   submitRequest,
 } from '../requests/client';
+import { attempt } from '../store/slices/followups';
 
 export const PERSON_ACT = 'github.person_act';
 
@@ -513,11 +516,18 @@ export async function nameAccountId(context: Client, id: number): Promise<void> 
   await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: id } });
 }
 
+/** `nameAccountId` where nothing waits for it: a failure is named to the person, who can try again (slice `followups`,
+ *  ADR-4749); whether the hub took it. */
+export function reportAccount(context: RequestsContext, id: number): Promise<boolean> {
+  const step = { id: 'account', kind: 'account', about: '' } as const;
+  return attempt(context.store, step, () => nameAccountId(context, id), requestErrorCode);
+}
+
 /** Names the account the person connected themselves to the hub, so it knows the right before the person opens a page
- *  that needs it; nothing when there is none. */
+ *  that needs it; nothing when there is none. Only the read of the person's record is thrown. */
 export async function nameAccount(context: RequestsContext): Promise<void> {
   const account = await readAccount(context);
-  if (account !== null) await nameAccountId(context, account.id);
+  if (account !== null) await reportAccount(context, account.id);
 }
 
 /** How often the proof of the account is asked for its answer, and how many times. */

@@ -565,6 +565,28 @@ def test_facts_with_the_state_of_the_base_are_renewed_without_a_request(
     assert lane.build() > 0
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_facts_from_before_the_base_rule_covered_the_pull_request_are_built_once_more(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, *, on: bool
+) -> None:
+    """Red before: every renewal kept the facts without the state of the base, so a merge request waited 30 minutes for
+    it and ended `base_unknown`. Without the merge executor no build reads the state, so none is asked for."""
+    lane = covered(stored, monkeypatch, verified=True, reason="valid")
+    monkeypatch.setattr(inputs, "enabled", lambda _switches: on)
+    release = "UPDATE hub.org_release_branches SET branches = %s"
+    lane.scene.execute(release, ["develop"])
+    lane.ready()
+    lane.due()
+    assert lane.build() == 0  # its base is a release branch, which the rule leaves out: renewed without the state
+    assert basestate.KEY not in lane.kept()[0]
+    lane.scene.execute(release, ["main"])
+    lane.due()
+    assert (lane.build() > 0) is on
+    assert (basestate.KEY in lane.kept()[0]) is on
+    lane.due()
+    assert lane.build() == 0  # once
+
+
 def test_a_signature_github_could_not_check_is_read_again(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     lane = covered(stored, monkeypatch, verified=False, reason="gpgverify_unavailable")
     lane.ready()

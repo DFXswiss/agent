@@ -109,6 +109,10 @@
         {
           "type": "platform_ops_sources",
           "data": "ws/sse/platform_ops_sources.json"
+        },
+        {
+          "type": "device_waiting",
+          "data": "ws/sse/device_waiting.json"
         }
       ],
       "from_client": []

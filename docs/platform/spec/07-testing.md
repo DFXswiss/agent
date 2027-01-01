@@ -669,8 +669,9 @@ The rows below name the former repositories; the E2E orchestrator and web gates 
 - Repo / package: `agent-core` / E2E orchestrator `orchestrator`, `perf`, `checks`
   - Configuration: `e2e/platform/.coveragerc`: `source_pkgs = orchestrator, perf, checks`, `branch`, `parallel`, `patch = subprocess`, `fail_under = 100`
   - Gate: `make platform-e2e` (lint, types and the orchestrator's own pytest suite)
-- Repo / package: `agent` / `agent_runner`, `agent_guest`, `agent_doubles`
-  - Configuration: separate rc file `.coveragerc-platform`: `source = agent_hub, agent_runner, agent_guest, agent_doubles, agent_platform, scripts/probes/probelib, scripts/release, deploy/monitoring/agent_monitoring`, `branch = true`, `parallel = true`, `patch = subprocess`, `fail_under = 100`, `[paths]` mapping `src/` = `/opt/agent-guest/src/`, `*/agent/src/` (Linux runner and VM paths).
+- Repo / package: `agent` / `agent_runner`, `agent_guest`, `agent_doubles`, `agent_gitmirror`
+  - Configuration: separate rc file `.coveragerc-platform`: `source = agent_hub, agent_runner, agent_guest, agent_doubles, agent_platform, agent_gitmirror, scripts/probes/probelib, scripts/release, deploy/monitoring/agent_monitoring`,
+    `branch = true`, `parallel = true`, `patch = subprocess`, `fail_under = 100`, `[paths]` mapping `src/` = `/opt/agent-guest/src/`, `*/agent/src/` (Linux runner and VM paths).
     The legacy `[tool.coverage]` (`fail_under = 87.7`, `source = agent_cli`) stays untouched.
   - Gate: `make platform-test`: `coverage run --rcfile=.coveragerc-platform -m pytest -n <workers> tests/platform` on macOS + `make platform-ci-linux` (guest-ci VM) producing `.coverage.linux.*`; `coverage combine --rcfile=.coveragerc-platform` then `coverage report --rcfile=.coveragerc-platform`
 - Repo / package: `agent-core` / `web/src/core/**`

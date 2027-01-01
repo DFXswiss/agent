@@ -19,11 +19,13 @@ agent's name, its parent's handle is its own path without the last ordinal. `chi
 sessions with a path, oldest first (their ordinals are given in creation order), at most 100. A hub of an older
 release sends no number, and a subagent whose row has no path cannot be named: both fields are then left out. A guest
 before 0.5.0 (`guest_features.NAMES`) gets neither: its contracts allow no further fields, and it would refuse the
-whole answer (HOT-23).
+whole answer (HOT-23). A child names what it does in `meaning` beside its reported `state`, for a guest with
+`guest_features.WAITS` (ADR-4759).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from agent_runner.queries import common, device_api, refetch
@@ -34,7 +36,7 @@ from agent_runner.sessions.agent_name import automatic_name
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome
-from agent_runner.subagents.guest_features import NAMES, WAITING_BOUNDS, current_guest
+from agent_runner.subagents.guest_features import NAMES, WAITING_BOUNDS, WAITS, current_guest
 
 API_VERSION = 1
 MAX_CHILDREN = 100
@@ -74,7 +76,12 @@ def agent_fields(session: LocalSession, detail: TaskDetail, title: str, given: s
             "parent": parent,
         },
         "children": [
-            {"session_id": row["id"], "handle": f"{main_handle}.{detail.agent_paths[row['id']]}", "state": row["state"]}
+            {
+                "session_id": row["id"],
+                "handle": f"{main_handle}.{detail.agent_paths[row['id']]}",
+                "state": row["state"],
+                **({"meaning": row["meaning"]} if "meaning" in row else {}),
+            }
             for _ordinal_of, row in children
         ],
     }
@@ -99,12 +106,15 @@ async def get_context(call: QueryCall) -> QueryOutcome:
             current = await current_guest(conn, session.vm_id)
             named = await current_guest(conn, session.vm_id, NAMES)
             waiting = await current_guest(conn, session.vm_id, WAITING_BOUNDS)
+            waits = await current_guest(conn, session.vm_id, WAITS)
             given = await profiles.given_name(conn, key, scope.org_id, session.task_id, wg_id=scope.wg_id)
             kept = await profiles.kept(conn, refetch.AGENT_NAME, scope.org_id, session.task_id, scope_id=scope.wg_id)
         if given is None and not kept:  # a task this device wiped (ADR-776) and none kept since: the hub sends it again
             given = await refetch.latest_name(
                 call.context, org_id=scope.org_id, wg_id=scope.wg_id, task_id=session.task_id, kind=refetch.AGENT_NAME
             )
+        if not waits:
+            detail = replace(detail, sessions=device_api.without_meaning(detail.sessions))
         limits = subagent_limits.context_limits(subagent_limits.current(call.context), current, waiting)
         task_title = await title(call, scope.wg_id, session.task_id)
         result = {
@@ -117,7 +127,7 @@ async def get_context(call: QueryCall) -> QueryOutcome:
             "task": {
                 "id": session.task_id,
                 "title": task_title,
-                "state": detail.task.state,
+                "state": detail.task.state if waits else device_api.older_state(detail.task.state),
                 "owner": {"id": scope.owner_id, "display_name": common.display(owner_name, scope.owner_id)},
             },
             "session": {

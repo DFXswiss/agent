@@ -20,7 +20,6 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.attention import store as attention_store
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -32,7 +31,7 @@ from agent_hub.notifications import signals as notifications
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import lock_task
+from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
 from agent_hub.urgency import jobs, rule, store
 from agent_hub.urgency import signals as urgency_signals
 from tests.platform.hub import person_waits
@@ -436,10 +435,13 @@ def _record(keys: Keys, session: str) -> tuple[Any, ...]:
 
 
 def _derived(keys: Keys, session: str) -> None:
-    """Derive the task's attention record as the placement's caller does after the decision."""
+    """Derive the task and its attention record as the placement's caller does after the decision: a held turn is a
+    wait of the task (ADR-4759), so its state is derived with the record."""
     with keys.hub.pool.connection() as connection, connection.transaction():
         task = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0]
-        attention_store.refresh(connection, task, _now(keys), Effects())
+        row = lock_task(connection, task)
+        assert row is not None
+        refresh_task(connection, row, _now(keys), HUB, Effects())
 
 
 def _frames(effects: Effects) -> list[str]:

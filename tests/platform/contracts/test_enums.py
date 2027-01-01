@@ -431,7 +431,8 @@ ADR904_S2B_AUDIT = "vault.telegram vault.send vault.decision"
 confirmation per message switched on or off, and the owner's decision on a held send."""
 # ADR-904 stage S4a: the laptop bridge (its use, the owner's switch and the release to a workgroup)
 ADR904_S4A_AUDIT = "host.use host.switch host.release"
-SPEC_TASK_STATES = "scheduling starting working idle failed closed"
+# pending and unknown: ADR-4759 (contracts/changes/TASK-WAITS.md)
+SPEC_TASK_STATES = "scheduling starting working pending unknown idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
@@ -445,7 +446,8 @@ SPEC_ATTENTION = {
         "since_asc",
         # ADR-351 (assigned), HOT-53 (merge)
         "question approval connection_missing credit_empty device_missing quota_choice assigned merge"
-        " model_refused",  # ADR-4581; ADR-4686: it waits for a person (before: blocked)
+        " model_refused"  # ADR-4581, moved here by ADR-4759 (contracts/changes/TASK-WAITS.md)
+        " confirmation",  # ADR-4759: a send waits until a person confirms it
     ),
     "blocked": (
         "since_desc",
@@ -464,7 +466,14 @@ SPEC_ATTENTION = {
         " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
         " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
+    "working": ("since_desc", "working operation subagents"),
+    # ADR-4759 (contracts/changes/TASK-WAITS.md): what goes on by itself, and a device that does not answer
+    "pending": (
+        "since_desc",
+        "queued starting operation test_vm work_vm github_wait checks mail host subagent quota_wait"
+        " urgency_hold device",
+    ),
+    "unknown": ("since_desc", "device_silent test_unreported"),
     "done": (
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted
@@ -756,6 +765,8 @@ ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
 ADR4679_AUDIT = "branch.red"
 """The hub opened, changed or closed the red phase of a listed branch (ADR-4679, contracts/changes/ADR-4679.md)."""
+ADR4979_AUDIT = "branch.notice"
+"""The hub told people that a listed branch is red or green again (ADR-4979, contracts/changes/ADR-4979.md)."""
 ADR1914_AUDIT = "github.quota_wait"
 """Something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (ADR-1914,
 contracts/changes/ADR-1914.md)."""

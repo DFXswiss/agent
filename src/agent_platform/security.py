@@ -39,7 +39,7 @@
   CPU, memory and disk use and load figure, as `GET /v1/platform/fleet/series` and
   `GET /v1/platform/fleet/{device}/series` send them to a platform admin (ADR-3035).
 - `platform alerts`: every alert rule of the platform with its state, as `GET /v1/platform/alerts` sends them to a
-  platform admin (ADR-4754), and whether the hub's evaluation still counts (`stale`).
+  platform admin (ADR-4754); a state whose evaluation no longer counts (`stale`) is `unknown`.
 - `platform operations [--order]`: the state of every item the hub knows, as `GET /v1/platform/operations` sends it to a
   platform admin (ADR-4753): the number of items per colour, and per item its kind, name, state, colour and the time it
   was measured at; an item whose measurement is too old comes grey from the hub.
@@ -58,7 +58,7 @@ from typing import Any
 
 import httpx
 
-from agent_platform import mainagents
+from agent_platform import mainagents, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -239,14 +239,14 @@ def passkey_remove(account: Account, credential_id: str) -> dict[str, Any]:
 def passkey_add(account: Account, environ: Any) -> dict[str, Any]:
     url = f"{account.origin}/settings#settings-passkeys"
     open_browser(environ, url, f"agent-platform: open {url} and choose 'Add passkey'")
-    return {"opened": url}
+    return {"opened": url, "added": False}  # an act of the person, offered: nothing exists before they did it
 
 
 def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
     if account.identity is None:
         url = f"{account.origin}/settings#settings-passkeys"
         open_browser(environ, url, f"agent-platform: open {url} and choose 'New recovery code'")
-        return {"opened": url}
+        return {"opened": url, "created": False}  # an act of the person, offered: no code exists before they did it
     raw = generate_recovery_code()
     code = format_recovery_code(raw)
     body = {
@@ -261,6 +261,7 @@ def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
         stored = account.call("GET", "/v1/me/bundles/recovery")
         if stored.get("bundle_ct") != body["bundle_ct"]:
             raise
+        refusals.settled(error)  # the hub holds exactly this bundle: a lost answer, and the repetition was refused
     return {"recovery_code": code, "secret_fields": ["recovery_code"]}
 
 
@@ -460,10 +461,17 @@ def platform_operations(account: Account, order: str) -> dict[str, Any]:
 def platform_alerts(account: Account) -> dict[str, Any]:
     """Every alert rule of the platform with the state the hub evaluated last (`GET /v1/platform/alerts`, ADR-4754), the
     most urgent first, as the hub sends them; the hub answers platform admins only (`forbidden`). A row counts until its
-    `stale_at`: from then on its state is unknown, and `stale` says so."""
+    `stale_at`: from then on `stale` is true and its `state` is `unknown`, as the page shows it, with the last one the
+    hub evaluated as `last_state`."""
     rows = rows_of(account.call("GET", "/v1/platform/alerts"), "alerts")
     now = time.time()
-    return {"alerts": [{**row, "stale": _ended(row.get("stale_at"), now)} for row in rows]}
+    return {"alerts": [_alert(row, stale=_ended(row.get("stale_at"), now)) for row in rows]}
+
+
+def _alert(row: dict[str, Any], *, stale: bool) -> dict[str, Any]:
+    if not stale:
+        return {**row, "stale": False}
+    return {**row, "state": "unknown", "last_state": row.get("state"), "stale": True}
 
 
 def _ended(stale_at: object, now: float) -> bool:

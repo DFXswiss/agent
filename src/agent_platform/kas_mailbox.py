@@ -101,16 +101,15 @@ from __future__ import annotations
 import secrets
 import string
 from collections import Counter
-from contextlib import suppress
 from datetime import timedelta
 from typing import Any
 
-from agent_platform import mailboxes, orgkas, subaddresses, sublist, subscriptions
+from agent_platform import mailboxes, orgkas, refusals, subaddresses, sublist, subscriptions
 from agent_platform.account import Account, user_identity_only
 from agent_platform.commands import Context
 from agent_platform.credentials import read_record, valid_kas
 from agent_platform.devicereq import submit, wait
-from agent_platform.errors import PlatformError, for_org
+from agent_platform.errors import KAS_UNCHANGED, PlatformError, for_org
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.kas import Kas, KasError, MailAccount
 from agent_runner.crypto.encoding import format_time
@@ -218,9 +217,11 @@ class Reservation:
 
     def release(self) -> None:
         """Removes this run's reservation at the end of the run, also after a failure; a release that fails leaves it
-        to its expiry (`until`)."""
-        with suppress(PlatformError):  # it ends by itself at `until`
+        to its expiry (`until`), which the answer names: until then no other run can take the login."""
+        try:
             self._try(None, _RELEASE)
+        except PlatformError as error:
+            refusals.refuse("release_reservation", error, org_id=self.org, until=format_time(self.until))
 
 
 IMAP_PORT = subscriptions.IMAP_PORT
@@ -637,4 +638,14 @@ def _plan(
     failed = sum(row["result"] == "failed" for row in rows)
     if failed:
         raise PlatformError("kas_incomplete", failed=failed, subscriptions=rows)
+    if args.id is not None:
+        _name_unchanged(rows)
     return {"dry_run": False, "kas_login": kas.login, "subscriptions": rows, **extra}
+
+
+def _name_unchanged(rows: list[dict[str, Any]]) -> None:
+    """The one subscription asked for (`--id`) got no mailbox; `--all-missing` takes the candidates there are."""
+    for row in rows:
+        if row["result"] == "unchanged" and row["reason"] != "mailbox_present":
+            why = PlatformError("invalid_argument", reason=row["reason"], next=KAS_UNCHANGED)
+            refusals.not_done("mailbox", why, subscription_id=row["subscription_id"])

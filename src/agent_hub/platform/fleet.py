@@ -32,7 +32,7 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   named on its last connection, null while it named none), `start_failures` (rule E-78 point 6, task
   01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
   `agent_hub.scheduler.health.state_json`), `operations_waiting` (the accepted operations whose start it has not
-  reported for over two minutes, `agent_hub.operations.waiting.state_json`), `feature_difference` (rule E-78:
+  reported for over two minutes, `agent_hub.operations.waiting.shown`), `feature_difference` (rule E-78:
   the features by which a platform device differs from the common ones of the listed platform devices,
   `agent_hub.device.parity`; null for a device that does not differ or is not compared), the capacity fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
@@ -575,8 +575,8 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-_DEVICE_LOAD = 19
-"""The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 19 device columns."""
+_DEVICE_LOAD = 20
+"""The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 20 device columns."""
 DEVICE_KEYS_SQL = (
     "SELECT d.id::text FROM hub.device d WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
     " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s"
@@ -589,7 +589,8 @@ DEVICE_DETAILS_SQL = (
     " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
     " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
     f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
-    f" d.runner_commit, d.host_name, d.features, {LOAD_COLUMNS}, (SELECT count(*) FROM hub.org_member o"
+    f" d.runner_commit, d.host_name, d.features, p.operations_waiting, {LOAD_COLUMNS},"
+    " (SELECT count(*) FROM hub.org_member o"
     " WHERE o.principal_id = d.id AND o.kind = 'device' AND o.removed_seq IS NULL)"
     " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) JOIN hub.device d ON d.id = k.id"
     " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
@@ -633,7 +634,6 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
     ids = [row[0] for row in rows]
     # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
     failed = health.failures(connection, now, ids)
-    late = backlog.by_device(connection, now, ids)
     samples = newest_samples(connection, "device", ids)
     # rule E-78: the platform's runner devices announce the same features; no statement of its own
     apart = parity.differences({row[0]: row[18] for row in rows if parity.compared(row[1], row[2], row[18])})
@@ -665,8 +665,8 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 "runner_commit": row[16],
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(row[0], 0)),
-                # the accepted operations whose start it has not reported for over two minutes
-                "operations_waiting": backlog.state_json(late.get(row[0])),
+                # the accepted operations whose start it has not reported for over two minutes, as the job stored them
+                "operations_waiting": backlog.shown(row[19]),
                 # the features by which the device differs from the other platform devices; None: it does not
                 "feature_difference": apart.get(row[0]),
                 BUILDS: held.takes_builds(row[1], row[18]),

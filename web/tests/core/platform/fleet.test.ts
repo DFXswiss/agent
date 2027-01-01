@@ -234,6 +234,7 @@ describe('parseFleet', () => {
     const calm = { count: 0, oldest_seconds: null, limit_seconds: 120 };
     expect(read(late)).toEqual(late);
     expect(read(calm)).toEqual(calm);
+    expect(read({ ...late, at: '2026-12-31T10:06:00.000Z' })).toEqual({ ...late, at: '2026-12-31T10:06:00.000Z' });
     for (const bad of [
       undefined,
       null,
@@ -241,6 +242,10 @@ describe('parseFleet', () => {
       { count: 57, oldest_seconds: '610', limit_seconds: 120 },
       { count: 57, oldest_seconds: 610, limit_seconds: 0 },
       { count: 57, oldest_seconds: 610 },
+      // a number without an age and an age without a number contradict themselves
+      { count: 57, oldest_seconds: null, limit_seconds: 120 },
+      { count: 0, oldest_seconds: 610, limit_seconds: 120 },
+      { ...late, at: 'yesterday' },
     ]) {
       expect(read(bad), JSON.stringify(bad)).toBeNull();
     }

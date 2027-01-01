@@ -236,6 +236,23 @@ def test_many_waiting_jobs_of_one_size_never_hide_another(writer: psycopg.Connec
     assert [found.cores for found in store.waiting(writer, 2, NOW - timedelta(seconds=1))] == [16, 16, 16, 2]
 
 
+def test_the_urgent_jobs_come_first_and_count_for_themselves(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    large = [store.Planned(rules.TEST, 16, 900 - n, (("test-results", f"large {n}"),)) for n in range(4)]
+    assert plan(writer, begin(writer, repo).run_id, [*large, store.Planned(rules.TEST, 2, 1, (TASKS,))])
+    # the shortest two of the large ones, the shorter one first
+    named = (
+        "SELECT id AS job_id, %(due)s::timestamptz + seconds * interval '1 second' AS due_at"
+        " FROM hub.measuring_job WHERE seconds IN (897, 898)"
+    )
+    urgent = (named, {"due": NOW})
+    due = [NOW + timedelta(seconds=897), NOW + timedelta(seconds=898)]
+    found = [(one.cores, one.due_at) for one in store.waiting(writer, 2, None, urgent)]
+    assert found == [(16, due[0]), (16, due[1]), (16, None), (16, None), (2, None)]
+    found = [(one.cores, one.due_at) for one in store.waiting(writer, 1, None, urgent)]
+    assert found == [(16, due[0]), (16, None), (2, None)]
+    assert {one.due_at for one in store.waiting(writer, 5)} == {None}
+
+
 def test_a_job_its_device_never_started_has_no_end(writer: psycopg.Connection[Any], repo: UUID) -> None:
     """No VM ran, so there is no result and no loss; the job stays placed and can still be given back."""
     _run_id, jobs = measuring(writer, repo, start=False)

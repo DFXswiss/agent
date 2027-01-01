@@ -1328,6 +1328,7 @@ describe('the routes and navigation', () => {
       '/o/:org/repos/measuring',
       '/o/:org/repos/measuring/runs/all',
       '/o/:org/repos/measuring/nights/all',
+      '/o/:org/repos/measuring/given/all',
       '/o/:org/repos/:owner/:name',
       '/o/:org/repos/:owner/:name/pulls',
       '/o/:org/repos/:owner/:name/branches',
@@ -1351,6 +1352,7 @@ describe('the routes and navigation', () => {
     expect(route('measuring/all')).toBe('/o/:org/repos/:owner/:name');
     expect(route('measuring/runs/all')).toBe('/o/:org/repos/measuring/runs/all');
     expect(route('measuring/nights/all')).toBe('/o/:org/repos/measuring/nights/all');
+    expect(route('measuring/given/all')).toBe('/o/:org/repos/measuring/given/all');
     expect(route('measuring')).toBe('/o/:org/repos/measuring');
   });
 
