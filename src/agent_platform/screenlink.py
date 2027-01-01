@@ -100,7 +100,7 @@ def serve(
     paired: Callable[[Home], Account] = Account.open,
 ) -> dict[str, Any]:
     """Bridge the one screen of the link until the connection ends (module docstring); `local` names why it ended
-    (`vnc.hand_over`), the page shows the device's reason."""
+    (`vnc.hand_over`) and `handshake` the failed handshake of a viewer, the page shows the device's reason."""
     request, token, key = parse(link)
     account = paired(home)
     try:
@@ -118,9 +118,9 @@ def serve(
         return viewer
 
     try:
-        local = asyncio.run(vnc.hand_over(url, headers, key, request, opener=opened, connect=connect))
+        local, failure = asyncio.run(vnc.hand_over(url, headers, key, request, opener=opened, connect=connect))
     except (HandshakeFailed, OSError):  # the pass was refused, or no connection to the hub (`TimeoutError` included)
         raise PlatformError("invalid_argument", reason="screen_not_opened") from None
     except TunnelBroken:
-        local = "broken"
-    return {"request_id": request, "local": local}
+        local, failure = "broken", None
+    return {"request_id": request, **vnc.local_end(local, failure)}
