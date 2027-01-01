@@ -434,8 +434,8 @@ AGAIN = (
     " attempt, held, state, reason, not_before, created_at) SELECT %s, head_id, org_id, name, place, command,"
     " cwd, cpus, timeout_seconds, n + 1, attempt + %s, held, 'queued', %s, %s, %s FROM hub.ci_check WHERE id = %s"
 )
-"""The next run of a check a fault of the platform ended, with the reason of the run before, or of one that waited beside
-a former merge base (`_renew_base`)."""
+"""The next run of a check a fault of the platform ended, with the reason of the run before, or of one that waited
+beside a former merge base (`_renew_base`)."""
 
 
 def follow(connection: Connection, now: datetime) -> list[str] | None:

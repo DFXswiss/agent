@@ -1275,8 +1275,8 @@ def test_a_rerun_reads_the_merge_base_of_the_head_again(scene: Scene) -> None:
 
 
 def test_an_order_read_before_the_merge_base_is_renewed_is_not_claimed_after_it(scene: Scene) -> None:
-    """A device holds the orders with their links while a start gives the merge base up. The check it claimed before goes
-    on; the other one is refused to it and runs under a new order beside the later merge base."""
+    """A device holds the order of a check that waits while a start of another one gives the merge base up: its claim is
+    refused, and the check runs under a new order beside the later merge base."""
     scene.review()
     scene.turn()
     scene.carry()
@@ -1296,7 +1296,7 @@ def test_an_order_read_before_the_merge_base_is_renewed_is_not_claimed_after_it(
     scene.github.merge_base = "c" * 40
     scene.turn()
     fresh = {order["check"]["name"]: order for order in scene.orders()}
-    assert {name: order["base"]["sha"] for name, order in fresh.items()} == dict.fromkeys(("checks", "format"), "c" * 40)
+    assert {name: order["base"]["sha"] for name, order in fresh.items()} == {"checks": "c" * 40, "format": "c" * 40}
     assert fresh["format"]["id"] != held["format"]["id"]
     runs = scene.desk.rows("SELECT n, attempt, state, reason FROM hub.ci_check WHERE name = 'format' ORDER BY n")
     assert [tuple(row) for row in runs[1:]] == [(2, 1, "cancelled", "superseded"), (3, 1, "queued", None)]
@@ -1314,7 +1314,7 @@ def test_a_check_claimed_before_the_merge_base_is_renewed_goes_on(scene: Scene) 
     [(head,)] = scene.desk.rows("SELECT id FROM hub.ci_head")
     with scene.hub.pool.connection() as start:
         told = store._renew_base(start, head, scene.hub.clock())
-    assert told == [str(scene.checkpoints.outbox.device)]  # of the other check
+    assert told == [str(scene.checkpoints.outbox.device.id)]  # of the other check
     jobs.plan(scene.context)
     assert scene.checks() == {"checks": ("queued", None, 2), "format": ("running", None, 1)}
     assert scene.report(orders["format"], "ended")["state"] == "ended"
