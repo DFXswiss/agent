@@ -536,6 +536,12 @@
               "type": "boolean",
               "description": "the runner account gets root in the guest VMs of this device (ADR-465 section 6)"
             },
+            "vm_held_warn_s": {
+              "type": "integer",
+              "minimum": 3600,
+              "maximum": 2592000,
+              "description": "contracts/changes/STORAGE-NOTICE.md (agent_hub.vmswitch.held): after how many seconds a cause that holds a stopped outdated VM is worth a look, the same for every device; agent-runner doctor names such a VM by it (stopped_vms) and has no figure of its own, and nothing on the device acts on it; absent from an older hub"
+            },
             "image": {
               "description": "WP-02 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-02): the image version (golden, work) the device builds and runs; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
             },
@@ -947,6 +953,11 @@
                 "type": "boolean",
                 "const": true,
                 "description": "ADR-631 section 7: this child's parent (parent_session_id) runs on another device and the hub placed the child here; the device starts it although it did not ask for it, takes its instructions as prompts routed by the hub and stops it when the hub lists it stopping. Absent: the parent runs on this device"
+              },
+              "parent_rests": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-093 addendum PR-4761, only on a suspended child: the hub's decision that its parent and every ancestor rest (suspended, ending, ended or unknown to the hub) and that no prompt, no instruction and no continuation of a turn waits for one of them or for the child. The device ends such a child before its outdated VM moves, also when it does not know the parent (05-runner.md section 3.6 step 0). Absent: the parent may instruct the child, or an older hub that does not decide it; the device then judges only a parent it knows itself"
               },
               "retry_of": {
                 "$ref": "../common.json#/$defs/uuid",

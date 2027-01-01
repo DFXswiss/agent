@@ -60,6 +60,8 @@ Each admission took a thread of the device calls and held up every later frame a
 - A heartbeat that waits keeps the time it arrived at and what its own frame named.
   The end of its socket waits for no heartbeat: one without a load measurement that has not begun by then is dropped, every other one is still recorded.
   Until the end of the connection is recorded in the database such a heartbeat counts in full; after it only its load measurement does.
+  Such a measurement gets a free figure only when its disk figures are those of the capacity the hub holds, because the hub's reservations are counted against that one.
+  Whether a measurement makes the score of its device fresh again is judged when it is recorded, not when it arrived.
 - That the hub is reachable shows the arrival of a heartbeat, not its record, so a late record hides no gap in which the hub served nobody.
 - While too many audit rows wait, only the sockets whose frames wrote such rows are read no further.
 - The audit rows of the streams are written in their order by one task, soon after the frame and with the frame's time.

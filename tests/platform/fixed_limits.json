@@ -1674,6 +1674,9 @@
   "src/agent_hub/pulls/device_reviews.py": {
    "BASE_MAX": "size"
   },
+  "src/agent_hub/pulls/device_writer.py": {
+   "BRANCH_MAX": "external"
+  },
   "src/agent_hub/pulls/etag_figures.py": {
    "DROPPED_MAX": "resource"
   },
@@ -4409,6 +4412,7 @@
    "/oneOf/1/properties/decisions/properties/pool/properties/workvm/maximum": "setting",
    "/oneOf/1/properties/decisions/properties/queue/properties/mac_s/maximum": "setting",
    "/oneOf/1/properties/decisions/properties/queue/properties/workvm_s/maximum": "setting",
+   "/oneOf/1/properties/decisions/properties/vm_held_warn_s/maximum": "setting",
    "/oneOf/1/properties/decisions/properties/workvm/properties/max_size/maximum": "setting",
    "/oneOf/1/properties/delivered_prompt_event_ids/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/dfx_key_held/maxItems": "answer",
@@ -6702,6 +6706,7 @@
    "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
    "/$defs/device_start_failures/properties/threshold/maximum": "integer",
    "/$defs/device_start_failures/properties/window_seconds/maximum": "integer",
+   "/$defs/device_storage_notice/properties/held_vms/anyOf/0/properties/reasons/maxItems": "answer",
    "/$defs/device_task_mode/properties/turns/anyOf/0/properties/quiet_operations/maxItems": "answer",
    "/$defs/device_task_mode/properties/version/maximum": "integer",
    "/$defs/direct_message_header/properties/keys/maxProperties": "answer",

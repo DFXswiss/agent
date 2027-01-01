@@ -32,16 +32,22 @@ from tests.platform.hub.pulls.github_double import FakeBranch, FakeRepo
 from tests.platform.hub.pulls.test_pull_reader import (
     D_SHA,
     DOCS_NAME,
+    FAIL_21,
+    LEFT,
     NAME,
     ORG,
     R_SHA,
     Scene,
+    delivered,
     entries,
     frames,
     hand,
+    heavy_facts,
     key,
     pool,
     push_to,
+    ran,
+    reads_of_11,
     scene,
 )
 
@@ -354,6 +360,38 @@ def test_an_event_the_reconciliation_answered_meanwhile_is_not_read_again(two: T
     scene.reader.queue.enqueue(Key.pull(repo.id, 99), "pull_request")  # no row: nothing is answered
     scene.run()
     assert scene.operations()[count:] == ["pull", "pull"]
+
+
+@pytest.mark.parametrize("stale", [False, True], ids=["read_by_the_job", "answered_by_the_other_reader"])
+def test_the_job_reads_a_red_ci_that_rests_on_a_superseded_run(two: Two, stale: bool) -> None:
+    """The row differs from GitHub's listing in nothing but the superseded run, so the look before the read
+    (`Reader._answered`) must judge it as the reconciliation did. Where the hub's reader owned the read and GitHub gave
+    it an answer that still names the new run unfinished, the job reads once more in its next reconciliation."""
+    scene, repo = two.scene, two.scene.repo()
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts, pull.rollup = [FAIL_21, LEFT], "FAILURE"
+    for _ in range(4):
+        two.both()
+    delivered(scene, pull.head_sha, 22, "success")
+    heavy_facts(scene, pull.head_sha)
+    passed, count = ran(22, "SUCCESS"), len(scene.github.queries)
+    if stale:
+        pull.contexts = [passed | {"status": "IN_PROGRESS", "conclusion": None, "completedAt": None}, LEFT]
+        name = (f"{repo.id}:11",)
+        assert scene.one(reader.OWN, *name) == (True,)
+        scene.clock.advance(60)
+        reconciler.reconcile(scene.context)
+        assert scene.one(reader.DISOWN, *name) == (True,)
+        scene.queue.enqueue(Key.pull(repo.id, 11), "check")
+        scene.run(1)
+        scene.clock.advance(1)
+        reconciler.reconcile(scene.context)
+        assert (scene.pull(11, "ci"), reads_of_11(scene, count)) == (("pending",), 1)
+    pull.contexts = [passed, LEFT]
+    for _ in range(4):
+        scene.clock.advance(60)
+        reconciler.reconcile(scene.context)
+        assert (scene.pull(11, "ci"), reads_of_11(scene, count)) == (("success",), 1 + stale)
 
 
 def test_only_the_later_of_two_readers_asks_again_for_a_merge_state(two: Two) -> None:

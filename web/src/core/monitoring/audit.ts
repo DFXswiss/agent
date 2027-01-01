@@ -274,6 +274,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.core_pull',
   'read.device.core_repos',
   'read.device.core_reviews',
+  'read.device.core_writer',
   'read.device.credential',
   'read.device.early_stop_rule',
   'read.device.fix_orders',
