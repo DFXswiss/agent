@@ -16,7 +16,9 @@
 // - `combinationKey` / `sameTriple`: one text per triple for a select, and the comparison of two triples.
 // - `familyModels`: the models of the organization's list that belong to a family, as the hub names it per model
 //   (`provider_family`, also the relayed families' models from the hub's table); the model of a task changes only
-//   inside its family.
+//   inside its family, and with a known access kind only among the models that kind runs (a task on DFX access is
+//   offered the models of DFX access - the DeepSeek models of the family `openrouter` -, a task on a Claude access
+//   the Claude models).
 // - `failureDetail`, `sendErrorDetail`, `sessionDetail`: the missing part of `combination_unavailable`
 //   (`device_runtime`, `credential`, `relay`, `feature_off`; `subagents`, `profile`, `restore` for a session the further
 //   programs do not run yet, ADR-1027 section 13) from a refused send (the error's `detail.reason`) or a session row
@@ -270,6 +272,16 @@ export const FIRST_FAMILY = 'claude';
  *  (`AgentSetup.automatic`): the model then decides the program. */
 export const SECOND_FAMILY = 'openai';
 
+/** The access kind of DFX access, the one access kind of the family `openrouter`. */
+export const PLATFORM_KIND = 'platform';
+
+/** The family of the models that run on DFX access only. */
+export const DFX_FAMILY = 'openrouter';
+
+/** The hub lists an access `platform` for the model that the catalog offers (any reason but `not_offered`). */
+const runsOnPlatform = (item: OrgModels['models'][number]): boolean =>
+  item.access.some((entry) => entry.kind === PLATFORM_KIND && entry.reason !== 'not_offered');
+
 /**
  * The models of `list` that belong to `family`, as the hub names them (`provider_family` of each model, sent while the
  * feature `multi_agent` is on). The two families of the first program share the hub's catalog - a model the hub names
@@ -277,13 +289,39 @@ export const SECOND_FAMILY = 'openai';
  * models as before ADR-1027 (with its withheld ones); a relayed family only its own models. A list in which no model
  * names a family comes from a hub before ADR-1027 or with the feature off: it serves the families of that time only, so
  * it is offered unchanged for those and not at all for another family (the task then takes the family's default model).
+ *
+ * `kind`: the access kind of a known combination - the agent chosen in the composer, the workgroup default being set,
+ * the pin of a task. The hub then takes only a model that access kind runs (its `combinations.model_allowed`), so the
+ * list offers exactly those and never one the hub would refuse: for DFX access (`platform`) the catalog's models the
+ * hub lists an access `platform` for, which are the models of the family `openrouter` and any model of `claude` the
+ * catalog also allows there; for a Claude access the models the hub names `claude`, never one of DFX access only.
+ * Without it (a task without a pin, a composer without a chosen agent) both families are offered as before.
  */
-export function familyModels(list: OrgModels, family: string): OrgModels {
+export function familyModels(list: OrgModels, family: string, kind?: string): OrgModels {
   const named = list.models.some((item) => item.family !== undefined);
   const first = LEGACY_FAMILIES.includes(family);
   if (!named) return first ? list : { ...list, models: [], withheld: [] };
-  if (first) return { ...list, models: list.models.filter((item) => LEGACY_FAMILIES.includes(item.family ?? '')) };
-  return { ...list, models: list.models.filter((item) => item.family === family), withheld: [] };
+  if (!first) return { ...list, models: list.models.filter((item) => item.family === family), withheld: [] };
+  const catalog = list.models.filter((item) => LEGACY_FAMILIES.includes(item.family ?? ''));
+  if (kind === undefined) return { ...list, models: catalog };
+  // the withheld models are those of the Claude provider: they belong to no list of DFX access
+  if (kind === PLATFORM_KIND) return { ...list, models: catalog.filter(runsOnPlatform), withheld: [] };
+  return { ...list, models: catalog.filter((item) => item.family !== DFX_FAMILY) };
+}
+
+/**
+ * The models of the first program for a task without a pin. The hub's result for a model of DFX access only says what
+ * a new task gets, which that model pins to DFX access; a task without a pin is never pinned later and walks its
+ * owner's settings instead. The hub names the result for such a task itself (`unpinned` of the model, KONZEPT E-58),
+ * and here it takes the place of the model's own: a model the settings bar is listed with the hub's reason and cannot
+ * be chosen.
+ */
+export function unpinnedModels(list: OrgModels): OrgModels {
+  const offered = familyModels(list, FIRST_FAMILY);
+  const models = offered.models.map((item) =>
+    item.unpinned === undefined ? item : { ...item, ...item.unpinned, available: item.unpinned.state === 'available' },
+  );
+  return { ...offered, models };
 }
 
 /** The models of `list` for a task whose program the hub chooses: those of both programs, in the hub's order. */

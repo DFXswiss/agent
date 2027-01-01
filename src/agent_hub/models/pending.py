@@ -31,9 +31,11 @@ the order they were opened (`pos`), so the facts of one push are decided in thei
 request of its own and shares no push with another row. One earlier row does change what a first decision finds: a
 stored own login ends the blocks of the former one only in its own row (`occasions.credential_sessions`). The child's
 lane ends those blocks itself before it decides the child, also those of a login stored after the child was requested
-(`_stored_logins`); the row stays open for the sessions it names. A lane's job alone may leave that order: a row it left
-over because of a lock is decided after later ones of the same pass, and a failed row after those of its wait. Each
-decision reads the facts as they stand then, so the last one holds.
+(`_stored_logins`); the row stays open for the sessions it names. When such a login cannot be looked at, the child waits
+for one more try, so a passing failure does not decide it by a block that is over; a lasting one holds it no longer. A
+lane's job alone may leave that order: a row it left over because of a lock is decided after later ones of the same
+pass, and a failed row after those of its wait. Each decision reads the facts as they stand then, so the last one
+holds.
 
 **No work twice.** Each lane has one drain at a time in a hub process (`_DRAINS`): the job leaves a lane alone while the
 worker drains it, so no row is decided by both. Every row of one read was committed with its fact before that read, so
@@ -415,15 +417,21 @@ def _stored_logins(
     wait_ms: int | None,
     logins: dict[int, list[UUID]],
     pause: Callable[[], None],
-) -> None:
+) -> bool:
     """End the blocks that the logins the owner of `child` stored until now end (module docstring, "Two lanes"), none
     of them at a time before its store. Their rows stay open; the end of a block is written once, whoever comes
-    first."""
+    first. False when one of them could not be looked at (logged)."""
     with connection.transaction():
         found = [Pending(*row) for row in connection.execute(_STORED, (child.user_id,)).fetchall()]
+    done = True
     for stored in found:
         at = max(now, stored.requested_at)
-        _find(context, connection, stored, at, verified, seen=seen, wait_ms=wait_ms, logins=logins, pause=pause)
+        looked = _find(
+            context, connection, stored, at, verified, seen=seen, wait_ms=wait_ms, logins=logins, pause=pause
+        )
+        if looked is None:
+            done = False
+    return done
 
 
 def _decide_session(
@@ -490,8 +498,16 @@ def decide(
     seen = occasions.Seen() if seen is None else seen
     done: list[UUID] = []
     logins = dict[int, list[UUID]]() if wait_ms is None else _FOUND[lane].setdefault(row.pos, {})
-    if row.trigger == access.CHILD:
-        _stored_logins(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms, logins=logins, pause=pause)
+    if (
+        row.trigger == access.CHILD
+        and not _stored_logins(
+            context, connection, row, now, verified, seen=seen, wait_ms=wait_ms, logins=logins, pause=pause
+        )
+        and row.attempts == 0
+    ):
+        with _transaction(connection, wait_ms):
+            connection.execute(_FAILED, (retry_at(context.clock(), 1), row.pos))
+        return done
     asked_now = _find(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms, logins=logins, pause=pause)
     found, failed = asked_now or [], asked_now is None
     if row.occasion == CREDENTIAL:
