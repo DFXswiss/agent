@@ -18,7 +18,7 @@ definitions follow docs/pr-process-measurement.md where that document has one.
   `_review_marks`, `_start_marks`) is `repeated`; every other one for the same head and kind is `doubled`.
 - **Skipped and permitted**: a merge that lacked a review or its checks is `skipped`, unless a rule of the repository
   allows exactly what it lacked (`Pull.later`, `Pull.measured`): then it is `permitted`. While the hub does not keep how
-  a check stood at a merge (`Pull.unknown`), neither can be counted.
+  a check stood at a merge (`Pull.unknown`), or of which workflow it is (`_checked`), neither can be counted.
 - **Not measured**: a figure nothing can be computed for has `count` null and a code in `not_measured`, never a 0. One
   that a read which reached its bound may make too small is `cut`; one that needs a row of the coordinator nobody can
   give to one of two pull requests of the same number is `not_stored` (`OF_STEPS`).
@@ -102,6 +102,7 @@ class Check:
     started: datetime | None
     completed: datetime | None
     workflow: str = ""
+    """Empty while the hub does not know it."""
     id: int = 0
     """GitHub's ID: of two runs of one name the higher one counts (`_replaced`)."""
 
@@ -570,19 +571,27 @@ def _clean(one: _One, run: int, merged: datetime) -> bool:
     return any(carried == run and at <= merged for carried, at in one.pull.carried)
 
 
-def _replaced(check: Check, newest: Mapping[str, Mapping[str, int]]) -> bool:
-    """A newer run of the same name stands beside the check: of the same workflow, or of one the hub does not know."""
+def _replaced(check: Check, newest: Mapping[str, Mapping[str, int]]) -> bool | None:
+    """Whether a newer run of the same name and workflow stands beside the check; None where the newer one may be of
+    another workflow, because the hub does not know the workflow of one of the two."""
     if check.workflow.startswith(APART):
         return False
-    return any(
-        number > check.id and (workflow == check.workflow or not workflow or not check.workflow)
-        for workflow, number in newest[check.name].items()
-    )
+    newer = {workflow for workflow, number in newest[check.name].items() if number > check.id}
+    if check.workflow and check.workflow in newer:
+        return True
+    return None if "" in newer or (newer and not check.workflow) else False
 
 
-def _checked(one: _One, merged: datetime) -> bool:
-    """The merged head was checked at the merge: of the checks begun until then, without skipped and replaced runs, one
-    at least succeeded, none was red or unfinished, and each light check of the repository (`Pull.light`) succeeded."""
+def _passed(checks: Sequence[Check], light: Sequence[str]) -> bool:
+    """One of the checks at least succeeded, and each light check of the repository."""
+    passed = {name for item in checks if item.conclusion == "success" for name in (item.workflow, item.name)}
+    return bool(passed) and passed.issuperset(light)
+
+
+def _checked(one: _One, merged: datetime) -> bool | None:
+    """Whether the merged head was checked at the merge: of the checks begun until then, without skipped and replaced
+    runs, one at least succeeded, none was red or unfinished, and each light check of the repository (`Pull.light`)
+    succeeded. None while that depends on a run of which the hub does not know whether it was replaced."""
     begun = [
         check
         for check in one.pull.checks
@@ -593,11 +602,18 @@ def _checked(one: _One, merged: datetime) -> bool:
         known = newest.setdefault(check.name, {})
         if not check.workflow.startswith(APART):
             known[check.workflow] = max(check.id, known.get(check.workflow, 0))
-    counted = [check for check in begun if check.conclusion != "skipped" and not _replaced(check, newest)]
-    if any(item.completed is None or item.completed > merged or item.conclusion in RED for item in counted):
+    counted: dict[bool | None, list[Check]] = {False: [], None: [], True: []}
+    for check in begun:
+        if check.conclusion != "skipped":
+            counted[_replaced(check, newest)].append(check)
+    sure, perhaps = counted[False], counted[None]
+    bad, unsure = (
+        any(item.completed is None or item.completed > merged or item.conclusion in RED for item in checks)
+        for checks in (sure, perhaps)
+    )
+    if bad or not _passed([*sure, *perhaps], one.pull.light):
         return False
-    passed = {name for item in counted if item.conclusion == "success" for name in (item.workflow, item.name)}
-    return bool(passed) and passed.issuperset(one.pull.light)
+    return None if unsure or not _passed(sure, one.pull.light) else True
 
 
 def _excused(one: _One, run: int, merged: datetime) -> bool:
@@ -617,11 +633,12 @@ def _lacks(one: _One) -> tuple[list[str], str | None]:
         return [], None
     missing = [run for run in (1, 2) if not _clean(one, run, merged)]
     left = [f"review_{run}" for run in missing if not _excused(one, run, merged)]
-    if not pull.unknown and not _checked(one, merged):
+    checked = None if pull.unknown else _checked(one, merged)
+    if checked is False:
         left.append("checks")
     if left:
         return left, SKIPPED
-    if pull.unknown:
+    if checked is None:
         return [], NOT_STORED
     return [f"review_{run}" for run in missing], PERMITTED if missing else None
 

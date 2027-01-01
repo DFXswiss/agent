@@ -178,26 +178,35 @@ _RESTARTS = (
 )
 """The hub's further starts of the light checks of a head that it carried out: its recovery, and the start after the
 pull request was opened again (`agent_hub.prflow.plan`)."""
+_WORKFLOW = (
+    "CASE WHEN c.app_slug <> 'github-actions' THEN 'app ' || c.app_slug ELSE COALESCE((SELECT w.workflow_name"
+    " FROM hub.gh_workflow_run w WHERE w.repository_id = c.repository_id AND w.check_suite_id = c.suite_id"
+    " AND w.owner = c.owner ORDER BY w.id DESC, w.attempt DESC LIMIT 1), '') END"
+)
+"""The workflow of the mirror's check run `c`, by its check suite. Empty while the mirror does not know it; the run of
+another App has none, and the App stands for it."""
+_NO_WORKFLOW = "'commit status'"
+"""What stands for the workflow of a commit status, which has none."""
 _CHECKS = (
-    "SELECT name, conclusion, COALESCE(started_at, updated_at), COALESCE(completed_at, CASE WHEN status = 'completed'"
-    " THEN COALESCE(updated_at, started_at) END), workflow, github_id, kind, id FROM hub.core_check WHERE repo_id = %s"
-    " AND head_sha = %s AND (kind = 'check_run' OR (kind = 'status' AND name <> ALL(%s))) LIMIT %s"
+    "SELECT k.name, k.conclusion, COALESCE(k.started_at, k.updated_at), COALESCE(k.completed_at, CASE WHEN k.status ="
+    " 'completed' THEN COALESCE(k.updated_at, k.started_at) END), CASE WHEN k.workflow <> '' THEN k.workflow"
+    f" WHEN k.kind = 'status' THEN {_NO_WORKFLOW} ELSE COALESCE((SELECT {_WORKFLOW} FROM hub.gh_check_run c"
+    " WHERE c.id = k.github_id), '') END, k.github_id, k.kind, k.id FROM hub.core_check k WHERE k.repo_id = %s"
+    " AND k.head_sha = %s AND (k.kind = 'check_run' OR (k.kind = 'status' AND k.name <> ALL(%s))) LIMIT %s"
 )
 """The check runs and the commit statuses of a head without the hub's own (`HUB_STATUSES`). A status has no time of its
-completion: its last update is it."""
+completion: its last update is it. A run the hub learned of by a delivery may name no workflow: the mirror tells it."""
 _EARLIER_RUNS = (
-    "SELECT c.name, c.conclusion, CASE WHEN c.status = 'completed' THEN c.as_of END, c.id, COALESCE((SELECT"
-    " w.workflow_name FROM hub.gh_workflow_run w WHERE w.repository_id = c.repository_id AND w.check_suite_id ="
-    " c.suite_id AND w.owner = c.owner ORDER BY w.id DESC, w.attempt DESC LIMIT 1), ''), c.as_of"
+    f"SELECT c.name, c.conclusion, CASE WHEN c.status = 'completed' THEN c.as_of END, c.id, {_WORKFLOW}, c.as_of"
     " FROM hub.gh_check_run c WHERE c.repository_id = %s AND c.head_sha = %s AND c.owner = %s AND c.name = ANY(%s)"
     " ORDER BY c.id DESC LIMIT %s"
 )
 """The runs of a name as the mirror keeps them, the newest first, with the time each was last seen: the mirror keeps no
 time a run began."""
 _EARLIER_STATUSES = (
-    "SELECT context, CASE WHEN state <> 'pending' THEN state END, CASE WHEN state <> 'pending' THEN as_of END, id, '',"
-    " as_of FROM hub.gh_status WHERE repository_id = %s AND sha = %s AND owner = %s AND context = ANY(%s)"
-    " AND as_of <= %s ORDER BY id DESC LIMIT %s"
+    "SELECT context, CASE WHEN state <> 'pending' THEN state END, CASE WHEN state <> 'pending' THEN as_of END, id,"
+    f" {_NO_WORKFLOW}, as_of FROM hub.gh_status WHERE repository_id = %s AND sha = %s AND owner = %s"
+    " AND context = ANY(%s) AND as_of <= %s ORDER BY id DESC LIMIT %s"
 )
 """The statuses of a name that stood at the merge, the newest first. Each is of one moment, so a later one changes
 nothing of what stood then."""
@@ -394,8 +403,9 @@ def _light_runs(reads: _Reads, row: _Row, merged: datetime) -> AtMerge:
 def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[tuple[Any, ...]]) -> AtMerge:
     """For each check of the merged head whose row (`kept`, `_CHECKS`) is of a run begun after the merge, the newest one
     of its name and workflow that stood at the merge. A run between that one and the row's that was seen after the merge
-    may have been running at the merge (`_EARLIER_RUNS`), so it is unknown how the check stood. Without one that stood
-    then the check did not exist yet if the row is younger than the merge, else that is unknown too."""
+    may have been running at the merge (`_EARLIER_RUNS`), so it is unknown how the check stood. So it is when the newest
+    one stood then but its workflow or the row's is not known: it may be the run of another workflow. Without one that
+    stood then the check did not exist yet if the row is younger than the merge, else that is unknown too."""
     late = [one for one in kept if one[2] is not None and one[2] > merged and not one[4].startswith(APART)]
     if not late:
         return [], False
@@ -407,7 +417,7 @@ def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[tuple[A
         before = [one for one in known[kind] if one[0] == name and one[3] < number]
         same = [one for one in before if not workflow or one[4] in ("", workflow)]
         stood = next((one for one in same if one[5] <= merged), None)
-        if stood is not None and stood is not same[0]:
+        if stood is not None and (stood is not same[0] or "" in (workflow, stood[4])):
             unknown = True
         elif stood is not None:
             _, conclusion, ended, run, *_ = stood

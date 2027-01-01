@@ -454,9 +454,12 @@ def _ran(name: str, conclusion: str | None = "success", *, workflow: str = "", n
         (("static", "pr"), (_ran("lint", workflow="static"),), False),
         (("static",), (_ran("lint", workflow="static"), _ran("types", None, workflow="static")), False),
         # a newer run of the same name replaces the cancelled one, one of another workflow does not
-        ((), (_ran("ci", "cancelled"), _ran("ci", number=2)), True),
+        ((), (_ran("ci", "cancelled", workflow="a"), _ran("ci", workflow="a", number=2)), True),
         ((), (_ran("ci", "cancelled", workflow="a"), _ran("ci", workflow="b", number=2)), False),
+        # whatever the workflow of the other one is, a red run that nothing replaced counts
         ((), (_ran("ci"), _ran("ci", "failure", number=2)), False),
+        ((), (_ran("ci"), _ran("ci", "failure", workflow="a", number=2)), False),
+        ((), (_ran("ci"), _ran("ci", workflow="a", number=2)), True),  # both are green
         ((), (_ran("ci", "failure", workflow=f"{APART}x"), _ran("ci", number=2)), False),
     ],
 )
@@ -465,6 +468,27 @@ def test_a_merge_needs_the_light_checks_of_its_repository(
 ) -> None:
     items = _compute(_led(_led_pull(light=light, checks=checks)))["items"]
     assert [item["missing"] for item in items if item["kind"] == "skipped"] == ([] if checked else [["checks"]])
+
+
+@pytest.mark.parametrize(
+    ("light", "checks"),
+    [
+        # the newer green namesake may be of another workflow, so it hides no red or unfinished run
+        ((), (_ran("ci", "failure", workflow="a"), _ran("ci", number=2))),
+        ((), (_ran("ci", None, workflow="a"), _ran("ci", number=2))),
+        ((), (_ran("ci", "failure"), _ran("ci", workflow="a", number=2))),
+        ((), (_ran("ci", "failure"), _ran("ci", number=2))),
+        # the light check passed, unless the skipped run replaced it
+        (("a",), (_ran("ci", workflow="a"), _ran("ci", "skipped", number=2), _ran("other"))),
+    ],
+)
+def test_a_run_whose_workflow_is_unknown_leaves_the_merge_not_judged(
+    light: tuple[str, ...], checks: tuple[Check, ...]
+) -> None:
+    found = _compute(_led(_led_pull(light=light, checks=checks)))
+    for name in ("skipped", "permitted"):
+        assert found["all"]["figures"][name] == _none("not_stored", 1), name
+    assert [item for item in found["items"] if item["kind"] in {"skipped", "permitted"}] == []
 
 
 @pytest.mark.parametrize(
