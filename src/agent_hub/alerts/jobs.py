@@ -15,8 +15,12 @@ connection and that pass finds `SETTLES` later is one no event told: it is store
 (`MISSED_METRIC`).
 
 Wakes are no queue: a device that connects and is lost again before a pass reads it gives one pass, which finds it lost
-as before. Its presence row still says when that connection began, so a violation older than it ended then: both jobs
-store that end, which closes the period in which it fired, and the new violation begins anew (`_over`).
+as before. Its presence row still says that it was connected after the violation began - its last sign of life is too
+new for the silence, its end too late for the loss the violation is about - so that violation ended: both jobs store
+the end, which closes the period in which it fired, and the new violation begins anew (`_over`). The begin of the
+connection would not do: it is stamped before its commit, so a pass may judge the device after that time and not see it.
+The state of a connection and this past come from one read (`inputs.presences`), and the time of the pass is taken after
+it: a change committed later belongs to the next pass as a whole.
 
 The first event of a hub without any row (a new or a restored database) is judged as well. The pass then stores the
 other rules without data and already ended (`evaluate.unknown`), so the evaluation is shown as unknown until the first
@@ -25,8 +29,8 @@ pass of `alerts.evaluate`.
 Both jobs write the rows of that rule, one after the other (`_turn`): `ROWS_LOCK` comes first, which the long pass waits
 for and the short one only tries, then both try `EVALUATE_LOCK`, the only lock a hub of the release before takes. A
 short pass that finds one of them taken comes back `BUSY_SECONDS` later; a long one leaves the pass out while such a hub
-evaluates. Both take the time and read the rows and the connections after they have the locks, so none stores something
-older over something newer.
+evaluates. Both read the connections, take the time and read the rows after they have the locks, so none stores
+something older over something newer.
 
 After the commit every platform admin gets the frame `platform_alerts` with the times the whole list counts from and
 until (those of its oldest row) and whether the list changed (`changed`): a page reads the list again on a change and
@@ -77,14 +81,15 @@ FRAME = "platform_alerts"
 ADMINS = "SELECT DISTINCT user_id FROM hub.platform_role WHERE role = ANY(%s) AND revoked_seq IS NULL"
 SETTLED = (
     "SELECT d.id::text FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-    " WHERE d.id = ANY(%s::uuid[]) AND CASE WHEN d.state <> 'active' THEN coalesce(d.retired_at, d.updated_at)"
-    " WHEN p.device_id IS NULL THEN d.updated_at ELSE coalesce(p.disconnected_at, p.connected_at) END <= %s"
+    " CROSS JOIN LATERAL (SELECT CASE WHEN d.state <> 'active' THEN coalesce(d.retired_at, d.updated_at)"
+    " WHEN p.device_id IS NULL THEN d.updated_at ELSE coalesce(p.disconnected_at, p.connected_at) END AS at) c"
+    " WHERE d.id = ANY(%s::uuid[]) AND c.at <= %s AND (d.id <> ALL(%s::uuid[]) OR c.at > %s)"
     " AND (d.state <> 'active' OR p.device_id IS NULL OR p.disconnected_at IS NOT NULL OR p.last_heartbeat_at > %s)"
     " ORDER BY d.id"
 )
-"""Of some devices those whose last change is long enough ago: of one that left, when it left; of one that never
-connected, when it was certified; else when its connection began or ended. A silent one has not ended yet: the job
-`stream.presence_expire` ends it and tells so."""
+"""Of some devices those whose last change is long enough ago, and for some of these also after a given time: of one
+that left, when it left; of one that never connected, when it was certified; else when its connection began or ended. A
+silent one has not ended yet: the job `stream.presence_expire` ends it and tells so."""
 
 Rows = Mapping[evaluate.Key, evaluate.Row]
 
@@ -98,21 +103,22 @@ def run(context: Any) -> bool:
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (ROWS_LOCK,))
         if not _turn(connection, EVALUATE_LOCK):
             return False
+        online = context.config.device_online_seconds
+        presences = inputs.presences(connection)
         now = context.clock()
         before = evaluate.load(connection)
-        found = inputs.read(connection, now, context.config)
-        over = _over(connection, before, now)
+        found = inputs.read(connection, now, context.config, inputs.connected(presences, now, online))
+        over = _over(presences, before, now, online)
         rows = evaluate.evaluate(rules.RULES, found, {**before, **over}, now)
         evaluate.store(connection, over.values())
         evaluate.store(connection, rows)
-        online = context.config.device_online_seconds
         missed = _missed(connection, before, over, rows, now, online_seconds=online)
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall()
     wake(ALERTS_JOB)
     for device in missed:
         LOG.warning("metric %s device=%s: the event path did not tell its change", MISSED_METRIC, device)
     changed = evaluate.changed(before, [*over.values(), *rows])
-    _tell(admins, before, rows, changed=changed)
+    _tell(admins, {**before, **over}, rows, changed=changed)
     _wait(rows, now)
     return changed
 
@@ -123,6 +129,8 @@ def run_connections(context: Any) -> bool:
         if not (_turn(connection, ROWS_LOCK) and _turn(connection, EVALUATE_LOCK)):
             wake(CONNECTIONS, after=BUSY_SECONDS)
             return False
+        online = context.config.device_online_seconds
+        presences = inputs.presences(connection)
         now = context.clock()
         before = evaluate.load(connection)
         if not before:
@@ -130,9 +138,8 @@ def run_connections(context: Any) -> bool:
             before = {row.key: row for row in evaluate.unknown(others, now)}
             evaluate.store(connection, before.values())
         own = {key: row for key, row in before.items() if row.rule == rules.DISCONNECTED.id}
-        connected = inputs.connected(connection, now, context.config.device_online_seconds)
-        found = rules.Inputs(None, {}, rules.Devices(connected))
-        over = _over(connection, own, now)
+        found = rules.Inputs(None, {}, rules.Devices(inputs.connected(presences, now, online)))
+        over = _over(presences, own, now, online)
         rows = evaluate.evaluate([rules.DISCONNECTED], found, {**own, **over}, now)
         evaluate.store(connection, over.values())
         evaluate.store(connection, rows)
@@ -140,7 +147,7 @@ def run_connections(context: Any) -> bool:
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall() if changed else []
     if changed:
         wake(ALERTS_JOB)
-    _tell(admins, before, rows, changed=changed)
+    _tell(admins, {**before, **over}, rows, changed=changed)
     _wait(rows, now)
     return changed
 
@@ -152,12 +159,13 @@ def _turn(connection: Any, lock: int) -> bool:
     return bool(free[0])
 
 
-def _over(connection: Any, before: Rows, now: datetime) -> dict[evaluate.Key, evaluate.Row]:
-    """The listed violations that ended although their device may be lost again: it connected after they began (module
-    docstring)."""
-    lost = {device: row for row in _lost(before.values()) if (device := _device(row)) is not None}
-    begun = inputs.begun(connection, lost.keys())
-    ended = [row for device, row in lost.items() if begun.get(device, row.since) > row.since]
+def _over(
+    presences: Mapping[str, inputs.Presence], before: Rows, now: datetime, online_seconds: int
+) -> dict[evaluate.Key, evaluate.Row]:
+    """The listed violations that ended although their device may be lost again: it was connected after they began
+    (module docstring)."""
+    found = ((row, presences.get(_device(row) or "")) for row in _lost(before.values()))
+    ended = [row for row, presence in found if presence is not None and presence.stood(row.since, online_seconds)]
     return {row.key: evaluate.over(row, now) for row in ended}
 
 
@@ -198,16 +206,21 @@ def _device(row: evaluate.Row) -> str | None:
 def _missed(
     connection: Any, before: Rows, over: Rows, rows: Collection[evaluate.Row], now: datetime, *, online_seconds: int
 ) -> list[str]:
-    """The devices that changed without an event (module docstring)."""
-    if (rules.DISCONNECTED.id, evaluate.RULE_ROW) not in before:
+    """The devices that changed without an event (module docstring). Where the list had no room for every lost device,
+    one that is new in it may only have moved up: it counts when its own change is later than the last evaluation."""
+    last = before.get((rules.DISCONNECTED.id, evaluate.RULE_ROW))
+    if last is None:
         return []
-    changed = {_device(row) for row in _lost(before.values())} ^ {_device(row) for row in _lost(rows)}
-    changed |= {_device(row) for row in over.values()}
+    listed = {_device(row) for row in _lost(before.values())}
+    lost = {_device(row) for row in _lost(rows)}
+    changed = (listed ^ lost) | {_device(row) for row in over.values()}
     devices = sorted(device for device in changed if device is not None)
     if not devices:
         return []
-    settled = (now - SETTLES, now - timedelta(seconds=online_seconds))
-    return [device for (device,) in connection.execute(SETTLED, (devices, *settled)).fetchall()]
+    moved = [device for device in devices if device not in listed] if last.reason == rules.MORE_SERIES else []
+    online = now - timedelta(seconds=online_seconds)
+    found = connection.execute(SETTLED, (devices, now - SETTLES, moved, last.evaluated_at, online)).fetchall()
+    return [device for (device,) in found]
 
 
 JOBS = (

@@ -1590,8 +1590,10 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   A connection whose heartbeat stops ends when `stream.presence_expire` ends it, and that is its event.
   The job also wakes itself at the moment a pending row has lasted the rule's `for`.
   A device that connects and is lost again before a pass ends its older violation all the same: the period in which it fired is kept, and the new violation waits for the whole `for` again.
-  On an empty or restored database the first event is judged too; until the first pass over every rule the others are `no_data` and ended, so the evaluation counts as unknown.
+  A pass reads each connection once, so a change committed while it runs belongs to the next pass as a whole.
+  On an empty or restored database the first event is judged too; until the first pass over every rule the others are `no_data` and ended, so the evaluation counts as unknown, while the state of the device itself is shown.
 - The pass once a minute is the safety net for the connections: a device that was certified, left or changed its connection and that it finds 15 s or more later is logged as a defect, `metric agent_alert_connection_missed_total` with the ID of the device.
+  With more than 20 lost devices one that only moves up in the list, and did not change since the last evaluation, is none.
 
 **Inputs.**
 

@@ -133,8 +133,10 @@ Decision:
 2. An event with an audit row of its own shares a part when the device reports its own sessions with it (`JOINING_KINDS`).
    A `ci.check`, a prompt, a task field and every unknown kind still stand only beside events.
 3. A step may name a result event that stands before it in the same part.
-4. A push with an item that takes the audit lock, an event included, and a registration of an operation wait for their turn before they take a thread or a connection (`agent_hub.audit.turns`).
-   The other calls that take this lock have no turn.
+4. A push with an item whose kind may append an audit row, an event included, and a registration of an operation wait for their turn before they take a thread or a connection (`agent_hub.audit.turns`).
+   At most two such pushes and three registrations run at a time per event loop, the steps of a start sent ahead (next amendment) counted among the registrations; the other calls that take this lock have no turn.
+   Any other push begins without a turn, and that one of its items is refused, which leaves an audit row too, shows only while it runs.
+   It takes the lock for that row without waiting; while another transaction holds the lock the part is rolled back, and the push gives its thread and its connection back and goes on with that part in its turn.
 5. The tasks of the reported steps are settled once a part, after its last item, and a step sends its statements in two pipelines.
    Every answer the hub waits for behind the audit lock also costs a wait for the interpreter, so the lock is held for fewer of them.
    A task whose operation begins and ends in one part keeps no transition in between.
