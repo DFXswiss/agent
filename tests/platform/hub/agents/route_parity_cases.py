@@ -145,7 +145,8 @@ def work(stage: Stage) -> None:
 def events(stage: Stage) -> None:
     """Sealed settings and profiles of the workgroup and of the organization."""
     scene, actor = stage.scene, stage.actor
-    scene.post(actor, scene.wg_event(actor, "settings.workgroup"))
+    named = merge_constraints_suite.ref_of(merge_constraints_suite.body())
+    scene.post(actor, scene.wg_event(actor, "settings.workgroup", ref=named))
     scene.post(actor, scene.org_event(actor, "wg.profile", wg=scene.wg), scene.org_event(actor, "org.profile"))
 
 
@@ -155,7 +156,7 @@ def merge_constraints(stage: Stage) -> None:
     applies to its own merges. Then the constraints of settings the person saved with another client."""
     scene, actor, suite = stage.scene, stage.actor, merge_constraints_suite
     for author, criteria in ((actor, {"checks_green": True}), (stage.person, {"github_approvals": 1})):
-        event = scene.wg_event(author, "settings.workgroup")
+        event = scene.wg_event(author, "settings.workgroup", ref=suite.ref_of(suite.body(merge_criteria=criteria)))
         scene.post(author, event)
         ident = event["header"]["id"]
         [(seq,)] = scene.rows("SELECT scope_seq FROM hub.event WHERE id = %s", ident)

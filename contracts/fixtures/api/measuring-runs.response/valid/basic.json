@@ -18,6 +18,10 @@
         "at": "2026-12-26T14:55:00.000Z",
         "reason": "not_placed"
       },
+      "stands_failed": {
+        "since": "2026-12-26T14:56:00.000Z",
+        "reason": "check_violation"
+      },
       "vms": {
         "waiting": 1,
         "placed": 1,

@@ -101,6 +101,7 @@ export const WORK_STEPS = [
   'rounds_pause',
   'session_asked',
   'review_waits_device',
+  'review_refused',
   'parked',
   'session_busy',
   'session_paused',

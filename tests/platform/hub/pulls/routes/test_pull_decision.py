@@ -17,7 +17,6 @@ from agent_hub import features
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.pulls import read, review_source
-from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -85,11 +84,12 @@ class Recorder:
 
 
 def test_the_statement_off_is_the_one_before_and_on_adds_only_the_join_by_key() -> None:
-    """Off, the route runs `PULL`, which reads of the decision only what holds the merge (`review_source.held_by`); on,
-    it runs one statement as well, `PULL` with the decision's columns and its join by the primary key
+    """Off, the route runs `PULL`, which reads what holds the merge from the row itself and no decision (KONZEPT E-101);
+    on, it runs one statement as well, `PULL` with the decision's columns and its join by the primary key
     `(repo_id, number)` and nothing else."""
-    assert read.PULL.count("core_pull_decision") == 1
-    assert review_source.held_by() in read.PULL
+    assert "core_pull_decision" not in read.PULL
+    assert "%(now)s" not in read.PULL
+    assert review_source.SHOWN["merge_hold"] in read.PULL
     assert read.PULL == read.PULL_SELECT + read.PULL_FROM + read.PULL_WHERE
     with_decision = (read.PULL_SELECT, ", ", read.DECISION_COLUMNS, read.PULL_FROM, JOIN, read.PULL_WHERE)
     composed = "".join(with_decision)
@@ -97,7 +97,7 @@ def test_the_statement_off_is_the_one_before_and_on_adds_only_the_join_by_key() 
     for decision, statement in ((False, read.PULL), (True, read.PULL_DECISION)):
         connection = Recorder()
         with pytest.raises(HubError):
-            read.pull(connection, UUID(int=1), UUID(int=2), "dfxswiss/agent", 1, now=FIXED_NOW, decision=decision)
+            read.pull(connection, UUID(int=1), UUID(int=2), "dfxswiss/agent", 1, decision=decision)
         assert connection.statements == [statement]
 
 

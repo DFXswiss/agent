@@ -19,7 +19,7 @@ It asks for the answer of `form=2`, in which `person` has another meaning:
 - `person` with `wg` is that person in that workgroup, as with `form=2`; `none` and `hidden` with `wg` are `400 request_invalid` at `/person`.
 - `hidden` says how many such pull requests there are and lists them with `task_hidden`, as the list without a filter does; it names no person, task or workgroup.
 - `form=2` is answered as before: a person without `wg` is that person in the default workgroup, and `none` is known to `open-all` alone.
-- `open-history` keeps `form=2` and refuses `form=3` with `400 request_invalid` at `/form`: its points are stored per person and workgroup.
+- `open-history` answers `form=3` since [PULLS-COURSE](PULLS-COURSE.md), in a form of its own; the points of its `form=2` are stored per person and workgroup.
 
 ## `GET /v1/orgs/{org}/pulls/open-counts`
 

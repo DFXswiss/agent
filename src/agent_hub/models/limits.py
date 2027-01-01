@@ -102,7 +102,8 @@ that shows the access free). A newer fact sets `ended_at` and names itself in `e
 `version`; NULL for an end made before the column existed and for the end of an own subscription's block by its stored
 record). Nothing is deleted (E-66).
 
-**A new version of an own subscription** ends its blocks (`renewed`), and its `exhausted` marks - of a streak and of a
+**A new version of an own subscription** ends its blocks (`renewed`) - they hold no more from its commit on, also while
+their end is not written yet (`_RENEWING`) -, and its `exhausted` marks - of a streak and of a
 provider's `retry_after` alike, with `ended_by` `version`, in the transaction of the record's write (`renewed_marks`) -
 unless the hub can tell that the new version is a login of the same account (a renewal of the stored login by its
 device, or an upload that names the account the current version was named with,
@@ -214,9 +215,10 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents.combinations import PROGRAM_FAMILIES
+from agent_hub.agents.combinations import PROGRAM_FAMILIES, SUBSCRIPTION, find
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.subscription_kinds import SUBSCRIPTIONS, SubscriptionKind
 
 Connection = psycopg.Connection[Any]
 FULL = 100.0
@@ -378,6 +380,27 @@ class Limit:
     (`MODEL_NOT_SERVED`); None for every other limit, which holds for every session."""
 
 
+def _login_key(entry: SubscriptionKind) -> str:
+    """`own_key` of the own login of a registered kind, without its owner: which families have a key of their own says
+    the one table of the combinations (`Combination.further`)."""
+    combination = find(entry.program, entry.family, SUBSCRIPTION)
+    assert combination is not None  # every registered kind is a combination
+    return own_key("", entry.family if combination.further else None)
+
+
+_RENEWING = (
+    "l.kind = 'blocked' AND EXISTS (SELECT 1 FROM hub.access_pending p WHERE p.decided_at IS NULL"
+    " AND p.occasion = 'credential' AND NOT p.removed AND p.record_id IS NULL"
+    " AND p.user_id = CASE WHEN starts_with(l.access_key, '" + OWN + "') THEN right(l.access_key, 36)::uuid END"
+    " AND l.created_at <= p.requested_at AND l.access_key = CASE p.kind"
+    + "".join(f" WHEN '{entry.kind}' THEN '{_login_key(entry)}'" for entry in SUBSCRIPTIONS)
+    + " END || p.user_id::text)"
+)
+"""The limit `l` is a block of an own subscription that a login stored since has ended, while the worker of
+`hub.access_pending` has not written that end yet (`renewed`): the open row of the login, by `access_pending_user_open`.
+The end counts from the commit of the login, for every reader and without a lock, so no request writes it: the end goes
+with a task row and an audit row per session that ran on through the block (#4724). A block kept after the login holds.
+The worker ends the blocks in a transaction before the one that closes the row, so a block never holds in between."""
 _ACTIVE = (
     "SELECT l.access_key, l.kind, l.at, l.until, l.model, l.device_id,"
     " CASE WHEN l.kind = 'runner_refused' AND l.reason = '" + MODEL_NOT_SERVED + "' THEN l.session_id END"
@@ -385,7 +408,8 @@ _ACTIVE = (
     " LEFT JOIN hub.credential c ON c.id = CASE WHEN l.access_key ~ %(record)s THEN l.access_key::uuid END"
     " WHERE l.access_key = ANY(%(keys)b) AND l.ended_at IS NULL AND l.at <= %(now)s"
     " AND (l.until IS NULL OR l.until > %(now)s)"
-    " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text) ORDER BY l.access_key, l.at, l.id"
+    " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text)"
+    " AND NOT (" + _RENEWING + ") ORDER BY l.access_key, l.at, l.id"
 )
 """The limits that hold for some keys. The keys go in psycopg's binary format (`%b`), here and in the other statements
 the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `assigned.COUNT`,
@@ -671,16 +695,17 @@ def carry_back(connection: Connection, record: UUID, key: str, now: datetime) ->
 
 
 _RENEWS = (
-    "SELECT EXISTS (SELECT 1 FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
-    " AND created_at <= %s)"
+    "SELECT DISTINCT session_id FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
+    " AND created_at <= %s ORDER BY session_id"
 )
-"""Whether `renewed` would end a block (`renews`)."""
+"""The sessions of the blocks `renewed` would end (`renews`)."""
 
 
-def renews(connection: Connection, owner: UUID | str, family: str | None, *, stored: datetime) -> bool:
-    """Whether the own subscription stored at `stored` ends a block (`renewed`), read without a lock."""
-    [(found,)] = connection.execute(_RENEWS, (own_key(owner, family), stored)).fetchall()
-    return bool(found)
+def renews(connection: Connection, owner: UUID | str, family: str | None, *, stored: datetime) -> list[UUID]:
+    """The sessions whose refusals made the blocks the own subscription stored at `stored` ends (`renewed`), by ID, read
+    without a lock; none when it ends no block."""
+    rows = connection.execute(_RENEWS, (own_key(owner, family), stored)).fetchall()
+    return [UUID(str(row[0])) for row in rows]
 
 
 def renewed(
