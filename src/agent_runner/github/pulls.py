@@ -470,7 +470,7 @@ def _session_of(ctx: OperationContext) -> str | None:
 
 
 async def _own(
-    ctx: OperationContext, client: GitHubClient, pull: dict[str, Any], repo: str, head: str, base: str
+    ctx: OperationContext, client: GitHubClient, pull: dict[str, Any], *, repo: str, head: str, base: str
 ) -> bool | list[str]:
     """The session opened `pull` itself (module docstring); undecided, the rows of the `POST`s that may have, where
     another session of the same account may have opened it (`creations.judge`)."""
@@ -509,7 +509,7 @@ def _opened_nothing(error: GitHubError) -> bool:
 
 
 async def _send(
-    ctx: OperationContext, client: GitHubClient, repo: str, head: str, base: str, body: dict[str, object]
+    ctx: OperationContext, client: GitHubClient, body: dict[str, object], *, repo: str, head: str, base: str
 ) -> GitHubResponse:
     """`POST /repos/{repo}/pulls`, kept before it leaves and with how it ended (`operations.creations`): without that
     row it is not sent."""
@@ -553,10 +553,9 @@ async def _open_pull(
 ) -> dict[str, Any] | None:
     """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`, `existing`
     unless the session opened it itself; an undecided one is `existing` with the device-only `undecided_by`
-    (`operations.creations`). The session's own creation
-    found again (an earlier attempt's answer was lost) gets the page line its creation would have written (`page_line`,
-    PR-2279, from the text GitHub's list names); a pull request somebody else opened is left as it is - the hub's job
-    `pulls.page_link` (#2319) writes its line."""
+    (`operations.creations`). The session's own creation found again (an earlier attempt's answer was lost) gets the
+    page line its creation would have written (`page_line`, PR-2279, from the text GitHub's list names);
+    a pull request somebody else opened is left as it is - the hub's job `pulls.page_link` (#2319) writes its line."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
@@ -566,7 +565,7 @@ async def _open_pull(
         return None
     pull = ops.obj(answer.data[0])
     found = _created(pull, True)
-    own = await _own(ctx, client, pull, repo, head, base)
+    own = await _own(ctx, client, pull, repo=repo, head=head, base=base)
     if isinstance(own, list):
         found[creations.UNDECIDED] = own
     elif own:
@@ -591,7 +590,7 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     if "body" in params:
         body["body"] = params["body"]
     try:
-        answer = await _send(ctx, client, repo, head, base, body)
+        answer = await _send(ctx, client, body, repo=repo, head=head, base=base)
     except GitHubError as error:
         if error.kind != "unprocessable" or isinstance(error, TextRefused | ReadyRefused):
             # a refused text (ADR-657) reaches the session as `params_invalid`, a create the Ready rule refused

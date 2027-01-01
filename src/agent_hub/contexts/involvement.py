@@ -33,9 +33,9 @@ the key share of its task's row by then (the foreign key), which no writer of th
 at once as `adopted`, also while it does not know yet which of its sessions opened it, and the same operation once more
 as `created` when it knows (the runner's `operations.creations`). The row of the same session, operation and pull
 request (its tag, or one of `aliases` after a rotation of the key) then takes the role `created` (`hub.row_history`
-keeps the row before), a core repository's pull request gets one more task link of that role, and the change is audited like a
-new row. Only from `adopted` to `created`: every other pair stays `409 id_conflict`, and the same request again is
-`replayed`.
+keeps the row before), a core repository's pull request gets one more task link of that role, and the change is audited
+like a new row. Only from `adopted` to `created`: every other pair stays `409 id_conflict`, and the same request again
+is `replayed`.
 
 **A release pull request** (`register_release`, `release` true; ADR-4675, the runner's op `release`): the CI controller
 of the device opened it by a release rule, so no operation created it. The session is the one of the repository's fixed
@@ -295,7 +295,9 @@ def register(
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
         (operation_id, session.wg_id, epoch, tag, session.task_id, session.session_id, role, sealed, operation[3], now),
     ).fetchone()
-    raised = stored is None and role == "created" and _raise(connection, session, operation_id, [(epoch, tag), *aliases])
+    raised = (
+        stored is None and role == "created" and _raise(connection, session, operation_id, [(epoch, tag), *aliases])
+    )
     if stored is None and not raised:
         _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
         return True

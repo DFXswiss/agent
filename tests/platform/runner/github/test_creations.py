@@ -175,9 +175,7 @@ def test_a_post_whose_end_was_never_kept_counts_for_the_time_of_one_request(stor
         async with world(store_dsn) as w:
             mine, start = uuid7(), datetime.now(UTC)
             async with session(w.env.context.pool) as conn:
-                await creations.begin(
-                    conn, operation_id=uuid7(), session_id=mine, repo="O/R", head="h", base="main"
-                )
+                await creations.begin(conn, operation_id=uuid7(), session_id=mine, repo="O/R", head="h", base="main")
             w.open = [pull(start + timedelta(seconds=60))]
             assert "existing" not in await w.run(mine)
             w.open = [pull(start + timedelta(seconds=creations.SENT_SPAN_S + creations.OWN_SKEW_S + 10))]

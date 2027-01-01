@@ -1609,10 +1609,10 @@ async def own_creation(conn: AsyncConnection[Any], operation_id: str) -> bool:
 
 
 async def still_adopted(conn: AsyncConnection[Any], operation_id: str) -> bool:
-    """Whether the operation a round registered as adopted is an adoption still; False once `operations.creations.settle`
-    made it its session's creation while the registration was on its way. The row's share lock, held until the caller's
-    transaction stored the registration's state, orders the two: `settle` then finds that state and makes it due again,
-    or this read finds what it decided."""
+    """Whether the operation a round registered as adopted is an adoption still; False once
+    `operations.creations.settle` made it its session's creation while the registration was on its way.
+    The row's share lock, held until the caller's transaction stored the registration's state, orders the two: `settle`
+    then finds that state and makes it due again, or this read finds what it decided."""
     cur = await conn.execute(
         f"SELECT {ADOPTED} FROM runner.operation o WHERE o.id = %s FOR SHARE OF o", (operation_id,)
     )

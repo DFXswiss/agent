@@ -549,9 +549,10 @@ def test_a_find_of_somebody_else_s_task_counts_before_it_is_decided_who_opened_i
     assert involve(ops, session, created, "created", pull=pull(NEW_PULL)) == (200, {"replayed": False})
     assert exempt(checkpoints, repo_id, owner) == OWNERS
     task, other = ops.session()
-    ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", ops.scene.reader.id, task)
     found = done(ops, other, "github.create_pull_request")
-    assert involve(ops, other, found, "adopted", pull=pull(NEW_PULL)) == (200, {"replayed": False})
-    assert exempt(checkpoints, repo_id, owner) == ADMINS
-    assert involve(ops, other, found, "created", pull=pull(NEW_PULL)) == (200, {"replayed": False})
-    assert exempt(checkpoints, repo_id, owner) == NOBODY
+    for role, expected in (("adopted", ADMINS), ("created", NOBODY)):
+        # the scene's one device writes for its owner; the task is the member's while the exemption is read
+        ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", owner, task)
+        assert involve(ops, other, found, role, pull=pull(NEW_PULL)) == (200, {"replayed": False})
+        ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", ops.scene.reader.id, task)
+        assert exempt(checkpoints, repo_id, owner) == expected

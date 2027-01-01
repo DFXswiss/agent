@@ -126,13 +126,14 @@ SETTLE = (
     " judged AS (SELECT u.id, COALESCE(bool_or(p.outcome = 'opened' AND to_jsonb(p.pull_id) = u.pull_id), false) AS"
     " taken, bool_and(COALESCE(p.outcome IN ('refused', 'opened'), false)) AS final FROM undecided u"
     " CROSS JOIN LATERAL jsonb_array_elements_text(u.posts) AS b(id)"
-    " LEFT JOIN runner.creation_post p ON p.id = b.id::uuid GROUP BY u.id)"
+    " LEFT JOIN LATERAL (SELECT c.operation_id, c.outcome, c.pull_id FROM runner.creation_post c"
+    " WHERE c.id = b.id::uuid LIMIT 1) p ON true GROUP BY u.id)"
     " UPDATE runner.operation t SET result = CASE WHEN j.taken THEN t.result - 'undecided_by'"
     " ELSE t.result - 'existing' - 'undecided_by' END FROM judged j WHERE t.id = j.id AND (j.taken OR j.final)"
     " RETURNING t.id::text, j.taken"
 )
-"""The undecided finds whose every named row is decided (module docstring). A row that is gone, or whose answer was lost,
-decides nothing."""
+"""The undecided finds whose every named row is decided (module docstring). A row that is gone, or whose answer was
+lost, decides nothing. Each row is read by its key (the `LIMIT` keeps the planner from joining the whole table)."""
 AGAIN = tuple(
     f"UPDATE runner.{table} SET state = 'pending', next_at = NULL, updated_at = now()"
     " WHERE operation_id = ANY(%s::uuid[]) AND state IN ('pending', 'done')"
