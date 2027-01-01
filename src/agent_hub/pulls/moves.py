@@ -6,9 +6,9 @@ not tell whether it moved since: it may have moved away and back. So every move 
 before it in the repository, whether the hub lists the branch or not, and whether it lists the repository or not:
 
 - `move`: a delivered push to the branch (`handoff._push`, `handoff._move_unlisted`), or a head the reconciliation found
-  elsewhere (`store.write_branch`), under the lock of the repository's heads (`locks.lock_heads`), held until the commit:
-  so the numbers become visible in their order. To list or unlist a branch or its repository is no move: the branch
-  stands where it stood, and a push meanwhile has its own number;
+  elsewhere (`store.write_branch`), under the lock of the repository's heads (`locks.lock_heads`), held until the
+  commit: so the numbers become visible in their order. To list or unlist a branch or its repository is no move:
+  the branch stands where it stood, and a push meanwhile has its own number;
 - `newest`: the largest number, noted before the first request of a read or a reconciliation;
 - `since`: which branches moved after it, read under the same lock before the answer is written. A push whose
   transaction had not committed when `newest` read gets a larger number, so it counts as a move: a read too many, never
