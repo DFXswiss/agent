@@ -40,7 +40,7 @@ from fastapi import Query, Request
 from agent_hub.audit.chain import append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
-from agent_hub.automerge import hubdecide
+from agent_hub.automerge import asked, hubdecide
 from agent_hub.central import store as central
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.db import snapshot
@@ -135,14 +135,14 @@ def _create(
     context: HubContext, principal: Principal, org: UUID, body: PersonActBody, used: UUID | None
 ) -> dict[str, Any]:
     fields = body.model_dump(exclude=(set(COMMON) | {"node_id"}) - {"act"})
-    asked = store.Asked(**{**fields, "repo": body.repo.lower()})
+    wanted = store.Asked(**{**fields, "repo": body.repo.lower()})
     with context.pool.connection() as connection, connection.transaction():
         org_rights.require(connection, cast(UUID, principal.principal_id), org_rights.ORG_MEMBER, org_id=org)
         envelope = _sealed(connection, principal, body, used)
         made, request = store.create(
             connection,
             _scope(context, cast(UUID, principal.principal_id), org),
-            asked,
+            wanted,
             body.passed_over,
             envelope,
             root_key=context.config.platform_root_key,
@@ -227,8 +227,11 @@ def _name(context: HubContext, principal: Principal, body: AccountBody) -> dict[
         if session_agent(connection, principal):
             raise HubError("mode_needs_instruction")
         device_requests.lock_user(connection, user)
-        if not rights.name(connection, user, body.account_id, now):
+        named = rights.name(connection, user, body.account_id, now)
+        if not named:
             unchanged()
+    if named:
+        asked.every()  # after the commit: whose the pull requests of this account are, in every organization
     return {}
 
 
@@ -244,7 +247,9 @@ def _ask(context: HubContext, device: UUID, request: UUID, body: AskBody) -> dic
     kept = switches(context.config.features)
     with context.pool.connection() as connection, connection.transaction():
         row = device_requests.asked_write(connection, device, request, now, kinds=(store.KIND,), root_key=root)
-        return store.ask(connection, row.id, body.account_id, record, switches=kept, now=now)
+        answer = store.ask(connection, row.id, body.account_id, record, switches=kept, now=now)
+    asked.every()  # after the commit: the executor may have confirmed the account (`rights.confirm`)
+    return answer
 
 
 @router.post(ASK, auth="device", right="device_addressed")
@@ -271,6 +276,7 @@ def _prove(context: HubContext, principal: Principal, request: UUID, body: Proof
             raise HubError("forbidden")
         rights.prove(connection, row.user_id, body.account_id, b64u_decode(body.record_sig, 64), now)
         append_audit(connection, audit)  # last: it holds the audit lock until the commit
+    asked.every()  # after the commit: the account is confirmed, and one confirmed twice counts for nobody
     return {}
 
 
