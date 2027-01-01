@@ -91,7 +91,7 @@ def test_a_refused_item_runs_its_part_again_with_savepoints(
         (4, "ok", None),
         (5, "ok", None),
     ]
-    assert [row["detail"]["origin_seq"] for row in outbox.rejected_audit()] == [3]
+    assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [3]
     [frame] = frames(published, "session")
     assert frame["usage"]["requests"] == 3  # items 1, 2 and 5, each once
 
