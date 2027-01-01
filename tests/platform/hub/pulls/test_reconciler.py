@@ -7,8 +7,9 @@ import asyncio
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -19,8 +20,9 @@ import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import github_access
-from agent_hub.db.pool import open_pool
+from agent_hub.db.pool import open_pool, transaction
 from agent_hub.pulls import reader, reconciler, store, told
+from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import PULL_QUERY
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.reconciler import REACH_SECONDS, Reconciler
@@ -396,22 +398,16 @@ def test_the_earlier_of_two_overlapping_reconciliations_writes_nothing_over_the_
     assert scene.one(marked, repo.id)[0] == began + timedelta(seconds=1)
 
 
-@pytest.mark.parametrize("drops", [1, 2])
-def test_a_dropped_reconciliation_is_repeated_at_once_and_only_once(
-    two: Two, monkeypatch: pytest.MonkeyPatch, drops: int
-) -> None:
-    """The later one that covers it may fail or be held after its first page. A repeat that is dropped as well waits its
-    period, so two readers never drive each other."""
-    scene, job, repo = two.scene, two.job, two.scene.repo()
-    for _ in range(4):
-        two.both()
-    scene.clock.advance(60)
-    answers, left = job._answers, [drops]
+def lists(scene: Scene, since: int) -> int:
+    """How often GitHub was asked for the list of the repository since its query number `since`."""
+    asked = [variables for operation, variables in scene.github.queries[since:] if operation == "reconcile"]
+    return sum(f"{variables['owner']}/{variables['name']}".lower() == NAME for variables in asked)
 
-    def later() -> None:
-        scene.clock.advance(1)
-        reading = scene.reader
-        reading.loop.run_until_complete(reading.reconcile(scene.context, repo))
+
+def overtake(two: Two, monkeypatch: pytest.MonkeyPatch, later: Callable[[], None], times: int = 1) -> None:
+    """The next `times` reconciliations of the repository by the job get their first page, and `later` runs before they
+    write it."""
+    repo, answers, left = two.scene.repo(), two.job._answers, [times]
 
     async def overtaken(context: Any, of: store.Repo, *args: Any, **kwargs: Any) -> Any:
         found = await answers(context, of, *args, **kwargs)
@@ -420,25 +416,144 @@ def test_a_dropped_reconciliation_is_repeated_at_once_and_only_once(
             await asyncio.to_thread(later)
         return found
 
-    monkeypatch.setattr(job, "_answers", overtaken)
+    monkeypatch.setattr(two.job, "_answers", overtaken)
+
+
+def intervals(scene: Scene, second: Callable[[], None]) -> tuple[int, int]:
+    """The list requests of the repository in the two intervals of 60 seconds from now on, with a pass every second."""
+    found = []
+    for _ in range(2):
+        count, end = len(scene.github.queries), scene.clock() + timedelta(seconds=60)
+        while scene.clock() < end:
+            second()
+        found.append(lists(scene, count))
+    return found[0], found[1]
+
+
+@pytest.mark.parametrize(("event", "asked"), [(False, 1), (True, 2)])
+def test_the_one_reader_asked_once_an_interval_and_once_for_an_event(scene: Scene, event: bool, asked: int) -> None:
+    """What the reconciliation cost in the job `pulls.read`, for an unchanged repository of one page: the measure of the
+    test after this one."""
+    for _ in range(4):
+        scene.run(0)
+        scene.clock.advance(1)
+    scene.clock.advance(56)
+    if event:
+        scene.queue.enqueue(Key.repo(scene.repo().id), "issues")
+
+    def second() -> None:
+        scene.run(0)
+        scene.clock.advance(1)
+
+    assert intervals(scene, second) == (asked, 1)
+
+
+@pytest.mark.parametrize(("processes", "overlap", "asked"), [(1, False, 1), (1, True, 2), (2, True, 2)])
+def test_an_unchanged_repository_costs_no_more_list_requests_than_before(
+    two: Two, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, processes: int, overlap: bool, asked: int
+) -> None:
+    """One request an interval. Where the page of an event (one process) or the reconciliation of a second process with
+    connections of its own overtakes the job's, each has sent its own request, and the dropped one is not repeated,
+    since the later one completed."""
+    scene, job, repo = two.scene, two.job, two.scene.repo()
+    for _ in range(4):
+        two.both()
+    scene.clock.advance(56)
+    beside = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
+    context = SimpleNamespace(**{**vars(scene.context), "pool": beside}) if processes == 2 else scene.context
+    other = Reconciler(scene.reader.app, queue=DirtyQueue(clock=scene.now), beside=True)
+    reading = other if processes == 2 else scene.reader
+    completed: list[datetime] = []
+
+    def later() -> None:
+        scene.clock.advance(1)
+        completed.append(scene.clock())
+        reading.loop.run_until_complete(reading.reconcile(context, repo))
+
+    if overlap:
+        overtake(two, monkeypatch, later)
+    try:
+        assert intervals(scene, two.both) == (asked, 1)
+    finally:
+        other.loop.run_until_complete(other.loop.shutdown_default_executor())
+        beside.close()
+    assert len(completed) == int(overlap)
+    assert (job.dropped, job.repeated) == ({}, set())
+
+
+def test_a_dropped_reconciliation_waits_for_what_the_later_one_found(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The later one found a difference no event had brought and has not read it yet: it is neither lost nor is the list
+    read again for it."""
+    scene, job, repo = two.scene, two.job, two.scene.repo()
+    for _ in range(4):
+        two.both()
+    scene.clock.advance(60)
+    change(scene, 12, "Found by the later one", event=False)
+    reading = scene.reader
+
+    def later() -> None:
+        scene.clock.advance(1)
+        reading.loop.run_until_complete(reading.reconcile(scene.context, repo))
+
+    overtake(two, monkeypatch, later)
+    count = len(scene.github.queries)
+    for _ in range(3):
+        reconciler.reconcile(scene.context)
+        scene.clock.advance(1)
+    assert (lists(scene, count), set(job.dropped)) == (2, {repo.id})
+    scene.run()  # the later one's read completes it
+    assert scene.pull(12, "title") == ("Found by the later one",)
+    reconciler.reconcile(scene.context)
+    assert (lists(scene, count), job.dropped, job.repeated) == (2, {}, set())
+
+
+@pytest.mark.parametrize("drops", [1, 2])
+@pytest.mark.parametrize("ends", ["failed", "refused", "unfinished"])
+def test_a_dropped_reconciliation_is_repeated_once_when_the_later_one_did_not_complete(
+    two: Two, monkeypatch: pytest.MonkeyPatch, ends: str, drops: int
+) -> None:
+    """The later one failed after its first page, GitHub refused it the repository, or it says nothing any more (its
+    process ended). The first two are repeated in the next pass, the last after `COVERED_SECONDS`. A repeat that is
+    dropped as well waits its period, so two readers never drive each other."""
+    scene, job, repo = two.scene, two.job, two.scene.repo()
+    for _ in range(4):
+        two.both()
+    scene.clock.advance(61)
+    reading = scene.reader
+
+    def unfinished(*_args: Any) -> None:
+        if ends == "failed":
+            raise GitHubAppError("unavailable", 502)
+
+    def later() -> None:
+        scene.clock.advance(1)
+        if ends == "refused":
+            with transaction(scene.context.pool) as connection:
+                store.set_read_error(connection, repo, "forbidden", scene.clock())
+            return
+        work = partial(reading.reconcile, scene.context, repo)
+        reading.loop.run_until_complete(reading._guarded(scene.context, work, repo, set()))
+
+    monkeypatch.setattr(reading, "_listed_all", unfinished)
+    overtake(two, monkeypatch, later, times=drops)
     count = len(scene.github.queries)
 
-    def second() -> int:
-        """One pass a second later: how often GitHub was asked for the list of the repository since the start."""
-        scene.clock.advance(1)
+    def after(seconds: float) -> int:
+        scene.clock.advance(seconds)
         reconciler.reconcile(scene.context)
-        asked = [variables for operation, variables in scene.github.queries[count:] if operation == "reconcile"]
-        return sum(f"{variables['owner']}/{variables['name']}".lower() == NAME for variables in asked)
+        return lists(scene, count)
 
-    assert second() == 2  # its own first page, and the later one's
-    assert second() == 2 + drops  # the repeat, and the later one's beside it
-    repeated = scene.clock()
-    assert second() == 2 + drops
-    marked = "SELECT reconciled_at FROM hub.core_repo WHERE id = %s"
-    assert scene.one(marked, repo.id) == (repeated,)
-    assert job.repeated == set()
-    scene.clock.advance(60)
-    assert second() == 3 + drops
+    each = 1 if ends == "refused" else 2  # the job's own request, and the later one's where it sent one
+    assert after(0) == each
+    if ends == "unfinished":
+        assert after(reader.COVERED_SECONDS - 1) == each
+    assert after(1) == (each + 1 if drops == 1 else 2 * each)  # the repeat, and the later one's beside it
+    repeated, asked = scene.clock(), lists(scene, count)
+    assert after(reader.COVERED_SECONDS) == asked
+    assert (job.dropped, job.repeated) == ({}, set())
+    marked = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id)
+    assert (marked == (repeated,)) is (drops == 1)
+    assert after(30) == asked + 1
 
 
 def test_a_dropped_page_an_event_asked_for_is_not_repeated(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -462,7 +577,7 @@ def test_a_dropped_page_an_event_asked_for_is_not_repeated(two: Two, monkeypatch
     assert marked == (scene.clock(),)
     scene.run(1)
     assert scene.operations()[count:] == ["reconcile", "reconcile"]
-    assert (scene.reader.due, scene.reader.repeated) == ({}, set())
+    assert (scene.reader.due, scene.reader.dropped, scene.reader.repeated) == ({}, {}, set())
 
 
 def test_the_first_page_locks_the_heads_of_the_branches_before_the_repository(

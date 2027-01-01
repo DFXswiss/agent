@@ -11,7 +11,7 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `reader_reset_at`, `not_configured`), written only when it changed.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
 - `superseded`: whether a reconciliation that began later has written the repository already; the first page of the
-  earlier one then writes nothing (ADR-4716 section 4).
+  earlier one then writes nothing (ADR-4716 section 4). `covered`: how that later one ended.
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
@@ -203,6 +203,19 @@ def superseded(connection: Any, repo: Repo, began: datetime) -> bool:
     other writers' rows pass (`agent_hub.pulls.locks`, 2)."""
     row = connection.execute("SELECT read_at FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE", (repo.id,)).fetchone()
     return bool(row and row[0] and row[0] > began)
+
+
+def covered(connection: Any, repo_id: UUID, began: datetime) -> bool | None:
+    """How the later reconciliation ended that dropped the one begun at `began` (`superseded`): True when it is complete
+    (`write_reconciled`), False when GitHub refused the repository or a read of it failed since, None while it says
+    neither. The row answers, since the later one may run in another process. A repository that is gone is covered."""
+    row = connection.execute(
+        "SELECT reconciled_at >= %s, read_error IS NOT NULL OR read_failure_at >= %s FROM hub.core_repo WHERE id = %s",
+        (began, began, repo_id),
+    ).fetchone()
+    if row is None or row[0]:
+        return True
+    return False if row[1] else None
 
 
 _CLEARED = "".join(

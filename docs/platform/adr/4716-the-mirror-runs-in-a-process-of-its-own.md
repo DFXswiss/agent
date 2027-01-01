@@ -89,7 +89,10 @@ Each part that lived in the memory of one process, and its form between two:
 - **No older answer over a newer one.**
   Two reconciliations of one repository can overlap: at a takeover, and when an event asks the hub's reader for a page while the lane reads one.
   What each writes of the repository, its branches and its lists is ordered by the time its read began (`hub.core_repo.read_at`): under the lock of the repository's row, a first page whose read began before that of the stored one writes nothing, and that reconciliation ends there without a mark, because the later one covers it (`store.superseded`).
-  The later one can still fail or be held after its first page, so the lane reconciles the repository again in its next pass; a repeat that is dropped as well waits its period, so two readers never drive each other.
+  The later one can still fail or be held after its first page, so the lane looks in each following pass how it ended (`store.covered`).
+  Complete, it has read everything the dropped one would have, and GitHub is not asked again.
+  When a read of the repository failed since, or nothing is known after 30 seconds (a process that ended, a hold), the lane reconciles the repository again at once.
+  A repeat that is dropped as well waits its period, so two readers never drive each other.
   The read errors and the recorded failures follow the same rule, each by the start of its own read: a failure after the first page of the same reconciliation is recorded.
   Nothing waits for the other reader, only for the row during its short write.
   The proofs of the default branch's ancestry keep their own rule: an older answer never confirms anything, and a break it shows still counts, which is the safe side.
@@ -103,7 +106,10 @@ Each part that lived in the memory of one process, and its form between two:
 
 **The quota.**
 Of two readers that want the same pull request one asks.
-Where two reconciliations of one repository overlap, the dropped one is repeated once, which reads the repository's list one more time.
+An unchanged repository whose list has one page costs one list request per interval, as before.
+Where two reconciliations of it overlap, each has sent its own, two in that interval: as many as the one reader sent before when an event asked for the page beside the interval, or when a restarted hub read every repository anew.
+The dropped one is not repeated when the later one completed.
+Only where the later one failed or did not complete is the list read one more time.
 Apart from that, moving the reconciliation sends no other request than before.
 A second process adds these, stated so that nobody has to find them:
 

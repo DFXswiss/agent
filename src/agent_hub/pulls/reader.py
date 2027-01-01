@@ -148,6 +148,9 @@ LATE_SECONDS = 5.0
 bring (`Reader._recovered`): the delivery of a newer one may still be on its way. GitHub does not say when a branch
 moved, so its delivery has as long after the reconciliation found it (`Reader._judge_moves`)."""
 LOST_METRIC = "pulls_reconcile_lost"
+COVERED_SECONDS = 30.0
+"""How long a dropped reconciliation waits for the later one to complete or fail, before it is repeated all the same
+(`Reader._judge_dropped`): a process that ended, or a hold, leaves neither. Half of the shorter period."""
 
 
 class Held(Exception):
@@ -182,6 +185,15 @@ class Moved:
 
     pushed_sha: str | None
     """The head the last delivered push named then (`store.pushed_sha`)."""
+    at: datetime
+
+
+@dataclass(frozen=True)
+class Dropped:
+    """A reconciliation whose first page a later one had overtaken (`Reader.dropped`): when it began, and when it was
+    dropped."""
+
+    began: datetime
     at: datetime
 
 
@@ -258,8 +270,10 @@ class Reader:
     """Since when another reader owns the read of a pull request this one wants to read (`_owned`)."""
     moves: dict[tuple[UUID, str], Moved] = field(default_factory=dict)
     """The branches found moved whose delivery may still come, by repository and name (`_judge_moves`)."""
+    dropped: dict[UUID, Dropped] = field(default_factory=dict)
+    """The dropped reconciliations whose later one has neither completed nor failed yet (`_judge_dropped`)."""
     repeated: set[UUID] = field(default_factory=set)
-    """The repositories whose dropped reconciliation is repeated at once (`_repeat`)."""
+    """The repositories whose dropped reconciliation is repeated (`_judge_dropped`)."""
     asked: dict[Key, datetime] = field(default_factory=dict)
     """When this reader last asked for each pull request whose merge state it asks again (`_retry_mergeable`)."""
 
@@ -389,6 +403,7 @@ class Reader:
             self.was_held = False
         for index, repo in enumerate(repos):
             self.due.setdefault(repo.id, at + index * period / len(repos))
+        self._judge_dropped(context, at)
         for repo in repos:
             if self.due[repo.id] > at:
                 continue
@@ -489,8 +504,9 @@ class Reader:
         owner, name = _owner_name(repo)
         now = began or context.clock()
         guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
-        # a newer reconciliation replaces the one still waiting for its reads (module docstring)
+        # a newer reconciliation replaces the one still waiting for its reads (module docstring), and a dropped one
         self.reconciling.pop(repo.id, None)
+        self.dropped.pop(repo.id, None)
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
@@ -584,18 +600,34 @@ class Reader:
         self.found.pop(key, None)
         self.refused.pop(key, None)
 
-    def _repeat(self, context: Any, repo: store.Repo) -> None:
-        """A dropped reconciliation of the repository (`store.superseded`) marks nothing, and the later one that covers
-        it may still fail or be held: it is due again in the next pass, not after its period. Once: a repeat that is
-        dropped as well waits its period, so two readers never drive each other. A page an event asked the hub's reader
-        for is not repeated; the later one was the reconciliation's own."""
+    def _drop(self, context: Any, repo: store.Repo, began: datetime) -> None:
+        """Remember a dropped reconciliation of the repository (`store.superseded`), which marks nothing, until it shows
+        how the later one that covers it ended (`_judge_dropped`). A repeat that is dropped as well waits its period, so
+        two readers never drive each other. A page an event asked the hub's reader for is not remembered; the later one
+        was the reconciliation's own."""
         if not self.reconciles:
             return
         if repo.id in self.repeated:
             self.repeated.discard(repo.id)
             return
-        self.repeated.add(repo.id)
-        self.due[repo.id] = context.clock().timestamp()
+        self.dropped[repo.id] = Dropped(began, context.clock())
+
+    def _judge_dropped(self, context: Any, at: float) -> None:
+        """Repeat a dropped reconciliation only where the later one did not do its work (`store.covered`): its
+        repository is due at once, not after its period, when the later one failed, or said nothing for
+        `COVERED_SECONDS`. One that completed has read all of it, so GitHub is not asked again."""
+        if not self.dropped:
+            return
+        now = context.clock()
+        with transaction(context.pool) as connection:
+            ended = {repo_id: store.covered(connection, repo_id, one.began) for repo_id, one in self.dropped.items()}
+        for repo_id, covered in ended.items():
+            if covered is None and now - self.dropped[repo_id].at < timedelta(seconds=COVERED_SECONDS):
+                continue
+            del self.dropped[repo_id]
+            if not covered:
+                self.repeated.add(repo_id)
+                self.due[repo_id] = at
 
     def _judge_moves(self, context: Any) -> None:
         """Log the branches a reconciliation found moved (`Moved`) as lost by the event path once the delivery had
@@ -787,7 +819,7 @@ class Reader:
             store.lock_branches(connection, repo, page.branches)  # before the repository's row, as a delivery does
             if store.superseded(connection, repo, now):
                 LOG.info("pulls.read repo=%s a later reconciliation has written: this page is dropped", repo.id)
-                self._repeat(context, repo)
+                self._drop(context, repo, now)
                 return None
             changed, default_branch = store.write_repo(
                 connection,
