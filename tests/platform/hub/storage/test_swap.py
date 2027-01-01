@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import reduce
 from pathlib import Path
 from typing import Any
@@ -144,7 +144,7 @@ def test_only_what_the_retention_may_remove_is_left_out(store: Store, migrated_d
     old = store.now() - timedelta(days=400)
     kept = [
         store.event(session, "session.output", received_at=old),
-        store.event(session, "session.hook"),  # not old enough
+        store.event(session, "session.hook", received_at=datetime.now(UTC)),  # not old enough by the database's clock
         store.event(session, "operation.params", received_at=old),  # its operation is not known
     ]
     first = [store.event(session, "session.hook", received_at=old) for _ in range(2)]
