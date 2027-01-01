@@ -854,9 +854,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `PUT /v1/orgs/{org}/repair-owner` **(ADR-4983)**
   - Right: org:admin, and wg:write in `wg_id`
   - Request → Response: `{repo, wg_id}` → `{repo, owner_id, wg_id}`: the caller owns the tasks the hub creates to repair a red branch of `repo` (`owner/name`), in the workgroup `wg_id` (`hub.core_branch_repair_owner`).
-    `wg_id` null takes the setting back; then the owner of the task behind the newest pull request in question owns such a task.
+    `wg_id` null takes the setting back; then the owner of the task behind the newest pull request in question owns such a task, else the one behind the newest pull request merged into `develop` from a task.
     Nobody names another person, because the work runs on the accounts of the owner.
-    `404 not_found` for a repository the organization does not list and for a workgroup of another organization; the same values again change nothing.
+    `404 not_found` for a repository the hub does not coordinate for the organization, where it orders no repair either, and for a workgroup of another organization; the same values again change nothing.
     Never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528).
     `GET /v1/orgs/{org}/pulls/summary` shows the setting as `repair_owner`.
     Audit `org.repair_owner {step}` (`set` or `cleared`)

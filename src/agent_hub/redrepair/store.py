@@ -8,7 +8,8 @@ one decides and the other leaves the cause to its next pass. The states of a rep
   create no task (`no_owner`, `no_right`, `not_startable`); each is looked at again with every pass.
 - `rerun`: the hub runs the failed light checks again (`reruns`).
 - `measuring`: a measuring run covers the expired rows (`run_id`).
-- `ordered`: a task has the order of the attempt (`orders`); `paused`: the attempt failed for the reason it names, and
+- `ordered`: a task has the order of the attempt (`orders`), with the reason `waits_for_start` while its session waits
+  long for its start; `paused`: the attempt failed for the reason it names, and
   the next one begins at `next_at`.
 - `shared`: the repair of another branch covers it (`shares_id`).
 - `person`: the last attempt failed (`gave_up`), and only the end of the cause ends this state.
@@ -62,21 +63,29 @@ CANCELLED, WAITS_FOR_RELEASE, RERUN_HELD = "cancelled", "waits_for_release", "re
 DUE: LiteralString = (
     "SELECT c.id, b.repo_id, p.id IS NULL OR c.ended_at IS NOT NULL FROM hub.core_branch_red_cause c"
     " JOIN hub.core_branch_red e ON e.id = c.red_id JOIN hub.core_branch b ON b.id = e.branch_id"
-    " LEFT JOIN hub.core_branch_repair p ON p.cause_id = c.id"
+    " JOIN hub.core_repo r ON r.id = b.repo_id LEFT JOIN hub.core_branch_repair p ON p.cause_id = c.id"
     " WHERE c.id IN (SELECT o.id FROM hub.core_branch_red_cause o WHERE o.ended_at IS NULL"
     " UNION ALL SELECT q.cause_id FROM hub.core_branch_repair q WHERE q.ended_at IS NULL)"
+    " AND (c.ended_at IS NOT NULL OR (r.unlisted_at IS NULL AND r.coordinated))"
     " ORDER BY c.ended_at IS NULL, b.name <> 'develop', c.since, c.id LIMIT 500"
 )
-"""The causes to decide on with their repository and whether the change of the cause is not taken over yet. The ended
-ones come first and `develop` before the other branches, so a branch that shares a repair finds it as it is now."""
+"""The causes to decide on with their repository and whether the change of the cause is not taken over yet: of the
+repositories whose owner an admin may name (`settings.put`), and every ended one. The ended ones come first and
+`develop` before the other branches, so a branch that shares a repair finds it as it is now."""
 LOCK: LiteralString = "SELECT pg_try_advisory_xact_lock(hashtextextended('core_branch_repair:' || %s::text, 4983))"
 _OTHERS: LiteralString = (
-    "SELECT p.id, p.state, b.name, c.entries, c.checks FROM hub.core_branch_repair p"
+    "SELECT p.id, p.state, p.reason, c.entries, c.checks FROM hub.core_branch_repair p"
     " JOIN hub.core_branch_red_cause c ON c.id = p.cause_id AND c.ended_at IS NULL AND c.kind = %s"
     " JOIN hub.core_branch_red e ON e.id = c.red_id JOIN hub.core_branch b ON b.id = e.branch_id"
     " WHERE p.org_id = %s AND p.repo_id = %s AND p.ended_at IS NULL AND p.state <> 'shared' AND p.cause_id <> %s"
     " ORDER BY b.name <> 'develop', p.id"
 )
+_PARENT: LiteralString = (
+    "SELECT p.state = 'ended', b.name FROM hub.core_branch_repair p"
+    " JOIN hub.core_branch_red_cause c ON c.id = p.cause_id"
+    " JOIN hub.core_branch_red e ON e.id = c.red_id JOIN hub.core_branch b ON b.id = e.branch_id WHERE p.id = %s"
+)
+"""Whether the shared repair is over, and the branch it is of."""
 _RUN: LiteralString = (
     "SELECT m.id, m.state FROM hub.measuring_run m LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id"
     " AND p.number = m.number WHERE m.repo_id = %(repo)s AND (m.ended_at IS NULL OR (m.state = 'done'"
@@ -90,15 +99,16 @@ _COVERED: LiteralString = (
 )
 _WRITE: LiteralString = (
     "INSERT INTO hub.core_branch_repair (id, org_id, repo_id, cause_id, state, reason, attempt, shares_id, run_id,"
-    " head_sha, since, next_at, ended_at) VALUES (%(id)s, %(org)s, %(repo)s, %(cause)s, %(state)s, %(reason)s,"
-    " %(attempt)s, %(shares)s, %(run)s, %(head)s, %(since)s, %(next)s, %(ended)s) ON CONFLICT (cause_id) DO UPDATE SET"
+    " head_sha, since, next_at, ended_at, held_since) VALUES (%(id)s, %(org)s, %(repo)s, %(cause)s, %(state)s,"
+    " %(reason)s, %(attempt)s, %(shares)s, %(run)s, %(head)s, %(since)s, %(next)s, %(ended)s, %(held)s)"
+    " ON CONFLICT (cause_id) DO UPDATE SET"
     " state = EXCLUDED.state, reason = EXCLUDED.reason, attempt = EXCLUDED.attempt, shares_id = EXCLUDED.shares_id,"
     " run_id = EXCLUDED.run_id, head_sha = EXCLUDED.head_sha, since = EXCLUDED.since, next_at = EXCLUDED.next_at,"
-    " ended_at = EXCLUDED.ended_at RETURNING id"
+    " ended_at = EXCLUDED.ended_at, held_since = EXCLUDED.held_since RETURNING id"
 )
 _ORDER: LiteralString = (
-    "INSERT INTO hub.core_branch_repair_order (id, org_id, repair_id, kind, attempt, task_id, ordered_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+    "INSERT INTO hub.core_branch_repair_order (id, org_id, repair_id, kind, attempt, task_id, ordered_at, task_created)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
 )
 
 
@@ -136,11 +146,13 @@ class _Turn:
         run: UUID | None = None,
         next_at: datetime | None = None,
         task: Any = None,
+        since: datetime | None = None,
+        held_since: datetime | None = None,
     ) -> tuple[UUID, bool]:
         """Write the state with its audit row; the repair and whether that changed anything. A new head of the branch
-        alone keeps `since` and writes no audit row."""
+        alone keeps `since` and writes no audit row. `since`: when a state that only changes its reason began."""
         held, number = self.held, self.attempt if attempt is None else attempt
-        head, since = self.case.head_sha, self.now
+        head, since = self.case.head_sha, since or self.now
         wanted = (state, reason, number, shares, run)
         same = held is not None and (held.state, held.reason, held.attempt, held.shares_id, held.run_id) == wanted
         if held is not None and same:
@@ -161,6 +173,7 @@ class _Turn:
             "since": since,
             "next": next_at,
             "ended": self.now if state == ENDED else None,
+            "held": held_since or (None if held is None else held.held_since),
         }
         ident = cast(tuple[UUID], self.connection.execute(_WRITE, values).fetchone())[0]
         if not same:
@@ -217,18 +230,21 @@ def _decided(turn: _Turn) -> Step:
 
 
 def _over(turn: _Turn) -> Step:
-    """The cause ended: so does its repair, and the task that got its newest order is told once while it is open."""
+    """The cause ended: so does its repair, and the task that got its newest order is told once while it is open. A task
+    the hub created for an order that reached nobody is closed."""
     held = turn.held
     if held is None or held.state == ENDED:
         return Step(LEFT)
-    turn.to(ENDED, "cause_ended")
     told = attempt_of(turn.connection, held.id)
+    if not orders.discard(turn.connection, told, turn.now, turn.hub):
+        return Step(BUSY)
+    turn.to(ENDED, "cause_ended")
     if told is None or told.delivered_at is None:
         return Step(ENDED)
     row = turn.connection.execute("SELECT state FROM hub.task WHERE id = %s", (told.task_id,)).fetchone()
     if row is None or row[0] == "closed":
         return Step(ENDED)
-    place = (_new_id(turn.now), turn.case.org_id, held.id, "ended", told.attempt, told.task_id, turn.now)
+    place = (_new_id(turn.now), turn.case.org_id, held.id, "ended", told.attempt, told.task_id, turn.now, False)
     turn.connection.execute(_ORDER, place)
     return Step(ENDED, orders.session_device(turn.connection, told.task_id))
 
@@ -258,14 +274,13 @@ def _state(turn: _Turn, state: str, reason: str, **named: Any) -> Step:
 
 
 def _shared(turn: _Turn) -> UUID | None:
-    """The open repair of another branch of the repository with the same kind of cause and a common check or row. On
-    `develop` only one that has an order already: every other one is better decided there."""
+    """The open repair of another branch of the repository with the same kind of cause and a common check or row, the
+    one on `develop` first. On `develop` only one that has an order already: every other one is better decided there. A
+    run that was cancelled or runs again says nothing about the run of this branch."""
     case = turn.case
     others = turn.connection.execute(_OTHERS, (case.kind, case.org_id, case.repo_id, case.id)).fetchall()
-    for ident, state, branch, entries, checks in others:
-        if case.own and state not in (ORDERED, PAUSED):
-            continue
-        if not case.own and branch != DEVELOP:
+    for ident, state, reason, entries, checks in others:
+        if state == RERUN or reason in (CANCELLED, RERUN_HELD) or (case.own and state not in (ORDERED, PAUSED)):
             continue
         rows = {(str(row["list"]), str(row["entry"])) for row in entries}
         if case.rows & rows or set(case.checks) & set(checks):
@@ -275,25 +290,26 @@ def _shared(turn: _Turn) -> UUID | None:
 
 def _repaired(turn: _Turn, held: Repair) -> bool:
     """Whether the cause of another branch than `develop` only waits for the next release: the repair it shared is over,
-    or it waited for it already at this head."""
+    the one of a third branch only while `develop` is green, or it waited for it already at this head."""
     if held.reason == WAITS_FOR_RELEASE:
         return held.head_sha == turn.case.head_sha
     if held.shares_id is None:
         return False
-    asked = "SELECT state = 'ended' FROM hub.core_branch_repair WHERE id = %s"
-    return cast(tuple[bool], turn.connection.execute(asked, (held.shares_id,)).fetchone())[0]
+    over, branch = cast(tuple[bool, str], turn.connection.execute(_PARENT, (held.shares_id,)).fetchone())
+    return over and (branch == DEVELOP or _develop_green(turn))
 
 
 def _again(turn: _Turn) -> Step | None:
-    """The one re-run of the failed light checks; None when a repair is due."""
+    """The one re-run of the failed light checks; None when a repair is due. A refusal that may pass holds the repair
+    back once, for `reruns.HELD_FOR` from the first one of the cause on (`Repair.held_since`)."""
     if reruns.asked(turn.connection, turn.case):
         return Step(LEFT) if reruns.going(turn.connection, turn.case, turn.now) else None
     asked = reruns.begin(turn.connection, turn.case, switches=switches(turn.hub.features), now=turn.now)
     if asked:
         return _state(turn, RERUN, "failed_run")
-    since = turn.held.since if turn.held is not None and turn.held.reason == RERUN_HELD else turn.now
+    since = (None if turn.held is None else turn.held.held_since) or turn.now
     if asked is None and since > turn.now - reruns.HELD_FOR:
-        return _state(turn, WAITING, RERUN_HELD)
+        return _state(turn, WAITING, RERUN_HELD, held_since=since)
     return None
 
 
@@ -328,7 +344,7 @@ def _order(turn: _Turn) -> Step:
         return _state(turn, WAITING, placed)
     number = turn.attempt + 1
     ident, _changed = turn.to(ORDERED, case.reason, attempt=number, task=placed.task)
-    row = (_new_id(turn.now), case.org_id, ident, "order", number, placed.task.id, turn.now)
+    row = (_new_id(turn.now), case.org_id, ident, "order", number, placed.task.id, turn.now, placed.created)
     turn.connection.execute(_ORDER, row)
     return Step(ORDERED, placed.device)
 
@@ -338,7 +354,9 @@ def _follow(turn: _Turn, held: Repair) -> Step:
     order = cast(Attempt, attempt_of(turn.connection, held.id))  # written in the transaction of the state
     failed = orders.failure(turn.connection, turn.case, order, turn.now)
     if failed is None:
-        return Step(LEFT)
+        return _wait_named(turn, held, order)
+    if not orders.discard(turn.connection, order, turn.now, turn.hub):
+        return Step(BUSY)
     turn.connection.execute(
         "UPDATE hub.core_branch_repair_order SET failed_at = %s, failed = %s WHERE id = %s",
         (turn.now, failed, order.id),
@@ -348,6 +366,15 @@ def _follow(turn: _Turn, held: Repair) -> Step:
     if held.attempt >= ATTEMPTS:
         return _state(turn, PERSON, "gave_up")
     return _state(turn, PAUSED, failed, next_at=turn.now + PAUSE)
+
+
+def _wait_named(turn: _Turn, held: Repair, order: Attempt) -> Step:
+    """The ordered repair names the long wait for the start of its session as its reason, and the cause's again after
+    it; the state goes on since its order."""
+    waits = orders.starting(turn.connection, order, turn.now)
+    if waits == (held.reason == orders.WAITS_FOR_START):
+        return Step(LEFT)
+    return _state(turn, ORDERED, orders.WAITS_FOR_START if waits else turn.case.reason, since=held.since)
 
 
 def _develop_green(turn: _Turn) -> bool:

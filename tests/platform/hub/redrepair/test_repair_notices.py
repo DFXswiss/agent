@@ -14,7 +14,7 @@ from agent_hub.notices import repair as notices
 from agent_hub.redrepair import settings
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT
-from tests.platform.hub.redrepair.support import REPO, Red
+from tests.platform.hub.redrepair.support import OVER_HOUR, REPO, Red
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -59,6 +59,17 @@ def test_an_order_taken_back_is_not_handed(red: Red) -> None:
     red.started(task)
     red.close(task)
     assert red.notices() == []
+
+
+def test_a_late_report_does_not_deliver_the_order_of_a_failed_attempt(red: Red) -> None:
+    task = _ordered(red)
+    session = red.started(task)
+    [notice] = red.notices()
+    red.move(session, "working")
+    assert red.pass_(OVER_HOUR) == {"paused": 1}
+    assert red.report(notice, session) == (200, {"state": "open"})
+    assert red.orders() == [("order", 1, task, False, "not_picked_up")]
+    assert [step for step, _reason in red.steps()] == ["ordered", "paused"]
 
 
 def test_names_of_github_stay_data() -> None:
@@ -128,6 +139,22 @@ def test_nobody_else_sets_the_owner_and_no_session(red: Red) -> None:
     )
     assert _put(red, wg, agent.client(red.ops.hub)) == (403, {"error": "mode_needs_instruction"})
     assert settings.owner_of(red.writer, red.repo) is None
+
+
+def test_a_repository_the_hub_only_reads_for_the_overview_gets_neither_a_repair_nor_an_owner(red: Red) -> None:
+    """One rule for both: a repair without a way to name its owner would be none to settle."""
+    red.task(12)
+    red.broken(12)
+    red.coordinated(on=False)
+    assert red.pass_() == {}
+    assert _put(red, str(red.ops.desk.wg))[0] == 404
+    red.coordinated(on=True)
+    assert red.pass_() == {"ordered": 1}
+    assert _put(red, str(red.ops.desk.wg))[0] == 200
+    # a repair it has already still ends with its cause
+    red.repaired("c", "b")
+    red.coordinated(on=False)
+    assert red.pass_() == {"ended": 1}
 
 
 def test_an_unknown_repository_or_workgroup_is_not_found(red: Red) -> None:

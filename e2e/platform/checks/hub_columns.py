@@ -683,9 +683,9 @@ core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code rea
   entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:numbers
   pulls_unnamed:number checks:clear before_lists:flag late_checks:clear
 core_branch_repair: corepulls | id:uuid org_id:uuid repo_id:uuid cause_id:uuid state:code reason:code attempt:number
-  shares_id:uuid run_id:uuid head_sha:code since:time next_at:time ended_at:time
+  shares_id:uuid run_id:uuid head_sha:code since:time next_at:time ended_at:time held_since:time
 core_branch_repair_order: corepulls | id:uuid org_id:uuid repair_id:uuid kind:code attempt:number task_id:uuid
-  ordered_at:time delivered_at:time delivered_by:uuid session_id:uuid failed_at:time failed:code
+  ordered_at:time delivered_at:time delivered_by:uuid session_id:uuid failed_at:time failed:code task_created:flag
 core_branch_repair_owner: corepulls | repo_id:uuid org_id:uuid owner_id:uuid wg_id:uuid set_by:uuid set_at:time
 core_branch_rule: corepulls | id:uuid org_id:uuid repo:code tests_check:clear times_check:clear list_branches:clear
   carriers:clear ignored_checks:clear stuck_minutes:number lists_after_checks:flag set_at:time

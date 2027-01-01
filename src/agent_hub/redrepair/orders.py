@@ -3,7 +3,8 @@
 `place` finds the task of an attempt under its locks, as the guard of open pull requests does (`agent_hub.openpulls`):
 the open task of the one causing pull request, the task of an attempt that only rested, else a new one (`_created`). A
 new task gets its main session at once (`openpulls.store.start_main`) and carries no title and no prompt: the hub has no
-key, so the order is the notice (`agent_hub.notices.repair`).
+key, so the order is the notice (`agent_hub.notices.repair`). `discard` closes such a task again when its order reached
+nobody.
 """
 
 from __future__ import annotations
@@ -34,10 +35,11 @@ from agent_hub.openpulls.store import (
 from agent_hub.orgs import rights
 from agent_hub.pulls import tasks
 from agent_hub.redrepair import settings
-from agent_hub.redrepair.case import Attempt, Case, Connection, Hub
+from agent_hub.redrepair.case import DEVELOP, Attempt, Case, Connection, Hub
 from agent_hub.sessions import failover, rows
 from agent_hub.sessions.derive import CLOSED, IDLE, STOPPING
-from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
+from agent_hub.sessions.prompts import REPAIR_REASON
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit, close_task, lock_task
 from agent_hub.tasks import fields
 from agent_hub.tasks.completion import RUNNING
 
@@ -46,9 +48,37 @@ NOT_PICKED_UP, TASK_CLOSED, SESSION_ENDED = "not_picked_up", "task_closed", "ses
 PULL_CLOSED, STILL_RED, NO_PULL = "pull_closed", "still_red", "no_pull"
 RESTED = frozenset({PULL_CLOSED, STILL_RED, NO_PULL})
 """The failures of a task that worked on the repair and is still there: it gets the next attempt too."""
+WAITS_FOR_START = "waits_for_start"
+"""The reason of an ordered repair whose session still waits for a device or starts there (`starting`)."""
+STARTS = ("requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting")
+"""The states of a session that cannot take an order yet."""
+UNDELIVERED = "order_undelivered"
+"""The reason in the audit of a task the hub created and closed again (`discard`)."""
 URGENT = "urgent"
 BEHIND_MAX = 10
 """The newest pull requests in question whose task may name the owner."""
+_MERGED: LiteralString = (
+    "SELECT t.owner_id, t.wg_id FROM (SELECT p.responsible_task, p.merged_at FROM hub.core_pull p"
+    " WHERE p.repo_id = %s AND p.state = 'merged' AND p.base = %s ORDER BY p.merged_at DESC LIMIT 50) m"
+    " JOIN hub.task t ON t.id = m.responsible_task AND t.org_id = %s ORDER BY m.merged_at DESC LIMIT 1"
+)
+"""The owner and workgroup of the task behind the newest merged pull request that came from a task, by the index
+`core_pull_merged`."""
+_READY: LiteralString = (
+    "SELECT max(at) FROM hub.session_transition WHERE session_id = %s"
+    " AND state IN ('prompt_delivering', 'idle', 'suspended')"
+)
+"""Since when the session could take an order."""
+_USED: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.event WHERE task_id = %(task)s AND kind = 'prompt')"
+    " OR EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %(task)s AND actor_kind NOT IN ('hub', 'device'))"
+    " OR EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %(task)s)"
+    " OR EXISTS (SELECT 1 FROM hub.core_pull_task WHERE task_id = %(task)s)"
+    " OR EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = %(task)s AND (s.depth > 0 OR EXISTS"
+    " (SELECT 1 FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working')))"
+)
+"""Whether a person or a session did anything with the task: a prompt, an act of anybody but the hub and a device, an
+operation, a pull request, a subagent or a turn."""
 _NEWEST: LiteralString = (
     "SELECT s.id, s.state, s.device_id, (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id),"
     " GREATEST(s.wait_until, s.github_wait_until, s.retry_wait_until) FROM hub.session s"
@@ -70,10 +100,11 @@ _PULLS: LiteralString = (
 
 @dataclass(frozen=True)
 class Placed:
-    """The task of an attempt, and the device to tell when its session ended its turn."""
+    """The task of an attempt, the device to tell when its session ended its turn, and whether the hub created it."""
 
     task: TaskRow
     device: UUID | None
+    created: bool = False
 
 
 def place(
@@ -90,11 +121,21 @@ def place(
             return None
         stopped = newest is not None and any(failover.held(connection, newest[0]))
         if task.state != CLOSED and not stopped:  # a person's stop is never overruled
+            if before is None:  # a person who lowers it after the first order keeps the last word
+                _raise(connection, task, now, hub)
             if newest is None or newest[1] in ENDED:
-                start_main(connection, task, now, hub.online_seconds, hub.effects)
+                start_main(connection, task, now, hub.online_seconds, hub.effects, reason=REPAIR_REASON)
                 return Placed(task, None)
             return Placed(task, newest[2] if newest[1] in TURN_ENDED else None)
     return _new(connection, case, now, hub)
+
+
+def _raise(connection: Connection, task: TaskRow, now: datetime, hub: Hub) -> None:
+    """Priority 1 for the locked causing task, as a change of its field is written and audited (`task.fields`)."""
+    row = connection.execute("SELECT urgency FROM hub.task WHERE id = %s", (task.id,)).fetchone()
+    if cast(tuple[str], row)[0] != URGENT:
+        place, changes = (task.wg_id, task.org_id), {"urgency": URGENT}
+        fields.write_checked(connection, hub.features, task.id, place, changes, now=now, actor=HUB, effects=hub.effects)
 
 
 def _culprit(connection: Connection, case: Case) -> UUID | None:
@@ -118,9 +159,20 @@ def _behind(connection: Connection, case: Case) -> tuple[UUID, UUID] | None:
     return None
 
 
+def _merged(connection: Connection, case: Case) -> tuple[UUID, UUID] | None:
+    """The owner and workgroup of the task behind the newest pull request merged into `develop` from a task, None when
+    that person may no longer write there. In a repository without a `develop` it is the red branch."""
+    base = case.branch if case.own else DEVELOP
+    found = connection.execute(_MERGED, (case.repo_id, base, case.org_id)).fetchone()
+    if found is None or not rights.can(connection, found[0], rights.WG_WRITE, wg_id=found[1]):
+        return None
+    return cast(tuple[UUID, UUID], found)
+
+
 def _new(connection: Connection, case: Case, now: datetime, hub: Hub) -> Placed | str:
-    """A new task for the repair (module docstring), or why the hub may not create one."""
-    found = settings.owner_of(connection, case.repo_id) or _behind(connection, case)
+    """A new task for the repair (module docstring), or why the hub may not create one. Its owner is the one of the
+    setting, else of `_behind`, else of `_merged`."""
+    found = settings.owner_of(connection, case.repo_id) or _behind(connection, case) or _merged(connection, case)
     if found is None:
         return NO_OWNER
     owner, wg_id = found
@@ -132,8 +184,8 @@ def _new(connection: Connection, case: Case, now: datetime, hub: Hub) -> Placed 
         task = _created(connection, case.org_id, owner, wg_id, now, hub)
     except HubError:  # the program or model of a new task of this person is not available; nothing was written yet
         return NOT_STARTABLE
-    start_main(connection, task, now, hub.online_seconds, hub.effects)
-    return Placed(task, None)
+    start_main(connection, task, now, hub.online_seconds, hub.effects, reason=REPAIR_REASON)
+    return Placed(task, None, created=True)
 
 
 def _created(connection: Connection, org_id: UUID, owner: UUID, wg_id: UUID, now: datetime, hub: Hub) -> TaskRow:
@@ -175,6 +227,46 @@ def _created(connection: Connection, org_id: UUID, owner: UUID, wg_id: UUID, now
     return task
 
 
+def discard(connection: Connection, order: Attempt | None, now: datetime, hub: Hub) -> bool:
+    """Close the task the hub created for an order that reached nobody, unless anybody used it since (`_USED`); False
+    while another writer holds the task, so that the caller decides in a later pass."""
+    if order is None or not order.created or order.delivered_at is not None:
+        return True
+    if not prompt_lock(connection, order.task_id) or not watch._task_free(connection, order.task_id, write=True):
+        return False
+    task = cast(TaskRow, lock_task(connection, order.task_id))
+    used = cast(tuple[bool], connection.execute(_USED, {"task": task.id}).fetchone())[0]
+    if task.state == CLOSED or used:
+        return True
+    from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the tasks area imports the contexts area
+
+    closed = close_task(connection, task, now, HUB, hub.effects)
+    stop_sessions(connection, closed, now, HUB, hub.effects)
+    audit(connection, HUB, "task.close", closed, now, detail={"by": "hub", "reason": UNDELIVERED})
+    hub.effects.org_frame(closed.org_id, "task", rows.task_json(connection, closed.id) or {})
+    return True
+
+
+def starting(connection: Connection, order: Attempt, now: datetime) -> bool:
+    """Whether the order waits for the start of its session for longer than `GUARD_AFTER`, which the page then says."""
+    if order.delivered_at is not None or order.ordered_at > now - GUARD_AFTER:
+        return False
+    newest = connection.execute(_NEWEST, (order.task_id,)).fetchone()
+    return newest is not None and newest[1] in STARTS
+
+
+def _untaken(connection: Connection, order: Attempt, newest: tuple[Any, ...] | None, now: datetime) -> str | None:
+    """Why an undelivered order failed: its session could take it for an hour and did not. The wait for a device and for
+    the start of the session is none of that hour, however long it is."""
+    since = order.ordered_at
+    if newest is not None:
+        if newest[1] in STARTS:
+            return None
+        ready = cast(tuple[datetime | None], connection.execute(_READY, (newest[0],)).fetchone())[0]
+        since = max(since, ready or since)
+    return NOT_PICKED_UP if since <= now - REPEAT_AFTER else None
+
+
 def failure(connection: Connection, case: Case, order: Attempt, now: datetime) -> str | None:
     """Why the attempt failed, None while it goes on (ADR-4983, point 10)."""
     state, state_at = cast(
@@ -187,7 +279,7 @@ def failure(connection: Connection, case: Case, order: Attempt, now: datetime) -
     if newest is not None and newest[1] in ENDED:
         return SESSION_ENDED if newest[3] <= now - GUARD_AFTER else None
     if order.delivered_at is None:
-        return NOT_PICKED_UP if order.ordered_at <= now - REPEAT_AFTER else None
+        return _untaken(connection, order, newest, now)
     asked = {"task": order.task_id, "running": list(RUNNING), "pending": list(PENDING_OPERATIONS)}
     works = cast(tuple[bool], connection.execute(_WORKS, asked).fetchone())[0]
     if works or newest is None or (newest[4] is not None and newest[4] > now):

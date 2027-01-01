@@ -14,11 +14,13 @@ import pytest
 from agent_hub import redrepair
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls.redbranch import rules
-from agent_hub.redrepair import jobs, store
+from agent_hub.redrepair import jobs, reruns, store
+from agent_hub.sessions.prompts import REPAIR_REASON
 from agent_hub.workflowruns import jobs as sending
 from agent_hub.workflowruns.sender import Sender
 from tests.platform.hub.pulls.redbranch.support import MAX_AGE, sha
 from tests.platform.hub.redrepair.support import MINUTE, OVER_HOUR, OVER_PAUSE, OVER_TEN, REPO, RUN, Red
+from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.workflowruns.support import ON, Coordinating, Provider
 
 ROW = "repository/contracts"
@@ -39,6 +41,8 @@ def test_two_pull_requests_that_break_the_branch_together_lead_to_one_new_task(r
     owner, wg = red.rows("SELECT owner_id::text, wg_id::text FROM hub.task WHERE id = %s", new)[0]
     assert (owner, wg) == (red.ops.scene.writer.id, str(red.ops.desk.wg))
     assert red.rows("SELECT actor_kind FROM hub.audit WHERE action = 'task.create' AND task_id = %s", new) == [("hub",)]
+    began = "SELECT reason FROM hub.session_transition WHERE session_id = %s AND seq = 1"
+    assert red.rows(began, red.main(new)) == [(REPAIR_REASON,)]
     text = red.handed(new)
     for number in (12, 13):
         assert f"https://github.com/{REPO}/pull/{number}" in text
@@ -55,6 +59,9 @@ def test_the_open_task_of_the_one_causing_pull_request_gets_the_order(red: Red, 
     assert red.tasks() == [task]
     assert red.orders() == [("order", 1, task, False, None)]
     assert red.main(task) == session  # no second session
+    assert red.task_of(task)[1] == "urgent"
+    raised = [(row[0], row[2], row[3]) for row in audit_rows(red.ops.desk, "task.fields")]
+    assert raised == [("hub", task, {"urgency": "urgent"})]
     assert [notice["session_id"] for notice in red.notices()] == ([session] if state == "idle" else [])
     red.handed(task, "idle")
     assert red.notices() == []
@@ -87,6 +94,25 @@ def test_without_anybody_to_own_the_task_the_cause_says_so_until_somebody_does(r
     red.own()
     assert red.pass_(MINUTE) == {"ordered": 1}
     assert red.steps() == [("waiting", "no_owner"), ("ordered", "failed_check")]
+
+
+def test_a_cause_without_a_pull_request_goes_to_the_owner_of_the_newest_merged_one(red: Red) -> None:
+    """Nobody set an owner, and no pull request is in question."""
+    older, newest = red.brought(8), red.brought(9)
+    red.ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", red.ops.scene.reader.id, older)
+    red.broken()
+    assert red.pass_() == {"ordered": 1}
+    [new] = set(red.tasks()) - {older, newest}
+    owner = red.rows("SELECT owner_id::text, wg_id::text FROM hub.task WHERE id = %s", new)
+    assert owner == [(red.ops.scene.writer.id, str(red.ops.desk.wg))]
+
+
+def test_the_owner_of_the_newest_merged_pull_request_needs_the_right_to_write(red: Red) -> None:
+    older, newest = red.brought(8), red.brought(9)
+    red.ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", red.ops.scene.reader.id, newest)
+    red.broken()
+    assert red.pass_() == {"waiting": 1}
+    assert (red.repair(), set(red.tasks())) == (("waiting", "no_owner", 0), {older, newest})
 
 
 def test_an_owner_who_may_not_write_in_the_workgroup_gets_no_task(red: Red) -> None:
@@ -210,7 +236,8 @@ def test_a_measuring_run_that_covers_an_expired_row_is_its_repair(red: Red) -> N
 
 
 def test_an_expired_row_no_run_covers_gets_a_task_that_measures_it_outside_the_ci(red: Red) -> None:
-    red.own()
+    """Without any setting: no pull request brought it, so the newest merged one names the owner."""
+    red.brought(9)
     _expired(red)
     assert red.pass_() == {"ordered": 1}
     text = red.handed(red.orders()[0][2])
@@ -305,7 +332,65 @@ def test_a_run_outside_the_reviewed_list_is_never_run_again(red: Red) -> None:
     assert red.rows("SELECT 1 FROM hub.workflow_run_request") == []
 
 
+def test_a_run_that_stays_held_waits_once_and_then_names_the_missing_owner(
+    red: Red, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal holds the repair back for ten minutes only once, also when nobody owns the task after it."""
+    monkeypatch.setattr(reruns.runs, "request_red", lambda *_args, **_named: "run_active")
+    red.broken(types="timed_out")
+    red.failed_run("b", "types")
+    assert red.pass_() == {"waiting": 1}
+    assert red.repair() == ("waiting", "rerun_held", 0)
+    assert red.pass_(5 * MINUTE) == {}
+    assert red.pass_(OVER_TEN) == {"waiting": 1}
+    since = red.since()
+    for _ in range(4):
+        assert red.pass_(OVER_TEN) == {}
+    assert red.steps() == [("waiting", "rerun_held"), ("waiting", "no_owner")]
+    assert red.since() == since
+    red.own()
+    assert red.pass_(MINUTE) == {"ordered": 1}
+
+
 # --- staging and main ---
+
+
+def _released(red: Red, branch: str, green: str, broken: str, **results: str) -> None:
+    """The release branch `branch` is green at `green` and red at `broken` by `results`."""
+    red.branch = branch
+    red.green(green)
+    red.push(broken, green)
+    red.check(broken, **results)
+    assert red.step(10 * MINUTE)
+
+
+def test_staging_and_main_share_one_repair_while_develop_is_green(red: Red) -> None:
+    brought = red.brought(9)
+    red.green("a")
+    _released(red, "staging", "d", "e", types="failure")
+    _released(red, "main", "1", "2", types="failure")
+    assert red.pass_() == {"ordered": 1, "shared": 1}
+    [order] = red.orders()
+    assert set(red.tasks()) == {brought, order[2]}
+    assert red.repair(branch="staging") == FAILED_CHECK
+    assert red.repair(branch="main") == ("shared", "same_cause", 0)
+    assert red.pass_(MINUTE) == {}
+    # the release turns `staging` green, and `main` waits for its own
+    red.handed(order[2])
+    red.branch = "staging"
+    red.repaired("3", "e")
+    assert red.pass_() == {"ended": 1, "waiting": 1}
+    assert red.repair(branch="main") == ("waiting", "waits_for_release", 0)
+
+
+def test_a_cancelled_run_of_another_branch_is_no_repair_to_share(red: Red) -> None:
+    red.own()
+    red.green("a")
+    _released(red, "staging", "d", "e", types="cancelled")
+    _released(red, "main", "1", "2", types="timed_out")
+    assert red.pass_() == {"waiting": 1, "ordered": 1}
+    assert red.repair(branch="staging") == ("waiting", "cancelled", 0)
+    assert red.repair(branch="main")[0] == "ordered"
 
 
 @pytest.mark.parametrize("branch", ["staging", "main"])
@@ -364,12 +449,36 @@ def test_a_repair_that_fails_is_tried_three_times_and_then_needs_a_person(red: R
     assert red.pass_(OVER_PAUSE) == {"ordered": 1}
     third = red.orders()[-1][2]
     assert len({first, second, third}) == 3
-    assert red.pass_(OVER_HOUR) == {"person": 1}  # nobody took the last one
+    red.started(third)
+    assert red.pass_(OVER_HOUR) == {"person": 1}  # its session could take the last one and did not
     assert red.repair() == ("person", "gave_up", 3)
+    assert (red.task_of(first)[0] == "closed", red.task_of(third)[0]) == (False, "closed")
     assert red.pass_(OVER_HOUR) == {}
     assert [row[4] for row in red.orders()] == ["session_ended", "task_closed", "not_picked_up"]
     red.repaired("c", "b")
     assert red.pass_() == {"ended": 1}
+
+
+def test_the_wait_for_a_device_uses_up_no_attempt_and_is_named(red: Red) -> None:
+    red.task(12, state="closed")
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    since, tasks = red.since(), red.tasks()
+    assert red.pass_(MINUTE) == {}  # an ordinary start is not worth a word
+    assert red.pass_(OVER_TEN) == {"ordered": 1}
+    assert red.repair() == ("ordered", "waits_for_start", 1)
+    assert red.pass_(5 * OVER_HOUR) == {}
+    assert (len(red.orders()), red.tasks(), red.since()) == (1, tasks, since)
+    # the hour begins when the session could take the order
+    task = red.orders()[0][2]
+    red.started(task)
+    assert red.pass_() == {"ordered": 1}
+    assert (red.repair(), red.since()) == (FAILED_CHECK, since)
+    assert red.pass_(OVER_HOUR - OVER_TEN) == {}
+    assert red.pass_(OVER_TEN) == {"paused": 1}
+    assert red.repair() == ("paused", "not_picked_up", 1)
+    steps = [("ordered", "failed_check"), ("ordered", "waits_for_start"), ("ordered", "failed_check")]
+    assert red.steps() == [*steps, ("paused", "not_picked_up")]
 
 
 def test_a_repair_whose_pull_request_closed_without_a_merge_goes_to_the_same_task_again(red: Red) -> None:
@@ -387,7 +496,9 @@ def test_a_repair_whose_pull_request_closed_without_a_merge_goes_to_the_same_tas
     assert red.pass_(MINUTE) == {}
     assert red.pass_(OVER_TEN) == {"paused": 1}
     assert red.repair() == ("paused", "pull_closed", 1)
+    red.ops.desk.execute("UPDATE hub.task SET urgency = 'normal' WHERE id = %s", task)
     assert red.pass_(OVER_PAUSE) == {"ordered": 1}
+    assert red.task_of(task)[1] == "normal"  # somebody lowered it after the first order
     assert [(row[1], row[2]) for row in red.orders()] == [(1, task), (2, task)]
     assert "This is attempt 2 of 3" in red.handed(task, "idle")
 
@@ -431,6 +542,39 @@ def test_an_order_nobody_took_ends_with_the_cause_without_a_word(red: Red) -> No
     assert red.pass_() == {"ended": 1}
     red.started(task, "idle")
     assert (red.notices(), [row[0] for row in red.orders()]) == ([], ["order"])
+    assert red.task_of(task)[0] != "closed"  # the hub did not create it
+
+
+def test_a_task_the_hub_created_is_closed_when_its_order_reached_nobody(red: Red) -> None:
+    red.task(12, state="closed")
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    task = red.orders()[0][2]
+    red.repaired("c", "b")
+    assert red.pass_() == {"ended": 1}
+    assert red.task_of(task)[0] == "closed"
+    closed = [(row[0], row[2], row[3]) for row in audit_rows(red.ops.desk, "task.close")]
+    assert closed == [("hub", task, {"by": "hub", "reason": "order_undelivered"})]
+    states = red.rows("SELECT state FROM hub.session WHERE task_id = %s", task)
+    assert [row[0] in ("stopping", "stopped") for row in states] == [True]
+
+
+@pytest.mark.parametrize("used", ["person", "session", "pull"])
+def test_a_task_somebody_used_stays_open_when_its_order_reached_nobody(red: Red, used: str) -> None:
+    red.task(12, state="closed")
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    task = red.orders()[0][2]
+    if used == "person":
+        fields = red.ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "normal"})
+        assert fields.status_code == 200, fields.text
+    elif used == "session":
+        red.started(task, "working")
+    else:
+        red.worked(50, task)
+    red.repaired("c", "b")
+    assert red.pass_() == {"ended": 1}
+    assert (red.task_of(task)[0] == "closed", audit_rows(red.ops.desk, "task.close")) == (False, [])
 
 
 # --- the night of 2026-12-31 ---
@@ -438,8 +582,9 @@ def test_an_order_nobody_took_ends_with_the_cause_without_a_word(red: Red) -> No
 
 def test_the_night_with_an_expired_row_and_two_pull_requests_that_broke_the_type_check_together(red: Red) -> None:
     """The row `repository/contracts` expired, and two pull requests, each green alone, broke the type check of a test
-    helper together. The row is repaired by its measuring run alone; the two lead to one task that names both."""
-    red.own()
+    helper together. The row is repaired by its measuring run alone; the two lead to one task that names both, without
+    any setting of an owner."""
+    brought = red.brought(4500)
     red.platform_rule()
     red.push("a")
     red.platform_run("a")
@@ -454,7 +599,7 @@ def test_the_night_with_an_expired_row_and_two_pull_requests_that_broke_the_type
     red.platform_run("c", static="failure")
     assert red.step(MINUTE)
     assert red.pass_() == {"ordered": 1, "measuring": 1}
-    [task] = red.tasks()
+    [task] = set(red.tasks()) - {brought}
     text = red.handed(task)
     assert all(f"/pull/{number}" in text for number in (4600, 4601))
     assert (red.repair("rows")[:2], red.repair("code")) == (("measuring", "run_covers"), FAILED_CHECK)
@@ -471,7 +616,7 @@ def test_the_night_with_an_expired_row_and_two_pull_requests_that_broke_the_type
     red.platform_run("e")
     assert red.step(MINUTE)
     assert red.pass_() == {"ended": 1}
-    assert red.tasks() == [task]
+    assert set(red.tasks()) == {brought, task}
     assert [row[0] for row in red.orders()] == ["order", "ended"]
 
 

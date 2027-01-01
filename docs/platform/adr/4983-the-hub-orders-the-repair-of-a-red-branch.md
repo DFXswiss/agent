@@ -27,15 +27,23 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
    A cause it finds there although no event announced it is logged as a defect of the event's path.
 3. **Who gets the order.**
    The first attempt goes to the task of the causing pull request when exactly one is named, every commit is known, and that task is open and no person stopped it.
-   Otherwise the hub creates a task.
+   Its urgency is raised to priority 1 with that order, audited as `task.fields`; a person who lowers it later keeps the last word.
+   Otherwise the hub creates a task, with priority 1 from the start.
    Two pull requests that broke the branch together name no culprit, so they lead to one new task that names both.
-4. **The owner of a new task** is the setting of the repository (`hub.core_branch_repair_owner`).
-   Without one it is the owner of the task behind the newest pull request in question, in that task's workgroup.
-   Without either no task is created, and the cause shows `no_owner`.
+4. **The owner of a new task** is the first of these, each with the workgroup it names:
+   - (a) the setting of the repository (`hub.core_branch_repair_owner`);
+   - (b) the owner of the task behind the newest pull request in question;
+   - (c) the owner of the task behind the newest pull request merged into `develop` of the repository from a task, read from the hub's stored state among the newest 50, when that person still has the right to write there as an active member;
+   - (d) nobody: then no task is created, and the cause shows `no_owner`.
+
+   So an expired row or a broken run, which no pull request brought, gets a repair without any setting.
+   The setting and the repairs follow one rule: a repository the organization lists and the hub coordinates.
+   A repository the hub reads only for the overview ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md)) gets no repair.
    An admin names only themself (`PUT /v1/orgs/{org}/repair-owner`), since the work runs on the accounts of that person.
    The right to write in the workgroup is checked again at each creation, and program, model and device follow the rules of a task that person starts.
 5. **The task has no title**, because the title is sealed and the hub holds no key (ADR-1821).
    The session sets it from the order.
+   A session the hub starts for a repair begins with the reason `platform_branch_repair`, which no device reads.
 6. **The order travels as a notice of the kind `note`** (`agent_hub.notices.repair`).
    An older runner drops a notice of an unknown kind without a word, and that would be exactly the order nobody gets.
    It is listed for the newest main session of the task when that one ended its turn, and also when it waits in `prompt_delivering` without a prompt.
@@ -45,6 +53,7 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
    The hub runs the failed jobs of each failed light run of the head again, once per cause, by the request table of ADR-1259.
    Only a light entry of the reviewed list qualifies, on a branch where that entry may be re-run.
    A run that never ended, a run outside the list, a refused request and a run that is red again lead to the order of a repair.
+   A refusal that may pass by itself holds the repair back for ten minutes, once per cause.
 8. **`rows`: a run before a task.**
    An expired row that an open measuring run covers ties the repair to that run, until its pull request has ended.
    The hub starts no measuring run for it here: by day it has no right to ([ADR-2852](2852-the-hub-measures-develop-every-night.md)), and the renewal of rows before they expire is #4851.
@@ -52,15 +61,21 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
 9. **`staging` and `main`.**
    Their repair is ordered on `develop`, and the order forbids a push or a merge into them and a release.
    Only in a repository without a listed `develop` the order names the red branch itself.
-   A cause with the same kind and a common check or row as an open repair of the repository shares that repair.
-   When the repair on `develop` is over and the other branch is still red at the same commit, the cause shows `waits_for_release` and gets no order.
+   A cause with the same kind and a common check or row as an open repair of the repository shares that repair, the one of `develop` first and else that of the other release branch.
+   A run that was cancelled or runs again is shared with no branch, because it says nothing about the run of another one.
+   When the shared repair is over, `develop` has it and the other branch is still red at the same commit, the cause shows `waits_for_release` and gets no order.
    The same holds when an attempt ended without a result while `develop` is green: then nothing is left to repair there.
-10. **An attempt fails** when nobody took the order within an hour, when the task or its session ended, when its newest pull request closed without a merge, or when it rests for an hour without an open pull request while the cause is open.
+10. **An attempt fails** when its session could take the order for an hour and did not, when the task or its session ended, when its newest pull request closed without a merge, or when it rests for an hour without an open pull request while the cause is open.
+    A session that waits for a device or still starts there can take no order, however long that is: it uses up no attempt and leads to no further task.
+    After ten minutes the repair names that wait as its reason, `waits_for_start`, on the page and in the CLI.
+    Any pull request the task opened in the repository since the order counts as the repair, because the hub cannot tell from stored facts what a pull request is for.
     An end counts after ten minutes, because other parts of the hub restart a session first.
     An open pull request at rest is left to the guard of ADR-1517.
     There are three attempts with 30 minutes between them; then the cause shows `gave_up`, and a person is needed.
     A task that only rested is asked again; one that ended or did not take the order is not.
 11. **The end.** When the cause ends, the repair ends, undelivered orders with it, and a task that got the order is told once.
+    A task the hub created whose order reached nobody, because the cause ended first or the attempt failed, is closed with its session, audited `task.close` with the reason `order_undelivered`.
+    One with a prompt, an act of a person, an operation, a pull request or a turn stays open.
 12. **No order for `cancelled`:** a person or a newer run stopped it, and nothing is broken.
 13. **Nothing else changes.** A red branch holds no merge, and neither `hub_leads` nor the mode `coordinator` is read.
 14. **Audit.** Each step writes `branch.repair` with its reason in the same transaction.
@@ -68,7 +83,8 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
 ## Consequences
 
 - An ordered attempt starts one turn of a model, so a cause costs at most three; a branch that stays green or unchanged costs none.
-- A cause without a pull request, such as a broken runner, needs the setting of the owner before the hub can order anything.
+- A cause without a pull request, such as an expired row or a broken runner, runs on the accounts of the person whose task brought the newest merged pull request; the setting names somebody else.
+- While all devices are busy an order waits for its session without a limit, and the page says so.
 - A causing task that works for more than an hour does not take the order in that time; the next attempt then goes to a new task.
 - When a measuring run begins only after the order, the task and the run may renew the same row.
 

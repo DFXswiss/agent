@@ -634,6 +634,7 @@ def start_main(
     effects: Effects,
     *,
     decided: Decision | None = None,
+    reason: str = OPEN_PULL_REASON,
 ) -> UUID:
     """A new main session of the task, placed by the scheduler and created at least one tick after its newest one (as
     `contexts.watch._start`), reopening a closed task as a person's prompt does; also the start of the coordinator's
@@ -641,7 +642,8 @@ def start_main(
     `decided`: the placement the caller decided before it ended the session this one replaces
     (`agent_hub.coordinator.untaken`). After a start without a model access the hub chooses the program it chose itself
     again before the placement (`agent_hub.sessions.rechoice.after_failure`); a session `untaken` replaces had its
-    access and was ended as `stalled`, so its program stays."""
+    access and was ended as `stalled`, so its program stays. `reason`: why the session starts, one of
+    `prompts.RETRY_REASONS`."""
     from agent_hub.sessions import rechoice  # noqa: PLC0415 - its imports reach this area
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
@@ -664,7 +666,7 @@ def start_main(
     created = UUID(uuid7(int(at.timestamp() * 1000)))
     reopen = task.state == CLOSED
     create_main_session(
-        connection, task, created, decision, at, actor=HUB, effects=effects, reason=OPEN_PULL_REASON, reopen=reopen
+        connection, task, created, decision, at, actor=HUB, effects=effects, reason=reason, reopen=reopen
     )
     return created
 

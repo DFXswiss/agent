@@ -155,6 +155,10 @@ OPEN_PULL_REASON = "platform_open_pull"
 (`agent_hub.openpulls`, ADR-1517): like a person's prompt, also after a failure or the close of the task, not after a
 person's stop of an open one; again after `REPEAT_AFTER` while nothing changes, up to the limit of ADR-1517 section 10;
 it takes over like HOT-51's attempt."""
+REPAIR_REASON = "platform_branch_repair"
+"""The reason of the first transition of the session the hub starts for the repair of a red branch
+(`agent_hub.redrepair`, ADR-4983): the first one of a task it created, or the next one of a task whose session ended; it
+takes over like HOT-51's attempt."""
 HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
 """SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
 prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""
@@ -186,6 +190,7 @@ RETRY_REASONS = (
     MOVE_REASON,
     CONFLICT_FIX_REASON,
     OPEN_PULL_REASON,
+    REPAIR_REASON,
 )
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
 that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3), the successor of a
@@ -194,8 +199,8 @@ resting session moved off a device whose runner stayed below the minimum (`runne
 start the hub ended on a device without the task's chosen model (`model_outdated`, ADR-641 section 2 as amended,
 `agent_hub.models.choice.replace_outdated`), the conflict watch's
 start (ADR-608; `agent_hub.sessions.recovery.attempt_number` counts on across it), the next session of a task that
-moved off a device short of room (ADR-631 section 3 step 4), auto-fix's start for an order (ADR-1088 section 6a) and
-the start for an open pull request no session works on (ADR-1517)."""
+moved off a device short of room (ADR-631 section 3 step 4), auto-fix's start for an order (ADR-1088 section 6a), the
+start for an open pull request no session works on (ADR-1517) and the one for the repair of a red branch (ADR-4983)."""
 
 
 @dataclass(frozen=True)

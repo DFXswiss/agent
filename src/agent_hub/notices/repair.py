@@ -9,7 +9,8 @@ apart (`takes`).
   (`prompt_delivering` with no prompt routed to it). An `order` is listed only while its repair is at it; `ended` tells
   the task once that the cause is over.
 - `outcome`: `delivered` marks the message once with the device and the session, audited `branch.repair`; `held` and
-  `refused` change nothing, the message stays listed. A message of another task or device, or for a session that is no
+  `refused` change nothing, the message stays listed. A late report of an order whose attempt failed meanwhile changes
+  nothing either: the next attempt has an order of its own. A message of another task or device, or for a session that is no
   longer its open task's newest main session, is `404 not_found`.
 
 Names that come from GitHub stand in one JSON block that the text calls data, at most `LIST_MAX` per list and
@@ -60,8 +61,8 @@ _OPEN: LiteralString = (
 )
 """From the device's waiting sessions, then one probe of `core_branch_repair_order_open` each."""
 _HANDED: LiteralString = (
-    "SELECT o.delivered_at IS NOT NULL, s.org_id, s.wg_id, s.task_id, o.repair_id, o.kind, o.attempt, e.branch_id"
-    " FROM hub.core_branch_repair_order o JOIN hub.session s ON s.task_id = o.task_id"
+    "SELECT o.delivered_at IS NOT NULL, o.failed_at IS NOT NULL, s.org_id, s.wg_id, s.task_id, o.repair_id, o.kind,"
+    " o.attempt, e.branch_id FROM hub.core_branch_repair_order o JOIN hub.session s ON s.task_id = o.task_id"
     " JOIN hub.task t ON t.id = s.task_id AND t.state <> 'closed' JOIN hub.core_branch_repair p ON p.id = o.repair_id"
     " JOIN hub.core_branch_red_cause c ON c.id = p.cause_id JOIN hub.core_branch_red e ON e.id = c.red_id"
     " WHERE o.id = %s AND s.id = %s AND s.device_id = %s AND s.depth = 0 AND " + _NEWEST
@@ -70,7 +71,7 @@ _HANDED: LiteralString = (
 before the device reports."""
 _DELIVER: LiteralString = (
     "UPDATE hub.core_branch_repair_order SET delivered_at = %s, delivered_by = %s, session_id = %s"
-    " WHERE id = %s AND delivered_at IS NULL RETURNING id"
+    " WHERE id = %s AND delivered_at IS NULL AND failed_at IS NULL RETURNING id"
 )
 WHAT = {
     "code": "A check failed on code of the branch: find the defect and repair it.",
@@ -214,12 +215,12 @@ def outcome(
     handed = connection.execute(_HANDED, (key, session, device)).fetchone()
     if handed is None:
         raise HubError("not_found")
-    done, org_id, wg_id, task_id, repair, kind, attempt, branch = handed
-    if done or outcome != "delivered":
+    done, failed, org_id, wg_id, task_id, repair, kind, attempt, branch = handed
+    if done or failed or outcome != "delivered":
         unchanged()
         return {"state": "delivered" if done else "open"}
     if connection.execute(_DELIVER, (now, device, session, key)).fetchone() is None:
-        unchanged()  # a report of the same message that took the row first has delivered it
+        unchanged()  # a report of the same message, or the end of its attempt, took the row first
         return {"state": "delivered"}
     append_audit(
         connection,

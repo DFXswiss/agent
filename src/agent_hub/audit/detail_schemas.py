@@ -5275,7 +5275,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "task.close": {
         "properties": {
             "by": [{"type": "string", "enum": ["user", "hub", "system", "agent"]}],
-            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done"]}],
+            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done", "order_undelivered"]}],
             "pulls": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],

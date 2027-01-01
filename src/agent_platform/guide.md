@@ -1615,7 +1615,10 @@ agent-platform repo release-branches set --org <org_id> --branch main --branch s
 
 **The repair of a red branch** (ADR-4983) is ordered by the hub itself, one per cause and at most three attempts.
 `repo overview` names it as `repair` of each cause: its `state` and `reason`, `since`, `attempt`, and the `task`, `run_id` or `pull` that works on it.
-`waiting` and `person` say why nobody works on it, for example `no_owner`: then an admin names themself as the owner of the tasks the hub creates for that repository.
+`ordered` with the reason `waits_for_start` means that its session still waits for a device; that uses up no attempt.
+`waiting` and `person` say why nobody works on it.
+The tasks the hub creates belong to the owner an admin set for the repository, else to the one behind the newest pull request in question, else to the one behind the newest merged pull request of a task.
+With `no_owner` there is none of them: then an admin names themself.
 
 ```sh
 agent-platform repo repair-owner set --org <org_id> --repo <owner/name> --wg <wg_id>   # org admins, only for themselves; --none takes it back

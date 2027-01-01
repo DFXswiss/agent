@@ -6,11 +6,13 @@
 -- `core_branch_repair` is the one repair of a cause of a red branch (`agent_hub.redrepair`): its state, why, and which
 -- attempt it is at. The unique key on `cause_id` holds for ever, so no second repair of a cause can exist. `shares_id`
 -- is the repair of another branch it shares, `run_id` the measuring run it is tied to, `next_at` when a pause ends and
--- `head_sha` the head of the branch when the state was written.
+-- `head_sha` the head of the branch when the state was written. `held_since` is when a re-run was first refused for a
+-- moment; it stays through every later state, so the cause waits for that only once.
 --
 -- `core_branch_repair_order` is one message to a task: an `order` per attempt, and one `ended` when the cause is over.
 -- `failed_at` and `failed` say when and why an attempt counts as failed; an order taken back with the cause has neither
--- and is never listed again, because its repair has ended.
+-- and is never listed again, because its repair has ended. `task_created`: the hub created the task for this order, so it
+-- closes the task when the order reached nobody.
 --
 -- `core_branch_repair_owner` names who owns the tasks the hub creates for a repository; an admin names only themself.
 -- Without `owner_id` and `wg_id` the setting was taken back.
@@ -35,6 +37,7 @@ CREATE TABLE hub.core_branch_repair (
   since       timestamptz NOT NULL,
   next_at     timestamptz,
   ended_at    timestamptz,
+  held_since  timestamptz,
   CONSTRAINT core_branch_repair_ended CHECK ((state = 'ended') = (ended_at IS NOT NULL)),
   CONSTRAINT core_branch_repair_paused CHECK ((state = 'paused') = (next_at IS NOT NULL)),
   CONSTRAINT core_branch_repair_shared CHECK ((state = 'shared') = (shares_id IS NOT NULL)),
@@ -56,6 +59,7 @@ CREATE TABLE hub.core_branch_repair_order (
   session_id    uuid,
   failed_at     timestamptz,
   failed        text        CHECK (failed ~ '^[a-z][a-z_]{{0,63}}$'),
+  task_created  boolean     NOT NULL DEFAULT false,
   CONSTRAINT core_branch_repair_order_delivered CHECK (num_nonnulls(delivered_at, delivered_by, session_id) IN (0, 3)),
   CONSTRAINT core_branch_repair_order_failed CHECK ((failed_at IS NULL) = (failed IS NULL)),
   CONSTRAINT core_branch_repair_order_attempt UNIQUE (repair_id, kind, attempt)

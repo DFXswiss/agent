@@ -11,7 +11,8 @@
     ["delivered_by", "uuid"],
     ["session_id", "uuid"],
     ["failed_at", "timestamp with time zone"],
-    ["failed", "text"]
+    ["failed", "text"],
+    ["task_created", "boolean"]
   ],
   "unique": [
     "repair_id, kind, attempt"

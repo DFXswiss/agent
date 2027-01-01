@@ -374,7 +374,7 @@
                                                 ]
                                               },
                                               "reason": {
-                                                "description": "why it is in this state; ordered names the reason of the cause",
+                                                "description": "why it is in this state; ordered names the reason of the cause, or waits_for_start while its session waits for its start",
                                                 "type": "string",
                                                 "pattern": "^[a-z][a-z_]{0,63}$"
                                               },

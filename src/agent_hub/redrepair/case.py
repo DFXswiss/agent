@@ -28,11 +28,11 @@ _CASE: LiteralString = (
     " JOIN hub.core_branch b ON b.id = e.branch_id JOIN hub.core_repo r ON r.id = b.repo_id WHERE c.id = %s"
 )
 _REPAIR: LiteralString = (
-    "SELECT id, state, reason, attempt, shares_id, run_id, head_sha, since, next_at FROM hub.core_branch_repair"
-    " WHERE cause_id = %s FOR NO KEY UPDATE"
+    "SELECT id, state, reason, attempt, shares_id, run_id, head_sha, since, next_at, held_since"
+    " FROM hub.core_branch_repair WHERE cause_id = %s FOR NO KEY UPDATE"
 )
 _ORDER: LiteralString = (
-    "SELECT id, attempt, task_id, ordered_at, delivered_at, failed FROM hub.core_branch_repair_order"
+    "SELECT id, attempt, task_id, ordered_at, delivered_at, failed, task_created FROM hub.core_branch_repair_order"
     " WHERE repair_id = %s AND kind = 'order' ORDER BY attempt DESC LIMIT 1"
 )
 
@@ -66,7 +66,7 @@ class Case:
 
 @dataclass(frozen=True)
 class Repair:
-    """The repair of a cause as it is stored."""
+    """The repair of a cause as it is stored. `held_since`: when its re-run was first refused for a moment."""
 
     id: UUID
     state: str
@@ -77,11 +77,12 @@ class Repair:
     head_sha: str
     since: datetime
     next_at: datetime | None
+    held_since: datetime | None
 
 
 @dataclass(frozen=True)
 class Attempt:
-    """The newest order of a repair."""
+    """The newest order of a repair. `created`: the hub created the task for it."""
 
     id: UUID
     attempt: int
@@ -89,6 +90,7 @@ class Attempt:
     ordered_at: datetime
     delivered_at: datetime | None
     failed: str | None
+    created: bool
 
 
 @dataclass(frozen=True)

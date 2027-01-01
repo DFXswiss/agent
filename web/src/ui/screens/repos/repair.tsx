@@ -18,7 +18,8 @@ export interface Of {
 
 function Reason({ repair }: { readonly repair: Repair }) {
   const { t } = useI18n();
-  if (!['waiting', 'paused', 'person'].includes(repair.state)) return null;
+  const waits = repair.state === 'ordered' && repair.reason === 'waits_for_start';
+  if (!waits && !['waiting', 'paused', 'person'].includes(repair.state)) return null;
   const known = REPAIR_REASONS.find((reason) => reason === repair.reason);
   return <> – {known === undefined ? repair.reason : t(`repos.repair.reason.${known}`)}</>;
 }

@@ -100,6 +100,26 @@ class Red(World):
     def tasks(self) -> list[str]:
         return [str(row[0]) for row in self.ops.desk.rows("SELECT id FROM hub.task ORDER BY created_at, id")]
 
+    def brought(self, number: int) -> str:
+        """A closed task of the scene's writer whose pull request `number` was merged into the branch; the task."""
+        task, _session = self.task(number, state="closed")
+        self.merged(number, "9")
+        self.clock.advance(MINUTE)
+        return task
+
+    def coordinated(self, *, on: bool) -> None:
+        """Whether the hub coordinates the repository or reads it only for the overview (ADR-1516)."""
+        self.writer.execute("UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", (on, self.repo))
+
+    def task_of(self, task: str) -> tuple[str, str]:
+        """State and urgency of the task."""
+        found = self.ops.desk.rows("SELECT state, urgency FROM hub.task WHERE id = %s", task)
+        return found[0][0], found[0][1]
+
+    def since(self) -> Any:
+        """Since when the one repair is in its state."""
+        return self.rows("SELECT since FROM hub.core_branch_repair")[0][0]
+
     def worked(self, number: int, task: str, state: str = "open") -> None:
         """A pull request the task opened for the repair."""
         now = self.clock()

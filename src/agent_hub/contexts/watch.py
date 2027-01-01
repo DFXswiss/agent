@@ -149,7 +149,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   an open order's `chat {repo, number}` names, and reports that link told by the session that took the order
   (`told_session_id`). A session auto-fix started
   (`prompts.CONFLICT_FIX_REASON`) is never followed by a start of this watch (`_may_restart`), nor is one the guard of
-  open pull requests started (`prompts.OPEN_PULL_REASON`, ADR-1517).
+  open pull requests (`prompts.OPEN_PULL_REASON`, ADR-1517) or the repair of a red branch started
+  (`prompts.REPAIR_REASON`, ADR-4983).
 - **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended): an
   item may carry `text`, the codes of the rules the pull request's title and text break under the binding rule of its
   repository as the watching device judged them (`TEXT_CODES`; empty: they keep it) - also a text changed on GitHub
@@ -1218,9 +1219,9 @@ _RESTART_FACTS = (
 whether the task was closed after the session started - read through the partial index `audit_task_rare` (migration
 `20261219184500_audit_task_rare`, the action a literal), so a task with a long history is not walked row by row
 (production 2026-12-19: 37 executions over 100 ms, at most 989.6 ms, while it walked `audit_task`)."""
-_WATCH_STARTED = (WAKE_REASON, prompts.CONFLICT_FIX_REASON, prompts.OPEN_PULL_REASON)
-"""The reasons of the first transition of a session this watch, auto-fix or the guard of open pull requests started:
-such a session is never followed by a start of this watch (`_may_restart`)."""
+_WATCH_STARTED = (WAKE_REASON, prompts.CONFLICT_FIX_REASON, prompts.OPEN_PULL_REASON, prompts.REPAIR_REASON)
+"""The reasons of the first transition of a session this watch, auto-fix, the guard of open pull requests or the repair
+of a red branch started: such a session is never followed by a start of this watch (`_may_restart`)."""
 _START_FACTS = (
     "SELECT s.id, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, s.state, s.state_reason,"
     " (SELECT r.reason FROM hub.session_transition r WHERE r.session_id = s.id AND r.seq = 1),"

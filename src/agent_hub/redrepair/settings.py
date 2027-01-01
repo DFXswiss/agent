@@ -2,7 +2,8 @@
 point 4).
 
 The work runs on the accounts of the owner, so an admin names only themself, with a workgroup they may write in, or
-takes the setting back. Without it the owner of the task behind the newest pull request in question owns the task.
+takes the setting back. Without it the owner of the task behind a pull request owns the task (`orders`). The setting and
+the repairs follow one rule: a listed repository the hub coordinates (`store.DUE`).
 """
 
 from __future__ import annotations
