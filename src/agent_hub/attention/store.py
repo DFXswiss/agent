@@ -516,8 +516,8 @@ def _inputs_query(task_ids: Sequence[UUID], now: datetime) -> tuple[str, dict[st
 
 def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     """The inputs' query of a refresh planned ahead for a task nobody has (`agent_hub.operations.rehearsal`); not the
-    queries after it, whose parameter types follow the values of the tasks' rows."""
-    connection.execute(pulls.NO_JIT)
+    queries after it, whose parameter types follow the values of the tasks' rows. The transaction of the rehearsal is
+    without JIT compilation already (`agent_hub.operations.rehearsal.BEGIN`)."""
     connection.execute(*_inputs_query([unknown], now)).fetchall()
 
 
