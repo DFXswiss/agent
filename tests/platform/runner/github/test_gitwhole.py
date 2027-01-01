@@ -3,6 +3,11 @@ read object by object under the IDs the contents have."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import Future
+from pathlib import Path
+from typing import Any
+
 import pytest
 
 from agent_doubles.github import gitpack
@@ -104,6 +109,61 @@ def test_a_check_ends_at_its_bounds() -> None:
         gitwhole.check(found, commits, limit=10)
     with pytest.raises(TimeoutError):
         gitwhole.check(found, commits, seconds=-1.0)
+
+
+class Inline:
+    """In place of the process of `check_apart`: the check runs in the calling thread."""
+
+    def __init__(self, **_options: Any) -> None:
+        pass
+
+    def __enter__(self) -> Inline:
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        pass
+
+    def submit(self, run: Callable[..., None], *args: Any) -> Future[None]:
+        done: Future[None] = Future()
+        try:
+            done.set_result(run(*args))
+        except Exception as error:
+            done.set_exception(error)
+        return done
+
+
+def test_no_more_checks_run_at_once_than_the_bound_and_each_end_frees_its_place(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One check starts the next until the bound: one more is refused at once. Then checks that pass, fail or run out of
+    time follow each other, more often than there are places."""
+    monkeypatch.setattr(gitwhole, "ProcessPoolExecutor", Inline)
+    running: list[int] = []
+    refused: list[int] = []
+
+    def nested(path: Path, wants: list[str]) -> None:
+        running.append(len(running) + 1)
+        try:
+            gitwhole.check_apart(path, wants)
+        except gitwhole.ChecksBusy:
+            refused.append(len(running))
+
+    monkeypatch.setattr(gitwhole, "check_file", nested)
+    gitwhole.check_apart(tmp_path, [])
+    assert (running, refused) == ([1, 2], [gitwhole.CHECKS])
+
+    for raised in (gitwire.WireInvalid("x"), TimeoutError()):
+
+        def ended(_path: Path, _wants: list[str], error: Exception = raised) -> None:
+            raise error
+
+        monkeypatch.setattr(gitwhole, "check_file", ended)
+        for _ in range(gitwhole.CHECKS + 1):
+            with pytest.raises(type(raised)):
+                gitwhole.check_apart(tmp_path, [])
+    monkeypatch.setattr(gitwhole, "check_file", lambda _path, _wants: None)
+    for _ in range(gitwhole.CHECKS + 1):
+        gitwhole.check_apart(tmp_path, [])
 
 
 def test_one_object_has_a_bound_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:

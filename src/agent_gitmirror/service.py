@@ -5,7 +5,9 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import logging
+import os
 import ssl
+import stat
 from pathlib import Path
 
 from agent_gitmirror.apptoken import AppTokens
@@ -21,8 +23,24 @@ RUN = ".run"
 """The directory of the service's own files in the data directory; no owner's name starts with a dot."""
 
 
+def check_key(path: Path) -> None:
+    """`SettingsError` unless the TLS key at `path` is a plain file of the service's own user or of root that nobody
+    else can read or write: whoever holds the key can pose as the mirror and receives the runners' tickets."""
+    found = path.lstat()
+    wrong = None
+    if not stat.S_ISREG(found.st_mode):
+        wrong = "a symlink or no plain file"
+    elif found.st_uid not in (0, os.geteuid()):
+        wrong = "owned by neither the service's own user nor root"
+    elif found.st_mode & 0o077:
+        wrong = "open to its group or to others (mode 0600 is needed)"
+    if wrong is not None:
+        raise SettingsError(f"{PREFIX}TLS_DIR holds a key.pem that is {wrong}")
+
+
 class Certificate:
-    """The TLS context of `cert.pem` and `key.pem` in a directory; `refresh` takes over a renewed pair."""
+    """The TLS context of `cert.pem` and `key.pem` in a directory; `refresh` takes over a renewed pair. A key
+    `check_key` refuses is never loaded."""
 
     def __init__(self, directory: Path) -> None:
         self._files = (directory / "cert.pem", directory / "key.pem")
@@ -36,6 +54,7 @@ class Certificate:
         return tuple(path.stat().st_mtime_ns for path in self._files)
 
     def _loaded(self) -> ssl.SSLContext:
+        check_key(self._files[1])
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(*self._files, password=lambda: "")
@@ -49,6 +68,8 @@ class Certificate:
                 self.context = self._loaded()
                 self._stamp = stamp
                 LOG.info("the certificate was renewed")
+        except SettingsError as error:
+            LOG.warning("the renewed certificate is not taken: %s", error)
         except (OSError, ValueError) as error:
             LOG.warning("the certificate cannot be read: %s", type(error).__name__)
 

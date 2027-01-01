@@ -249,7 +249,7 @@ registration runs in one transaction:
    its repository (`git_mirror`, ADR-4717) answers a ticket of the Git mirror for a covered repository. The route adds
    it after the commit, also on a repetition (`agent_hub.gitmirror.grant`): no statement, no lock held for it.
 
-6.The task's state follows its running operations (`agent_hub.sessions.taskstate.settle`, ADR-4581) and its attention
+6. The task's state follows its running operations (`agent_hub.sessions.taskstate.settle`, ADR-4581) and its attention
    record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
 After the commit the caller sends the recorded effects: the `operation` frame for the org's browsers (and, with a

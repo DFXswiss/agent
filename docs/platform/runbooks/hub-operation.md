@@ -559,8 +559,15 @@ The mirror checks tickets with the public key of the hub's signing key; after a 
 The mirror's TLS key is the one deliberate exception to "no secret on disk", because that rule concerns long-lived secrets of access:
 
 - It authenticates only the mirror's own name in the local network and grants no access to GitHub or to the hub.
-- It lies in the directory `AGENT_GITMIRROR_TLS_DIR` names in the mirror's VM: only root can write the directory, and only the service's own account can read `key.pem` (mode 0600).
+- It lies as `key.pem` in the directory `AGENT_GITMIRROR_TLS_DIR` names in the mirror's VM.
+  The service checks the file itself: it ends at its start with exit code 2 and names the reason unless `key.pem` is a plain file and no symlink, belongs to the service's own user or root, and is closed to its group and others (mode 0600).
+  A renewed key that fails this check is not taken over, and the log says `the renewed certificate is not taken`.
+- That only root can write the directory, and how the key is made, is built by the companion change of the infrastructure repository.
 - It is not backed up and never copied: a rebuild of the VM makes a new key and gets a new certificate.
+  The rebuild does not revoke the old certificate.
+- Whoever holds the key and can pose as the mirror in the local network receives the runners' bearer tickets until the certificate ends, each good at the real mirror for the one repository it names and for at most 300 s.
+  Contents cannot be forged that way: the runner takes only objects that have the IDs it asked for.
+  After a theft have the old certificate revoked where it was issued, and remove `AGENT_HUB_GIT_MIRROR_ORIGIN` until the mirror has a new name or the old certificate has ended, because the runner does not ask whether a certificate was revoked.
 
 Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
 Tickets already given end within 300 seconds.
@@ -583,7 +590,7 @@ How to read whether it works:
 | `slow` | the load of the mirror's VM; for a bundle also the size of the repository |
 | `refused` | the public key at the mirror, the clocks of hub and mirror |
 | `miss` | whether the mirror covers the repository, and its access to GitHub |
-| `busy` | the mirror's limit of reads at once, or a mirror that just started |
+| `busy` | the mirror's limit of reads at once, or a mirror that just started; with `cause=verification` in the runner's log line the device already checked two bundles at once |
 | `invalid` | the `cause` in the runner's log line; a certificate shows as `unreachable` |
 
 ## 3. Database and start

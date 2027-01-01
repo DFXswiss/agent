@@ -18,7 +18,7 @@ afterwards and `TOTAL_S` in all, so a mirror that drips never uses up the time o
 | `slow` | a bound of time passed, also the one of the verification (`gitwhole.SECONDS`) |
 | `refused` | `401`, `403`: the ticket |
 | `miss` | `404`: the mirror does not have the commit or the repository |
-| `busy` | `503` |
+| `busy` | `503`, or the device checks as many packs already as it may at once (`gitwhole.CHECKS`) |
 | `invalid` | any other answer, a broken connection, a pack that is not whole, wrong or larger than the limit |
 
 `Reads` is the mirror for one operation: its ticket, the log line and the count of every attempt, and what the result
@@ -141,7 +141,8 @@ class Reads:
     async def read[T](self, repo: str, body: bytes, answer: Path, take: Callable[[], T], *, limit: int) -> T | None:
         """What `take` makes of the mirror's answer to `body` in the file `answer`; None when GitHub is to be read
         (module docstring). `take` verifies the answer: whatever it raises is an `invalid` one - a full disk too, which
-        the read from GitHub then meets itself -, but a `TimeoutError` (`gitwhole.SECONDS`), which is `slow`."""
+        the read from GitHub then meets itself -, but a `TimeoutError` (`gitwhole.SECONDS`), which is `slow`, and a
+        `MirrorFailed`, which names its outcome itself."""
         if self.ticket is None or self.failed is not None:
             self.source = "github"
             return None

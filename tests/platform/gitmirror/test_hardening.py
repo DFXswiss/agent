@@ -16,10 +16,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from agent_gitmirror import __main__, service
 from agent_gitmirror import git as git_module
 from agent_gitmirror.git import TOKEN, Git, GitStopped
+from agent_gitmirror.settings import PREFIX
 from tests.platform.gitmirror.conftest import Start
-from tests.platform.gitmirror.kit import REPO, Upstream, objects
+from tests.platform.gitmirror.kit import REPO, Upstream, environ, objects
 
 
 def script(path: Path, text: str) -> str:
@@ -140,8 +142,55 @@ def certificate(directory: Path) -> bytes:
     directory.mkdir(exist_ok=True)
     (directory / "cert.pem").write_bytes(made)
     encoding, form = serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8
+    (directory / "key.pem").touch(mode=0o600)
     (directory / "key.pem").write_bytes(key.private_bytes(encoding, form, serialization.NoEncryption()))
     return made
+
+
+def start_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> str:
+    """What the service says when it refuses, with exit code 2, to start with the pair in `tls` of `tmp_path`."""
+    upstream = f"file://{tmp_path}"
+    for name, value in environ(tmp_path / "root", upstream, TLS_DIR=str(tmp_path / "tls")).items():
+        monkeypatch.setenv(name, value)
+    assert __main__.main([]) == 2
+    return capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o620, 0o604, 0o602, 0o644, 0o610])
+def test_a_key_others_can_reach_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: int
+) -> None:
+    certificate(tmp_path / "tls")
+    (tmp_path / "tls" / "key.pem").chmod(mode)
+    said = start_refused(tmp_path, monkeypatch, capsys)
+    assert said == (
+        f"agent-gitmirror: {PREFIX}TLS_DIR holds a key.pem that is open to its group or to others"
+        " (mode 0600 is needed)\n"
+    )
+
+
+def test_a_key_behind_a_symlink_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    certificate(tmp_path / "tls")
+    key = tmp_path / "tls" / "key.pem"
+    key.symlink_to(key.rename(tmp_path / "elsewhere.pem"))
+    assert f"{PREFIX}TLS_DIR holds a key.pem that is a symlink" in start_refused(tmp_path, monkeypatch, capsys)
+
+
+def test_a_key_of_another_user_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The service's own user is another one than the file's; a key of root is taken, whoever the service runs as."""
+    certificate(tmp_path / "tls")
+    key = tmp_path / "tls" / "key.pem"
+    if os.geteuid() == 0:
+        service.check_key(key)
+        os.chown(key, 12345, -1)
+    else:
+        other = os.geteuid() + 1
+        monkeypatch.setattr(os, "geteuid", lambda: other)
+    assert "owned by neither the service's own user nor root" in start_refused(tmp_path, monkeypatch, capsys)
 
 
 def test_the_tls_listener(upstream: Upstream, start: Start, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -164,6 +213,11 @@ def test_the_tls_listener(upstream: Upstream, start: Start, tmp_path: Path, capl
     assert bench.ask("GET", "/health").status == 200
     renewed = certificate(directory)
     os.utime(directory / "cert.pem", (1, 1))
+    (directory / "key.pem").chmod(0o640)
+    refresh()
+    assert "the renewed certificate is not taken: " in caplog.text
+    assert bench.ask("GET", "/health").status == 200  # still with the old pair
+    (directory / "key.pem").chmod(0o600)
     refresh()
     assert "the certificate was renewed" in caplog.text
     with pytest.raises(ssl.SSLCertVerificationError):

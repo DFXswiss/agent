@@ -140,12 +140,15 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
 
 def build_checked(answer: Path, wants: list[str], named: list[tuple[str, str]], target: Path) -> tuple[int, int]:
     """`build` of the Git mirror's `answer`, once its pack is whole for `wants` (`gitwhole`, module docstring).
-    `answer` lies among the plain files of the operation: the check reads the pack where it lies."""
+    `answer` lies among the plain files of the operation: the check reads the pack where it lies. Without a free place
+    for the check the mirror counts as `busy`, and GitHub is read."""
     packed = answer.with_suffix(".pack")
     try:
         with answer.open("rb") as raw, packed.open("wb") as whole:
             gitwire.unframed(raw, whole, gitobj.object_format(wants[0]))
         gitwhole.check_apart(packed, wants)
+    except gitwhole.ChecksBusy:
+        raise gitmirror.MirrorFailed("busy", "verification") from None
     finally:
         packed.unlink(missing_ok=True)
     return build(answer, named, target)

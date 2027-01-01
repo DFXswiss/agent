@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import socket
 import subprocess
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -250,6 +251,38 @@ def test_a_bundle_the_mirror_does_not_give_whole_comes_from_github(
         assert lines(r)[-1].endswith(" cause=verification")
 
     with fake_mirror(store) as mirror:
+        run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_bundle_beyond_the_checks_at_once_comes_from_github(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With every place for a check taken the bundle waits for none; with one free again it is the mirror's."""
+    github = start_github(world=world())
+    slots = threading.BoundedSemaphore(gitwhole.CHECKS)
+    monkeypatch.setattr(gitwhole, "_slots", slots)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        params = {"repo": REPO, "ref": "feature", "base": "main"}
+        hub_grants(r, mirror.url)
+        for _ in range(gitwhole.CHECKS):
+            assert slots.acquire(blocking=False)
+        op = await r.run(sid, "github.bundle", params)
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert (op.result["source"], op.result["mirror_fallback"]) == ("github", "busy")
+        assert SCHEMAS.errors("ops/github.bundle.result.json", op.result) == []
+        assert attempts(r) == {("github.bundle", "busy"): 1}
+        assert lines(r)[-1].endswith(" cause=verification")
+        assert r.scratch() == []
+        slots.release()
+        op = await r.run(sid, "github.bundle", params)
+        assert op.result is not None
+        assert op.result["source"] == "mirror"
+        assert slots.acquire(blocking=False)  # the check gave its place back
+
+    with fake_mirror(store_of(github)) as mirror:
         run10(store_dsn, github, tmp_path, body)
 
 

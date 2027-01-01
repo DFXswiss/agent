@@ -14,13 +14,16 @@ longer writes, and an old history holds some that `git clone` takes). `limit` bo
 The whole history of a large repository is minutes of Python at worst: 39 s for a pack of 150 MB with 427,035 objects
 that unpack to 8.6 GB (measured 2026-12-31, one core). `check_apart` runs the check in a process of its own, so it never
 holds the interpreter lock the daemon's event loop needs (as `contexts.offload`, HOT-40), but not in one of the two
-workers there, where a checkpoint would wait for it. It ends after `SECONDS`, whatever a pack is made of.
+workers there, where a checkpoint would wait for it. It ends after `SECONDS`, whatever a pack is made of. At most
+`CHECKS` of them run at once: one more raises `ChecksBusy` at once and never waits, because the read from GitHub, which
+needs no check, is there at any time.
 """
 
 from __future__ import annotations
 
 import multiprocessing
 import re
+import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -34,6 +37,10 @@ KEPT = 256 * 1024 * 1024
 """How much stays unpacked for later deltas: with the 64 MiB of a single commit the measured pack took 58 s."""
 SECONDS = 180.0
 """How long a check may take before the pack counts as not given."""
+CHECKS = 2
+"""How many checks run at once in this process: each takes a core for up to `SECONDS` and about 650 MiB, and the device
+needs both for its sessions. Two let a large history and another bundle pass side by side."""
+_slots = threading.BoundedSemaphore(CHECKS)
 
 _TREES = {
     fmt: re.compile(rb"([0-7]{5,6}) ([^\0]+)\0(.{%d})" % (size // 2), re.DOTALL)
@@ -45,6 +52,10 @@ _COMMITS = {
 }
 _DIRECTORY = frozenset({b"40000", b"040000"})
 _SUBMODULE = gitobj.SUBMODULE_MODE.encode()
+
+
+class ChecksBusy(Exception):
+    """`CHECKS` checks run already, so this pack was not checked."""
 
 
 def _named(kind: str, content: bytes, fmt: str, named: dict[str, set[bytes]]) -> None:
@@ -93,6 +104,11 @@ def check_file(path: Path, wants: list[str]) -> None:
 
 def check_apart(path: Path, wants: list[str]) -> None:
     """`check_file` in a process of its own (module docstring), waited for in the calling thread: call it in the
-    `bulkio` pool. A process that died raises `BrokenProcessPool`."""
-    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as apart:
-        apart.submit(check_file, path, wants).result()
+    `bulkio` pool. A process that died raises `BrokenProcessPool`, and `ChecksBusy` says that none was started."""
+    if not _slots.acquire(blocking=False):
+        raise ChecksBusy
+    try:
+        with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as apart:
+            apart.submit(check_file, path, wants).result()
+    finally:
+        _slots.release()

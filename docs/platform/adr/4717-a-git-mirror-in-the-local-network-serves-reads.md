@@ -105,6 +105,8 @@ This check is the price of a mirror that is not trusted, and it is what limits t
 - A pack of 150 MB with 427,035 objects unpacks to 8.6 GB and takes 39 s on one core; `git index-pack` takes 17 s.
 - The bound is 16 GiB unpacked, so the full history of a repository of 160 MB passes, and 180 s.
 - It runs in a process of its own, because pure Python for that long would hold the interpreter lock the daemon's event loop needs (HOT-40).
+- At most two checks run at once per runner process, because each takes a core for up to 180 s and about 650 MiB.
+  A further bundle does not wait: it is read from GitHub and counted as `busy`.
 - For the full history of the largest repositories a bundle is therefore not faster than from GitHub; for checkouts and merges the check costs what it costs today.
 
 ### What stays visible
@@ -132,10 +134,18 @@ The App's private key and the tokens made with it stay in memory.
 The TLS key of the mirror is the one deliberate exception to "no secret on disk":
 
 - It authenticates only the mirror's own name in the local network and grants no access to GitHub or to the hub.
-- It lies in a directory of the mirror's VM that only root can write (`AGENT_GITMIRROR_TLS_DIR` names it to the service), as a file only the service's own account can read (mode 0600).
-- A rebuild of the VM replaces it: the new VM makes a new key and gets a new certificate for it.
 - The rule against secrets on disk concerns long-lived secrets of access, which this key is not.
-  Whoever copies it can pose as the mirror in the local network until the certificate ends; the runner still takes only contents that have the IDs it asked for.
+- This change enforces, in the service itself: `AGENT_GITMIRROR_TLS_DIR` names the directory, and the service ends at its start with exit code 2 when `key.pem` there is a symlink or no plain file, belongs to neither the service's own user nor root, or can be read or written by its group or others.
+  A renewed key that fails this check is not taken over; the old pair stays in use and the log names the reason.
+- The companion change of the infrastructure repository builds the rest: the directory that only root can write, and the creation of the key and its certificate in the VM.
+- A rebuild of the VM makes a new key and gets a new certificate for it.
+  It does not revoke the old certificate, which stays valid until it ends.
+
+What a stolen key is worth:
+
+- Whoever holds it and can pose as the mirror in the local network receives the tickets the runners send as bearer credentials, until the certificate ends.
+- Each ticket is good at the real mirror for the one repository it names and for at most 300 s, so its holder can read that repository there, also a private one.
+- Contents stay safe against forgery: the runner takes only objects that have the IDs it asked for.
 
 **E-96, nothing is kept on a runner device.**
 The runner writes the mirror's answer to the scratch directory of the operation, which goes with the operation.
@@ -149,6 +159,7 @@ There is no cache and no other state on the device.
 - The mirror reads GitHub with installation tokens, one per covered repository, that may read the contents of this repository only.
   They live one hour and stay in memory.
   When GitHub refuses the token of one repository, the mirror logs the reason and only this repository is not served.
+- With an App configured there is no anonymous read to fall back to: a covered repository of another owner than the installation's gets no token, as long as the installation has no repository of the same name, and is not fetched, so its reads come from GitHub.
 
 ## Safety of the service
 
