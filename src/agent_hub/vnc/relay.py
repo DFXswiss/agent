@@ -23,7 +23,8 @@ is in the memory of the hub process (the hub runs as one process, runbooks/hub-o
 
 Audit (metadata only): `vnc.connect` when both ends are joined, `vnc.close {reason, seconds, bytes}` when the tunnel
 ends, both with the user as actor, the device and the request as target (`terminal.connect {session_id, access}` and
-`terminal.close` for a terminal tunnel).
+`terminal.close` for a terminal tunnel, `browser_operate.connect` and `browser_operate.close` for the tunnel of a
+`browser.operate` request, ADR-5285).
 """
 
 from __future__ import annotations

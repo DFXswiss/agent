@@ -100,8 +100,8 @@ def test_an_admin_and_the_admins_agent_get_the_screen_of_the_organizations_login
         flow = FakeFlow({"kind": "login", "id": LOGIN}, user="org", requester=requester, person=person)
         screens_for(flow.context).offer("login", LOGIN, "org", DoubleScreen(VncServer(), fail=True))
         await vnc_open(flow)  # type: ignore[arg-type]
-        assert flow.responses == [({"step": "failed", "code": "upstream_error"}, True)]
-        assert "runner.vnc start_failed reason=vnc_start_failed" in flow.log()
+        assert flow.responses == [({"step": "failed", "code": "screen_not_started"}, True)]
+        assert "runner.vnc start_failed reason=screen_not_started" in flow.log()
 
     run(main)
 
@@ -115,8 +115,55 @@ def test_no_screen_of_the_owner_is_no_screen_and_a_server_that_does_not_start_fa
         broken = FakeFlow({"kind": "login", "id": LOGIN})
         screens_for(broken.context).offer("login", LOGIN, "alice", DoubleScreen(VncServer(), fail=True))
         await vnc_open(broken)  # type: ignore[arg-type]
-        assert broken.responses == [({"step": "failed", "code": "upstream_error"}, True)]
-        assert "runner.vnc start_failed reason=vnc_start_failed" in broken.log()
+        assert broken.responses == [({"step": "failed", "code": "screen_not_started"}, True)]
+        assert "runner.vnc start_failed reason=screen_not_started" in broken.log()
+
+    run(main)
+
+
+def test_a_newer_request_for_a_screen_keeps_its_server_when_the_replaced_one_cleans_up() -> None:
+    """A newer `vnc.open` of the same screen cancels the running flow at once: the former flow's clean-up neither runs
+    beside the new server's start nor stops the new server afterwards."""
+
+    class SlowScreen(DoubleScreen):
+        busy = False
+
+        async def start(self, password: str) -> None:
+            assert not self.busy
+            self.busy = True
+            await asyncio.sleep(0.05)
+            await super().start(password)
+            self.busy = False
+
+        async def stop(self) -> None:
+            assert not self.busy  # a stop beside a start ends the server that is coming up
+            await super().stop()
+
+    async def main() -> None:
+        former = FakeFlow({"kind": "login", "id": LOGIN})
+        former.context.vnc_options = opts()
+        newer = FakeFlow({"kind": "login", "id": LOGIN})
+        newer.context = former.context
+        screens = screens_for(former.context)
+        screen = SlowScreen(VncServer())
+        first = screens.offer("login", LOGIN, "alice", screen)
+        running = asyncio.ensure_future(vnc_open(former))  # type: ignore[arg-type]
+        while not former.responses:
+            await asyncio.sleep(0.01)
+        second = screens.offer("login", LOGIN, "alice", screen)
+        replacing = asyncio.ensure_future(vnc_open(newer))  # type: ignore[arg-type]
+        await asyncio.sleep(0.01)  # the new server starts
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        while not newer.responses:
+            await asyncio.sleep(0.01)
+        assert first is not second
+        assert (screen.starts, screen.stops) == (2, 0)
+        assert screen.server.password == newer.responses[0][0]["password"]
+        second.ended.set()
+        await replacing
+        assert (screen.starts, screen.stops) == (2, 1)
+        assert (screens.turns, screens.newest) == ({}, {})
 
     run(main)
 
@@ -146,8 +193,8 @@ def test_the_dedicated_mac_of_a_session_is_a_target(monkeypatch: pytest.MonkeyPa
         assert final(missing)["code"] == "no_screen"
         found = FakeFlow({"kind": "mac", "id": SESSION})
         await vnc_open(found)  # type: ignore[arg-type]
-        assert final(found)["code"] == "upstream_error"  # the double's server does not start
-        assert "runner.vnc start_failed reason=vnc_start_failed" in found.log()
+        assert final(found)["code"] == "screen_not_started"  # the double's server does not start
+        assert "runner.vnc start_failed reason=screen_not_started" in found.log()
 
     run(main)
     assert [session for session, _check in asked] == [SESSION, SESSION]

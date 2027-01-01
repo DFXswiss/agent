@@ -12,10 +12,12 @@ from typing import Any
 
 import pytest
 
+from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.vnc import screen as screen_module
 from agent_runner.vnc.screen import ALPHABET, PASSWORD_LENGTH, Local, ScreenError, VmScreen, argv, one_time_password
 from agent_runner.vnc.screens import Screens, screens_for
 from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.shell import EXIT_REFUSED
 
 
 class Shell:
@@ -43,16 +45,20 @@ def test_start_sends_the_password_on_stdin_and_needs_the_closed_answer() -> None
         screen = VmScreen(shell, spawn=None)  # type: ignore[arg-type]
         await screen.start("Ab3dEf7h")
         assert shell.calls == [(["sudo", "-n", "/usr/local/bin/workvm-vnc", "start"], b"Ab3dEf7h\n")]
-        for result in (
-            ShellResult(1, b'{"ok":true}', False),
-            ShellResult(0, b'{"ok":true}', True),
-            ShellResult(0, b'{"ok":false}', False),
-            ShellResult(0, b"not json", False),
-            ShellResult(0, b"\xff\xfe", False),
+        for result, reason in (
+            (ShellResult(1, b'{"ok":true}', False), "screen_not_started"),
+            (ShellResult(0, b'{"ok":true}', True), "screen_not_started"),
+            (ShellResult(0, b'{"ok":false}', False), "screen_not_started"),  # a helper of before the reason
+            (ShellResult(1, b'{"ok":false,"reason":"server"}', False), "screen_not_started"),
+            (ShellResult(1, b'{"ok":false,"reason":"display"}', False), "screen_gone"),
+            (ShellResult(0, b"not json", False), "screen_not_started"),
+            (ShellResult(0, b"\xff\xfe", False), "screen_not_started"),
+            (ShellResult(EXIT_TIMEOUT, b"", False), "screen_unreachable"),
+            (ShellResult(EXIT_REFUSED, b"", False), "screen_unreachable"),
         ):
             with pytest.raises(ScreenError) as failed:
                 await VmScreen(Shell(result), spawn=None).start("Ab3dEf7h")  # type: ignore[arg-type]
-            assert failed.value.reason == "vnc_start_failed"
+            assert failed.value.reason == reason
         for wrong in ("short", "Ab3dEf7h9", "Ab3dEf7!"):
             with pytest.raises(ValueError, match="password form"):
                 await screen.start(wrong)

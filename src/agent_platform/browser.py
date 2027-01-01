@@ -70,6 +70,8 @@ MAX_ERROR_BYTES = 64 * 1024
 MAX_LINE = 1024 * 1024
 """A stream line longer than this (a live frame is at most 512 KiB of picture) is dropped."""
 LIVE_FRAME = "browser_live"
+GROUP_HELP = "the platform browser: operate one yourself, or read a session's: action record, live picture"
+"""The help of the group; `agent_platform.operate` adds the commands that operate a browser."""
 
 _BROWSER_ID = workvm._pattern(browserframe.BROWSER_RE.pattern)
 _COUNT = workvm._COUNT
@@ -451,7 +453,7 @@ def _frames(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("browser", "the platform browser of sessions: browser sessions, action record, live picture")
+    group = tree.group("browser", GROUP_HELP)
     listed = tree.command(
         group,
         "list",

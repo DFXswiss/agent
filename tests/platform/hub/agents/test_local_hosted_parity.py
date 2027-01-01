@@ -88,6 +88,7 @@ TOOL_GAPS: dict[tuple[str, ...], str] = {
     ("credentials", "reveal-kas"): G1,
     ("credentials", "move-kas"): G1,
     ("credentials", "delete-kas"): G1,
+    **{("browser", name): G1 for name in relay.OPERATE_COMMANDS},
 }
 """The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1. The other commands of G1
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
@@ -99,7 +100,9 @@ show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to
 the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
 (`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself like
 `agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
-`org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login."""
+`org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login.
+The commands that operate a browser need a live connection to the hub, which the relay of a session does not carry
+(ADR-5285); the hub itself refuses the hosted orchestrator nothing there."""
 
 OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",

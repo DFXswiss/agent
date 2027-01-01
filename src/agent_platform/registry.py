@@ -56,6 +56,7 @@ from agent_platform import (
     modelcreds,
     modes,
     monitors,
+    operate,
     opssources,
     optimize,
     orgskills,
@@ -133,6 +134,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     deviceretire.register,
     testruns.register,
     browser.register,
+    operate.register,  # after `browser`: its commands join that group
     billing.register,
     consumption.register,
     costs.register,

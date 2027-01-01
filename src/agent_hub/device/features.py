@@ -607,6 +607,10 @@ configured central executor.
 
 Since `hold.files` (ADR-4767) every runner announces one more, so the largest valid announcement is 76 tokens and 80
 leaves room for four. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
+configured central executor.
+
+Since `browser.operate` (ADR-5285) every runner announces one more, so the largest valid announcement is 77 tokens and 80
+leaves room for three. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
 configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 

@@ -25,14 +25,16 @@ client and then joins the VNC server (`workvm-vnc connect`) with the tunnel (`ag
 connection ends when the process the screen was offered for goes on or ends (`ended`: the check passed, the login or
 the browser session ended), after `idle` seconds without input (`idle`), when the viewer or the server closes it
 (`closed`), when no client joined (`unpaired`) or when the request's time runs out (`timeout`). The VNC server is
-stopped on every path; the final response `{step: "done", reason}` names why. Meanwhile the platform browser of a
+stopped on every path, one command of a screen after the other and never by the request a newer one of the same screen
+replaced (`Screens.start`, `Screens.stop`); the final response `{step: "done", reason}` names why. A server that does
+not start is `failed` with its cause: `screen_gone` (the sandbox's display is gone), `screen_unreachable` (the sandbox
+does not answer) or `screen_not_started` (the VNC server failed). Meanwhile the platform browser of a
 session stays open and the session does not act in it (`Offer.hold`, ADR-106 section 4a).
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -252,24 +254,24 @@ async def vnc_open(flow: Flow) -> None:
 async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptions) -> None:
     """Start the screen's VNC server, answer the requester and serve the connection until it ends."""
     password, key = one_time_password(), new_key()
+    screens = screens_for(flow.context)
+    watcher: asyncio.Future[None] | None = None
     try:
-        await offer.screen.start(password)
-    except ScreenError as error:
-        _line(flow, f"start_failed reason={error.reason}")
-        await _fail(flow, "upstream_error")
-        return
-    watcher = asyncio.ensure_future(watch()) if watch is not None else None
-    try:
+        await screens.start(offer, password)
+        watcher = asyncio.ensure_future(watch()) if watch is not None else None
         _line(flow, f"offered kind={offer.kind} by={'person' if flow.person else 'agent'}")
         idle = max(1, round(opts.idle))
         body = {"step": "vnc", "key": b64u_encode(key), "password": password, "idle_seconds": idle}
         await flow.respond(body)
         reason = await serve(flow, offer, key, opts)
+    except ScreenError as error:
+        _line(flow, f"start_failed reason={error.reason}")
+        await _fail(flow, error.reason)
+        return
     finally:
         if watcher is not None:
             watcher.cancel()
-        with contextlib.suppress(Exception):
-            await offer.screen.stop()
+        await screens.stop(offer)
     _line(flow, f"closed reason={reason}")
     await flow.respond({"step": "done", "reason": reason}, final=True)
 
