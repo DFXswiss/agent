@@ -117,7 +117,7 @@ device can therefore neither cause nor avoid a charge.
   Otherwise three answers in a row that agree, within 10 s, decide: three conflicts are a foreign item, and a conflict between two `replayed` proves the body that was `replayed`.
   A hub that is restored is away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
   When all three are `replayed`, the receipt was deleted: an item written less than half an hour ago cannot be the one it belonged to, and the conflict is repaired or fatal like any other; an older one stops the outbox for an operator, so nothing is left out or charged twice unseen.
-  The exception is an older item that is only met while a conflict of several items is narrowed: answered `replayed`, it counts as acknowledged, because its receipt may have gone long before the conflict.
+  The exception is an older item that meets no conflict of its own, also while one of several items is narrowed: answered `replayed`, it counts as acknowledged, because its receipt may have gone long before the conflict.
   Ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
   They are never charged twice, and the runner's log names the item.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).

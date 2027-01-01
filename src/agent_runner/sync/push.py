@@ -96,10 +96,11 @@ Answer handling:
   nothing was compared (`_unproven`). An item written less than `RECEIPT_S` ago cannot be the one it belonged to, since
   the hub keeps a receipt twice as long: the conflict was a foreign item's, and is one like any other. For an older item
   nothing proves either, and the conflict is fatal (`unproven`), so nothing is left out or charged twice unseen.
-- The receipt may also go between a conflict of several items and the push of the combined one alone, which is then
-  answered `replayed` by a hub beyond it. When the item is younger than `RECEIPT_S`, the runner asks as well. An older
-  one may have lost its receipt long before and counts as acknowledged, like any other item. After an answered push of
-  this process a conflict asks nothing and is fatal: the store lost nothing since then.
+- The receipt may also go between a conflict of several items and the next push, also one of a later process that knows
+  nothing of the conflict. So until the hub stored something of this process, a combined item younger than `RECEIPT_S`
+  that is answered `replayed` by a hub beyond it is asked for as well; in a batch of several, single items go first
+  (`replayed_probe`). An older one may have lost its receipt long before and counts as acknowledged, like any other
+  item. After an answered push of this process a conflict asks nothing and is fatal: the store lost nothing since then.
 - The number of the item that is asked for is stored (`outbox.ASKED`), so a later process asks for it as well, from the
   beginning. It holds while the item is the first one after `pushed_origin_seq`; a restored hub that no longer has the
   item and a fatal condition end it.
@@ -636,25 +637,40 @@ class Pusher:
         return PushOutcome(more=True)
 
     async def _answered_asked(
-        self, pushed: int, batch: _Batch, replayed: bool, beyond: bool
+        self, pushed: int, batch: _Batch, replayed: bool, position: int
     ) -> PushOutcome | tuple[int, bool] | None:
         """What the hub's answer to a batch says about a combined item that is asked for (module docstring): the next
-        step, `(its number, True)` when its other measurements follow, or None for an answer like any other. `beyond`:
-        the hub's position lies behind the batch."""
-        entry = batch.wire[0]
-        number = entry["origin_seq"]
-        gone = replayed and beyond  # the receipt may be: the one at the hub's position never is
+        step, `(its number, True)` when its other measurements follow, or None for an answer like any other.
+        `position`: the hub's, as the answer names it."""
+        number = batch.wire[0]["origin_seq"]
         if self._asked is None:
-            narrowed = self.probe and len(batch.wire) == 1 and resync.combined(entry["item_kind"], entry["body"])
-            # an item old enough may have lost its receipt long before the conflict: it is `replayed` like any other
-            suspect = narrowed and gone and await self._young(number)
-            return await self._ask(pushed, number, COMBINED, MAYBE) if suspect else None
-        if gone:
+            return await self._suspected(pushed, batch, position) if replayed else None
+        if replayed and position > number:
             return await self._weigh(pushed, number, MAYBE)
         if self._question == COMBINED:
             return None  # the hub has the combined item
         await self._divide_stored(number - 1, number)  # what the lost commit had written
         return number, True
+
+    async def _suspected(self, pushed: int, batch: _Batch, position: int) -> PushOutcome | None:
+        """Whether a `replayed` batch may hide a conflict whose receipt is deleted (module docstring): the next step
+        when it holds a young combined item below the hub's `position`, else None."""
+        if not (self.probe or self.conflict_repairable):
+            return None
+        suspects = [
+            entry["origin_seq"]
+            for entry in batch.wire
+            # the receipt may be deleted, except the one at the hub's position
+            if entry["origin_seq"] < position and resync.combined(entry["item_kind"], entry["body"])
+        ]
+        # an item old enough may have lost its receipt long before: it is `replayed` like any other
+        if not any([await self._young(suspect) for suspect in suspects]):
+            return None
+        if len(batch.wire) == 1:
+            return await self._ask(pushed, suspects[0], COMBINED, MAYBE)
+        self.probe = True
+        self.line(f"replayed_probe pushed={pushed} items={len(batch.wire)}")
+        return PushOutcome(more=True)
 
     def _taken(self, origin_seq: int, body: str) -> PushOutcome:
         """The hub has `body`: the combined item, or its first measurement and nobody knows which others. The item
@@ -886,12 +902,12 @@ class Pusher:
             raise HubTransportError("response_invalid")
         # a batch the hub had already: it names its own position, which may lie beyond what the store still holds after
         # a power cut (HOT-25); only the batch counts as acknowledged
-        beyond, acked = acked > last, min(acked, last)
-        rest = await self._answered_asked(pushed, batch, replayed, beyond) if acked == last else None
+        position, acked = acked, min(acked, last)
+        rest = await self._answered_asked(pushed, batch, replayed, position) if acked == last else None
         if isinstance(rest, PushOutcome):
             return rest
         if rest is None and batch.divided is not None and batch.divided <= acked:
-            rest = batch.divided, not beyond  # beyond it, the hub has the combined item (module docstring)
+            rest = batch.divided, position == acked  # beyond it, the hub has the combined item (module docstring)
         resealed = False
         follow_ups: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         again: list[tuple[str, dict[str, Any]]] = []

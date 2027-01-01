@@ -678,7 +678,7 @@ Steps (each idempotent):
   Three conflicts are a foreign item, and the conflict is handled like any other.
   A conflict between two `replayed` proves that the receipt is there and the hub has the body that was `replayed`: the item counts as acknowledged and nothing follows (`runtime_taken origin_seq=… as=first|combined`).
   Three `replayed` from a hub beyond the item prove that the receipt is gone: an item written less than 30 minutes ago (the hub keeps a receipt for an hour) was never taken by the hub, and the conflict is handled like any other; for an older one it is fatal (`conflict_fatal reason=unproven`).
-  The runner asks in the same way for a combined item written less than 30 minutes ago that is answered `replayed` by a hub beyond it while a conflict of several items is narrowed.
+  Until the hub stored something of this process, the runner asks in the same way for a combined item written less than 30 minutes ago that is answered `replayed` by a hub beyond it, because an earlier process may have met a conflict there; in a push of several items it sends single ones first (`replayed_probe`).
   An older one counts as acknowledged, because its receipt may have gone long before the conflict.
   The number of the item stands in `runner.sync_state` (`outbox_asked`), so a later process asks for it as well, from the beginning.
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.

@@ -403,6 +403,30 @@ def test_a_question_to_a_restored_hub_stores_nothing(harness: Harness, behind: i
     run(body)
 
 
+@pytest.mark.parametrize("more", [0, 2], ids=["at-the-last", "beyond-all"])
+def test_a_later_process_narrows_a_conflict_it_did_not_see(harness: Harness, more: int) -> None:
+    """The runner ended right after a conflict of several items, and the receipts are gone: everything is `replayed`."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            sent = await behind_two_lost(env)
+            await env.enqueue("metrics", METRICS)
+            items = [{"origin_seq": 4 + n, "item_kind": "metrics", "body": METRICS} for n in range(more)]
+            if items:
+                env.hub.outbox({"items": items})
+            prune_at_a_conflict(env)
+            await env.sync.pusher.push_once()
+            assert env.log().endswith("runner.sync conflict_probe pushed=1 items=2\n")
+            restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert "runner.sync replayed_probe pushed=1 items=2\n" in env.log()
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
 RESTORE_S = 11.0
 """A hub is away longer than `push.SERIES_S` when it is restored."""
 
@@ -803,8 +827,11 @@ def test_items_the_hub_has_are_compared_one_by_one_and_the_others_go_together(ha
             await env.sync.pusher.drain()
             pushes = [request.body for request in env.hub.requests if request.method == "POST"]
             numbers = [[item["origin_seq"] for item in push["items"]] for push in pushes]
-            assert numbers == [[1, 2, 3, 4, 5], [1], [2, 2**53 - 1], [3, 2**53 - 1], [4, 5]]
-            assert [push.get("needs") for push in pushes] == [["ticks"], None, None, None, None]
+            # three times each: the combined item, its first tick and the combined item, as the hub is beyond it
+            compared = [[number, 2**53 - 1] for number in (2, 2, 2, 3, 3, 3)]
+            assert numbers == [[1, 2, 3, 4, 5], [1], *compared, *numbers[8:]]
+            assert sorted({number for push in numbers[8:] for number in push}) == [4, 5]
+            assert [push.get("needs") for push in pushes] == [["ticks"], *[None] * (len(pushes) - 1)]
             assert charged() == expected(*sent)
             assert await state(env) == (5, None)
 
