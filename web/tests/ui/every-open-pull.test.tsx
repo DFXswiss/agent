@@ -198,7 +198,7 @@ describe('the row of an open pull request', () => {
       work('running', 'fix_review', { by: { kind: 'session', id: TASK }, until: earlier, overdue: true }),
       work('owner', 'merge', { by: { kind: 'owner', id: null } }),
       work('idle', 'fix_review', { since: earlier, until: later }),
-      work('idle', 'unknown', { unknown: 'fork_head' }),
+      work('idle', 'unknown', { unknown: 'word_without_text' }),
       work('hidden', null),
       null,
     ];
@@ -240,10 +240,10 @@ describe('the row of an open pull request', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     fireEvent.click(within(unknown).getByRole('button', { name: 'Copy the code of the step' }));
     fireEvent.click(within(runs).getByRole('button', { name: 'Copy the ID of A review' }));
-    await waitFor(() => expect(writeText.mock.calls).toEqual([['fork_head'], [TASK]]));
+    await waitFor(() => expect(writeText.mock.calls).toEqual([['word_without_text'], [TASK]]));
     expect(await within(unknown).findByText('Code copied')).toBeInTheDocument();
     for (const one of rows) {
-      expect(one).not.toHaveTextContent('fork_head');
+      expect(one).not.toHaveTextContent('word_without_text');
       expect(one).not.toHaveTextContent(TASK);
     }
     for (const none of [owner, idle, hidden]) {

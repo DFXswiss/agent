@@ -944,6 +944,7 @@ Every switch stays off until the one activation turns them on together; no step 
   An admin's local agent and hosted orchestrator may give that start on the admin's order, and a session never does.
   An admin of the organization starts checks in every workgroup of it that is not archived.
   The action serves a pull request outside the core repositories from its row as well, in the workgroup whose session created it, else in that of the row's task (`other_workgroup` in another one).
+  While the hub knows no creating session, an admin of the organization starts them in the workgroup they name, and the CI controller compares it with the one that bears the run.
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.
   On a draft without `ci` a release head starts no check by itself, and there the action still starts the light checks it names.
   The comment command keeps working until the activation.
@@ -1096,6 +1097,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head in no class therefore waits for a person until #2550 lifts the class.
   Unlike a core pull request, an auto-merge class a pull request declares is never confirmed by its records outside the core repositories, so the assessment is that of a core pull request without a confirmed class, not exactly the same.
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
+  Only green checks start a build, so for such a head the hub's read itself keeps `held:no_checks` on the row, without a build and without a further call to GitHub, once the head is open, no draft, mergeable and reviewed without a merge blocker (`outside_merge.unchecked`, #5207).
+  The page names that reason right after the read, and the read that finds a check takes it back.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).

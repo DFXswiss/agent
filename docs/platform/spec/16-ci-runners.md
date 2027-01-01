@@ -2409,7 +2409,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    That holds for a later state of the check as well: it goes out only when the hub lets the open creation be sent once more.
    Where the hub does not decide for the device, or GitHub refuses check runs (`403`, `ci.check_run_forbidden`), the hub answers `status`: the report goes out as a commit status (`ci.check_run_as_status`), and the unfinished check run of the name gets the same report.
    Without that answer the controller changes the form of no report, and after a `403` it writes no check run of that name on the commit, also after a restart; it asks the hub again.
-   Where the report went out as a commit status meanwhile (`both`, `statuses`), the first poll after the answer writes its check run.
+   Where the last report of a name waited for that answer and went out as a commit status meanwhile (`both`, `statuses`), the first poll after the answer writes its check run, once.
+   A report the hub answered with `status` stays a status until the next report.
+   While `check-runs.json` cannot be written no check run is created, since a restart would make it a second time; what changes or ends a check run that stands goes out.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
@@ -2670,7 +2672,10 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
    It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above the maximum).
    That maximum is the one the endpoint's row names in the list (`max_ms`), else the one the line names (`maximum`), else the default of 500 ms (ADR-4525).
-   A row without such a line has no result, and nothing runs twice.
+   A row without such a line has no result, and no row runs twice.
+   It may also name a command `ready`, which the program runs once after a red test run, for at most 30 seconds (`READY_LIMIT_S`).
+   When that fails, the VM was at fault: the row has no result, and the VM is lost with the reason `setup_failed`, as after a failed `setup`; otherwise the red result stands.
+   A program that does not know a key of the file ignores it, and the hub never reads the file.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
 3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).

@@ -134,6 +134,11 @@ NOT_PULL_REQUEST_PREFIXES = (
     # `covered_pull_shown` with their indexes, for display only and in the clear like those of the core repositories
     # (ADR-4518, migration 20261230120622_covered_pulls)
     "covered_pull",
+    # when the pull requests of these and of the core repositories were open, `pull_life` and `pull_life_repo`, and the
+    # counts of them over time, `pull_course` and `pull_course_line`, with their indexes: numbers, times and IDs of what
+    # the hub keeps in the clear above (ADR-1516 section 17, migration 20261231104300_pull_course)
+    "pull_life",
+    "pull_course",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",
@@ -274,6 +279,11 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_count_close",),  # migration 20261227073011_audit_count_closed: moves the days that are over
             ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
+            # the stored community figures of each reader (ADR-4749, migration 20270101140428_community_reader)
+            ("community_person",),
+            ("community_reader_member",),
+            ("community_reader_posted",),
+            ("community_reader_removed",),
             # how many pull requests are in question for a red branch and how many checks are red on it (KONZEPT E-101,
             # migration 20270101073000_core_branch_stored_figures)
             ("core_branch_red_cause_pulls_total",),
@@ -879,6 +889,10 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "task_combination_program",  # migration 20261231053644_task_agent_program
         "wg_merge_constraints_state_event",  # migration 20261231214800_merge_constraints_state
         "wg_merge_constraints_state_kept",
+        "community_person",  # migration 20270101140428_community_reader
+        "community_reader_member",
+        "community_reader_posted",
+        "community_reader_removed",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

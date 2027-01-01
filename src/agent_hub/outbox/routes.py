@@ -43,7 +43,7 @@ from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.outbox import ahead, parts
-from agent_hub.outbox.base import AuditFirst, EventsFirst, TurnFirst
+from agent_hub.outbox.base import AuditFirst, EventsFirst, SavepointsFirst, TurnFirst
 from agent_hub.outbox.bodies import OutboxRequest, RawItem
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.copies import announced, run_push
@@ -65,6 +65,9 @@ class _Part:
     refused: tuple[int, ...] = ()
     repeated: bool = False
     """The part ran again as a deadlock's victim: it does so once."""
+    guarded: bool = False
+    """The part met an item that is refused (`SavepointsFirst`): it runs with a savepoint per item, also when the call
+    ends for a turn before it is stored."""
 
 
 @dataclass
@@ -121,7 +124,8 @@ class _Run:
 
     def _part(self, before: Outcome | None) -> Outcome:
         """The next part of the push, run again at most once as a deadlock's victim, once with its events apart and once
-        with the audit lock first, and with half of its new items each time the database refuses their common rows."""
+        with the audit lock first, and with half of its new items each time the database refuses their common rows. It
+        runs its items without a savepoint each until one of them is refused, then once more with them."""
         part = self.part
         while True:
             try:
@@ -129,10 +133,13 @@ class _Run:
                     before,
                     apart=part.apart,
                     audited=part.audited,
+                    bare=not part.guarded,
                     turn=self.turn,
                     limit=part.limit,
                     refused=part.refused,
                 )
+            except SavepointsFirst:  # the same items again, each in its savepoint: the refused one is rejected alone
+                part.guarded = True
             except psycopg.errors.DeadlockDetected:
                 if part.repeated:
                     raise
@@ -164,7 +171,14 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         return await turns.kept(_answered(context, storing))
 
     def attempt(
-        before: Outcome | None, *, apart: bool, audited: bool, turn: bool, limit: int | None, refused: tuple[int, ...]
+        before: Outcome | None,
+        *,
+        apart: bool,
+        audited: bool,
+        bare: bool,
+        turn: bool,
+        limit: int | None,
+        refused: tuple[int, ...],
     ) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return process(
@@ -178,6 +192,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
                 apart=apart,
                 audited=audited,
+                bare=bare,
                 turn=turn,
                 limit=limit,
                 refused=refused,

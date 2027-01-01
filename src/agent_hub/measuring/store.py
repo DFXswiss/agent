@@ -26,6 +26,7 @@ import psycopg
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.measuring import rules
+from agent_hub.notifications.rules import standstill_over_rule, tell_rows
 from agent_hub.pulls.derive import storable
 from agent_hub.pulls.frames import FRAME
 from agent_hub.stream.bus import tell
@@ -213,7 +214,7 @@ def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, o
         f"UPDATE hub.measuring_run SET state = %s, stopped_by = %s, ended_at = %s WHERE id = %s {_STOOD}",
         (rules.STOPPED, person, now, run_id),
     )
-    _ended_still(connection, done)
+    _ended_still(connection, done, run_id, now)
     return devices
 
 
@@ -475,7 +476,7 @@ def published(
         f" open_text = %s, text_again_at = %s WHERE id = %s AND state = 'publishing' {_STOOD}",
         (rules.DONE, commit_sha, number, now, commit_sha, text, again, run_id),
     )
-    _ended_still(connection, done)
+    _ended_still(connection, done, run_id, now)
     return done.rowcount == 1
 
 
@@ -517,7 +518,7 @@ def unpublished(connection: Connection, run_id: UUID, reason: str, now: datetime
         f" {_STOOD}",
         (rules.FAILED, reason, now, run_id),
     )
-    _ended_still(connection, failed)
+    _ended_still(connection, failed, run_id, now)
     return failed.rowcount == 1
 
 
@@ -631,7 +632,7 @@ def _set(connection: Connection, run_id: UUID, state: str, reason: str | None, n
         f"UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s {_STOOD}",
         (state, reason, now if state == rules.FAILED else None, run_id),
     )
-    _ended_still(connection, done)
+    _ended_still(connection, done, run_id, now)
 
 
 def page_changed(connection: Connection, org_id: UUID) -> None:
@@ -640,11 +641,13 @@ def page_changed(connection: Connection, org_id: UUID) -> None:
     tell(connection, Published(Audience("org", org_id), FRAME, {"org_id": str(org_id), "measuring": True}))
 
 
-def _ended_still(connection: Connection, done: psycopg.Cursor[Any]) -> None:
-    """Tell the page of a run that ended while it stood still (`_STOOD`): its standstill ended with it."""
+def _ended_still(connection: Connection, done: psycopg.Cursor[Any], run_id: UUID, now: datetime) -> None:
+    """Tell the page of a run that ended while it stood still (`_STOOD`), and whoever was told of its standstill, which
+    ended with it."""
     found = done.fetchone()
     if found is not None and found[1]:
         page_changed(connection, found[0])
+        tell_rows(connection, standstill_over_rule(connection, run_id, now))
 
 
 def _insert_jobs(connection: Connection, org_id: UUID, run_id: UUID, jobs: Sequence[Planned], now: datetime) -> None:

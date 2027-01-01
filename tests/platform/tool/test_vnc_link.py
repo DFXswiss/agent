@@ -141,6 +141,15 @@ def test_the_helper_bridges_the_one_screen_with_the_pass() -> None:
     assert PASSWORD not in LINK
 
 
+def test_the_helpers_result_names_a_viewers_failed_handshake() -> None:
+    seen: list[bytes] = []
+    found = screenlink.serve(
+        HOME, LINK, opener=viewer(seen, "Wr0ngPw1"), connect=Device().connect, say=lambda line: None, paired=_pairing
+    )
+    handshake = {"step": "password", "reason": "refused"}
+    assert found == {"request_id": REQUEST, "local": "password", "handshake": handshake}
+
+
 def _raises(error: Exception) -> Any:
     def connect(url: str, headers: Mapping[str, str]) -> Any:
         raise error

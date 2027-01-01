@@ -181,8 +181,10 @@ boundaries, every task of those is such a person's (`hub.core_head_chain`, null 
 anybody else wrote to its branch since `RESOLVE_WINDOW` before it was opened. Without a record of the head it is false.
 The function follows heads by `core_head_write_head`, at most `CHAIN_MAX`, each distinct task asked once by the keys of
 `_TASK`; the branch is one range of `core_head_write_branch`, which carries the task. The branch is asked first and the
-way back only after it (`AND` ends at the first false), with the same answer: a write of anybody else to the branch,
-which a member's task can record at will, costs no walk of up to `CHAIN_MAX` heads (to-do 60, security, low)."""
+way back only after it (`AND` ends at the first false), with the same answer, so a write of anybody else to this branch
+costs no walk. A boundary another branch's push of anybody else recorded is found only by the walk, whose tasks are
+asked after it: `CHAIN_MAX` bounds it there as for the owner's own heads, and every list that asks it is measured with
+`unlinked.PER_PASS` walks of that length (`test_the_lists_with_several_deep_proofs_are_measured`)."""
 CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK

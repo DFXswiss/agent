@@ -198,7 +198,9 @@ The hub's stand-in is silent by design, so without that alarm nobody would see i
 `pulls.merge_obligations` also has a lock of its own, which only another pass of the same job holds.
 `openpulls.sweep`, whose orders are written to the audit chain, waits by the same rules: six jobs follow this section.
 A seventh, `models.access_children`, made the first decisions of subagents; since #4724 the registration of a subagent makes them in its own transaction.
-The net behind it, `sessions.first_start`, waits for the audit lock only as the first lock too, longer after each pass that did not get it, and a pass ends at the first refusal.
+The net behind it, `sessions.first_start`, waits for the audit lock only as the first lock too, and a pass ends at the first refusal.
+Its wait is 80 ms, 320 ms after a pass that did not get the lock, and 2,000 ms after two or more of them in a row.
+The worker of `hub.access_pending`, which drains the queue right after an answer, tries a row with the same three waits, the one of 2,000 ms for the audit lock alone.
 The audit rows of the device streams use the same waits without being a job (`stream.backlog.Rows`): one background task of the hub writes them together, in their order, with one thread and one connection at a time, and tries again 0.1 seconds after a refusal.
 
 **Who holds it.**
@@ -228,7 +230,7 @@ This is read from the code and from the sum of the waits; who held the lock in a
 3. **End early, come back soon.**
    A pass ends after three refused steps, or once a second went into steps that were refused or that got their lock with a longer wait than the first 80 ms.
    A row of `models.access_pending` decides each of its sessions in a transaction of its own, so it stops between two of them by the same rule and goes on with the rest in the next pass.
-   A stored own login that ends a block first locks its tasks; the pass may stop after that too, and the next one does not repeat it.
+   A stored own login that ends a block first locks the tasks of the sessions whose refusals made it; the pass may stop after that too, and the next one does not repeat it.
    So the long waits hold a thread and a connection for less than 3.6 seconds in each part of a job; `monitor.sweep` has three parts, `attention.recheck` and `models.access_review` have two.
    The parts do not share one bound, since a busy first part would then keep the next one from its turn.
    A step that gets its lock within its first 80 ms does not count: it finishes work, and a pass without long waits is not cut.

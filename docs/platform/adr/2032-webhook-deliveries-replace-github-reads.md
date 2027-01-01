@@ -500,9 +500,10 @@ Amended on 2027-01-01 (#5099): a delivery first seen as refused for its owner.
   It now closes like the two later cases: where the mirror holds the repository, or GitHub's list named none (`store.OURS`), the gap closes at once as `expired` with the reason `failed`, the reason a delivery the route did not take has while it is lost.
   Every reader of losses counts it then, one without a repository for every repository; the answer `403` stays in `http_status`.
   It was never open: it moves no open count, is no missing delivery of a walk, is never asked for again, and no repository is read again for it.
-- A delivery of `check_suite` or `workflow_job` settles as `owner` as before (`store.UNREAD`).
-  The mirror keeps nothing of either event, and every reader of losses asks the ledger by the events it reads, none of them for these two.
-  GitHub's list names the event of each delivery, so the ledger tells them apart without its content.
+- A delivery that carries no result settles as `owner` as before: a `workflow_job`, which nothing of the hub reads (`store.UNREAD`), and a `check_suite` with the action `requested` or `rerequested`, by which GitHub asks an App to run its checks (`store.ASKED`).
+  GitHub's list names the event and the action of each delivery, so the ledger tells them apart without its content; an event or an action the list does not name exempts nothing.
+  #5099 settled every `check_suite`; #5178 narrowed it, because a `check_suite` `completed` carries a conclusion that the hand-off of the pull requests reads (`pulls/handoff.py`): refused at first sight it is closed as a loss like every other event.
+  No reader of losses asks the ledger for `check_suite` or `workflow_job`, so that row counts for none of them and only says what was lost.
 - Why the App's webhook gets these refusals: by GitHub's documentation an App with write access to Checks is subscribed to `check_suite` by itself, and only an App receives its actions `requested` and `rerequested`; the webhook of an organization or a repository receives `completed` alone.
   So GitHub sends one to the App's webhook for every push to every repository of every installation of the App, whatever else the App subscribed to.
   The route refuses it in its step 4: a hook checked as an `owner` hook speaks for its own owner alone (`owner`), and an `app` hook refuses an installation nobody bound (`installation`); both answer `403`.

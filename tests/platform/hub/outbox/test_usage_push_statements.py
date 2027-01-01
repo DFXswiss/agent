@@ -25,9 +25,10 @@ from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.tasks.support import frames
 
 ROUTE = "/v1/device/outbox"
-PER_ITEM = 5
-"""The statements one more `usage` item adds to a push: its savepoint's two, its session row and its access. Its rows
-are written once per push and key (`test_push_end.py`); 8 while each item wrote its own four, 17 before #2517."""
+PER_ITEM = 3
+"""The statements one more `usage` item adds to a push: its session row and its access. Its rows are written once per
+push and key (`test_push_end.py`); 5 while each item ran in a savepoint of its own (#5136), 8 while each item wrote its
+own four, 17 before #2517."""
 
 
 class Statements:

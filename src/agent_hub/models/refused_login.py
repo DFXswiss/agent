@@ -39,7 +39,7 @@ import psycopg
 from agent_hub.credentials.records import LOGGED_IN, LOGIN_AT, load_subscription
 from agent_hub.models import access, limits
 from agent_hub.notifications.rules import COLUMNS, Notification, row, write_account
-from agent_hub.sessions.derive import MODEL_STOPS
+from agent_hub.sessions.derive import MODEL_STOPS, RETRYING_TASK_SQL
 from agent_hub.subscription_kinds import BY_FAMILY, SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import need
 from agent_hub.subscriptions.store import MANUAL, PROVIDER_REFUSED, access_keys
@@ -71,13 +71,15 @@ _AT_STOP = (
 )
 """The order in effect when the provider refused the session, as `agent_hub.models.limits._IN_EFFECT` reads it."""
 _RECORD = f"SELECT c.id, c.owner_id, c.kind, {LOGIN_AT}, {LOGGED_IN} FROM hub.credential c WHERE "
+_RETRYING = RETRYING_TASK_SQL.replace("state", "t.state")
 _STOP = (
     "SELECT q.id, x.received_at FROM hub.task t JOIN hub.session q ON q.task_id = t.id"
     " CROSS JOIN LATERAL (SELECT n.state, n.reason, n.received_at FROM hub.session_transition n"
     " WHERE n.session_id = q.id AND (n.state = 'working' OR n.state = 'idle' AND n.reason IS NOT NULL)"
     " ORDER BY n.seq DESC LIMIT 1) x"
-    " WHERE t.id = %s AND t.state = 'idle' AND t.state_reason = %s AND q.state IN ('idle', 'suspended')"
-    " AND x.state = 'idle' AND x.reason = t.state_reason ORDER BY x.received_at DESC, q.id DESC LIMIT 1"
+    f" WHERE t.id = %(task)s AND ((t.state = 'idle' AND t.state_reason = %(reason)s) OR ({_RETRYING}))"
+    " AND q.state IN ('idle', 'suspended')"
+    " AND x.state = 'idle' AND x.reason = %(reason)s ORDER BY x.received_at DESC, q.id DESC LIMIT 1"
 )
 
 
@@ -114,8 +116,9 @@ class Stop:
 
 
 def stop_of(connection: Connection, task_id: UUID) -> Stop | None:
-    """The refused login an idle task stands still for; None for every other task."""
-    found = connection.execute(_STOP, (task_id, REASON)).fetchone()
+    """The refused login a task stands still for, also while its runner is expected to continue it; None for every other
+    task."""
+    found = connection.execute(_STOP, {"task": task_id, "reason": REASON}).fetchone()
     return None if found is None else Stop(*found)
 
 
