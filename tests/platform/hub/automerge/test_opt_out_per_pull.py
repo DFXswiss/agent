@@ -111,6 +111,30 @@ def test_a_persons_inherit_takes_back_the_off_of_another_link_of_the_pull_reques
     assert found["state"] == "merging", found
 
 
+@pytest.mark.parametrize(("number", "after"), [(NUMBER, "inherit"), (NUMBER + 1, "off")])
+def test_a_persons_inherit_of_a_link_tied_only_by_its_watch_row_takes_back_the_off_it_shows(
+    checkpoints: Checkpoints, number: int, after: str
+) -> None:
+    """Review 1 of #5118: the link has no involvement row with a task link, only its watch row and its task say which
+    pull request it is (`merging.requests.TIE`). It shows the `off` of that pull request's other link, so the person's
+    `inherit` there takes it back; the `off` of another pull request stays."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off")
+    if number != NUMBER:
+        task_link(checkpoints, key, task, number)
+    desk, repo = checkpoints.outbox.desk, _mapped(checkpoints, TAG)
+    desk.execute("DELETE FROM hub.pr_involvement WHERE epoch = 1 AND tag = %s", TAG)
+    desk.execute(
+        "UPDATE hub.pr_link_watch SET repo_id = %s, number = %s WHERE epoch = 1 AND tag = %s",
+        repo,
+        NUMBER,
+        TAG,
+    )
+    assert desk.rows("SELECT number FROM hub.pr_link_watch WHERE epoch = 1 AND tag = %s", TAG) == [(NUMBER,)]
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert setting_of(checkpoints, key) == after
+
+
 def asked(checkpoints: Checkpoints, key: tuple[str, int, str], task: str) -> None:
     """A person's `asked` row as the link's newest involvement (`contexts.involvement.ask`, `pr fix-conflicts`): it
     writes no task link of the core pull request."""

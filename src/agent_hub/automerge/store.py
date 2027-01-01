@@ -2772,8 +2772,8 @@ workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's new
 the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
 held. An `off` of a link of another workgroup stays, also for an admin, who may set that one as well: the setting names
 one workgroup. The pull request of the set link is the one it is tied to (`merging.requests.TIE`), also by its watch
-row alone, as the link shows the `off` it takes back. The other links are found by the pull request their setting row keeps (`merging.requests.off_at`), one
-probe of the partial index `pr_link_auto_merge_off`."""
+row alone, as the link shows the `off` it takes back. The other links are found by the pull request their setting row
+keeps (`merging.requests.off_at`), one probe of the partial index `pr_link_auto_merge_off`."""
 _TAKE_BACK_NAMED = (
     "WITH me AS MATERIALIZED (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
     # `pull`: the one pull request the link is, none where names or ties contradict each other
