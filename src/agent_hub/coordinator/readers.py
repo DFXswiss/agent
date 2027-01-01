@@ -11,9 +11,9 @@ After its commit it always tells the browsers of the organization (the frame `pu
 another one gets figures that are stored already, so nothing was written and their page still has to read them.
 
 An organization whose figures another writer holds is asked for again after `AGAIN_SECONDS`. One whose count failed has
-a wait of its own, which doubles with each further failure, at most to `INTERVAL_SECONDS`: an outage is not tried without
-a pause, whatever the pass does for the others meanwhile. Only a new entry of its log counts it sooner. What is asked for
-lives in this process only. One lost with a restart is counted by the next pass of `coordinator.next_steps`,
+a wait of its own, which doubles with each further failure, at most to `INTERVAL_SECONDS`: an outage is not tried
+without a pause, whatever the pass does for the others meanwhile. Only a new entry of its log counts it sooner. What is
+asked for lives in this process only. One lost with a restart is counted by the next pass of `coordinator.next_steps`,
 the safety net, which logs it as a lost event (`agent_hub.pulls.persons.keep`)."""
 
 from __future__ import annotations
