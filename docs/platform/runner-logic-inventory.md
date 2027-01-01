@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
-| low | 94 | 24 | 93 | 211 |
-| total | 426 | 69 | 111 | 606 |
+| low | 94 | 24 | 95 | 213 |
+| total | 426 | 69 | 113 | 608 |
 
-606 items in 1089 modules; 566 modules decide nothing (their line in the module table names why).
+608 items in 1094 modules; 570 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -129,6 +129,11 @@ On 2026-12-31 #4670 moved to the hub when the controller may repeat a creation o
 On 2026-12-31 #4674 added the module line of `src/agent_runner/runplace/relay.py` (ADR-4674), which names WV-51: 605 items, 1079 module lines, of which 558 name no item.
 On 2027-01-01 #4989 added the item GB-51 (which maximum and which header of a generated list a merge keeps, in `src/agent_runner/github/merge_lists.py`, which the inventory had missed) with the verdict "moves" to WP-27; its line numbers refer to a70c4708, and the module line names it.
 It also added the module line of `src/agent_runner/operations/rules_release.py` (ADR-4767), which names no item, and counted the module table again, with module lines no count above included: 606 items, 1089 module lines, of which 566 name no item.
+On 2027-01-01 #4717 added the module lines of `src/agent_runner/github/gitmirror.py`, `src/agent_runner/github/gitmirror_facts.py` and `src/agent_runner/github/gitwhole.py`, none of which names an item: 606 items, 1092 module lines, of which 569 name no item.
+On 2027-01-01 #4917 added the module line of `src/agent_runner/queries/elsewhere.py` (ADR-4685), which names no item: 606 items, 1093 module lines, of which 570 name no item.
+On 2027-01-01 the module line of `src/agent_runner/contexts/rest.py` (ADR-4681 section 8, which #4681 added without it) was added; it names CT-01 and CT-04, whose entries now say what the module decides about a checkpoint of a session at rest.
+The item SE-65 (the suspension of a child whose refused turn waits, before its own unit's runtime ends, which #4686 added and the inventory had missed) was added with the verdict "stays", and the module lines of `subagents/turns.py` and `subagents/controller.py` name it: 607 items, 1094 module lines, of which 570 name no item.
+The item SE-66 (the hold of the end of a resting child for a move while a job runs for it in a work VM, which #4761 added and the inventory had missed) was added with the verdict "stays", and the module line of `subagents/turns.py` names it: 608 items, 1094 module lines, of which 570 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1698,16 +1703,19 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
+  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128), `forget_rest`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49); `src/agent_runner/contexts/rest.py` `round`, `_RESTING`, `LIMIT`
   - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
+    For a main session at rest (`contexts/rest.py`, ADR-4681 section 8) the device reports what it found (`session.rest` with `workspace` and `terminal`) and the hub decides the close.
+    The device itself decides that only the newest main session of a task is reported, at most 32 in one round and the latest first, and that a terminal which left a resting session makes a new checkpoint due and drops what was known of its workspace.
     Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
   - Package: WP-11
 - ID: CT-04
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold
-  - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342), `mark_unanswered`; `src/agent_runner/contexts/rest.py` `AGAIN`
   - Decides: that a failed export is retried 5 s doubling to 1 h and dropped for good after 8 attempts.
+    A resting main session whose request was dropped without an answer about its workspace is the exception: while its VM exists the request is made again every hour (`rest.AGAIN`), with the attempts counted anew.
   - Package: WP-11
 - ID: CT-07
   - Risk: medium
@@ -1809,8 +1817,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: local-state
-  - Where: `src/agent_runner/queries/tools/list_operations.py` `list_operations` (64-91); `src/agent_runner/queries/tools/get_operation.py` `get_operation` (33-36)
-  - Decides: that `list_operations` and `get_operation` know only operations this device registered; one registered on another device is absent or `not_found`.
+  - Where: `src/agent_runner/queries/tools/list_operations.py` `list_operations` (64-91); `src/agent_runner/queries/tools/get_operation.py` `MAX_WAIT_S`
+  - Decides: that `list_operations` knows only operations this device registered, so one registered on another device is absent, and how long `get_operation` waits at most.
+    Since ADR-4685 (#4917) `get_operation` asks the hub for an operation of the own task this device does not know, and for the end of one it holds as running.
   - Package: WP-18
 - ID: CT-44
   - Risk: medium
@@ -2032,9 +2041,10 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (71), `changes_here` (100), `_place` (127)
+  - Where: `src/agent_runner/github/fork.py` `route` (269), `pull_route` (296), `find` (210), `ensure` (332), `_ready` (319), `sync` (359), `may_push` (145), `READY_DELAYS` (57); `src/agent_runner/github/branch_home.py` `writes_here` (92), `changes_here` (124), `_place` (151), `_named` (170)
   - Decides: that a write goes through a fork once the hub named no account that writes the repository.
     `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
+    Without a decision of the hub it refuses the operation; it reads nothing at GitHub.
     Also which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
     A pull request is changed with the account the hub names for it (`branch_home.changes_here`).
   - Package: WP-27
@@ -2174,7 +2184,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state, fallback
-  - Where: `src/agent_runner/github/pulls.py` `_own`, `_earlier_span`, `_open_pull`, `create_pull_request` (244-328); `src/agent_runner/operations/creations.py` `other`, `settle`
+  - Where: `src/agent_runner/github/pulls.py` `_own`, `_opened_nothing`, `_send`, `_open_pull`, `create_pull_request` (472-614); `src/agent_runner/operations/creations.py` `judge`, `settle`
   - Decides: whether an open pull request for the same head and base is the session's own creation or `existing` (adopted), and that a `422` "already exists" is answered with the existing one.
   - Package: WP-27
 - ID: GB-26
@@ -4611,6 +4621,24 @@ covers that.
   - Where: `src/agent_runner/reconcile/engine.py` `Engine.loop`, `Engine.run_once`
   - Decides: that the desired state is fetched every 30 s, on every hint and after every reconnect, and in which order the steps run (a failed step halts the run); that the steps up to the sessions of the next run do not wait for the later steps of the run before it.
   - Package: -
+- ID: SE-65
+  - Risk: low
+  - Verdict: stays
+  - Kind: schedule, threshold
+  - Where: `src/agent_runner/subagents/turns.py` `Turns.expires`, `rest_waiting`, `_waits`, `RESTS_AT`, `RESTS_AHEAD_S`; `src/agent_runner/subagents/controller.py` `Subagents._full`
+  - Decides: that an idle child whose refused turn waits for the next try the hub ordered (`runner.turn_retry`) is suspended once its own unit has used 7 of 8 parts of its runtime (`RuntimeMaxSec`, counted on the device from the newest resume its daemon made, else from the child's creation), so the end of the unit does not end the child with every queued instruction.
+    It also decides that the child is not suspended when that try is due within 120 s, because the try would resume it at once.
+    The hub decides the try and its time and resumes the child for it; the device only keeps its own unit from ending the child meanwhile.
+  - Package: -
+- ID: SE-66
+  - Risk: low
+  - Verdict: stays
+  - Kind: local-state, threshold
+  - Where: `src/agent_runner/subagents/turns.py` `Turns._jobs`, `JOBS_S`, asked in `rests` and again in `_release`
+  - Decides: that a resting child is not ended for the move of its VM while a job runs for it on this device: a job of this daemon the child started, or any job in a work VM the child's end would delete.
+    The work VMs are asked for at most 5 s, and no answer in time or an unreadable one counts as a running job, so nothing is ended on a guess.
+    Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
+  - Package: -
 - ID: VM-20
   - Risk: low
   - Verdict: stays
@@ -5442,6 +5470,8 @@ covers that.
   - Items: CT-23
 - Module: `src/agent_runner/contexts/prlinks.py`
   - Items: CT-21
+- Module: `src/agent_runner/contexts/rest.py`
+  - Items: CT-01, CT-04
 - Module: `src/agent_runner/contexts/restore.py`
   - Items: CT-14, CT-15, CT-16, CT-17, CT-18, CT-19, DV-04
 - Module: `src/agent_runner/contexts/session_request.py`
@@ -5759,10 +5789,16 @@ covers that.
   - Items: GA-13
 - Module: `src/agent_runner/github/gitfiles.py`
   - Items: none - reads files and directories by path and names the paths two trees differ in; who asks decides
+- Module: `src/agent_runner/github/gitmirror.py`
+  - Items: none - reads commits from the Git mirror with the hub's ticket and falls back to GitHub; the hub decides whether an operation gets a ticket (ADR-4717)
+- Module: `src/agent_runner/github/gitmirror_facts.py`
+  - Items: none - names the operation's repository to the hub and reads the form of the hub's answer (ADR-4717)
 - Module: `src/agent_runner/github/gitobj.py`
   - Items: none - hashing and parsing
 - Module: `src/agent_runner/github/gitsend.py`
   - Items: GA-21
+- Module: `src/agent_runner/github/gitwhole.py`
+  - Items: none - checks that a pack holds everything its commits reach (ADR-4717)
 - Module: `src/agent_runner/github/gitwire.py`
   - Items: none - wire parsing only
 - Module: `src/agent_runner/github/graphql_fields.py`
@@ -6279,6 +6315,8 @@ covers that.
   - Items: none - crypto only
 - Module: `src/agent_runner/operations/tasks.py`
   - Items: none - listener wiring only
+- Module: `src/agent_runner/operations/test_vm.py`
+  - Items: none - format: the field `test_vm` of a transition of a `test.run`, whether its command runs in its VM, towards a hub that takes it (`limits.api`); the hub derives the state of the task (ADR-4759)
 - Module: `src/agent_runner/orchestrator/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/orchestrator/env.py`
@@ -6415,6 +6453,8 @@ covers that.
   - Items: CT-39
 - Module: `src/agent_runner/queries/device_api.py`
   - Items: CT-38, CT-41
+- Module: `src/agent_runner/queries/elsewhere.py`
+  - Items: none - answers an operation of the own task from the hub's registration and the signed result event it names (crypto, transport; ADR-4685)
 - Module: `src/agent_runner/queries/notes.py`
   - Items: none - fetches, verifies and opens the texts of the notes the hub lists, only within the reach of the session (crypto, transport; ADR-2925)
 - Module: `src/agent_runner/queries/projection.py`
@@ -6733,7 +6773,7 @@ covers that.
 - Module: `src/agent_runner/subagents/consumers.py`
   - Items: none - registers the inbox consumer of the subagent area
 - Module: `src/agent_runner/subagents/controller.py`
-  - Items: DV-05, SE-15, SE-27, SE-52, SE-53, SE-55, SE-56, SE-59
+  - Items: DV-05, SE-15, SE-27, SE-52, SE-53, SE-55, SE-56, SE-59, SE-65
 - Module: `src/agent_runner/subagents/executors.py`
   - Items: none - executor wiring only
 - Module: `src/agent_runner/subagents/extensions.py`
@@ -6773,7 +6813,7 @@ covers that.
 - Module: `src/agent_runner/subagents/texts.py`
   - Items: none - message texts shared by the subagent modules
 - Module: `src/agent_runner/subagents/turns.py`
-  - Items: RV-09, SE-27, SE-31, SE-56, SE-57, SE-58
+  - Items: RV-09, SE-27, SE-31, SE-56, SE-57, SE-58, SE-65, SE-66
 - Module: `src/agent_runner/subagents/vm_retire.py`
   - Items: SE-58
 - Module: `src/agent_runner/subscription_address.py`

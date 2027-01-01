@@ -35,12 +35,12 @@ does not speak:
   checkpoint (`agent_hub.sessions.failover.successor`) - placed by the scheduler on a device that meets the minimum,
   or, without one, waiting with the scheduler's reason, `device_outdated` when every online device is below the
   minimum, until the rescheduling places it (`agent_hub.scheduler.reschedule`). The successor's row says how it
-  continues (`runner_not_updated`, `agent_hub.sessions.rows`) and the device state lists no failover for it
-  (`agent_hub.failover.device_state`): no device failed, and the session it continues rested and accepted no
-  instruction. The checkpoint the successor pins is the one of that session's last turn: the move waits until it is
-  complete, at most `CHECKPOINT_WAIT` after the session began to rest (`checkpointed`). A child there whose main session
-  runs elsewhere ends like a child on a failed device (`end_all`, with `runner_not_updated`): the main session may ask
-  for a new subagent.
+  continues (`runner_not_updated`, `agent_hub.sessions.rows`), and the device state lists a failover for it only when it
+  repeats the last instruction of a session with open work (`agent_hub.failover.device_state`, ADR-4685): else the
+  session it continues rested and accepted no instruction to hand over. The checkpoint the successor pins is the one of
+  that session's last turn: the move waits until it is complete, at most `CHECKPOINT_WAIT` after the session began to
+  rest (`checkpointed`). A child there whose main session runs elsewhere ends like a child on a failed device
+  (`end_all`, with `runner_not_updated`): the main session may ask for a new subagent.
 - Every device whose sessions ended gets the hint `reconcile`, so its runner stops them.
 """
 

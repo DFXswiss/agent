@@ -295,7 +295,7 @@ def register(tree: Tree) -> None:
         " main",
         writes=True,
         example="agent-platform pr merge-after --pr <owner>/<name>#<n> review1",
-        words="release freigeben freigabe review 1 merge ohne review 2 warten einzelner pullrequest admin inherit"
+        words="merge freigeben freigabe release review 1 ohne review 2 warten einzelner pullrequest admin inherit"
         " zurücknehmen",
         then="agent-platform pr show <owner>/<name>#<n>",
     )
@@ -310,7 +310,7 @@ def register(tree: Tree) -> None:
         " released (review1) or taken back (inherit) by an admin of the organization",
         writes=True,
         example="agent-platform task merge-after --task <task_id> review1",
-        words="release freigeben freigabe review 1 merge ohne review 2 warten aufgabe alle pullrequests admin inherit"
+        words="merge freigeben freigabe release review 1 ohne review 2 warten aufgabe alle pullrequests admin inherit"
         " zurücknehmen",
         then="agent-platform pr list --task <task_id>",
     )

@@ -34,10 +34,11 @@ from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load, reach
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.subscriptions import opening, verdict
+from tests.platform.hub.agents.support import revoke_after_gate
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.lock_waits import until_waiting
-from tests.platform.hub.merging.support import session_client
+from tests.platform.hub.merging.support import hosted_client, local_client, session_client
 from tests.platform.hub.monitoring.test_release_rollout import issued
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.release.canary_support import BEFORE, COMMIT, MADE, Release, head
@@ -145,6 +146,19 @@ def test_only_a_person_whose_approval_counts_creates_the_one_canary(checkpoints:
     release.create()
     second = dataclasses.replace(release, task=new_id())
     assert _refused(second) == (409, {"error": "conflict", "detail": {"reason": "exists"}})
+
+
+@pytest.mark.parametrize("client", [local_client, hosted_client])
+def test_an_agent_revoked_after_its_admission_creates_no_canary(
+    checkpoints: Checkpoints, client: Callable[[Checkpoints, str], Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The creation asks the database in its own transaction whether the agent still has full access. Red on the state
+    before: the canary followed the mark the resolver had read earlier."""
+    release = Release.approved(checkpoints)
+    agent = client(checkpoints, release.desk.scene.writer.id)
+    revoked = revoke_after_gate(monkeypatch)
+    status, body = _refused(release, agent)
+    assert (status, body["error"], len(revoked)) == (401, "key_revoked", 1)
 
 
 def test_an_approval_of_a_retired_passkey_creates_no_canary(checkpoints: Checkpoints) -> None:

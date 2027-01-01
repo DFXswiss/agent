@@ -17,6 +17,8 @@ from agent_runner.config import load_config
 from agent_runner.contexts import involvement, prlinks, session_request, store, tasks
 from agent_runner.contexts.env import ContextEnv, contexts_for, existing
 from agent_runner.crypto import context as crypto
+from agent_runner.crypto.ids import uuid7
+from agent_runner.operations import creations
 from agent_runner.sessions.extensions import request_amenders, state_observers
 from agent_runner.sync.http import HubRefusal
 from tests.platform.runner import decided
@@ -505,56 +507,128 @@ def test_an_adoption_waits_so_a_late_creator_keeps_its_link(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_an_undecided_find_is_registered_as_created_once_the_other_session_is_excluded(rig: Rig) -> None:
-    """Review 2 of #4875: session 1 found its own creation again after a lost answer while another session ran for the
-    same head. Its link and its involvement wait for the decision and say created once the other session is excluded;
-    undecided for longer than `ADOPTED_WAIT_S`, they say adopted as before."""
+async def undecided(env: Any, op_id: str) -> str:
+    """Make `op_id` an undecided find that the `POST` of an operation of session 2, which still runs, may have opened;
+    the ID of that `POST`'s row."""
     from psycopg.types.json import Jsonb  # noqa: PLC0415
 
-    async def undecided(env: Any, op_id: str, n: int) -> None:
-        """Make `op_id` an undecided find, with the operation `n` of another session running for the same head. That one
-        has no organization here, so no round registers it."""
-        async with env.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE runner.operation SET result = result || %s WHERE id = %s",
-                (Jsonb({"undecided_at": NOW.isoformat()}), op_id),
-            )
-            await conn.execute(
-                "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, created_at,"
-                " updated_at) SELECT %s, %s, task_id, wg_id, type, 'executing', params, %s, %s"
-                " FROM runner.operation WHERE id = %s",
-                (f"01930007-0000-7000-8000-{n:012d}", session_id(2), NOW, NOW, op_id),
-            )
+    post = uuid7()
+    async with env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at)"
+            " SELECT %s, %s, %s, lower(params->>'repo'), 'owner:a', 'b', %s FROM runner.operation WHERE id = %s",
+            (post, uuid7(), session_id(2), NOW, op_id),
+        )
+        await conn.execute(
+            "UPDATE runner.operation SET result = result || %s WHERE id = %s", (Jsonb({"undecided_by": [post]}), op_id)
+        )
+    return post
+
+
+def sealed_as(ck: Any, repo: str, sealed: Any) -> bool:
+    """Whether the body of session 1's pull request 7 of `repo` is sealed as adopted."""
+    wk = scope_key("wg", WG, 1)
+    tag = crypto.pr_link_tag(crypto.pr_link_key(wk), repo.lower(), 7)
+    origin = f"device:{session_id(1)}"
+    binding: dict[str, Any] = {"wg_id": WG, "epoch": 1, "tag": tag, "task_id": TASK, "origin": origin}
+    found = crypto.open_pr_link_body(
+        crypto.pr_link_body_key(wk),
+        crypto.pr_link_key(wk),
+        **binding,
+        sealed=sealed if sealed is not None else ck.store.stored[(1, tag)]["sealed"],
+    )
+    return found[2]
+
+
+@pytest.mark.parametrize("links_first", [True, False])
+def test_an_undecided_find_is_registered_at_once_and_again_as_the_creation_it_is(
+    rig: Rig, *, links_first: bool
+) -> None:
+    """Session 1 found a pull request open that it or session 2 opened. The hub learns at once that session 1 works on
+    it (`adopted`); decided to be session 1's, its involvement and its link say created, whichever round asks first -
+    also those registered as adopted after `ADOPTED_WAIT_S` before (`late`)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         mine = await succeeded_pull(env, existing=True, age_s=60.0)
         late = await succeeded_pull(env, 2, repo="Owner/Late", existing=True)  # past the wait
-        await undecided(env, mine, 3)
-        await undecided(env, late, 4)
+        posts = [await undecided(env, mine), await undecided(env, late)]
+        assert await involvement.round(ck.contexts) == 2
+        assert {key: sent["role"] for key, sent in ck.store.involved.items()} == {mine: "adopted", late: "adopted"}
+        assert sealed_as(ck, "owner/repo", ck.store.involved[mine]["sealed"])  # a link the hub makes of it says so too
         assert await prlinks.round(ck.contexts) == 1
-        assert await involvement.round(ck.contexts) == 1
-        assert {key: sent["role"] for key, sent in ck.store.involved.items()} == {late: "adopted"}
-        async with env.pool.connection() as conn:  # the other session ends: it only found the pull request open
+        assert sealed_as(ck, "owner/late", None)
+        assert await involvement.round(ck.contexts) == 0  # registered: nothing due while nobody knows more
+        async with env.pool.connection() as conn:  # session 2's POST opened nothing
             await conn.execute(
-                "UPDATE runner.operation SET state = 'succeeded', result = %s WHERE id = %s",
-                (Jsonb({"number": 7, "id": 1, "existing": True}), f"01930007-0000-7000-8000-{3:012d}"),
+                "UPDATE runner.creation_post SET outcome = 'refused', ended_at = now() WHERE id = ANY(%s::uuid[])",
+                (posts,),
             )
-        assert await prlinks.round(ck.contexts) == 1
-        assert any("pr_link_creations_decided count=1" in line for line in ck.lines)
+        rounds = [prlinks.round, involvement.round]
+        for step in rounds if links_first else rounds[::-1]:
+            assert await step(ck.contexts) == 2
+        assert {key: sent["role"] for key, sent in ck.store.involved.items()} == {mine: "created", late: "created"}
+        assert not sealed_as(ck, "owner/repo", None)
+        assert not sealed_as(ck, "owner/late", None)
+        assert [await step(ck.contexts) for step in rounds] == [0, 0]
+
+    run(rig, body)
+
+
+def test_a_find_decided_while_its_registration_is_on_its_way_is_due_again(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The decision falls between the round's read of its work and the hub's answer: the registration that said adopted
+    is not done, and the next round says created."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        send = prlinks.send
+
+        async def meanwhile(contexts: ContextEnv, target: str, sent: dict[str, object]) -> None:
+            await send(contexts, target, sent)
+            async with env.pool.connection() as conn:
+                await creations.end(conn, post, "refused")
+                await creations.settle(conn)
+
+        monkeypatch.setattr(prlinks, "send", meanwhile)
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.store.involved[mine]["role"] == "adopted"
+        assert ck.contexts.involved.is_set()
         assert await involvement.round(ck.contexts) == 1
         assert ck.store.involved[mine]["role"] == "created"
-        wk = scope_key("wg", WG, 1)
-        opened = {}
-        for repo in ("owner/repo", "owner/late"):
-            tag = crypto.pr_link_tag(crypto.pr_link_key(wk), repo, 7)
-            origin = f"device:{session_id(1)}"
-            binding: dict[str, Any] = {"wg_id": WG, "epoch": 1, "tag": tag, "task_id": TASK, "origin": origin}
-            sealed = ck.store.stored[(1, tag)]["sealed"]
-            opened[repo] = crypto.open_pr_link_body(
-                crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=sealed
-            )
-        assert opened == {"owner/repo": ("Owner/Repo", 7, False), "owner/late": ("Owner/Late", 7, True)}
+        assert await involvement.round(ck.contexts) == 0
+
+    run(rig, body)
+
+
+def test_the_end_of_an_operation_tells_the_hub_who_opened_a_pull_request_without_a_poll(rig: Rig) -> None:
+    """The involvement loop sleeps for an hour between its polls; the end of the other session's `POST` decides the
+    find, and the hub has its creation at once."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True, age_s=60.0)
+        post = await undecided(env, mine)
+        env.context.pool = env.pool
+        stopping = asyncio.Event()
+        running = asyncio.create_task(tasks.loop(ck.contexts, stopping, poll=3600.0, outcome_poll=3600.0))
+
+        async def told(role: str) -> None:
+            while ck.store.involved.get(mine, {}).get("role") != role:
+                await asyncio.sleep(0.01)
+
+        try:
+            await asyncio.wait_for(told("adopted"), 10)
+            async with env.pool.connection() as conn:
+                await creations.end(conn, post, "refused")
+            await creations.decided(env.context, "Owner/Repo")
+            await asyncio.wait_for(told("created"), 10)
+        finally:
+            stopping.set()
+            await asyncio.wait_for(running, 10)
 
     run(rig, body)
 

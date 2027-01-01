@@ -9,7 +9,8 @@ however many rows it changed, and sends the live frame `pulls` of the organizati
 of its own; a request hands the frames to its other effects (`tell`), which go out after its commit.
 
 A hold follows the links and persons of its pull request as well (`agent_hub.records.outside_follow`): who changes a
-name, a mark, an outcome or the tasks of a link wakes that job after the commit (`wake`).
+name, a mark, an outcome or the tasks of a link wakes that job after the commit (`wake`), and so does a write that
+changed a shown hold, since a hidden one does not follow (`announced`).
 """
 
 from __future__ import annotations
@@ -49,9 +50,13 @@ def wake() -> None:
 
 
 @contextmanager
-def announced(pool: Any) -> Iterator[Any]:
-    """A transaction of its own whose changes of a hold are announced after its commit; nothing after a rollback."""
+def announced(pool: Any, *, follow: bool = True) -> Iterator[Any]:
+    """A transaction of its own whose changes of a hold are announced after its commit; nothing after a rollback. The
+    holds follow right after it (`wake`): a hold that was hidden, as of a pull request closed meanwhile, did not follow
+    its links and persons until now. `follow` false is for the job that lets them follow itself."""
     with transaction(pool) as connection:
         yield connection
         orgs = moved(connection)
     frames.send(orgs)
+    if orgs and follow:
+        wake()

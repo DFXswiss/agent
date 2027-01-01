@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from agent_platform import refusals
 from agent_platform.account import Account
 from agent_platform.batch import build_batch, make_wrap
 from agent_platform.errors import PlatformError
@@ -107,6 +108,7 @@ def submit(account: Account, send: Callable[[], Body]) -> Body:
         except PlatformError as error:
             if error.fields.get("hub_error") != "seq_conflict" or number == ATTEMPTS:
                 raise
+            refusals.again(error)
         for org in _orgs(account):
             account.forget(org)
         number += 1

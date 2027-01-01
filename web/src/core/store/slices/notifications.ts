@@ -67,6 +67,9 @@ export const NOTIFICATION_KINDS = [
   'measuring.standstill',
   // the hub cannot merge for a workgroup without the merge rules of its newest settings (ADR-1316 D-7), to the admins
   'workgroup.merge_constraints',
+  // a listed branch of a core repository turned red, and it is green again (ADR-4979), each once per red phase
+  'branch.red',
+  'branch.green',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */
@@ -100,12 +103,15 @@ export interface NotificationTarget {
   /** The target and the request ID of the approval page of a target `deploy` (ADR-849 section 7). */
   readonly deploy_target?: string;
   readonly request?: string;
+  /** The GitHub owner and the name of the repository of a target `repo_branches` (ADR-4979). */
+  readonly owner?: string;
+  readonly name?: string;
 }
 
+type TargetId = 'org' | 'wg' | 'task' | 'with' | 'milestone' | 'deploy_target' | 'request' | 'owner' | 'name';
+
 /** The IDs each target kind needs; a target without them is refused like a malformed row. */
-export const TARGET_IDS: Readonly<
-  Record<string, readonly ('org' | 'wg' | 'task' | 'with' | 'milestone' | 'deploy_target' | 'request')[]>
-> = {
+export const TARGET_IDS: Readonly<Record<string, readonly TargetId[]>> = {
   subscriptions: [],
   settings: [],
   board: ['org'],
@@ -123,6 +129,8 @@ export const TARGET_IDS: Readonly<
   deploy: ['org', 'deploy_target', 'request'],
   // the page of the measuring runs (ADR-2852)
   measuring: ['org'],
+  // the page of the branches of a repository (ADR-4979)
+  repo_branches: ['org', 'owner', 'name'],
 };
 
 /** One row (`notification_row` of `contracts/api/objects.json`). */
@@ -173,9 +181,8 @@ const isIdOrNull = (value: unknown): boolean => value === null || isId(value);
 
 function isTarget(value: unknown): value is NotificationTarget {
   if (!isRecord(value) || typeof value.kind !== 'string' || !Object.hasOwn(TARGET_IDS, value.kind)) return false;
-  const optional = ['org', 'wg', 'task', 'subscription', 'with', 'milestone', 'deploy_target', 'request'].every(
-    (name) => value[name] === undefined || isId(value[name]),
-  );
+  const names = ['org', 'wg', 'task', 'subscription', 'with', 'milestone', 'deploy_target', 'request', 'owner', 'name'];
+  const optional = names.every((name) => value[name] === undefined || isId(value[name]));
   const level = value.level === undefined || LEVELS.includes(value.level as Level);
   // a board names its level and the workgroup (and task) the level needs
   const board =
@@ -256,7 +263,7 @@ export function setListError(store: Store, code: string): void {
 }
 
 /** A live notification: the bell takes the frame's `unread`; a new unread row opens a toast, a known row is only
- *  updated. */
+ *  updated, and a row the hub marked read by itself (ADR-4686) closes its toast. */
 export function receive(store: Store, data: unknown): void {
   if (!isNotificationRow(data)) return;
   const { unread, ...row } = data as NotificationRow & { readonly unread?: unknown };
@@ -265,7 +272,10 @@ export function receive(store: Store, data: unknown): void {
     const known = Object.hasOwn(state.rows, row.notification_id);
     const counted = withUnread(whole, state, hubCount(unread));
     const rows = { ...state.rows, [row.notification_id]: row };
-    if (known || row.read_at !== null) return { ...counted, rows };
+    if (row.read_at !== null) {
+      return { ...counted, rows, toasts: state.toasts.filter((id) => id !== row.notification_id) };
+    }
+    if (known) return { ...counted, rows };
     return { ...counted, rows, toasts: [...state.toasts, row.notification_id].slice(-MAX_TOASTS) };
   });
 }

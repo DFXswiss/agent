@@ -653,7 +653,8 @@
       "name": "hub/github",
       "kind": "platform",
       "paths": [
-        "tests/platform/hub/github/"
+        "tests/platform/hub/github/",
+        "tests/platform/hub/gitmirror/"
       ]
     },
     {
@@ -1379,6 +1380,13 @@
       ]
     },
     {
+      "name": "repository/git mirror",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/gitmirror/"
+      ]
+    },
+    {
       "name": "repository/harness evals",
       "kind": "platform",
       "paths": [
@@ -1505,6 +1513,8 @@
         "tests/platform/runner/github/test_fork*",
         "tests/platform/runner/github/test_gitobj*",
         "tests/platform/runner/github/test_gitwire*",
+        "tests/platform/runner/github/test_gitmirror*",
+        "tests/platform/runner/github/test_gitwhole*",
         "tests/platform/runner/github/test_push*",
         "tests/platform/runner/github/test_signing*",
         "tests/platform/runner/github/test_sha256*",
@@ -2543,6 +2553,26 @@
     "src/agent_doubles/": [
       "tests/platform/doubles/"
     ],
+    "src/agent_gitmirror/": [
+      "tests/platform/gitmirror/"
+    ],
+    "src/agent_gitmirror/apptoken.py": [
+      "tests/platform/gitmirror/test_apptoken.py"
+    ],
+    "src/agent_gitmirror/settings.py": [
+      "tests/platform/gitmirror/test_settings.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/ticket.py": [
+      "tests/platform/gitmirror/test_ticket.py",
+      "tests/platform/hub/gitmirror/test_settings_and_ticket.py",
+      "tests/platform/hub/monitoring/test_git_mirror_signal.py",
+      "tests/platform/hub/operations/test_git_mirror.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/wire.py": [
+      "tests/platform/gitmirror/test_wire.py"
+    ],
     "src/agent_guest/": [
       "tests/platform/guest/"
     ],
@@ -2843,6 +2873,7 @@
     "src/agent_hub/ghmirror/cireports.py": [
       "tests/platform/hub/cicontrol/test_checkruns.py",
       "tests/platform/hub/contexts/test_mirror_ci_reports.py",
+      "tests/platform/hub/monitoring/test_delivery_reserve.py",
       "tests/platform/runner/ci/test_check_run_life.py"
     ],
     "src/agent_hub/github_calls.py": [

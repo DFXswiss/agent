@@ -93,7 +93,7 @@ struct OverviewModel {
             Question(id: $0.taskId, title: $0.displayTitle, age: Format.age($0.activity, now: now), url: $0.url)
         }
         showAll = counts?.questions.flatMap { $0 > Questions.named ? t(.showAll, ["count": Format.count($0)]) : nil }
-        rows = [TaskSituation.stuck, .person, .working].map {
+        rows = [TaskSituation.stuck, .person, .pending, .working].map {
             Row(situation: $0, count: Format.count(counts?.count(.mine, $0)))
         }
         retry = store.questions.failed || (store.counts.failed && counts == nil)

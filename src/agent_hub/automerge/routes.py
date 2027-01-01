@@ -140,8 +140,9 @@ def _set_link(
         held = outside_hold.moved(connection)
     # after the commit: the open page of a pull request outside the core list whose hold the setting ended (E-105)
     frames.send(held)
-    if held:
-        outside_hold.wake()  # the holds beyond those the setting wrote itself
+    # the holds the setting did not write itself: beyond its rows, or of a row another transaction held, so it says
+    # nothing when none moved (Review 2 of #4956)
+    outside_hold.wake()
     # the lists show the stored auto-merge of the links (`agent_hub.contexts.linkstates`): stored before the answer
     linkstates.store_later(context.pool, wg, touched, now=now, online=context.config.device_online_seconds)
     # after the commit: a taken-back `off`, new conditions or the end of a wait for a person (`personwaits.end`) let

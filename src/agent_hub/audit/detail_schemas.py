@@ -324,6 +324,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["cause", "ended", "added"],
     },
     "board.unarchive": {"properties": {}, "required": []},
+    "branch.notice": {
+        "properties": {
+            "side": [{"type": "string", "enum": ["red", "green"]}],
+            "reason": [{"type": "string", "enum": ["turned_red", "cause_joined", "checks_green", "undelivered"]}],
+            "red_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "causes": [{"type": "string", "pattern": "^[a-z,]{1,64}$"}],
+            "recipients": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["side", "reason", "red_id", "causes", "recipients"],
+    },
     "branch.red": {
         "properties": {
             "step": [{"type": "string", "enum": ["opened", "changed", "closed"]}],
@@ -1542,6 +1554,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_published",
                         "no_task",
                         "no_device",
+                        "no_order",
                         "not_started",
                         "not_placed",
                         "vm_silent",
@@ -3797,7 +3810,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "step": [
                 {
                     "type": "string",
-                    "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task", "limit", "unheard"],
+                    "enum": [
+                        "notice",
+                        "start",
+                        "gave_up",
+                        "delivered",
+                        "waits",
+                        "no_task",
+                        "limit",
+                        "unheard",
+                        "retired",
+                    ],
                 }
             ],
             "next_step": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
@@ -5040,7 +5063,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["rule", "at"],
     },
     "session.turn_checked": {
-        "properties": {"rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "properties": {
+            "rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "scope": [{"type": "string", "enum": ["work", "only"]}],
+        },
         "required": ["rule"],
     },
     "session.urgency_held": {
@@ -5141,6 +5167,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "notify_sprint": [{"type": "boolean"}],
             "notify_offer": [{"type": "boolean"}],
             "notify_rule": [{"type": "boolean"}],
+            "notify_branches": [{"type": "boolean"}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
@@ -5566,6 +5593,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "light_late",
                         "session_asked",
                         "review_waits_device",
+                        "review_refused",
                         "parked",
                         "turn_hung",
                         "session_busy",

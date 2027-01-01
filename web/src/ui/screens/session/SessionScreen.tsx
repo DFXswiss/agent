@@ -220,7 +220,7 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-4 md:justify-end">
           <span className="inline-flex min-h-11 items-center">
-            <SessionState state={entry.row.state} />
+            <SessionState row={entry.row} />
           </span>
           <OrchestratorAction entry={entry} depth={node?.depth ?? 0} />
         </div>

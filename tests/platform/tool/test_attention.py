@@ -24,6 +24,8 @@ from .hubfake import HubFake, Request, User, now_ms_text
 from .test_tasks import default_wg
 
 QUESTION = "Which database should the service use?\n- PostgreSQL\n- SQLite"
+WAITS = {"pending": 0, "unknown": 0}
+"""The two overviews of ADR-4759 where no task waits by itself or is unknown."""
 
 
 def org_of(hub: HubFake, wg: str) -> str:
@@ -122,7 +124,7 @@ def test_status_shows_counters_decisions_with_questions_and_stuck_tasks(world: W
         "working": 1,
         "done_since": 0,
     }
-    assert org["overview"] == {"working": 1, "waiting": 2, "no_agent": 1}
+    assert org["overview"] == {**WAITS, "working": 1, "waiting": 2, "no_agent": 1}
     first, second = org["needs_decision"]
     assert (first["task_id"], first["title"], first["question"]) == (asked, "Set up the service", QUESTION)
     assert (first["workgroup"], first["owner_id"], first["owner"]) == ("Default", world.account.id, "Ada")
@@ -246,12 +248,12 @@ def test_malformed_attention_answers(world: World, hub: HubFake, tool: Tool) -> 
 def _overview_world(world: World, hub: HubFake) -> dict[str, list[str]]:
     """Tasks in every state the start page counts: each overview with its tasks, and a closed task."""
     made = {
-        "working": [world.task("Run"), world.task("Queued")],
+        "working": [world.task("Run"), world.task("Test")],
         "waiting": [world.task("Ask"), world.task("Approve")],
         "no_agent": [world.task("Failed"), world.task("Idle"), world.task("Captured")],
     }
     hub.attention[made["working"][0]] = record(made["working"][0], "working", "working", "2026-11-24T10:00:00.000Z")
-    hub.attention[made["working"][1]] = record(made["working"][1], "working", "queued", "2026-11-24T11:00:00.000Z")
+    hub.attention[made["working"][1]] = record(made["working"][1], "working", "operation", "2026-11-24T11:00:00.000Z")
     asked = world.ask(made["waiting"][0])
     hub.attention[made["waiting"][0]] = record(
         made["waiting"][0], "needs_decision", "question", "2026-11-24T09:00:00.000Z", ref_id=asked
@@ -274,7 +276,7 @@ def test_status_overview_counts_every_open_task_once_and_lists_exactly_them(
     made = _overview_world(world, hub)
     code, document = tool.run("status", "--overview")
     assert code == 0, document
-    assert document["overview"] == {"working": 2, "waiting": 2, "no_agent": 3}
+    assert document["overview"] == {**WAITS, "working": 2, "waiting": 2, "no_agent": 3}
     # the tiles and every open task as the hub counted them (HOME-TOTALS)
     situations = {**dict.fromkeys(attention.SITUATIONS, 0), "answer": 2, "stuck": 1, "result": 2, "working": 2}
     assert (document["situations"], document["open_total"]) == (situations, 7)
@@ -326,7 +328,7 @@ def test_status_overview_prints_the_shared_fixture(world: World, hub: HubFake, t
     hub.hooks[("GET", "/v1/me/attention/summary")] = lambda body, request: (200, shared)
     document = tool.run("status", "--overview")[1]
     total = shared["total"]
-    assert document["overview"] == {"working": 1, "waiting": 2, "no_agent": 2}
+    assert document["overview"] == {**WAITS, "working": 1, "waiting": 2, "no_agent": 2}
     assert document["situations"] == {name: total[f"open_{name}"] for name in attention.SITUATIONS}
     assert document["open_total"] == total["open_total"] == 5
     assert [(org["org_id"], org["open_total"], org["situations"]["stuck"]) for org in document["orgs"]] == [
@@ -427,6 +429,9 @@ def test_the_tool_prints_the_hubs_values_of_the_shared_fixture(world: World, hub
     for item in items:
         expected = item["attention"]
         assert {key: printed[expected["task_id"]][key] for key in SERVED} == {key: expected[key] for key in SERVED}
+        # beside a failure: the wakes for an open pull request are used up (ADR-1517 section 10), absent otherwise
+        assert printed[expected["task_id"]].get("pulls_unfinished") == expected.get("pulls_unfinished")
+    assert any("pulls_unfinished" in row for row in printed.values())
 
 
 def _step(world: World, hub: HubFake, title: str, urgency: str, since: str, *, person: str = "") -> str:

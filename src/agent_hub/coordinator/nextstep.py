@@ -126,6 +126,7 @@ STEPS = (
     "rounds_pause",
     "session_asked",
     "review_waits_device",
+    "review_refused",
     # why a job no session got yet waits (`machine.JOB_REASONS`)
     "parked",
     "session_busy",
@@ -235,6 +236,10 @@ class Session:
     moved: datetime | None = None
     began: datetime | None = None
     """When the hub received its newest `working` transition."""
+    waits: bool = False
+    """It waits for a device (`store.Subagent.waits`)."""
+    worked: datetime | None = None
+    """When it began to work (`store.Subagent.worked`)."""
     lane: bool = False
     """A review started it (`store.Subagent.lane`)."""
 
@@ -518,8 +523,9 @@ def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
 def _ordered(kept: Kept, session: Session | None, main: Session | None, now: datetime) -> Next | None:
     """The job of the kept state while it is on its way (module docstring, 4); None without one, or once its session
     began its turn, ended or had `DELIVERY_BOUND` to begin it (`store._running`). A job that waits for the end of the
-    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session, and one the session
-    does not take while the hub cannot replace it yet a wait for what holds it (`Kept.untaken`). A kept job beside a
+    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session, and the time of its
+    delivery begins with that end (`machine.Order.offered`, ADR-4700 point 6), as in `machine.retold`. One the session
+    does not take while the hub cannot replace it yet is a wait for what holds it (`Kept.untaken`). A kept job beside a
     first review job that is held (`Kept.held`) is done. A job stale facts hide (`machine.State.hidden_since`) is not on
     its way: the machine waits for the reader and names that reason (`_wait`)."""
     order = kept.order
@@ -527,6 +533,7 @@ def _ordered(kept: Kept, session: Session | None, main: Session | None, now: dat
         return None
     kind, at, delivered = str(order.get("kind")), _at(order.get("at")), kept.delivered
     if delivered is None:
+        at = _at(order.get("offered")) or at
         turn = main if order.get("parked") is True and main is not None and main.runs else None
         reason = kept.untaken if turn is None else machine.PARKED
         if reason is None:
@@ -639,7 +646,9 @@ def _event(kept: Kept, reason: str | None) -> Next:
         machine.EARLIER_OPEN: (HUB, kept.since, None),
         machine.HEAVY_QUEUE: (HUB, _at(kept.value.get("queued_since")) or kept.since, None),
         machine.BASE_RED: (HUB, _at(kept.value.get("base_since")) or kept.since, machine.CHECKS_WAIT),
-        machine.ROUNDS_PAUSE: (HUB, kept.since, machine.FIX_WAIT),  # the machine names the end itself (`Kept.until`)
+        # the machine names the end of these two itself (`Kept.until`)
+        machine.ROUNDS_PAUSE: (HUB, _at(kept.value.get("arrived")) or kept.since, machine.FIX_WAIT),
+        machine.REVIEW_REFUSED: (HUB, began, machine.FIX_WAIT),
         **dict.fromkeys(READING, (HUB, None, None)),
     }
     if reason not in waits:
@@ -864,12 +873,16 @@ _OPERATIONS = (
 `operation_task_running` serves it: a task keeps thousands of ended ones. Of the tasks with a delivered job also
 those that ended within `DELIVERY_BOUND` (`store._WORK`), among the ones requested since `began`, by the index
 `operation_task`."""
-_OF_SESSION = "x.task_id, x.id, x.depth, x.state, x.created_at, x.agent_profile, x.parent_session_id"
+_OF_SESSION = (
+    "x.task_id, x.id, x.depth, x.state, x.created_at, x.agent_profile, x.parent_session_id, x.device_id,"
+    " x.first_working_at"
+)
 _SESSIONS = (
     "SELECT s.task_id, s.id, s.depth = 0, s.state, s.created_at,"
     " coalesce(s.agent_profile ->> 'name' = 'review', false),"
     " (SELECT t.at FROM hub.session_transition t WHERE t.session_id = s.id ORDER BY t.seq DESC LIMIT 1),"
     " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'),"
+    " s.state = 'requested' AND s.device_id IS NULL, s.first_working_at,"
     " CASE WHEN s.depth > 1 AND s.agent_profile ->> 'name' = 'review' THEN coalesce((SELECT p.agent_profile ->> 'name'"
     " = 'review' FROM hub.session p WHERE p.id = s.parent_session_id), false) ELSE false END"
     f" FROM (SELECT {_OF_SESSION} FROM unnest(%(tasks)s::uuid[]) AS k(task) JOIN hub.session x ON x.task_id = k.task"
@@ -880,10 +893,11 @@ _SESSIONS = (
     " AND x.id <> ALL(%(named)s::uuid[]) AND (x.depth = 0 OR x.active_at >= %(moved)s)) s"
 )
 """The sessions of the tasks that run, through the partial index `session_task_live`, and those a job or an operation
-names, by their key; each with its newest state change and its newest `working` one. Of the tasks with a delivered
-job also the main sessions and the subagents that moved within `machine.FIX_WAIT`, the longest an end holds such a
-job. The last column is `store.Subagent.lane`: the review that started one may rest and be no row here, so its profile
-is read by its key, and only for a review below another subagent."""
+names, by their key; each with its newest state change, its newest `working` one, whether it waits for a device and
+when it began to work, as the machine reads them (`store._SUBAGENTS`). Of the tasks with a delivered job also the main
+sessions and the subagents that moved within `machine.FIX_WAIT`, the longest an end holds such a job. The last column
+is `store.Subagent.lane`: the review that started one may rest and be no row here, so its profile is read by its key,
+and only for a review below another subagent."""
 _LINKS = (
     "SELECT k.task, w.* FROM unnest(%(tasks)s::uuid[]) AS k(task) CROSS JOIN LATERAL ("
     + store.LINKS.format(task="k.task", roles="%(roles)s")
@@ -939,7 +953,13 @@ class Task:
         """The task with its work: `written` the links of what its sessions wrote, `links` of what they read."""
         subagents = {
             session.id: store.Subagent(
-                session.created_at, session.runs, session.reviews, session.moved, lane=session.lane
+                session.created_at,
+                session.runs,
+                session.reviews,
+                session.moved,
+                waits=session.waits,
+                worked=session.worked,
+                lane=session.lane,
             )
             for session in sessions.values()
             if not session.main

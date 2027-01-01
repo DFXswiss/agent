@@ -14,6 +14,7 @@ hub never queues hints: an offline device finds the rows in the `pings` section 
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -31,7 +32,8 @@ INACTIVE = ("stopping", "stopped", "failed")
 FINAL = ("stopped", "failed")
 """Session states whose undelivered pings are no longer listed."""
 STATE_LIMIT = 1000
-"""At most this many undelivered pings in one device state (oldest first; the rest follows after delivery)."""
+"""At most this many undelivered pings in one device state (chosen by `undelivered_read`; the rest follows after
+delivery)."""
 
 
 def _scope_clause(level: str) -> str:
@@ -99,20 +101,58 @@ def asker_hints(connection: Connection, ref: str) -> list[tuple[UUID, dict[str, 
     return [(device, hint_body(TASK, org, wg, task, UUID(ref))) for device, org, wg, task in rows]
 
 
-def undelivered_read(device_id: UUID) -> Read:
+def undelivered_read(device_id: UUID, now: datetime) -> Read:
     """The read of `undelivered`. A ping the hub only keeps, since the device told its working session itself (attempt
-    0, `agent_hub.notifications.steps`), is not listed: the device has it already."""
+    0, `agent_hub.notifications.steps`), is not listed: the device has it already.
+
+    A full page is shared, so that no kind of ping and no session hides another one for good (ADR-4685, section 4):
+
+    - Last (`later`) come the wakes the hub gave up and every ping of a session that holds its prompts on purpose
+      (`steps.holds_sql`). Neither has an end of its own, and nobody takes them now. When the hold ends, the job asks
+      for the wake and the ping is among the first.
+    - Before and among these, wakes and whiteboard pings take turns (`place`), so each has half of a full page and the
+      room the other one leaves. The ping that an open step of the session was closed counts as a wake, as it does for
+      the runner (`agent_runner.pings.wake`): its kind is the whiteboard's, its `ref` the task and no entry
+      (`agent_hub.notifications.rules.ping_asker`).
+    - Of each kind every session has its turn (`turn`): the second ping of one comes after the first of every other. A
+      resting session reads a whiteboard ping only with its next prompt, so in the same turn the others go first.
+    - Then the newest first: the device stores a ping it was sent once, so the newest is the one it may not know yet.
+
+    The page itself is sorted as before: the wakes the hub still tries, the whiteboard pings, the wakes it gave up, each
+    oldest first."""
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - as in `steps.holds_sql`
+    from agent_hub.notifications import steps  # noqa: PLC0415 - it imports this module
+
     return Read(
-        "SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at FROM hub.session_ping p"
-        " JOIN hub.session s ON s.id = p.session_id WHERE s.device_id = %s AND p.delivered_at IS NULL"
-        " AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%s) ORDER BY p.created_at, p.id LIMIT %s",
-        (device_id, list(FINAL), STATE_LIMIT),
+        "SELECT f.id, f.session_id, f.kind, f.level, f.ref, f.created_at FROM (SELECT t.*, row_number() OVER"
+        " (PARTITION BY t.later, t.entry ORDER BY t.turn, t.entry AND t.rests, t.created_at DESC, t.id DESC) AS place"
+        " FROM (SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at, e.entry,"
+        " s.state = ANY(%(rests)s) AS rests, p.gave_up_at IS NOT NULL AS gave_up,"
+        f" p.gave_up_at IS NOT NULL OR {steps.holds_sql()} AS later,"
+        " row_number() OVER (PARTITION BY p.session_id, e.entry, p.gave_up_at IS NOT NULL"
+        " ORDER BY p.created_at DESC, p.id DESC) AS turn"
+        " FROM hub.session_ping p JOIN hub.session s ON s.id = p.session_id"
+        " CROSS JOIN LATERAL (SELECT p.kind = %(entry)s AND NOT EXISTS (SELECT 1 FROM hub.task c WHERE c.id ="
+        " CASE WHEN p.kind = %(entry)s AND p.level = 'task' THEN p.ref::uuid END) AS entry OFFSET 0) e"
+        " WHERE s.device_id = %(device)s"
+        " AND p.delivered_at IS NULL AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%(final)s)) t"
+        " ORDER BY t.later, place, t.entry LIMIT %(limit)s) f ORDER BY f.gave_up, f.entry, f.created_at, f.id",
+        {
+            "device": device_id,
+            "now": now,
+            "final": list(FINAL),
+            "rests": list(steps.RESTS),
+            "holding": list(watchdog.HOLDING_REASONS),
+            "entry": ENTRY,
+            "limit": STATE_LIMIT,
+        },
     )
 
 
-def undelivered(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
-    """The undelivered pings of the sessions on the device that have not ended, oldest first."""
-    rows = kept.rows(connection, undelivered_read(device_id))
+def undelivered(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
+    """The undelivered pings of the sessions on the device that have not ended, at most `STATE_LIMIT`, chosen and
+    sorted as `undelivered_read` says."""
+    rows = kept.rows(connection, undelivered_read(device_id, now))
     return [
         {
             "ping_id": str(ping),
