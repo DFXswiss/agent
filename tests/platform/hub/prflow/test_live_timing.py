@@ -46,6 +46,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.http import maximum
 from agent_hub.prflow import dispatch, facts, handoff, live, store
 from agent_hub.pulls import handoff as pulls_handoff
+from agent_hub.pulls import moves as pulls_moves
 from agent_hub.pulls import store as pulls_store
 from agent_hub.pulls.graphql import Branch
 from tests.platform.hub.automerge.test_opt_out_timing import TAG
@@ -86,6 +87,7 @@ SEEDED = (
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
     "hub.core_branch",
+    "hub.core_base_move",
     "hub.core_pull_change",
     "hub.pr_link",
     "hub.pr_involvement",
@@ -143,6 +145,11 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " pushed_sha, linear_since) SELECT gen_random_uuid(), %s, %s, 'release/' || n, %s, lpad(to_hex(n), 40, '0'),"
         " 'none', '{}', %s, lpad(to_hex(n), 40, '0'), %s FROM generate_series(1, %s::integer) AS n",
         (ORG, repo, now, now, now, BRANCHES),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_base_move (repo_id, name, org_id, moved, moved_at)"
+        " SELECT %s, 'release/' || n, %s, n, %s FROM generate_series(1, %s::integer) AS n",
+        (repo, ORG, now, BRANCHES),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
@@ -399,22 +406,30 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
 
 def _branch_order(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     """What orders the reads of a listed branch among `BRANCHES` (follow-up of #5025): a push that leaves the chain as
-    it is and writes its count alone, what the hub knows of every branch before a read (`pulls.store.tips`), and the
-    read of the row under its lock that refuses an older answer (`pulls.store.write_branch`)."""
+    it is and writes its count alone, the number of a move, the newest one noted before a read and the branches that
+    moved since (`pulls.moves`), and the read of the row under its lock that refuses an older answer
+    (`pulls.store.write_branch`)."""
     kept = pulls_store.Repo(repo, ORG, "invented-org/invented-volume", None, None, None, "ok", 60, None, (BRANCH,))
     again = {"after": "a" * 40, "before": None, "plain": True, "now": now, "repo": repo, "name": BRANCH}
+    chain = "SELECT pushed_sha, linear_since, delivered_pushes FROM hub.core_branch WHERE repo_id = %s AND name = %s"
     writer.execute(pulls_handoff.LINEAR, again)
-    counted = pulls_store.tips(writer, kept)[BRANCH]
+    counted = writer.execute(chain, (repo, BRANCH)).fetchone()
     _each_call("the same push again", lambda: writer.execute(pulls_handoff.LINEAR, again))
-    known = pulls_store.tips(writer, kept)
-    assert len(known) == BRANCHES
-    assert known[BRANCH][:3] == counted[:3]
-    assert known[BRANCH][3] > counted[3]
-    _each_call("what the hub knows of the branches", lambda: pulls_store.tips(writer, kept))
+    known = writer.execute(chain, (repo, BRANCH)).fetchone()
+    assert counted is not None
+    assert known is not None
+    assert known[:2] == counted[:2]
+    assert known[2] > counted[2]
+    mark, names = pulls_moves.newest(writer, repo), [f"release/{n}" for n in range(1, BRANCHES + 1)]
+    assert mark == BRANCHES
+    _each_call("the newest move", lambda: pulls_moves.newest(writer, repo))
+    _each_call("the number of a move", lambda: pulls_moves.move(writer, repo, ORG, BRANCH, now))
+    assert pulls_moves.since(writer, repo, names, mark) == {BRANCH}
+    _each_call("the branches that moved since", lambda: pulls_moves.since(writer, repo, names, mark))
     answer = Branch(BRANCH, "b" * 40, None, ())
 
     def refused() -> None:
-        assert pulls_store.write_branch(writer, kept, answer, now, known={}).older
+        assert pulls_store.write_branch(writer, kept, answer, now, late=True).older
 
     _each_call("an older answer refused under the row's lock", refused)
 
