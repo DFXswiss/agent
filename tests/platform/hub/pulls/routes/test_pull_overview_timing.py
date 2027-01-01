@@ -380,6 +380,7 @@ def test_a_save_during_a_running_pass_is_settled_within_one_second(
     job_summary(f"`routes/test_pull_overview_timing.py` (save during a running pass), to settled in ms: {wholes}")
     measured("coordinator.next_steps_page", max(holds), "the longest hold of the organization by a page of a pass")
     assert max(holds) < shown.WAIT_MS / 1000, pages
+    assert max(runs) == 1, wholes  # each settlement took the lock in its first run, no wake after a pause was needed
     assert max(saves) < 1.0, wholes  # CONTRIBUTING E-105: within one second of the save
 
 

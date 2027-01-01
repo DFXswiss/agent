@@ -80,7 +80,9 @@ GONE = frozenset({"53300", "57P01", "57P02", "57P03"})
 ATTEMPTS = 3
 """How often a transaction runs that another writer overtook or held up, before its page waits for the next pass."""
 PAUSE_SECONDS = 0.1
-"""Before the next try where another hub holds the lock: longer than one page of it takes, and outside a transaction."""
+"""Before the next try where another hub holds the lock, outside a transaction. A page holds the lock for 41 ms in the
+median and up to about 260 ms (`WORK coordinator.next_steps_page`), so one pause may end while the page still holds it;
+then the next try follows, up to `ATTEMPTS` tries."""
 OPEN: LiteralString = "SELECT id, org_id, repo_id, number FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 ORGS: LiteralString = (
     "SELECT o.org_id FROM hub.core_pull_overview o UNION SELECT r.org_id FROM hub.covered_repo r ORDER BY org_id"
