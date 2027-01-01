@@ -754,6 +754,66 @@ describe('slice pulls', () => {
       },
     );
 
+    // closed, opened again, and the frame of the close once more, late: review 2 of DFXswiss/agent#4630 found the late
+    // one taken as the newest word, so the pull request showed as closed until the page was loaded again
+    describe('a frame of an older kept state that arrives late', () => {
+      const clean: PullWatch = { state: 'clean', checkedAt: LOADED, current: true };
+      const reopened: PullWatch = { state: 'clean', checkedAt: LAST, current: true };
+      const kept = (store: ReturnType<typeof createStore>) => store.getState().pulls.links[id]!.watch;
+
+      it.each(['a frame', 'a row of the list'] as const)('never closes a pull request %s opened again', (by) => {
+        const store = createStore();
+        load(store, STORED.open, clean);
+        send(store, 'closed');
+        expect(shown(store)).toBe('closed');
+        if (by === 'a frame') send(store, 'clean', LAST);
+        else load(store, STORED.open, reopened);
+        expect(shown(store)).toBe('open');
+        const before = store.getState().pulls;
+        send(store, 'closed');
+        expect(store.getState().pulls).toBe(before);
+        expect(kept(store)).toEqual(reopened);
+        expect(shown(store)).toBe('open');
+      });
+
+      it.each(['merged', 'closed', 'conflict', 'checking', 'clean'] as const)(
+        'drops a late %s with its untold and its fork, and takes a newer one',
+        (state) => {
+          const store = createStore();
+          load(store, STORED.open, reopened);
+          const untold = { since: LATER, basis: 'conflict', reason: 'keeper' };
+          const frame = (at: string) => ({
+            wg_id: WGID,
+            epoch: 1,
+            tag: 'a',
+            watch: { state, checked_at: at, current: true },
+            untold,
+            fork: true,
+          });
+          const before = store.getState().pulls;
+          applyFrame(store, 'pr_watch', frame(LATER), 0);
+          expect(store.getState().pulls).toBe(before);
+          // the same state of the same time and a newer one still arrive
+          for (const at of [LAST, '2026-12-12T12:00:00.000Z']) {
+            applyFrame(store, 'pr_watch', frame(at), 0);
+            expect(kept(store)).toMatchObject({ state, checkedAt: at });
+            expect(store.getState().pulls.links[id]!.untold).toEqual(untold);
+          }
+        },
+      );
+
+      it('takes a frame without a kept state, which names no time, and one whose time does not read', () => {
+        const store = createStore();
+        load(store, STORED.open, reopened);
+        send(store, 'conflict', 'yesterday');
+        expect(kept(store)).toMatchObject({ state: 'conflict', checkedAt: 'yesterday' });
+        send(store, 'clean', LOADED);
+        expect(kept(store)).toMatchObject({ state: 'clean', checkedAt: LOADED });
+        applyFrame(store, 'pr_watch', { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null }, 0);
+        expect(kept(store)).toBeUndefined();
+      });
+    });
+
     // the frame arrives before the read of the list, while it runs, or while the first one runs; the row it brings
     // names an older check, the same one, a later one or none: the stored row stands in every case
     it.each(['before', 'during', 'the first'] as const)(
