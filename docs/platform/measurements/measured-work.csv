@@ -50,6 +50,7 @@ merge_releases.facts_due,tests/platform/hub/automerge/test_mergereleases_timing.
 merge_releases.reviewed_once,tests/platform/hub/automerge/test_mergereleases_timing.py::test_the_selections_that_ask_for_a_release_are_measured
 merge_releases.store,tests/platform/hub/automerge/test_mergereleases_timing.py::test_the_store_of_what_the_page_shows_is_measured
 merge_releases.unlinked_reviewed,tests/platform/hub/automerge/test_mergereleases_timing.py::test_the_selections_that_ask_for_a_release_are_measured
+models.refused_logins,tests/platform/hub/models/test_refused_login_timing.py::test_the_passes_over_the_tasks_that_wait_for_a_login_are_measured
 ops.alerts,tests/platform/hub/ops/test_ops_timing.py::test_the_alerts_at_their_bound
 ops.collect,tests/platform/hub/ops/test_ops_timing.py::test_the_page_and_the_collection_at_volume
 ops.sources,tests/platform/hub/ops/test_ops_timing.py::test_the_sources_at_their_bound

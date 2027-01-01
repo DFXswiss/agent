@@ -35,10 +35,11 @@ RATE, OVERLOAD, LOGIN = "model_rate_limit", "model_overloaded", "model_authentic
 
 @pytest.fixture(autouse=True)
 def _first_page() -> Iterator[None]:
-    """Every test starts the job at the first task (the position is the process's own)."""
-    model_wake._Cursor.last = model_wake._FIRST
+    """Every test starts the jobs at the first task (the positions are the process's own)."""
+    model_wake._Cursor.last = model_wake._Look.after = model_wake._FIRST
     yield
-    model_wake._Cursor.last = model_wake._FIRST
+    model_wake._Cursor.last = model_wake._Look.after = model_wake._FIRST
+    model_wake._Look.again = False
     model_wake.WOKEN.clear()
 
 
@@ -243,6 +244,38 @@ def test_a_pause_between_two_refusals_leaves_them_one_chain(situation: Situation
     situation.hub.clock.advance(60)
     attention_jobs.recheck(situation.hub.app.state.hub)
     assert situation.kind(task) == ("needs_decision", "model_refused")
+
+
+PAUSED_TRIES = """
+INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)
+SELECT %(session)s::uuid, %(after)s + 5 * n + k.place, k.state, k.reason, x.at, x.at
+FROM generate_series(0, %(tries)s - 1) n
+CROSS JOIN (VALUES (1, 0, 'working', 'platform_prompt'), (2, 1, 'idle', 'model_rate_limit'), (3, 2, 'suspended', NULL),
+  (4, 1200, 'resuming', NULL), (5, 1201, 'idle', NULL)) k(place, seconds, state, reason)
+CROSS JOIN LATERAL (SELECT %(since)s + make_interval(mins => 22 * n, secs => k.seconds) AS at) x
+"""
+"""Refused tries every 22 minutes with a suspension in each wait: five transitions per try."""
+
+
+@pytest.mark.parametrize(("days", "step"), [(7, "planned"), (9, "exhausted")])
+def test_a_pause_in_every_wait_hides_no_part_of_the_chain(situation: Situation, days: int, step: str) -> None:
+    """The chain is read as far back as its longest bound, however many transitions lie in it: 9 days of such tries
+    are 2,940 of them, and the newest 2,000 reach back 6 days."""
+    _task, session = _refused(situation)
+    [(after,)] = situation.desk.rows("SELECT max(seq) FROM hub.session_transition WHERE session_id = %s", session)
+    since = situation.hub.clock() + timedelta(minutes=22)
+    situation.hub.clock.advance(timedelta(days=days).total_seconds())
+    tries = days * 24 * 60 // 22
+    values = {"session": session, "after": after, "tries": tries - 1, "since": since}
+    with transaction(situation.hub.pool) as connection:
+        connection.execute(PAUSED_TRIES, values)
+    situation.step(session, "working", "platform_prompt")
+    situation.step(session, "idle", RATE)
+    situation.hub.clock.advance(30)
+    assert _run(situation) == {step: 1}
+    [(event, reason, attempt, _due)] = _wakes(situation, session)
+    assert (event, reason) == (step, RATE)
+    assert attempt == tries + 1 if step == "planned" else attempt > 500
 
 
 def test_an_answered_turn_before_a_pause_ends_the_chain(situation: Situation) -> None:

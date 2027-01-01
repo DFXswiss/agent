@@ -4,7 +4,9 @@ the worker's rules - nothing before a context is bound, nothing on a closed pool
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -75,3 +77,69 @@ def test_work_is_skipped_on_a_closed_pool_and_failures_are_logged(caplog: pytest
         assert "notification work failed" in caplog.text
     finally:
         signals.bind(None)
+
+
+@pytest.fixture
+def lane() -> Iterator[threading.Event]:
+    """The lane of the decisions with a bound context, held until the test sets the event."""
+    begin = threading.Event()
+    signals.bind(SimpleNamespace(pool=SimpleNamespace(closed=False)))
+
+    def hold(_context: Any) -> None:
+        begin.wait(30)
+
+    signals.queue(hold, signals.DECISIONS)
+    try:
+        yield begin
+    finally:
+        begin.set()
+        signals.wait()
+        signals.bind(None)
+
+
+def test_the_last_work_of_a_lane_runs_once_behind_everything_else(lane: threading.Event) -> None:
+    """Also behind what was queued after it, and behind the further pieces a piece of work queues."""
+    ran: list[str] = []
+
+    def drain(_context: Any) -> None:
+        ran.append("drain")
+        if len(ran) < 4:
+            signals.queue(drain, signals.DECISIONS)
+
+    def last(_context: Any) -> None:
+        ran.append("last")
+
+    def other(_context: Any) -> None:
+        ran.append("other")
+
+    signals.queue(drain, signals.DECISIONS)
+    for _call in range(3):
+        assert signals.queue_last(last, signals.DECISIONS) is True
+    signals.queue_last(other, signals.DECISIONS)
+    signals.queue(drain, signals.DECISIONS)
+    lane.set()
+    signals.wait()
+    assert ran[:-2] == ["drain"] * 5
+    assert sorted(ran[-2:]) == ["last", "other"]
+    assert signals._last == set()
+    assert set(signals._waiting.values()) == {0}
+
+
+def test_last_work_asked_for_while_it_runs_runs_again(lane: threading.Event) -> None:
+    ran: list[int] = []
+
+    def last(_context: Any) -> None:
+        ran.append(len(ran))
+        if len(ran) == 1:
+            signals.queue_last(last, signals.DECISIONS)
+
+    signals.queue_last(last, signals.DECISIONS)
+    lane.set()
+    signals.wait()
+    assert ran == [0, 1]
+
+
+def test_no_last_work_is_queued_without_a_context() -> None:
+    signals.bind(None)
+    assert signals.queue_last(lambda _context: None) is False
+    assert signals._last == set()
