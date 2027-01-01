@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   endMark,
+  Eye,
   NEAR_END_MARGIN,
   nearView,
   rowHeldOn,
@@ -10,6 +11,7 @@ import {
   watchEdges,
   watchEnds,
   watchReturn,
+  watchStop,
 } from '../../../src/ui/lists/ends';
 
 const box = (top: number, height: number) => () => ({ top, bottom: top + height, height }) as DOMRect;
@@ -139,6 +141,103 @@ describe('nearView', () => {
     expect(nearView(row('a'))).toBe(true);
     row('a').getBoundingClientRect = box(420, 40);
     expect(nearView(row('a'))).toBe(false);
+  });
+});
+
+describe('Eye', () => {
+  /** Rows of 60 px at the given places in a frame whose visible part goes from 200 to 300. */
+  const seen = (places: Readonly<Record<string, number>>) => {
+    const built = build('inner');
+    built.get('inner').getBoundingClientRect = box(200, 100);
+    const place = (next: Readonly<Record<string, number>>) => {
+      for (const [key, top] of Object.entries(next)) built.row(key).getBoundingClientRect = box(top, 60);
+    };
+    place(places);
+    const eye = new Eye();
+    eye.look(built.list);
+    const anchor = (...stays: string[]) => eye.anchor(new Set(stays), (key) => stays.indexOf(key))?.key;
+    return { ...built, eye, place, anchor };
+  };
+
+  it('reads the rows near the reader, and whether they are at the newest end', () => {
+    const { eye, place, row, list } = seen({ a: 60, b: 150, c: 210 });
+    expect(eye.reading('start')).toMatchObject({ near: ['a', 'b', 'c'], atNewest: false });
+    expect(eye.reading('end').atNewest).toBe(true);
+    place({ c: 250 });
+    expect(eye.reading('end').atNewest).toBe(false);
+    place({ a: 200, b: 260 });
+    expect(eye.reading('start').atNewest).toBe(true);
+    row('a').dataset.standing = 'true';
+    expect(eye.reading('end').near).toEqual(['b', 'c']);
+    list.innerHTML = '';
+    const none = eye.reading('end');
+    expect(none).toMatchObject({ near: [], atNewest: false });
+    expect(none.anchor(new Set(['a']), new Map())).toBeUndefined();
+    expect(new Eye().rows()).toEqual([]);
+  });
+
+  it('takes the topmost row in view by its place on the screen, not by its place in the document', () => {
+    // two columns: the second one holds the topmost card
+    const { anchor, place } = seen({ a: 90, b: 230, c: 170 });
+    expect(anchor('a', 'b', 'c')).toBe('c');
+    // it goes: the next one below, else the nearest one above
+    expect(anchor('a', 'b')).toBe('b');
+    expect(anchor('a')).toBe('a');
+    expect(anchor()).toBeUndefined();
+    place({ b: 120 });
+    expect(anchor('a', 'b')).toBe('b');
+  });
+
+  it('never takes a row that stands whatever page is loaded, and none while only such a row is in view', () => {
+    const { anchor, place, row } = seen({ a: 200, b: 260, c: 320 });
+    row('a').dataset.standing = 'true';
+    expect(anchor('a', 'b', 'c')).toBe('b');
+    expect(anchor('a', 'c')).toBe('c');
+    expect(anchor('a')).toBeUndefined();
+    place({ b: 300, c: 360 });
+    expect(anchor('a', 'b', 'c')).toBeUndefined();
+  });
+
+  it('counts no key inside a row, and no row that draws nothing', () => {
+    const { anchor, row, eye } = seen({ a: 200, b: 260, c: 320 });
+    row('a').innerHTML = '<a data-key="link"></a>';
+    expect(eye.rows()).toHaveLength(3);
+    expect(anchor('link', 'b')).toBe('b');
+    row('a').getBoundingClientRect = box(200, 0);
+    expect(anchor('a', 'b')).toBe('b');
+  });
+});
+
+describe('watchStop', () => {
+  it('says that the stop is back only when it is near the view, and nothing without an observer', () => {
+    let report: ((entries: { isIntersecting: boolean }[]) => void) | undefined;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        readonly observe = vi.fn();
+        readonly disconnect = disconnect;
+        constructor(callback: typeof report) {
+          report = callback;
+        }
+      },
+    );
+    const { end, get } = build('outer');
+    get('outer').getBoundingClientRect = box(0, 100);
+    const onBack = vi.fn();
+    const leave = watchStop(end, onBack);
+    end.getBoundingClientRect = box(500, 10);
+    report!([{ isIntersecting: true }]);
+    end.getBoundingClientRect = box(50, 10);
+    report!([{ isIntersecting: false }]);
+    expect(onBack).not.toHaveBeenCalled();
+    report!([{ isIntersecting: true }]);
+    expect(onBack).toHaveBeenCalledTimes(1);
+    leave();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    vi.stubGlobal('IntersectionObserver', undefined);
+    expect(watchStop(end, onBack)()).toBeUndefined();
+    vi.unstubAllGlobals();
   });
 });
 

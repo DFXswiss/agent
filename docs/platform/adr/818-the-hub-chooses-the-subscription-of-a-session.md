@@ -556,6 +556,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   It is written when a subscription of the organization answers `429` to a session that acted against no subscription within 600 s before and that is past the grace of its order.
   The grace begins with the order that put the session on the subscription; an order that only begins, moves or ends a wait there starts no new one (since 2027-01-01, `limits._ORDERED`).
   Otherwise each refusal of a session that waits for its only subscription and resumes there would fall within the grace of its own newest order, and no streak would ever mark that subscription.
+  *Amended 2027-01-01 by #5193: this holds for a subagent as well, whose waiting order names no access and is stored as not applied.*
+  *Such an order provisions nothing: it begins no grace, and a session that then moves to another subscription has the grace of the order that names it.*
   Within the grace a `429` marks nothing for anybody, also on a first placement: the time of an observation is the device's word, so a session could date its first refusal where it costs it no act and mark a second subscription with its next one.
   A used-up subscription that no reading shows yet therefore refuses each new start once, and each of them leaves it at once; counting a first placement's `429` on the time the hub received it is left to a later change.
   A `429` of a subscription that is marked used up already writes none and is no act of its session: in a wave each session stays able to mark the next subscription it is refused on.
@@ -585,6 +587,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
   No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
   *Amended 2026-12-28 (amendment entry below): a `model_not_in_plan` of such a session counts within the grace as well.*
+  *Amended 2027-01-01 by #5193: only an earlier order that named an access has to have been carried out.*
+  *So the first real placement after orders without an access is a first placement too, and its `401`/`403` blocks a dead token at once.*
 - **Amendment 2026-12-28: a model refused at the start of a first placement counts within the grace.**
   Review 1 of pull request #3768 found the same gap for a refused model: every observation within the grace but a `401`/`403` of a first placement was graced, also `model_not_in_plan`.
   A model the provider refuses fails the session at its start, within seconds, so no `refused_model` limit was made, the task showed no wait for the model, and the hub's next attempt (`agent_hub.sessions.recovery`) ran the same model on the same access again - for both agent programs, and on 2026-12-28 for every session of the second program on a subscription.
