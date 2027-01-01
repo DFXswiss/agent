@@ -140,8 +140,8 @@ def joined(hub: HubHarness, orgs: Sequence[str], devices: Sequence[str]) -> None
             f"INSERT INTO hub.org_device (org_id, device_id, assigned_seq) SELECT org, device, 1 {given}", pairs
         )
         connection.execute(
-            "INSERT INTO hub.membership_entry (org_id, seq, entry_text, entry_hash, type, by_id, subject_id, received_at)"
-            f" SELECT org, 1, '{{}}', wg::text, 'device_assign_org', device, device, now() {given}",
+            "INSERT INTO hub.membership_entry (org_id, seq, entry_text, entry_hash, type, by_id, subject_id,"
+            f" received_at) SELECT org, 1, '{{}}', wg::text, 'device_assign_org', device, device, now() {given}",
             pairs,
         )
 

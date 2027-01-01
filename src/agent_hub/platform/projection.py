@@ -151,7 +151,8 @@ def _used(connection: Connection, certified: Sequence[Body], at: datetime) -> No
     pairs = ([body["invite_id"] for body in certified], uuid_array(cast(str, body["device"]) for body in certified))
     connection.execute(
         "UPDATE hub.device_enrollment e SET certified_at = %s"
-        " FROM unnest(%b::text[], %s::uuid[]) AS k(invite, device) WHERE e.invite_id = k.invite AND e.device_id = k.device",
+        " FROM unnest(%b::text[], %s::uuid[]) AS k(invite, device)"
+        " WHERE e.invite_id = k.invite AND e.device_id = k.device",
         (at, *pairs),
     )
     connection.execute(
@@ -190,12 +191,18 @@ def _roles(connection: Connection, entries: Sequence[Entry]) -> None:
             "UPDATE hub.platform_role r SET revoked_seq = k.seq"
             " FROM unnest(%s::uuid[], %b::text[], %b::integer[]) AS k(user_id, role, seq)"
             " WHERE r.user_id = k.user_id AND r.role = k.role",
-            (uuid_array(user for user, _role in ended), [role for _user, role in ended], [revoked[key] for key in ended]),
+            (
+                uuid_array(user for user, _role in ended),
+                [role for _user, role in ended],
+                [revoked[key] for key in ended],
+            ),
         )
 
 
 def _access(connection: Connection, entries: Sequence[Entry]) -> None:
-    granted = {cast(str, body["org"]): cast(bool, body["granted"]) for _seq, body in _of(entries, "org_platform_access")}
+    granted = {
+        cast(str, body["org"]): cast(bool, body["granted"]) for _seq, body in _of(entries, "org_platform_access")
+    }
     if granted:
         orgs = sorted(granted)
         connection.execute(
@@ -239,7 +246,8 @@ def affected_scopes(connection: Connection, devices: Iterable[str]) -> dict[str,
     ids = uuid_array(sorted(set(devices)))
     found: dict[str, Affected] = {}
     assigned = connection.execute(
-        "SELECT wg_device.device_id, wg.org_id, wg_device.wg_id FROM hub.wg_device JOIN hub.wg ON wg.id = wg_device.wg_id"
+        "SELECT wg_device.device_id, wg.org_id, wg_device.wg_id FROM hub.wg_device"
+        " JOIN hub.wg ON wg.id = wg_device.wg_id"
         " WHERE wg_device.device_id = ANY(%s::uuid[]) AND wg_device.unassigned_seq IS NULL",
         (ids,),
     )

@@ -1,6 +1,6 @@
-"""A batch of `POST /v1/platform/log` as a whole (ADR-1191): its statements do not grow with its entries, its first entry
-that fails decides the refusal, each entry is judged on top of the ones before it, and its projections are those of the
-same entries appended one by one and of a rebuild."""
+"""A batch of `POST /v1/platform/log` as a whole (ADR-1191): its statements do not grow with its entries, its first
+entry that fails decides the refusal, each entry is judged on top of the ones before it, and its projections are those
+of the same entries appended one by one and of a rebuild."""
 
 from __future__ import annotations
 
@@ -142,9 +142,11 @@ def state(hub: HubHarness) -> dict[str, list[tuple[Any, ...]]]:
         "roles": "SELECT user_id, role, granted_seq, revoked_seq FROM hub.platform_role ORDER BY user_id, role",
         "orgs": "SELECT id, platform_access, platform_access_grant FROM hub.org ORDER BY id",
         "policies": 'SELECT name, "on", seq FROM hub.platform_policy ORDER BY name',
-        "devices": "SELECT id, state, certified_seq, kem_pub, sig_pub, capacity, updated_at FROM hub.device ORDER BY id",
+        "devices": "SELECT id, state, certified_seq, kem_pub, sig_pub, capacity, updated_at FROM hub.device"
+        " ORDER BY id",
         "principals": "SELECT id, kind FROM hub.principal ORDER BY id",
-        "invites": "SELECT id, scope, kind, created_at, expires_at, pk_inv, used_at, used_by FROM hub.invite ORDER BY id",
+        "invites": "SELECT id, scope, kind, created_at, expires_at, pk_inv, used_at, used_by FROM hub.invite"
+        " ORDER BY id",
         "enrollments": "SELECT invite_id, certified_at FROM hub.device_enrollment ORDER BY invite_id",
     }
     with hub.pool.connection() as connection:
@@ -283,7 +285,8 @@ def test_access_lost_and_given_back_in_one_batch_owes_the_rotation(plat: Platfor
                 "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 2)", (wg, device.device_id)
             )
             connection.execute(
-                "INSERT INTO hub.org_device (org_id, device_id, assigned_seq) VALUES (%s, %s, 1)", (org, device.device_id)
+                "INSERT INTO hub.org_device (org_id, device_id, assigned_seq) VALUES (%s, %s, 1)",
+                (org, device.device_id),
             )
             connection.execute(
                 "INSERT INTO hub.membership_entry (org_id, seq, entry_text, entry_hash, type, by_id, subject_id,"
@@ -296,7 +299,7 @@ def test_access_lost_and_given_back_in_one_batch_owes_the_rotation(plat: Platfor
         plat.body("org_platform_access", org=private, granted=False),
         plat.body("org_platform_access", org=lost, granted=True),
     )
-    pending = {org: found for org, found in plat.query("SELECT id::text, rotation_pending FROM hub.org")}
+    pending = dict(plat.query("SELECT id::text, rotation_pending FROM hub.org"))
     assert pending == {
         lost: [{"scope": "org", "scope_id": lost}, {"scope": "wg", "scope_id": wgs[lost]}],
         kept: [],

@@ -7,10 +7,10 @@ against the stored head (`409 seq_conflict` with `detail.expected_seq`), verifie
 rules of `agent_hub.log.platform` on top of the verified stored log, applies the hub's own rules
 (`agent_hub.platform.rules`: invitation lifetimes of ADR-005, known organizations, unique invitation IDs across platform
 and org invitations, device IDs, the features of the runners), inserts the rows and updates the projections
-(`agent_hub.platform.projection`) and the audit chain in the same transaction. The support roster (ADR-096) is projected
-from the verified state after the batch (`agent_hub.support.store.sync_people`); when a person joined or left, the admins
-of every org with an active release are notified (`support.people`, also an audit row of that org), and the rotations the
-releases now owe are added to those orgs' `rotation_pending` under their row locks, in org order.
+(`agent_hub.platform.projection`) and the audit chain in the same transaction. The support roster (ADR-096) is
+projected from the verified state after the batch (`agent_hub.support.store.sync_people`); when a person joined or left,
+the admins of every org with an active release are notified (`support.people`, also an audit row of that org), and the
+rotations the releases now owe are added to those orgs' `rotation_pending` under their row locks, in org order.
 
 A batch is stored as a whole (ADR-1191): its rules are read, and its rows, projections and audit rows written, in a
 number of statements that does not grow with its entries. Before, each invitation took six statements, and a batch of
