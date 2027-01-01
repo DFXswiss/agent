@@ -630,8 +630,9 @@ def test_a_changed_count_tells_the_course_whatever_the_frame_answers(
     monkeypatch.setattr(frames, "wake", woken.append)
     frames.take()
     org = UUID(int=5221)
-    frames.counted(iter([org, str(org)]))
-    assert sent == [[org, str(org)]]
+    named: list[UUID | str] = [org, str(org)]
+    frames.counted(iter(named))
+    assert sent == [named]
     assert set(frames.take()) == {org}
     frames.counted([])
     assert (woken, frames.take()) == ([frames.COURSE], {})

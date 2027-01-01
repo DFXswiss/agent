@@ -28,10 +28,12 @@ _TOLD: dict[UUID, float] = {}
 """The organizations `tell` named since the last `take`, each with the first time (`time.monotonic`)."""
 
 
-def send(org_ids: Iterable[UUID | str]) -> None:
-    """One frame `pulls` per organization (each once, in the order of their IDs)."""
-    for org in sorted({UUID(str(org)) for org in org_ids}, key=str):
+def send(org_ids: Iterable[UUID | str]) -> list[UUID]:
+    """One frame `pulls` per organization (each once, in the order of their IDs); the organizations it went to."""
+    found = sorted({UUID(str(org)) for org in org_ids}, key=str)
+    for org in found:
         publish(Audience("org", org), FRAME, {"org_id": str(org)})
+    return found
 
 
 def counted(org_ids: Iterable[UUID | str]) -> None:
