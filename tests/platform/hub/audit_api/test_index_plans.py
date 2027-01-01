@@ -52,7 +52,8 @@ FROM generate_series(1, %(rows)s) i
 def connection(migrated_db: HubDatabase) -> Any:
     """The hub's role on the scene of the module docstring, with the statistics of a settled table."""
     with migrated_db.admin() as admin:
-        for org, above in ((ORG, 0), (UUID("0193aaaa-0000-7000-8000-000000000002"), 1_000_000)):
+        # the first row of the chain has no previous hash, so the scene begins behind it
+        for org, above in ((ORG, 1),(UUID("0193aaaa-0000-7000-8000-000000000002"), 1_000_000)):
             admin.execute(_SEED, {"org": org, "above": above, "rows": ROWS, "tasks": TASKS, "now": NOW})
         admin.execute("SELECT hub.audit_count_fold(2000000)")
         admin.execute("VACUUM (ANALYZE) hub.audit")
@@ -85,7 +86,7 @@ class _Recording:
         return self.connection.execute(query, params, **options)
 
 
-SCOPES = {
+SCOPES: dict[str, tuple[dict[str, Any], str]] = {
     "task": ({"task": TASK, "session": None}, "audit_org_task_ranges"),
     "session": ({"task": None, "session": SESSION}, "audit_org_session_ranges"),
 }

@@ -867,7 +867,7 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
             "audit_own_target",
         },
     }
-    indexes["empty"] = indexes["admin"]
+    indexes["empty"] = indexes["admin"] - {"audit_org_target_ranges"}  # its list names no target
     history = asks({"target": "a target", "action": "session"}, reader=member)  # few fit: the count reads its bound
 
     for analyzed in (False, True):

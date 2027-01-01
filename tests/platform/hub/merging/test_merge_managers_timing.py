@@ -618,7 +618,7 @@ def assert_cold_scans(name: str, plan: dict[str, Any]) -> None:
     assert page[3] + page[4] <= query.TARGET_SCAN + HEAP_SLACK, (name, scans)
 
 
-def assert_cold_first_calls(connect: Connect, org: str, wg: str, admin: str, member: str, deep: int) -> None:
+def assert_cold_first_calls(connect: Connect, org: str, wg: str, admin: str, member: str, *, deep: int) -> None:
     """The cold phase (module docstring, `cold_cases`): every first execution below the maximum, and the explained ones
     read the window through `audit_org_target_action_newest` only as far as their page needs.
 
@@ -710,7 +710,7 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_th
     ).fetchone()
     assert columns == (0,), columns
     # cold first calls (#1755): right after the bulk load, before any statement read these rows, on new connections
-    assert_cold_first_calls(connect, org, wg, admin, checkpoints.scene.reader.id, deep)
+    assert_cold_first_calls(connect, org, wg, admin, checkpoints.scene.reader.id, deep=deep)
     assert_plans("no statistics", plans(connect, windows), all_cases)
     unanalyzed = executions(connect, windows)
     _report("window, no statistics", unanalyzed)
