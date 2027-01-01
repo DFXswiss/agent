@@ -2043,7 +2043,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: durable content-free pings; undelivered rows are returned in `GET /v1/device/state`; set delivered by the outbox audit item `ping.delivered`; the hub writes `whiteboard.entry` rows and, for the end of a step a main session waits for, `operation.finished` and `subagent.finished` rows (ADR-4685, `agent_hub.notifications.steps`); a runner's own pings live in its `ping` table (KOR-07).
     The columns from `attempts` to `gave_up_reason` (hub migration `20261231071000_step_wake`) hold how far the delivery of a step's end is and stay NULL for a whiteboard entry.
     They are the attempts made (NULL while the session could not be asked yet, 0 for a ping the hub only keeps), when the job `notifications.wake_steps` looks again (`infinity`: the row waits for the task's next main session), and when and why the hub gave up.
-    The job also sets `delivered_at` when a turn of the platform proves the wake without an acknowledgement, or when a second row asks once more for the same end (ADR-4685 section 4).
+    A row with 0 attempts is not listed in the device state.
+    When the hub gives such a row up, its attempts become NULL, so it is listed from then on; the hub migration `20270101202500_step_wake_given_up_listed` did the same for the rows given up before.
+    `delivered_at` is also set when the session's read of the step proves the wake without an acknowledgement, also after the hub gave it up, and when a second row asks once more for the same end (ADR-4685 section 4).
+    A turn alone proves nothing: without a proof the second row is given up like any other.
     The hub migration `20270101164500_step_wake_asleep` makes the rows an earlier hub dropped or wrongly gave up due again.
     `step_ended_at` (hub migration `20270101012500_step_wake_ends`) is when the step ended, from which the task shows its wait for the wake, also when the row was written later; NULL for a whiteboard entry and for a row of before, whose `created_at` counts.
     The ping that an open step of the session was closed (kind `whiteboard.entry`, `ref` = the step's task) has it too, equal to `created_at`; by it the page of a device counts that ping as a wake (hub migration `20270101180000_device_ping_turn` filled it in the undelivered ones).

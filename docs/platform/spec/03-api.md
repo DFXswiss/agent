@@ -8300,7 +8300,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry` or the end of a step (ADR-4685), also marks the `session_ping` row delivered;
     a runner's own `subagent.finished`/`operation.finished` ping without a hub row is audited alone, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`,
     `session.context_fallback` (both also set `context_restore`/`context_reason` on the main session and send its `session` frame, §4.6.3))
-  - Effect: audit row
+  - Effect: audit row; `read.session.get_operation` and `read.session.get_subagent_result` also mark the undelivered `session_ping` rows of the step they read delivered, when the session's turn began after the row was written (ADR-4685 §4)
 - `item_kind`: `wrap`
   - Body: `{wrap}`
   - Effect: as `POST /v1/device/wraps`
@@ -10334,6 +10334,7 @@ What a pull request that touches a call must show is stated in ADR-1191 section 
   - Value: a `succeeded` or `failed` the device reports after an expiry of the hub with `timeout` replaces it and wakes the task once more (not for `mac.request`)
 - Item: Wake of a main session for the end of a step (ADR-4685)
   - Value: at most 3 attempts, at once, after 2 min and after 10 min more; given up 10 min later (`undelivered`) or after 1 h offline (`device_offline`), then `blocked/wake_undelivered`; until then `blocked/wake_pending`, or `blocked/wake_unknown` while the device is away
+  - Value: when a turn of the platform began but nothing proves the wake, one second ping with the same bounds and never a third; a late acknowledgement or a read of the step settles a wake that was given up
 - Item: Guest journal long poll
   - Value: ≤ 25 s
 - Item: Session idle → suspend
