@@ -45,6 +45,7 @@ from agent_hub.automerge import hubfacts
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.conditions import Conditions, method_of
 from agent_hub.contexts import linkstates
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine
@@ -55,7 +56,7 @@ from agent_hub.merging import executor, requests
 from agent_hub.merging.policy import FACTS_PENDING, OUTSIDE, Pinned, Written
 from agent_hub.operations import limits
 from agent_hub.pulls import frames
-from agent_hub.records import outside_merge, outside_read, store
+from agent_hub.records import outside_follow, outside_hold, outside_merge, outside_read, store
 from tests.platform.feature_switches import without
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
@@ -674,6 +675,141 @@ def test_a_persons_inherit_takes_back_no_off_of_a_group_tied_to_another_pull_req
     tied(ops, elsewhere, task, "example-org/another-core", NUMBER)
     person_sets(ops, own, "inherit")
     assert [setting_of(ops, key) for key in (named, unnamed)] == ["inherit", "off"]
+
+
+@pytest.mark.parametrize(("apart", "stays"), [(True, "off"), (False, "inherit")], ids=["two-pulls", "one-pull"])
+def test_a_group_without_a_name_tied_to_different_pull_requests_keeps_the_off_of_its_untied_link(
+    ops: Ops, apart: bool, stays: str
+) -> None:
+    """Review 1 of #4791: no link of the group has a name, two are tied to different core pull requests, so the third
+    one may be either; a person's word for one of them took back its `off`."""
+    ready(ops)
+    task, _session = ops.session()
+    first, second, untied = (another_link(ops, task, number=None) for _ in range(3))
+    for key in (second, untied):
+        marked(ops, key, first)
+    tied(ops, first, task, "example-org/first-core", NUMBER)
+    if apart:
+        tied(ops, second, task, "example-org/second-core", NUMBER)
+    set_to(ops, untied, "off")
+    person_sets(ops, first, "inherit")
+    assert setting_of(ops, untied) == stays
+
+
+def test_an_unnamed_link_tied_to_this_very_pull_request_holds_it(ops: Ops) -> None:
+    """Review 1 of #4791: the executor refused the merge for such an `off` from when the organization listed the
+    repository, while the job had asked for it, so the head's one ask was gone and the page named no reason."""
+    ready(ops)
+    stranger, _session = ops.session()
+    unnamed = another_link(ops, stranger, number=None)
+    tied(ops, unnamed, stranger, REPO.lower(), NUMBER)
+    set_to(ops, unnamed, "off")
+    assert merged(ops) == {"opt_out": 1}
+    assert asked(ops) == []
+    assert shown(ops) == ("opt_out", "person")
+    person_sets(ops, created_link(ops), "inherit")  # the word for the pull request reaches what is tied to it
+    assert setting_of(ops, unnamed) == "inherit"
+    assert shown(ops) is None
+    assert merged(ops) == {"asked": 1}
+
+
+def test_a_head_asked_before_stays_with_a_person_after_its_last_off(ops: Ops) -> None:
+    """Review 1 of #4791: the hub asks once per head, so the end of the `off` leaves such a head to a person; the page
+    showed no hold until a build of the hour's budget said so again."""
+    ready(ops)
+    key = created_link(ops)
+    set_to(ops, key, "off")
+    assert merged(ops) == {"opt_out": 1}
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_asked = merge_head, merge_by = 'person'")
+    person_sets(ops, key, "inherit")
+    assert marks(ops) == [(HEAD, "held:asked")]
+    assert shown(ops) == ("asked", "person")
+    assert merged(ops) == {}
+    assert asked(ops) == []
+
+
+@pytest.fixture
+def followed(ops: Ops, frames_sent: list[str], monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The job `records.outside_follow` runs as soon as a writer wakes it; the frames `pulls` it sent."""
+
+    def wake(name: str) -> None:
+        assert name == outside_hold.FOLLOW_JOB
+        outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+
+    monkeypatch.setattr(outside_hold, "wake_job", wake)
+    return frames_sent
+
+
+@pytest.mark.parametrize("ended_by", ["name", "merged", "removed"])
+def test_the_page_hears_at_once_of_a_hold_that_no_setting_ended(ops: Ops, followed: list[str], ended_by: str) -> None:
+    """Review 1 of #4791 (KONZEPT E-105): the end of the last `off` by a name, a merged or a removed link waited for the
+    next pass, up to ten seconds."""
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    wg, epoch, link_tag = key = created_link(ops) if ended_by == "merged" else another_link(ops, task, number=None)
+    set_to(ops, key, "off")
+    assert merged(ops) == {"opt_out": 1}
+    followed.clear()
+    browser = ops.scene.writer.browser
+    if ended_by == "name":
+        item = {"epoch": epoch, "tag": link_tag, "repo": REPO, "number": OTHER}
+        answer = browser.post(f"/v1/workgroups/{wg}/pr-links/pulls", json={"items": [item]})
+    elif ended_by == "removed":
+        ops.desk.execute(
+            "UPDATE hub.pr_link SET session_id = NULL, linked_by = %s WHERE epoch = 2", ops.scene.writer.id
+        )
+        answer = browser.delete(f"/v1/workgroups/{wg}/pr-links/{epoch}/{link_tag}")
+    else:
+        [(session,)] = ops.desk.rows("SELECT session_id::text FROM hub.pr_link WHERE tag = %s", link_tag)
+        ops.hub.clock.advance(1)
+        report = {"session_id": session, "epoch": epoch, "tag": link_tag, "outcome": "merged"}
+        items = [{**report, "at": format_time(ops.hub.clock())}]
+        answer = ops.fleet.client(ops.device).post("/v1/device/pr-outcomes", json={"items": items})
+    assert answer.status_code == 200, answer.text
+    assert shown(ops) is None
+    assert followed == [str(ops.desk.org)]
+
+
+@pytest.mark.parametrize("by", ["mark", "record"])
+def test_the_page_hears_at_once_that_an_off_became_this_pull_requests(ops: Ops, followed: list[str], by: str) -> None:
+    """Review 1 of #4791: a mark or a record of its task makes the `off` of an unnamed link hold this pull request, so a
+    person merges it from then on."""
+    ready(ops, guardless(wording=False))
+    stranger, session = ops.session()
+    wg, epoch, link_tag = key = another_link(ops, stranger, number=None)
+    set_to(ops, key, "off")
+    assert merged(ops) == {"pr_text": 1}
+    assert shown(ops) == ("pr_text", "hub")
+    followed.clear()
+    if by == "mark":
+        _wg, named_epoch, named_tag = created_link(ops)
+        places = [{"epoch": epoch, "tag": link_tag}, {"epoch": named_epoch, "tag": named_tag}]
+        answer = ops.scene.writer.browser.post(f"/v1/workgroups/{wg}/pr-links/same", json={"places": places})
+        assert answer.status_code == 200, answer.text
+    else:
+        recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=1, findings=[])).json()
+        assert told(recorded) == ACCEPTED
+    assert shown(ops) == ("pr_text", "person")
+    assert followed == [str(ops.desk.org)]
+
+
+def test_holds_beyond_the_limit_of_one_statement_end_at_once(ops: Ops, frames_sent: list[str]) -> None:
+    """Review 1 of #4791: what one statement left waited for the next pass; now one transaction follows the other."""
+    ready(ops)
+    key = created_link(ops)
+    set_to(ops, key, "off")
+    assert merged(ops) == {"opt_out": 1}
+    more = requests.RELEASE_ROWS + 10
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull SELECT (jsonb_populate_record(p, jsonb_build_object("
+        "'id', gen_random_uuid(), 'number', p.number + n))).* FROM hub.pull_record_pull p, generate_series(1, %s) n",
+        more,
+    )
+    set_to(ops, key, "inherit")
+    frames_sent.clear()
+    assert outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org))) == more + 1
+    assert set(marks(ops)) == {(None, None)}
+    assert frames_sent == [str(ops.desk.org)] * 2
 
 
 def test_in_a_listed_repository_only_the_named_links_of_the_old_row_hold(ops: Ops) -> None:
@@ -1401,6 +1537,22 @@ def test_with_a_switch_off_the_job_and_the_build_read_and_write_nothing(
     assert build(ops, off) == 0
     assert asked(ops) == []
     assert outside_merge.sweep(context(ops, ON)) == {"asked": 1}
+
+
+@pytest.mark.parametrize(("switches", "ended"), [(HUB_OFF, 0), (EXECUTOR_OFF, 0), (ON, 1)], ids=["hub", "merge", "on"])
+def test_the_job_that_follows_the_links_runs_behind_the_same_switches(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, switches: Any, ended: int
+) -> None:
+    ready(ops)
+    key = created_link(ops)
+    set_to(ops, key, "off")
+    assert merged(ops) == {"opt_out": 1}
+    set_to(ops, key, "inherit")
+    monkeypatch.setattr(github_access, "scope_for", lambda _config: Installation(ops.desk.org))
+    assert outside_merge.follow(context(ops, switches)) == ended
+    assert (shown(ops) is None) is bool(ended)
+    [job] = [one for one in outside_merge.JOBS if one.name == outside_hold.FOLLOW_JOB]
+    assert (job.run, job.wakeable) == (outside_merge.follow, True)
 
 
 @pytest.mark.parametrize("default", ["develop", "main", "master"])

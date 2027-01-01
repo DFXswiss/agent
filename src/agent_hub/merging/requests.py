@@ -984,10 +984,20 @@ _WORKED = (
 that gave a record of it."""
 
 
+_TIED_OFF = (
+    "EXISTS (SELECT 1 FROM hub.core_repo tr WHERE tr.org_id = p.org_id AND tr.full_name = p.repo AND "
+    + off_at("t", "tr.id", "p.number")
+    + ")"
+)
+"""A link tied to exactly the pull request `p` from when the organization listed the repository is set `off`, with or
+without a name: what `PULL_OFF` asks of the core pull request of that name right before the executor's write."""
+
+
 def _outside_off(marked: str, worked: str) -> str:
     """An `off` of a link named as `p`, or, only while the organization does not list the repository (a core pull
-    request has its own rows), one of an unnamed link marked same as a named one or of a task that worked on it."""
-    return f"({_NAMED_OFF} OR ({outside_records.UNLISTED_PULL} AND ({marked} OR {worked})))"
+    request has its own rows), one of a link tied to it, of an unnamed link marked same as a named one or of a task that
+    worked on it."""
+    return f"({_NAMED_OFF} OR ({outside_records.UNLISTED_PULL} AND ({_TIED_OFF} OR {marked} OR {worked})))"
 
 
 OUTSIDE_OFF = _outside_off(
@@ -996,7 +1006,8 @@ OUTSIDE_OFF = _outside_off(
 """Whether a link of the pull request `p` outside the core repositories (its row of `hub.pull_record_pull`) is set `off`
 and not `merged`: of every session, task and workgroup, under every key epoch. The setting row of such a link keeps no
 pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link), so the links are found by their names
-(`hub.pr_link_pull`, `agent_hub.pulls.linked`), unless a link is tied to another core pull request (`tie_allows`). A
+(`hub.pr_link_pull`, `agent_hub.pulls.linked`), unless a link is tied to another core pull request (`tie_allows`); one
+tied to this very pull request, from when the organization listed the repository, is found by its tie (`_TIED_OFF`). A
 link without a name may be this pull request's as well - one made before its device named pull requests, or under an
 older key epoch -, so an `off` of it holds too while it is marked same as a named link (`pr_link_root`) or belongs to a
 task the hub knows worked on the pull request (`pr_link_task`): the row's, a named link's, one in a working role under a
@@ -1052,15 +1063,18 @@ RELEASE = (
     + ", free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
     f" AND p.merge_failure = 'held:opt_out' AND NOT {OFF_AMONG}"
     f" ORDER BY p.id LIMIT {RELEASE_ROWS} FOR NO KEY UPDATE OF p SKIP LOCKED)"
-    " UPDATE hub.pull_record_pull u SET merge_failure = NULL FROM free WHERE u.id = free.id RETURNING u.id"
+    " UPDATE hub.pull_record_pull u SET merge_failure = CASE WHEN u.merge_asked = u.merge_head THEN 'held:asked' END"
+    " FROM free WHERE u.id = free.id RETURNING u.id"
 )
 """End the hold `held:opt_out` of the organization's rows that no `off` holds any more, whatever ended it - a setting, a
 name, a mark, a merged link - and whether or not the pull request is ready for its merge now, without a build and
-without a read of GitHub. It runs in the transaction of a person's setting (`agent_hub.automerge.store.set_link`), so
-nobody has to tell there which pull requests the link held - by its name, a mark, its task, a role or a record -, and at
-the start of each pass of `records.outside_merge`. One range of `pull_record_pull_opt_out`, which holds the rows held
-for an `off` alone, and the unnamed links set `off` read once (`pr_link_auto_merge_off`). What is beyond `RELEASE_ROWS`
-or held by another transaction ends with the next pass."""
+without a read of GitHub. A head the hub asked for before stays with a person: its hold is `held:asked` from then on, as
+the next build would say (`outside_merge.ASKED_BEFORE`); who can merge it does not change, and what ended the `off` is
+audited itself. It runs in the transaction of a person's setting (`agent_hub.automerge.store.set_link`), so
+nobody has to tell there which pull requests the link held - by its name, a mark, its task, a role or a record -, and in
+`records.outside_follow.settle` right after every other change. One range of `pull_record_pull_opt_out`, which holds the
+rows held for an `off` alone, and the unnamed links set `off` read once (`pr_link_auto_merge_off`). What is beyond
+`RELEASE_ROWS` ends in the next transaction of `settle`, what another transaction holds with its next pass."""
 PULL_OFF = (
     "(EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
     + off_at("p", "r.id", "%(number)s")

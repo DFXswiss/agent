@@ -48,8 +48,9 @@ the one merge executor carries it out.
    hub's newest read names the build's base (`base_refusal`: a pull request retargeted after its build, also to a
    release base, is held `base_moved` or `release_base`), the assessment passes and no link of the pull request is set
    `off` (`requests.OUTSIDE_OFF`; else `opt_out`, `OPT_OUT`, a hold that ends with the last such `off`: in the
-   transaction of the setting that takes it back, else at the start of the next pass, both with `requests.RELEASE`
-   and announced to the open page, never with a build of the hour's budget), the merge executor is asked once per
+   transaction of the setting that takes it back, else right after the change by the job `records.outside_follow`,
+   both with `requests.RELEASE` and announced to the open page, never with a build of the hour's budget; that of a
+   head asked before turns into `held:asked`), the merge executor is asked once per
    head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
    `held:<reason>`, `named`) until its next build. The first page of the pull request's records shows that hold and who
    can merge it (`merger`: the first open condition does not say that, so the base, an earlier ask and every condition
@@ -120,6 +121,9 @@ PER_PASS = 1
 HOUR_MAX = 30
 """The most builds in any hour of this process (`BUILDS`): each reads GitHub as a build of a core pull request does."""
 INTERVAL_SECONDS = 10.0
+FOLLOW_SECONDS = 60.0
+"""The interval of the job `records.outside_follow`, which its wakes begin (`follow`); every pass of
+`records.outside_merge` does its work too."""
 LIMIT = 20
 """The most rows with a build one pass of the job reads (`CANDIDATES`)."""
 NO_CHECKS = outside_ready.NO_CHECKS
@@ -746,16 +750,11 @@ def _one(pool: Any, pending: Any, now: datetime, scope: Any) -> str:
 
 def run_pass(pool: Any, now: datetime, scope: Any) -> dict[str, int]:
     """One pass of the job (module docstring, step 3); the count of each outcome. First the holds no `off` holds any
-    more end (`requests.RELEASE`), so their rows are asked again on a build that is still fresh in this pass, and who
-    can merge the others follows what changed without a write of its own (`outside_follow.FOLLOW`)."""
+    more end, so their rows are asked again on a build that is still fresh in this pass, and who can merge the others
+    follows (`outside_follow.settle`): mostly nothing is left, since the job `records.outside_follow` did it already."""
     fresh = now - timedelta(seconds=hubfacts.MAX_AGE_S)
     if scope is not None:
-        org = UUID(str(scope.org_id))
-        with outside_hold.announced(pool) as connection:
-            released = connection.execute(requests.RELEASE, {"org": org}).rowcount
-            outside_follow.follow(connection, org)
-        if released:
-            LOG.info("records.outside_merge ended %s holds of a link set off", released)
+        _follow(pool, scope, "records.outside_merge")
     with transaction(pool) as connection:
         rows = connection.execute(CANDIDATES, {"fresh": fresh, "limit": LIMIT}).fetchall()
     counted: dict[str, int] = {}
@@ -775,4 +774,25 @@ def sweep(context: Any) -> dict[str, int]:
     return run_pass(context.pool, context.clock(), github_access.scope_for(context.config))
 
 
-JOBS = (Job("records.outside_merge", INTERVAL_SECONDS, sweep, initial_delay_seconds=INTERVAL_SECONDS),)
+def _follow(pool: Any, scope: Any, job: str) -> int:
+    """`outside_follow.settle` for the organization of the installation's `scope`, logged for `job`."""
+    ended = outside_follow.settle(pool, UUID(str(scope.org_id)))
+    if ended:
+        LOG.info("%s ended %s holds of a link set off", job, ended)
+    return ended
+
+
+def follow(context: Any) -> int:
+    """The job `records.outside_follow`, woken by whoever changed a link (`outside_hold.wake`): the holds follow the
+    links now (`outside_follow.settle`), under the switches of `sweep`; the number of holds ended. A job of its own,
+    since a pass of `records.outside_merge` may judge many rows before it looks again."""
+    if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
+        return 0
+    scope = github_access.scope_for(context.config)
+    return 0 if scope is None else _follow(context.pool, scope, outside_hold.FOLLOW_JOB)
+
+
+JOBS = (
+    Job("records.outside_merge", INTERVAL_SECONDS, sweep, initial_delay_seconds=INTERVAL_SECONDS),
+    Job(outside_hold.FOLLOW_JOB, FOLLOW_SECONDS, follow, initial_delay_seconds=INTERVAL_SECONDS, wakeable=True),
+)

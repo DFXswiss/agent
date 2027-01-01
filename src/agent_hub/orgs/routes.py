@@ -57,6 +57,7 @@ from agent_hub.orgs.append import (
 )
 from agent_hub.orgs.genesis import Created, create_org
 from agent_hub.pulls import frames
+from agent_hub.records import outside_hold
 from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit, raw_path
 from agent_hub.stream.publish import Audience, AudienceKind, close_keys, publish
 from agent_hub.workgroups import session_vm
@@ -157,6 +158,7 @@ def _publish_log(result: AppendResult) -> None:
 def _publish_after_rows(result: AppendResult) -> None:
     if result.holds_moved:
         frames.send([result.org_id])
+        outside_hold.wake()  # the held pull requests beyond those the append wrote itself
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(result.hints)
