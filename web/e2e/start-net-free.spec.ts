@@ -188,15 +188,16 @@ test.describe('with the switch on', () => {
   });
 });
 
-/** Whether the period's button takes a press at every point 21 px above and below its centre line, at its middle and 1 px
- *  inside its sides, and whether it takes one 2 px beside it, on those lines or on the centre line. */
+/** Whether the period's button takes a press at every point 21 px above and below its centre line, at its middle and 9 px
+ *  inside its sides (past its rounded corners of 8 px, outside of whose curve a press goes to what lies below), and
+ *  whether it takes one 2 px beside it, on those lines or on the centre line. */
 function periodHits(page: Page): Promise<{ button: boolean; beside: boolean }> {
   return page.getByTestId('home.period.open').evaluate((button) => {
     const box = button.getBoundingClientRect();
     const middle = box.top + box.height / 2;
     const hit = (x: number, y: number) => button.contains(document.elementFromPoint(x, y));
     return {
-      button: [box.left + 1, box.left + box.width / 2, box.right - 1].every((x) =>
+      button: [box.left + 9, box.left + box.width / 2, box.right - 9].every((x) =>
         [middle - 21, middle + 21].every((y) => hit(x, y)),
       ),
       beside: [box.left - 2, box.right + 2].some((x) => [middle - 21, middle, middle + 21].some((y) => hit(x, y))),
