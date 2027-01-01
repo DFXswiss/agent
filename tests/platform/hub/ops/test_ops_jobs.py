@@ -2,12 +2,13 @@
 wakes the collection, so a change the hub learns of reaches an open page at once (KONZEPT E-105): a device that came
 or went, has another capacity or changed whether it is reachable, an enrolment, an operator's change, a new state of
 the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement; and the
-items of the registered operations sources with what wakes their own job. That a release closes or opens a device wakes
+items of the registered operations sources and of the firing alerts with what wakes their own jobs. That a release closes or opens a device wakes
 the collection as well is tested with the release (`tests/platform/hub/monitoring/test_release_rollout.py`) and the
 bus."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -17,6 +18,8 @@ from uuid import UUID
 import pytest
 
 from agent_hub import signals
+from agent_hub.alerts import rules
+from agent_hub.alerts.evaluate import STALE_SECONDS
 from agent_hub.config import LokiLogin
 from agent_hub.crypto.encoding import format_time
 from agent_hub.health import backup, subscriptions
@@ -26,13 +29,15 @@ from agent_hub.health.backup import BackupState
 from agent_hub.health.subscriptions import SubscriptionState, Waiting
 from agent_hub.loki import client
 from agent_hub.models import candidate_rows, pending
-from agent_hub.ops import COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
+from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
 from agent_hub.ops import signals as ops_signals
-from agent_hub.ops.store import GREEN, GREY, RED
+from agent_hub.ops.store import GREEN, GREY, RED, YELLOW
 from agent_hub.outbox.handlers_metrics import REACHABLE
 from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, discover
+from agent_hub.storage import textfile
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.usage.outbox import REPORTED
+from tests.platform.hub.alerts.test_alerts import FAILING, USED, VOLUME, evaluate, figures
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.device.support import new_device
 from tests.platform.hub.loki.support import PASSWORD, URL, USER, LogStore, streams_body
@@ -56,7 +61,7 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
         return True
 
     places = ("device.routes", "health.jobs", "health.signals", "ops.jobs", "ops.signals", "platform.routes")
-    for place in (*places, "opssources.store"):
+    for place in (*places, "opssources.store", "alerts.jobs"):
         monkeypatch.setattr(f"agent_hub.{place}.wake", record)
     return found
 
@@ -74,9 +79,10 @@ def context_of(hub: HubHarness, **settings: Any) -> Any:
 
 def test_the_jobs_and_the_subscriber_are_discovered() -> None:
     found = {job.name: job for job in dict(discover(JOBS))["ops"]}
-    assert set(found) == {"ops.collect", "ops.sources", "ops.log_access"}
-    assert (found["ops.sources"].interval_seconds, found["ops.sources"].wakeable) == (60.0, True)
-    assert found["ops.sources"].spacing_seconds == SPACING_SECONDS
+    assert set(found) == {"ops.collect", "ops.sources", "ops.alerts", "ops.log_access"}
+    for name in ("ops.sources", "ops.alerts"):
+        assert (found[name].interval_seconds, found[name].wakeable) == (60.0, True)
+        assert found[name].spacing_seconds == SPACING_SECONDS
     assert (found["ops.collect"].interval_seconds, found["ops.collect"].wakeable) == (15.0, True)
     assert found["ops.log_access"].interval_seconds == 300.0
     names = ("device.presence", "device.capacity", REACHABLE)
@@ -273,6 +279,124 @@ def test_every_stored_result_and_every_change_of_the_sources_wakes_their_job(
     woken.clear()
     assert operator.browser.post(f"{SOURCES_PATH}/{env['id']}/retire", json={}).status_code == 200
     assert woken == SOURCES
+
+
+# --- the firing alerts ------------------------------------------------------------------------------------------------
+
+STATE = (
+    "INSERT INTO hub.alert_state (rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at)"
+    " VALUES (%s, %s::jsonb, %s, %s, %s, %s, 1, %s, %s, %s)"
+)
+ALERTS = {"alert", "alerts"}
+
+
+def state(watch: Watch, rule: str, labels: dict[str, str], word: str, rank: int, reason: str | None = None) -> None:
+    """One listed row of the evaluation of now, in its state for an hour."""
+    now = watch.now()
+    end = now + timedelta(seconds=STALE_SECONDS)
+    values = (rule, json.dumps(labels), word, rank, True, now - timedelta(hours=1), reason, now, end)
+    watch.desk.execute(STATE, *values)
+
+
+def alerts(watch: Watch) -> list[tuple[str, str | None, str, str]]:
+    """The kind, rule, state and colour of each line of the alerts, in the order of the page."""
+    found = [line for line in read(watch.hub)["items"] if line["kind"] in ALERTS]
+    return [(line["kind"], line["ref"], line["state"], line["colour"]) for line in found]
+
+
+def test_every_firing_series_is_one_line_for_platform_admins(watch: Watch) -> None:
+    context, operator, device = context_of(watch.hub), admin(watch), watch.shared
+    watch.desk.execute("UPDATE hub.device SET host_name = 'device-a' WHERE id = %s", device.id)
+    state(watch, FAILING, {"device": device.id}, "firing", 1)
+    state(watch, FAILING, {}, "ok", 4)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    state(watch, "agent-hub-database-growth", {"scope": "platform"}, "pending", 2)
+    state(watch, "agent-hub-former", {"scope": "platform"}, "firing", 0)  # no rule of the catalogue any more
+    assert jobs.store_alerts(context) == 2
+    found = lines(operator)
+    since = format_time(watch.now() - timedelta(hours=1))
+    assert set(found) == {"Starts keep failing on a device", "Agent hub data volume above 90 percent"}
+    failing = found["Starts keep failing on a device"]
+    assert [failing[name] for name in ("kind", "ref", "state", "colour")] == ["alert", FAILING, "firing", YELLOW]
+    assert failing["value"] == {"since": since, "labels": {"device": device.id}, "device_name": "device-a"}
+    assert failing["measured_at"] == format_time(watch.now())
+    assert failing["stale_at"] == format_time(watch.now() + timedelta(seconds=STALE_SECONDS))
+    assert alerts(watch)[0] == ("alert", VOLUME, "firing", RED)  # the critical one first
+    refused = watch.admin.browser.get(ROUTE)  # no platform role: nothing of an alert is said
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    watch.desk.execute("UPDATE hub.alert_state SET state = 'ok', rank = 4, listed = false WHERE rule = %s", VOLUME)
+    assert jobs.store_alerts(context) == 1
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)]  # an alert that is over loses its line
+
+
+def test_more_series_than_the_hub_lists_are_a_note_and_no_further_alert(watch: Watch) -> None:
+    for route in ("/v1/example/a", "/v1/example/b"):
+        state(watch, FAILING, {"route": route}, "firing", 1)
+    state(watch, FAILING, {}, "firing", 1, reason=rules.MORE_SERIES)
+    assert jobs.store_alerts(context_of(watch.hub)) == 2
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)] * 2
+    assert [line["value"].get("more") for line in read(watch.hub)["items"]] == [True, None]
+
+
+def test_that_nothing_fires_is_said_only_while_the_hub_evaluates(
+    watch: Watch, published: MemoryPublisher, woken: list[tuple[str, float]]
+) -> None:
+    context = context_of(watch.hub)
+    unknown = [("alerts", None, "unknown", GREY)]
+    jobs.store_alerts(context)
+    assert alerts(watch) == unknown  # never evaluated
+    assert read(watch.hub)["items"][0]["measured_at"] is None
+    state(watch, VOLUME, {}, "ok", 4)
+    woken.clear()
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+    assert woken == []  # the evaluation outlives the interval
+    evaluated = format_time(watch.now())
+    watch.hub.clock.advance(STALE_SECONDS - 20)
+    jobs.store_alerts(context)
+    assert woken == [(ALERTS_JOB, pytest.approx(20 + jobs.EXPIRY_MARGIN_SECONDS))]
+    watch.hub.clock.advance(20)
+    assert alerts(watch) == [("alerts", None, "ok", GREY)]  # also before any pass
+    operator = UUID(admin(watch).id)
+    told(published)
+    jobs.store_alerts(context)
+    assert alerts(watch) == unknown  # the evaluation stopped
+    assert read(watch.hub)["items"][0]["measured_at"] == evaluated
+    assert told(published) == [operator]
+
+
+def test_figures_that_are_too_old_are_no_all_clear(watch: Watch) -> None:
+    state(watch, VOLUME, {}, "no_data", 3, reason=rules.FIGURES_OLD)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "unknown", GREY)]
+    state(watch, FAILING, {"device": watch.shared.id}, "firing", 1)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW), ("alerts", None, "unknown", GREY)]
+
+
+def test_an_alert_of_an_ended_evaluation_is_only_the_last_known(watch: Watch) -> None:
+    context = context_of(watch.hub)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alert", VOLUME, "firing", RED)]
+    watch.hub.clock.advance(STALE_SECONDS)
+    assert alerts(watch) == [("alert", VOLUME, "firing", GREY)]
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alert", VOLUME, "firing", GREY), ("alerts", None, "unknown", GREY)]
+
+
+def test_every_evaluation_wakes_their_job(
+    watch: Watch, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, woken: list[tuple[str, float]]
+) -> None:
+    monkeypatch.setitem(textfile.LATEST, "text", "")  # the figures belong to the process
+    woken.clear()
+    for minute, used in enumerate((0.4, *[0.95] * 6)):
+        figures(watch, f"{USED} {used}")
+        evaluate(watch, tmp_path)
+        assert woken == [(ALERTS_JOB, 0.0)] * (minute + 1)
+        watch.hub.clock.advance(60)
+    jobs.store_alerts(context_of(watch.hub))
+    assert ("alert", VOLUME, "firing", RED) in alerts(watch)
 
 
 # --- what wakes the collection ---------------------------------------------------------------------------------------

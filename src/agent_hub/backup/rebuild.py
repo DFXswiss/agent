@@ -148,8 +148,8 @@ Neither is `task_figure` a projection to compare: the job `consumption.task_figu
 again all the time, those of a running session with the hub clock (migration `20261229023000_task_figures`).
 Nor is `subscription_overview`: the job `subscriptions.overview` computes the figures of each person's subscriptions
 again all the time with the hub clock (migration `20261230190000_subscription_overview`).
-Nor is `ops_item`: the jobs `ops.collect`, `ops.sources` and `ops.log_access` store the items of the operations page
-again all the time with the hub clock (migration `20261231113500_ops_item`).
+Nor is `ops_item`: the jobs `ops.collect`, `ops.sources`, `ops.alerts` and `ops.log_access` store the items of the
+operations page again all the time with the hub clock (migration `20261231113500_ops_item`).
 Nor are the states of the alert rules `alert_state` and their past values `alert_input`: the job `alerts.evaluate`
 measures and judges them every minute with the hub clock (ADR-4754).
 Nor are the states and figures of the linked pull requests `pr_link_state`, `pr_link_figure` and `pr_link_task_total`:

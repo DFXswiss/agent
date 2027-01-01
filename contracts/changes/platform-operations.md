@@ -8,6 +8,8 @@ ADR-027 section 3 (additive), ADR-4753.
   A colour holds until the item's `stale_at`; a reader shows the item grey from then on.
   `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
 - The kinds `hub_env` and `live_tests` are the registered operations sources (ADR-4755), one item each with the state of its worst stored result; `value.result` names that result where the source has several.
+- The kind `alert` is a firing series of an alert rule (ADR-4754): `ref` is the rule, `value` has `since`, `labels`, `device_name` and, where more series fire than the hub lists, `more`.
+  The kind `alerts` is the evaluation itself: `ok` while nothing fires, `unknown` when that is not known, absent while alerts fire.
 
 ## Live channel
 

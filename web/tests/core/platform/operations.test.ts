@@ -8,6 +8,8 @@ import {
   COLOURS,
   colourAt,
   decidingResult,
+  firingAlert,
+  isAlerting,
   isLastKnown,
   isOld,
   isSource,
@@ -133,6 +135,26 @@ describe('the items of the operations page', () => {
     const found = parseOperations({ ...ANSWER, items }, ASKED).items;
     expect(found.map((item) => isLastKnown(item, ASKED + 49_999))).toEqual([false, false]);
     expect(found.map((item) => isLastKnown(item, ASKED + 50_000))).toEqual([true, false]);
+  });
+
+  it('reads what a firing alert is about, and leaves out what is none', () => {
+    expect(['alert', 'alerts', 'hub_env'].map((kind) => isAlerting({ kind }))).toEqual([true, true, false]);
+    const alertOf = (fields: Record<string, unknown>) =>
+      firingAlert(parseOperations({ ...ANSWER, items: [{ ...ITEM, kind: 'alert', ...fields }] }, ASKED).items[0]!);
+    const value = { since: '2026-12-31T09:00:00.000Z', labels: { vm: 'vm-a' }, device_name: 'device-a', more: true };
+    expect(alertOf({ ref: 'rule-a', name: 'A rule', value })).toEqual({
+      rule: 'rule-a',
+      title: 'A rule',
+      labels: { vm: 'vm-a' },
+      deviceName: 'device-a',
+      since: Date.parse('2026-12-31T09:00:00.000Z'),
+      more: true,
+    });
+    const bare = { rule: 'rule-a', title: 'rule-a', labels: {}, deviceName: null, since: null, more: false };
+    for (const odd of [{}, { since: 'odd', labels: { vm: 1 }, device_name: 5, more: 'yes' }])
+      expect(alertOf({ ref: 'rule-a', name: null, value: odd })).toEqual(bare);
+    expect(alertOf({ ref: null })).toBeNull();
+    expect(alertOf({ kind: 'alerts', ref: null })).toBeNull();
   });
 
   type Case = [name: string, body: unknown];

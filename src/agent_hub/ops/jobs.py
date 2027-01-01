@@ -14,6 +14,9 @@
   sources (`agent_hub.ops.sources`) from their stored results. What stores such a result, registers a source or retires
   one wakes it after the commit (`agent_hub.opssources.store.announce`), and a pass is due at the moment the first item
   ends. It asks no source itself. A job of its own, so a report reads no device again and neither holds up the other.
+- `ops.alerts` (every `ALERTS_SECONDS`, and at once when it is woken): stores the items of the firing alerts
+  (`agent_hub.ops.alerts`) from the states the job `alerts.evaluate` stored, which wakes it after its commit. It judges no
+  rule itself. When the evaluation stops, a pass is due at the moment the last one ends, so the lines turn grey in time.
 - `ops.log_access` (every `collect.LOG_ACCESS_SECONDS`): asks the log store once whether it answers the hub's login. A
   job of its own, so a slow log store never holds up the collection. The query runs before the transaction. The log
   store cannot announce that it no longer answers, so its state is as old as the last query. The row holds only the
@@ -22,14 +25,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+from datetime import datetime
 from typing import Any
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.jobs import Job, wake
-from agent_hub.ops import COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, sources, store
+from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, alerts, collect, sources, store
 
 COLLECT_SECONDS = 15.0
 SOURCES_SECONDS = 60.0
+ALERTS_SECONDS = 60.0
 EXPIRY_MARGIN_SECONDS = 0.05
 """Added to the moment a row expires, so the pass finds it expired."""
 LOG_ACCESS_JOB = "ops.log_access"
@@ -50,6 +56,15 @@ def collect_items(context: Any) -> int:
     return len(found)
 
 
+def _wake_at_first_end(job: str, interval: float, found: Collection[store.Item], now: datetime) -> None:
+    """Make a pass of `job` due when the first coloured item of `found` ends, if that is before its next pass."""
+    ends = [item.stale_at for item in found if item.colour != store.GREY and item.stale_at is not None]
+    if ends:
+        left = (min(ends) - now).total_seconds() + EXPIRY_MARGIN_SECONDS
+        if left < interval:
+            wake(job, after=left)
+
+
 def store_sources(context: Any) -> int:
     """One pass of `ops.sources`; how many sources it stored an item of."""
     now = context.clock()
@@ -57,11 +72,18 @@ def store_sources(context: Any) -> int:
         found = sources.items(connection, now)
         written = store.write(connection, found, now, owns=sources.KINDS)
     store.announce(written)
-    ends = [item.stale_at for item in found if item.colour != store.GREY and item.stale_at is not None]
-    if ends:
-        left = (min(ends) - now).total_seconds() + EXPIRY_MARGIN_SECONDS
-        if left < SOURCES_SECONDS:
-            wake(SOURCES_JOB, after=left)
+    _wake_at_first_end(SOURCES_JOB, SOURCES_SECONDS, found, now)
+    return len(found)
+
+
+def store_alerts(context: Any) -> int:
+    """One pass of `ops.alerts`; how many items it stored."""
+    now = context.clock()
+    with context.pool.connection() as connection, connection.transaction():
+        found = alerts.items(connection, now)
+        written = store.write(connection, found, now, owns=alerts.KINDS)
+    store.announce(written)
+    _wake_at_first_end(ALERTS_JOB, ALERTS_SECONDS, found, now)
     return len(found)
 
 
@@ -84,5 +106,6 @@ def check_log_access(context: Any) -> str:
 JOBS = (
     Job(COLLECT_JOB, COLLECT_SECONDS, collect_items, wakeable=True, spacing_seconds=SPACING_SECONDS),
     Job(SOURCES_JOB, SOURCES_SECONDS, store_sources, wakeable=True, spacing_seconds=SPACING_SECONDS),
+    Job(ALERTS_JOB, ALERTS_SECONDS, store_alerts, wakeable=True, spacing_seconds=SPACING_SECONDS),
     Job(LOG_ACCESS_JOB, collect.LOG_ACCESS_SECONDS, check_log_access),
 )

@@ -1,7 +1,9 @@
 // The items of the operations page (06-web.md section 7.8) as the page (the ten worst) and its list page show them: what
 // an item is called, its colour as the ring with its word, its state in words with the few figures the hub stores beside
 // it, and the age of the measurement. A device is named here and led to its own page, and an operations source to the
-// page of the sources, which hold everything else of them (REVIEW.md "Every view in one place"). An item whose time has ended is grey, and its state reads as the last known one.
+// page of the sources, a firing alert to the page of the alert rules; those hold everything else of them (REVIEW.md
+// "Every view in one place"). An item whose time has ended is grey, and its state reads as the last known one.
+import '../../../core/i18n/lazy/platform-alerts';
 import '../../../core/i18n/lazy/platform-operations';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -11,6 +13,9 @@ import {
   type Colour,
   colourAt,
   decidingResult,
+  type FiringAlert,
+  firingAlert,
+  isAlerting,
   isLastKnown,
   isSource,
   kindWord,
@@ -24,6 +29,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
+import { ruleName, subject } from '../platform-alerts/words';
 
 export const COLOUR_TONE: Readonly<Record<Colour, Tone>> = {
   green: 'good',
@@ -50,9 +56,11 @@ export const rowAttributes = (row: OperationsRow) => ({
   'data-colour': row.colour,
 });
 
-/** The page that holds everything else of an item: a device has its own, the operations sources share theirs. */
+/** The page that holds everything else of an item: a device has its own, the operations sources share theirs, and so do
+ *  the alert rules. */
 function pageOf(item: OperationsItem): string | null {
   if (isSource(item)) return '/platform/operations/sources';
+  if (isAlerting(item)) return '/platform/alerts';
   return item.kind === 'device' && item.ref !== null ? `/platform/fleet/${encodeURIComponent(item.ref)}` : null;
 }
 
@@ -61,7 +69,9 @@ function ItemName({ item }: { readonly item: OperationsItem }) {
   const { t, locale } = useI18n();
   const kind = t(`platform-operations.kind.${kindWord(item.kind)}`);
   const { number } = item.value;
-  const plain = item.name ?? (item.kind === 'device' ? t('platform-operations.unnamed') : kind);
+  const alert = firingAlert(item);
+  const own = alert === null ? item.name : ruleName(t, alert);
+  const plain = own ?? (item.kind === 'device' ? t('platform-operations.unnamed') : kind);
   const name =
     typeof number === 'number'
       ? t('platform-operations.numbered', { name: plain, number: formatNumber(number, locale) })
@@ -84,6 +94,32 @@ function ItemName({ item }: { readonly item: OperationsItem }) {
         </span>
       )}
     </span>
+  );
+}
+
+/** What a firing alert is about, since when it fires, and that more of its rule do than the hub lists one by one. */
+function AlertFigures({ alert }: { readonly alert: FiringAlert }) {
+  const { t } = useI18n();
+  const about = subject(t, alert);
+  return (
+    <>
+      {about !== '' && (
+        <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="platform-operations.item.about">
+          {about}
+        </span>
+      )}
+      {alert.since !== null && (
+        // above the row's link, which covers the row (`ROW_HIT`)
+        <span className="relative z-[1]">
+          <TimeSentence
+            text={(time) => t('platform-operations.value.since', { time })}
+            at={alert.since}
+            testId="platform-operations.item.since"
+          />
+        </span>
+      )}
+      {alert.more && <span data-testid="platform-operations.item.more">{t('platform-operations.value.more')}</span>}
+    </>
   );
 }
 
@@ -121,13 +157,15 @@ function Figures({ item }: { readonly item: OperationsItem }) {
 
 function ItemState({ row: { item, old } }: { readonly row: OperationsRow }) {
   const { t } = useI18n();
-  const state = t(`platform-operations.state.${stateWord(item.state)}`);
+  const alert = firingAlert(item);
+  const quiet = item.kind === 'alerts' && item.state === 'ok';
+  const state = t(quiet ? 'platform-operations.state.quiet' : `platform-operations.state.${stateWord(item.state)}`);
   return (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-700">
       <span data-testid="platform-operations.item.state" data-state={item.state}>
         {old ? t('platform-operations.state.last', { state }) : state}
       </span>
-      <Figures item={item} />
+      {alert === null ? <Figures item={item} /> : <AlertFigures alert={alert} />}
     </span>
   );
 }

@@ -1,9 +1,9 @@
 {
   "as_of": "2026-12-31T10:00:05.000Z",
   "summary": {
-    "total": 4,
+    "total": 5,
     "green": 1,
-    "yellow": 0,
+    "yellow": 1,
     "red": 2,
     "grey": 1,
     "measured_at": "2026-12-31T10:00:00.000Z",
@@ -40,6 +40,24 @@
       "measured_at": "2026-12-31T09:59:30.000Z",
       "stale_at": "2026-12-31T10:02:30.000Z",
       "changed_at": "2026-12-31T09:40:30.000Z"
+    },
+    {
+      "key": "alert:agent-hub-device-start-failing:0123456789abcdef",
+      "kind": "alert",
+      "ref": "agent-hub-device-start-failing",
+      "name": "Starts keep failing on a device",
+      "state": "firing",
+      "colour": "yellow",
+      "value": {
+        "since": "2026-12-31T09:20:00.000Z",
+        "labels": {
+          "device": "01930002-0000-7000-8000-000000000002"
+        },
+        "device_name": "device-a"
+      },
+      "measured_at": "2026-12-31T09:59:40.000Z",
+      "stale_at": "2026-12-31T10:02:10.000Z",
+      "changed_at": "2026-12-31T09:20:00.000Z"
     },
     {
       "key": "backup",

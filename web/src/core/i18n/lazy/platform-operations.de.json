@@ -31,6 +31,8 @@
   "kind.log_access": "Log-Zugriff",
   "kind.hub_env": "Hub-Umgebung",
   "kind.live_tests": "Live-Tests",
+  "kind.alert": "Alarm",
+  "kind.alerts": "Alarmregeln",
   "kind.other": "Anderer Eintrag",
   "state.last": "Zuletzt bekannt: {state}",
   "state.ok": "In Ordnung",
@@ -54,6 +56,8 @@
   "state.full": "Voll",
   "state.passed": "Bestanden",
   "state.not_checked": "Nichts geprüft",
+  "state.firing": "Ausgelöst",
+  "state.quiet": "Kein Alarm ausgelöst",
   "state.other": "Anderer Zustand",
   "result.hub": "betrifft den Hub",
   "result.postgres": "betrifft die Datenbank",
@@ -65,5 +69,7 @@
   "value.waiting": "{count} brauchen eine Anmeldung oder Prüfung",
   "value.version": "Version {version}",
   "value.seen": "zuletzt gesehen {time}",
-  "value.good": "letztes gutes {time}"
+  "value.good": "letztes gutes {time}",
+  "value.since": "begonnen {time}",
+  "value.more": "Von dieser Regel sind mehr ausgelöst, als hier stehen"
 }

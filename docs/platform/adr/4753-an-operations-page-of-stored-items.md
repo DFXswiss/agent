@@ -4,7 +4,7 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61), [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: Every item of the operation is one stored row with its state, its colour and the end of its validity; jobs collect what the hub knows already and the stored results of the registered sources, one route reads the rows, one content-free frame tells an open page that something changed or was measured again.
+- Summary: Every item of the operation is one stored row with its state, its colour and the end of its validity; jobs collect what the hub knows already, the stored results of the registered sources and the firing alerts, one route reads the rows, one content-free frame tells an open page that something changed or was measured again.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -34,7 +34,7 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    The number of waiting subscriptions is counted by a job of its own; what it depends on wakes that job, and a new number wakes the collection.
    Two passes of either job begin at least 0.4 seconds apart (`Job.spacing_seconds`), so a burst of heartbeats is one pass and a change that takes both jobs still arrives in under a second.
    A pass that would only move an end by less than ten seconds writes and sends nothing.
-   So a person gets about four frames a minute while nothing changes, at most sixteen from renewals when wakes fall in between, one more for every pass that found a change, and one for every query at the log store.
+   So a person gets about four frames a minute while nothing changes, at most sixteen from renewals when wakes fall in between, one more for every pass that found a change, one for every evaluation of the alert rules (once a minute), and one for every query at the log store.
    A production release closes and opens devices by a command outside the hub's process; its transaction carries a notification that wakes the job in every hub process.
    It uses a channel of its own, which a hub process of the release before does not listen to: on the shared channel that process would log an error for a frame it does not know.
 6. **What cannot announce itself is a sample or a passing of time, and is named as such.**
@@ -62,7 +62,14 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    What stores a result, registers a source or retires one wakes the job after its commit, so the line follows by the event; the end of a result makes a pass due as well.
    One line per result would be up to seven for each environment: the ten worst items would then be one failed environment, and the numbers per colour would count results instead of things.
    The results stand on `/platform/operations/sources`, to which the line links; that the state stands in both places is the exception of decision 8, extended to the sources.
-10. **No feature switch.**
+10. **A firing alert is one line, and silence is never taken for an all-clear.**
+    The job `ops.alerts` reads the states [ADR-4754](4754-the-hub-evaluates-and-shows-the-alert-rules.md) stores and writes one item of the kind `alert` per firing series, critical red and warning yellow; it judges no rule.
+    Where more series of a rule fire than the hub lists one by one, a note at the first of them says so, and no further alert is counted.
+    The kind `alerts` is the evaluation itself: green only while the last evaluation holds, had the hub's figures and found nothing firing, and grey when the hub stopped evaluating, never did, or had only old figures.
+    Every stored evaluation wakes the job after its commit, and the end of the last one makes a pass due as well.
+    Here one line per result is right, unlike for a source: each firing series is a thing of its own to act on.
+    The lines link to `/platform/alerts`, which shows every rule; that the firing ones stand in both places is the exception of decision 8, extended to them.
+11. **No feature switch.**
     The page is on wherever the hub runs this version.
 
 ## Consequences
@@ -72,7 +79,7 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 - The rows are derived: a writer overwrites its item and removes the row of an item that is gone, no export carries the table, and the next passes fill it.
   What the states are derived from keeps its history where it is; only the log access had none, and the audit keeps its changes.
 - A log store that fails is shown up to 320 seconds later, a silent device up to 35 seconds after its last heartbeat.
-- An open page reads the route once per frame, about four times a minute while nothing changes and more often while devices or subscriptions change, each time because the hub said so.
+- An open page reads the route once per frame, about five times a minute while nothing changes and more often while devices or subscriptions change, each time because the hub said so.
 - The health route of the waiting subscriptions gains from the wakes too: its count is no longer up to 60 seconds old after a stored change.
 
 ## Alternatives considered

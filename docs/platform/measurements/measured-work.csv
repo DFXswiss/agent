@@ -39,6 +39,7 @@ merge_owners.replay_decisions,tests/platform/hub/automerge/test_merge_owners_tim
 merge_owners.reviewed_once,tests/platform/hub/automerge/test_merge_owners_timing.py::test_the_statements_of_the_merge_owners_are_measured
 merge_owners.unlinked_pulls,tests/platform/hub/automerge/test_merge_owners_timing.py::test_the_selections_of_the_merge_owners_are_measured
 merge_owners.unlinked_row,tests/platform/hub/automerge/test_merge_owners_timing.py::test_the_statements_of_the_merge_owners_are_measured
+ops.alerts,tests/platform/hub/ops/test_ops_timing.py::test_the_alerts_at_their_bound
 ops.collect,tests/platform/hub/ops/test_ops_timing.py::test_the_page_and_the_collection_at_volume
 ops.sources,tests/platform/hub/ops/test_ops_timing.py::test_the_sources_at_their_bound
 opssources.probe,tests/platform/hub/opssources/test_ops_sources_timing.py::test_the_statements_of_a_pass_over_every_environment_are_measured

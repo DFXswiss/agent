@@ -4,8 +4,8 @@
 request is timed by the hub and printed. A pass of `ops.collect`, which runs outside every request, is measured as the
 work `ops.collect` of the response times (`measured-work.csv`): the slowest statement of the job, because the bound
 holds for each statement and the pass takes a few more with more devices. The work `ops.sources` is measured alike, with
-as many live sources as the hub takes. No time fails this test (docs/a38.md); the
-list of the response times judges both."""
+as many live sources as the hub takes, and the work `ops.alerts` with as many firing series as the hub lists. No time
+fails this test (docs/a38.md); the list of the response times judges them."""
 
 from __future__ import annotations
 
@@ -14,9 +14,12 @@ from datetime import timedelta
 
 import pytest
 
+from agent_hub.alerts import rules
+from agent_hub.alerts.evaluate import SERIES_MAX, STALE_SECONDS
 from agent_hub.http import limits, timing
 from agent_hub.ops import jobs, store
 from agent_hub.opssources import store as registered
+from tests.platform.hub.alerts.test_alerts_timing import LISTED
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
 from tests.platform.hub.monitoring.support import Watch
@@ -28,6 +31,7 @@ from tests.platform.hub.quiet import quiet
 PATH = "/v1/platform/operations"
 WORK = "ops.collect"
 SOURCES_WORK = "ops.sources"
+ALERTS_WORK = "ops.alerts"
 RETIRED = 60
 """Retired sources, whose rows stay (E-66)."""
 DEVICES = 1000
@@ -110,3 +114,23 @@ def test_the_sources_at_their_bound(watch: Watch, monkeypatch: pytest.MonkeyPatc
     statements = [found for found in fresh.snapshot().statements if SOURCES_WORK in found.owner]
     assert statements
     measured(SOURCES_WORK, max(found.largest for found in statements), "the slowest statement of the passes")
+
+
+@pytest.mark.timing
+def test_the_alerts_at_their_bound(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The work `ops.alerts`: every rule fires with as many series as the hub lists one by one, and every evaluation is
+    a new one, so each pass writes every item."""
+    watch.desk.execute(LISTED, [rule.id for rule in rules.RULES], SERIES_MAX)
+    context = watch.hub.app.state.hub
+    fresh = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", fresh)
+    for _run in range(5):
+        watch.hub.clock.advance(60)
+        now = watch.now()
+        end = now + timedelta(seconds=STALE_SECONDS)
+        watch.desk.execute("UPDATE hub.alert_state SET evaluated_at = %s, stale_at = %s", now, end)
+        with timing.attributed(ALERTS_WORK):
+            assert jobs.store_alerts(context) == len(rules.RULES) * SERIES_MAX
+    statements = [found for found in fresh.snapshot().statements if ALERTS_WORK in found.owner]
+    assert statements
+    measured(ALERTS_WORK, max(found.largest for found in statements), "the slowest statement of the passes")

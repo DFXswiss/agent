@@ -779,7 +779,7 @@ def register(tree: Tree) -> None:
         "operations",
         _platform_operations,
         "the state of every item in operation: devices, hub, database, data volume, backup, log access, operations"
-        " sources (platform admins)",
+        " sources, firing alerts (platform admins)",
         example="agent-platform platform operations [--order kind]",
         words="betrieb betriebsübersicht zustand störung ampel operations dashboard status health backup",
         trim="first",

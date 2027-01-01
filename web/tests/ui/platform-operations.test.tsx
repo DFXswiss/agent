@@ -250,6 +250,62 @@ describe('the operations page', () => {
     expect(said('state')[3]).toBe('Last known: Passed');
   });
 
+  it('shows each firing alert with what it is about and since when, and leads to the page of the rules', async () => {
+    const w = await world();
+    const alert = (key: string, colour: string, ref: string, name: string, value: Fields) =>
+      item(key, colour, { kind: 'alert', ref, name, state: 'firing', value });
+    const since = formatTime(NOW - 3_600_000);
+    w.client.on(ROUTE, () =>
+      answer([
+        alert('a', 'red', 'agent-hub-data-volume-critical', 'The title of the hub', {
+          since,
+          labels: { scope: 'platform' },
+          device_name: null,
+        }),
+        alert('b', 'yellow', 'agent-hub-device-start-failing', 'Starts keep failing on a device', {
+          since,
+          labels: { device: 'id-of-a-device', vm: 'vm-a' },
+          device_name: 'device-a',
+          more: true,
+        }),
+        alert('c', 'yellow', 'rule-of-a-newer-hub', 'A new rule', { labels: { device: 'id-of-a-device' } }),
+      ]),
+    );
+    await open(w);
+    const said = (part: string) => rows().map((row) => text(row, part));
+    expect(said('link')).toEqual([
+      'Agent hub data volume above 90 percent',
+      'Starts keep failing on a device',
+      'A new rule',
+    ]);
+    const links = rows().map((row) => within(row).getByTestId('platform-operations.item.link').getAttribute('href'));
+    expect(new Set(links)).toEqual(new Set(['/platform/alerts']));
+    expect(said('kind')).toEqual(['Alert', 'Alert', 'Alert']);
+    expect(said('state')).toEqual(['Firing', 'Firing', 'Firing']);
+    expect(said('about')).toEqual([null, 'device-a · VM: vm-a', 'Device without a readable name']);
+    expect(said('since')).toEqual(['1 h ago', '1 h ago', null]);
+    expect(said('more')).toEqual([null, 'More of this rule are firing than are listed here', null]);
+    expect(document.body.textContent).not.toContain('id-of-a-device');
+    await pass(60_000);
+    expect(colours()).toEqual(['grey', 'grey', 'grey']);
+    expect(said('state')[0]).toBe('Last known: Firing');
+  });
+
+  it('says that no alert is firing only as long as the hub evaluates the rules', async () => {
+    const w = await world();
+    const rules = (colour: string, state: string, fields: Fields = {}) =>
+      answer([item('alerts', colour, { kind: 'alerts', ref: null, name: null, state, ...fields })]);
+    w.client.on(ROUTE, () => rules('green', 'ok'));
+    await open(w);
+    expect([text(rows()[0]!, 'link'), text(rows()[0]!, 'state')]).toEqual(['Alert rules', 'No alert is firing']);
+    expect(colours()).toEqual(['green']);
+    w.client.on(ROUTE, () => rules('grey', 'unknown', { stale_at: null }));
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+    await pass();
+    expect([text(rows()[0]!, 'state'), text(rows()[0]!, 'colour')]).toEqual(['Not known', 'No current data']);
+    expect(document.body.textContent).not.toContain('No alert is firing');
+  });
+
   it('is never green past the end of a measurement, also when no newer read succeeds', async () => {
     const w = await world();
     const first = answer([item('a', 'green'), item('b', 'red', { stale_at: formatTime(NOW + 600_000) })]);
@@ -391,8 +447,13 @@ describe('the list of every item', () => {
 
   it('speaks German', async () => {
     const w = await world();
-    w.client.on(ROUTE, () => answer([item('a', 'yellow', { state: 'paused' })]));
+    const quiet = item('alerts', 'green', { kind: 'alerts', ref: null, name: null, state: 'ok' });
+    const rule = { kind: 'alert', ref: 'rule-a', name: 'Regel A', state: 'firing', value: { labels: {}, more: true } };
+    w.client.on(ROUTE, () => answer([item('a', 'yellow', { state: 'paused' }), quiet, item('b', 'red', rule)]));
     await open(w, ALL, 'de');
+    expect([text(rows()[1]!, 'link'), text(rows()[1]!, 'state')]).toEqual(['Alarmregeln', 'Kein Alarm ausgelöst']);
+    expect([text(rows()[2]!, 'kind'), text(rows()[2]!, 'state')]).toEqual(['Alarm', 'Ausgelöst']);
+    expect(text(rows()[2]!, 'more')).toBe('Von dieser Regel sind mehr ausgelöst, als hier stehen');
     expect(text(rows()[0]!, 'colour')).toBe('Eingeschränkt');
     expect(text(rows()[0]!, 'state')).toBe('Pausiert');
     expect(screen.getByTestId('platform-operations.all.title')).toHaveTextContent('Alles im Betrieb');

@@ -1640,10 +1640,12 @@ A migration, a configuration file or a test of the repository never names a real
 | `log_access` | `ok` green; `failed` red; `not_measured` grey | - | 660 s |
 | `hub_env` | state and colour of the worst stored result of a registered hub environment (§6.4) | `result`, which one decided, unless all are green | as long as that result; all green: until the first of them ends |
 | `live_tests` | state and colour of the stored result of registered live tests (§6.4) | - | as long as that result |
+| `alert` | `firing`, one item per firing series of an alert rule (§6.5): critical red, warning yellow | `since`, `labels`, `device_name`, `more` where more series fire than the hub lists | 150 s after the evaluation |
+| `alerts` | the evaluation of the alert rules: `ok` green while nothing fires; `unknown` grey | - | 150 s after the evaluation |
 
 `not_measured` is a source the hub is not configured for.
 A database that does not answer stores nothing, so every item turns grey when its time ends.
-The job `ops.collect` writes all of them but `log_access`, `hub_env` and `live_tests` every 15 seconds; the job `ops.log_access` asks the log store every 300 seconds with one query that reads no log line.
+The job `ops.collect` writes all of them but `log_access`, `hub_env`, `live_tests`, `alert` and `alerts` every 15 seconds; the job `ops.log_access` asks the log store every 300 seconds with one query that reads no log line.
 The row `summary` holds the number of items, in total and per colour; `write` renews it in the same transaction.
 
 The job `ops.sources` writes one item per live source of `hub.ops_source` from the stored rows of `hub.ops_report` (`agent_hub.ops.sources`); it asks no source.
@@ -1655,7 +1657,17 @@ The job `ops.sources` writes one item per live source of `hub.ops_source` from t
 - A retired source loses its row with the next pass.
 - The line leads to `/platform/operations/sources`, which shows every result of the source with its values.
 
-A further writer (an alert) adds its own kind and states.
+The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows of `hub.alert_state` (`agent_hub.ops.alerts`); it judges no rule.
+
+- `ref` is the rule and `name` its title in the hub's catalogue; the page puts both into the reader's language.
+- The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
+- `alerts` is green only while the last evaluation holds, no rule lacked the hub's figures (`figures_old`) and nothing fires.
+  It is `unknown` when the hub never evaluated, when the last evaluation has ended, and when the figures of a rule were too old.
+  While an alert fires and nothing of that is so, the row is absent: the alerts speak for themselves.
+- An alert whose evaluation has ended stays in grey, as the last known one.
+- The rules the hub cannot judge at all (§6.5) and the pending ones stand only on `/platform/alerts`, to which both kinds lead.
+
+A further writer adds its own kind and states.
 The page shows a kind or a state it has no word for with a neutral word, never the code.
 
 ### 8.3 Old data is never green
@@ -1689,13 +1701,16 @@ The job `ops.sources` has wakes of its own: every stored report, every pass of `
 It also runs at the moment the first of its items ends, and every 60 seconds as the safety net.
 How fast a source itself is noticed is the matter of its probe and its reports ([ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md)).
 
-Wakes that follow each other closely are one pass: two passes of the count, two of the collection and two of the sources begin at least 0.4 seconds apart.
+Every stored evaluation of the alert rules wakes the job `ops.alerts`, which also runs at the moment the last evaluation ends, and every 60 seconds as the safety net.
+How fast an alert itself is noticed is the matter of the evaluation, once a minute (§6.5).
+
+Wakes that follow each other closely are one pass: two passes of the count, two of the collection, two of the sources and two of the alerts begin at least 0.4 seconds apart.
 So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
 
 How many frames a person gets follows from that:
 
-- while nothing changes, about four a minute: the pass every 15 seconds renews the measurements
-- with wakes in between, renewals add up to six a minute for the collection, four for the read of the backup's status file and six for the count of the subscriptions, since each source renews its rows at most every ten seconds: at most sixteen a minute
+- while nothing changes, about five a minute: the pass every 15 seconds renews the measurements, and every evaluation of the alert rules, once a minute, renews its lines
+- with wakes in between, renewals add up to six a minute for the collection, four for the read of the backup's status file and six for the count of the subscriptions, since each source renews its rows at most every ten seconds: at most sixteen a minute, beside the one of the alert rules
 - one more for every pass that found a change, and one for every query at the log store (every 300 seconds)
 - with registered sources, at most one more for every pass of the probe (every 60 seconds) and for every report, and one at the end of a result
 

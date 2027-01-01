@@ -31,6 +31,8 @@
   "kind.log_access": "Log access",
   "kind.hub_env": "Hub environment",
   "kind.live_tests": "Live tests",
+  "kind.alert": "Alert",
+  "kind.alerts": "Alert rules",
   "kind.other": "Other entry",
   "state.last": "Last known: {state}",
   "state.ok": "OK",
@@ -54,6 +56,8 @@
   "state.full": "Full",
   "state.passed": "Passed",
   "state.not_checked": "Nothing checked",
+  "state.firing": "Firing",
+  "state.quiet": "No alert is firing",
   "state.other": "Another state",
   "result.hub": "concerns the hub",
   "result.postgres": "concerns the database",
@@ -65,5 +69,7 @@
   "value.waiting": "{count} need a login or a check",
   "value.version": "version {version}",
   "value.seen": "last seen {time}",
-  "value.good": "last good one {time}"
+  "value.good": "last good one {time}",
+  "value.since": "began {time}",
+  "value.more": "More of this rule are firing than are listed here"
 }

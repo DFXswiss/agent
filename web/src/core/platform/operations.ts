@@ -7,6 +7,7 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { type Alert, isLabels } from './alerts';
 
 export const COLOURS = ['red', 'yellow', 'green', 'grey'] as const;
 export type Colour = (typeof COLOURS)[number];
@@ -25,7 +26,11 @@ const KINDS: readonly string[] = [
   'log_access',
   'hub_env',
   'live_tests',
+  'alert',
+  'alerts',
 ];
+/** The firing alerts and the evaluation of the alert rules (ADR-4754), which have a page of their own. */
+const ALERT_KINDS: readonly string[] = ['alert', 'alerts'];
 /** The registered operations sources (ADR-4755): one line here, every result on their own page. */
 const SOURCE_KINDS: readonly string[] = ['hub_env', 'live_tests'];
 /** The results of a hub environment, one of which decides its line. */
@@ -54,6 +59,7 @@ const STATES: readonly string[] = [
   'full',
   'passed',
   'not_checked',
+  'firing',
 ];
 
 /** The code itself where the catalog has a word for it, else `other`. */
@@ -76,6 +82,30 @@ export interface OperationsItem {
   readonly measuredAt: number | null;
   /** Until when the colour holds, the same way. */
   readonly staleAt: number | null;
+}
+
+export const isAlerting = ({ kind }: { readonly kind: string }): boolean => ALERT_KINDS.includes(kind);
+
+/** What the line of a firing alert says beside its state. */
+export interface FiringAlert extends Pick<Alert, 'rule' | 'title' | 'labels' | 'deviceName'> {
+  /** Since when it fires, as the hub dated it; null where that is no time. */
+  readonly since: number | null;
+  /** More of the same rule fire than the hub lists one by one. */
+  readonly more: boolean;
+}
+
+/** The alert an item is, null for every other item. */
+export function firingAlert({ kind, ref, name, value }: OperationsItem): FiringAlert | null {
+  if (kind !== 'alert' || ref === null) return null;
+  const since = typeof value.since === 'string' ? Date.parse(value.since) : NaN;
+  return {
+    rule: ref,
+    title: name ?? ref,
+    labels: isLabels(value.labels) ? value.labels : {},
+    deviceName: typeof value.device_name === 'string' ? value.device_name : null,
+    since: Number.isFinite(since) ? since : null,
+    more: value.more === true,
+  };
 }
 
 /** The number of items per colour as the hub keeps it. */

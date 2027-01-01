@@ -5306,6 +5306,8 @@ The page shows at a glance what works and what does not: one row per item the hu
   Its one timer turns a row grey at its `stale_at`.
 - **One place** (E-61): a device's name leads to its own page `/platform/fleet/:device`, where its values and the reasons of its state stand.
   A registered operations source has one line with its worst state, the result that decided it in words and the age of the value; its name leads to `/platform/operations/sources` (§7.7), where every result stands.
+  A firing alert has one line with the name of its rule, what it is about in the words of the page of the rules, since when it fires and the age of the evaluation; where more of its rule fire than the hub lists, the line says so.
+  While none fires, the line "Alert rules" says that, and that nothing is known once the hub stopped evaluating; each of these lines leads to `/platform/alerts` (§7.6a), where every rule stands.
   That these states stand here as well is the exception recorded at [E-61](../KONZEPT.md#e-61).
 - **Empty and refused**: without a row the page says that there is no item yet.
   Anyone but a platform admin gets the neutral "not available" page (§12.6) and the client asks for nothing; a refusal of the hub drops what the page read before.

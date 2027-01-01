@@ -2522,13 +2522,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Geltungsbereich:** Solange der Schalter `start_device_capacity` (`src/agent_hub/features.json`) an ist, stehen das Diagramm „Netto frei im Verlauf“ der Geräte und die zwei Stunden-Diagramme auch auf der Startseite `/o/:org`, offen und je unter einer eigenen Überschrift („Abos: netto frei“, „Geräte: netto frei“).
     Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
   - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
-- **Exception of 2026-12-31 – the state of a runner device and of an operations source on the operations page:**
+- **Exception of 2026-12-31 – the state of a runner device, of an operations source and of a firing alert on the operations page:**
   - **Scope:** The operations page `/platform/operations` and its list page show one line of state per item of every kind, runner devices included; the state of a device therefore stands there and on the platform overview `/platform/fleet`.
     The line shows the name, the state in words with its colour and the age of its value, for an offline device its last contact, and no other value of the device; it links to the page of the device, the one place of its other values.
     Both states come from the same rule of the hub (`agent_hub.platform.fleet_state`).
     The same holds for a registered operations source: one line with its worst stored state, which result that is and its age, from the same stored rows as the page `/platform/operations/sources`, to which it links and which alone shows every result with its values.
-  - **Reason:** The page answers at a glance what works and what does not, as its order asks; without the devices and the sources it would not.
-  - **Implementation:** [ADR-4753](adr/4753-an-operations-page-of-stored-items.md) decisions 8 and 9; the check `web/tests/ui/one-place.test.tsx` names this exception at the page.
+    The same holds for a firing alert: one line with its rule, what it is about, since when it fires and the age of the evaluation, from the same stored rows as the page `/platform/alerts`, to which it links and which alone shows every rule; one further line says that no alert fires, or that this is not known.
+  - **Reason:** The page answers at a glance what works and what does not, as its order asks; without the devices, the sources and the alerts it would not.
+  - **Implementation:** [ADR-4753](adr/4753-an-operations-page-of-stored-items.md) decisions 8, 9 and 10; the check `web/tests/ui/one-place.test.tsx` names this exception at the page.
 - **Keine Ausnahme (2026-12-18) – Offene Pull Requests je Repository:**
   - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview“ · „Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls“
   - **Geltungsbereich:** Die Ausnahme vom 2026-12-17 (#1516) ist aufgehoben.

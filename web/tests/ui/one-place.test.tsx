@@ -1084,7 +1084,8 @@ const SUB_PAGES: Readonly<
   // the platform overview, the exception to E-61 of ADR-4753: the operations page shows one line of state per item of
   // every kind with the age of its value (an offline device: its last contact), and the line of a device links to its
   // page `/platform/fleet/:device`, the one place of its other values. The line of a registered operations source links
-  // to `/platform/operations/sources` in the same way, the one place of its results
+  // to `/platform/operations/sources` in the same way, the one place of its results, and the line of a firing alert to
+  // `/platform/alerts`, the one place of every rule
   '/platform/operations/all': {
     landing: '/platform/operations',
     module: 'src/ui/screens/platform-operations/PlatformOperationsAllScreen.tsx',
