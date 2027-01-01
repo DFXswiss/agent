@@ -81,7 +81,6 @@ Refusal = tuple[int, str]
 FORBIDDEN: Refusal = (403, "forbidden")
 UNCONFIRMED: Refusal = (403, "confirmation_required")
 CONFLICT: Refusal = (409, "conflict")
-NOT_FOUND: Refusal = (404, "not_found")
 
 
 @dataclass(frozen=True)
@@ -201,14 +200,7 @@ KEPT: tuple[Kept, ...] = (
     ),
     Kept("B3", "deploy_target", ("POST /v1/workgroups/{wg}/deploy-targets",), CONFIRM, UNCONFIRMED),
     Kept("B4", "deploy_sign", ("POST /v1/deploy-targets/{id}/signatures",), CONFIRM, UNCONFIRMED),
-    Kept(
-        "B5",
-        "release_approve",
-        ("POST /v1/tasks",),
-        "the canary needs the approval of B1, whose first one stores the release request",
-        NOT_FOUND,
-        whole=(),
-    ),
+    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", FORBIDDEN, whole=()),
     # C: acts on GitHub with the person's own account
     Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM, UNCONFIRMED),
     # D: screens, bridges, secrets and what acts between two agents
