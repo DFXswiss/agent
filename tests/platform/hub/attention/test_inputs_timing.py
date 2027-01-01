@@ -10,6 +10,11 @@ one row in the order of a partial index that leads with the task (`LINK_OPEN`, `
 plan reads at most one index entry whatever the statistics say: measured with the planner's custom plan and with its
 generic plan (`plan_cache_mode = force_generic_plan`, as a statement prepared by the pool may run).
 
+A second scene (`_MERGED`) has idle tasks whose pull requests are all merged, so the same statement also asks whether
+the hub is about to book them (`agent_hub.tasks.completion.closes_sql`) down to its last condition: the hub's own clean
+reviews of each link and what a close may lose. Measured for one task and a batch of `BATCH`, with the custom and the
+generic plan, among `PULLS` merged pull requests, nearly all of them of one other task.
+
 The other task's rows are written by the database's superuser with `session_replication_role = replica`, so no
 trigger runs for them (history, not writes of the hub), as `tests/platform/hub/volume/scene.py` copies its rows."""
 
@@ -74,6 +79,63 @@ _OPERATIONS = (
 )
 
 
+BATCH = 20
+"""The tasks of one batch of the jobs (`agent_hub.attention.jobs.BATCH`)."""
+MERGED_LINKS = 10
+"""The merged pull requests of each task of the second scene."""
+PULLS = 50_000
+"""The merged pull requests of the second scene; those beyond its tasks belong to one task of the history."""
+MERGED_SEEDED = (
+    "hub.task",
+    "hub.session",
+    "hub.session_transition",
+    "hub.pr_link",
+    "hub.pr_link_watch",
+    "hub.merge_review",
+    "hub.core_pull",
+    "hub.core_pull_task",
+)
+MERGED_SCANNED = tuple(f"Seq Scan on {table.removeprefix('hub.')} " for table in MERGED_SEEDED[3:])
+"""The tables with a row for each of the `PULLS`; the scene's few sessions and transitions fit on a page or two."""
+_OF = f"CASE WHEN i <= {BATCH * MERGED_LINKS} THEN (i - 1) / {MERGED_LINKS} + 1 ELSE 0 END"
+"""The number of the task that opened pull request `i`, 0 for the one of the history."""
+_TAG = "rpad(md5('merged-tag-' || i), 42, 'x') || 'A'"
+_MERGED = (
+    "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+    " VALUES (%(org)s, false, %(wg)s, %(owner)s, %(now)s, 0, '')",
+    "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%(wg)s, %(org)s, true, 0)",
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
+    " status_at, rank) SELECT md5('merged-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, 'idle', %(now)s, %(now)s, %(now)s,"
+    f" n, %(now)s, 'a' FROM generate_series(1, {BATCH}) AS n",
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, active_at,"
+    " checked_turn_seq, worked_turn_seq, rest_seq, rest_workspace, rest_terminal, rest_at)"
+    " SELECT md5('merged-session-' || n)::uuid, md5('merged-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, 0, 'idle',"
+    f" %(now)s, %(now)s, 2, 2, 2, 'git', false, %(now)s FROM generate_series(1, {BATCH}) AS n",
+    "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+    " SELECT md5('merged-session-' || n)::uuid, k, CASE WHEN k = 1 THEN 'working' ELSE 'idle' END, %(now)s, %(now)s"
+    f" FROM generate_series(1, {BATCH}) AS n CROSS JOIN generate_series(1, 2) AS k",
+    "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds, coordinated)"
+    " VALUES (%(repo)s, %(org)s, 'example-org/example-repo', 1001, %(now)s, 'ok', 60, true)",
+    "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+    " created_at, updated_at, merged_at, closed_at, review1_count, review1_result, review1_on_head, review2_count,"
+    " review2_result, review2_on_head, class, counted, merge_ready, release, read_at, written_by)"
+    " SELECT md5('merged-pull-' || i)::uuid, %(org)s, %(repo)s, i, 'A change', 'someone', false, 'merged', 'develop',"
+    " 'feature/x', lpad(to_hex(i), 40, '0'), %(now)s, %(now)s, %(now)s, %(now)s, 1, 'no_defect', true, 1, 'no_defect',"
+    f" true, 'waiting', false, false, false, %(now)s, 'reconcile' FROM generate_series(1, {PULLS}) AS i",
+    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
+    f" SELECT md5('merged-tie-' || i)::uuid, %(org)s, %(repo)s, i, md5('merged-' || {_OF})::uuid, 'created',"
+    f" 'operation', md5('merged-operation-' || i)::uuid, %(now)s FROM generate_series(1, {PULLS}) AS i",
+    "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at, outcome_seen_at)"
+    f" SELECT %(wg)s, 1, {_TAG}, md5('merged-' || {_OF})::uuid, md5('merged-session-' || {_OF})::uuid, %(now)s,"
+    f" 'merged', %(now)s, %(now)s FROM generate_series(1, {PULLS}) AS i",
+    "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+    f" SELECT %(wg)s, 1, {_TAG}, 'merged', %(now)s, %(now)s, %(repo)s, i FROM generate_series(1, {PULLS}) AS i",
+    # the hub booked each merge, and no device brought its review facts
+    "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at)"
+    f" SELECT %(wg)s, 1, {_TAG}, 1, %(now)s FROM generate_series(1, {PULLS}) AS i",
+)
+
+
 def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
     """An organization with two idle tasks, each with its main session: the measured one without links or operations,
     the other with `ROWS` open links and `ROWS` operations, `RUNNING` of them running. The two task IDs."""
@@ -114,6 +176,24 @@ def seeded(migrated_db: HubDatabase) -> tuple[UUID, UUID]:
         found = _seed(migrated_db)
     quiet(migrated_db, *SEEDED)
     return found
+
+
+@pytest.fixture
+def merged(migrated_db: HubDatabase) -> list[UUID]:
+    """`_MERGED` before the test's call as marked fixture setup, then its vacuum, analyze and checkpoint (`quiet`); the
+    idle tasks."""
+    values = {"org": _v7(), "wg": _v7(), "owner": _v7(), "repo": _v7(), "now": FIXED_NOW}
+    with (
+        statement_budget.fixture_setup("merged"),
+        migrated_db.admin(autocommit=False) as admin,
+        admin.transaction(),
+    ):
+        admin.execute("SET LOCAL session_replication_role = replica")
+        for statement in _MERGED:
+            admin.execute(statement, values)
+        tasks = [row[0] for row in admin.execute("SELECT id FROM hub.task ORDER BY id").fetchall()]
+    quiet(migrated_db, *MERGED_SEEDED)
+    return tasks
 
 
 def _slowest(call: Callable[[], object]) -> float:
@@ -176,4 +256,31 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
         finally:
             connection.execute("RESET plan_cache_mode")
     print("\n".join(f"ADR-1191 {name}: {seconds * 1000:.2f} ms" for name, seconds in figures.items()))
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+@pytest.mark.timing
+def test_the_attention_inputs_of_tasks_the_hub_is_about_to_close(hub_pool: Pool, merged: list[UUID]) -> None:
+    now = datetime.now(UTC)
+    query, _params = store._inputs_query(merged, now)
+    figures: dict[str, float] = {}
+    with hub_pool.connection() as connection:
+        connection.autocommit = True
+        # every condition of `closes_sql` was asked, down to the last: the hub books each of these tasks
+        reads = store.read_inputs_all(connection, merged, now)
+        assert [reads[task].inputs.closes for task in merged] == [True] * BATCH
+        for name, tasks in (("one", merged[:1]), ("batch", merged)):
+            # the plan for these values; the generic plan below is held by its time alone
+            explained = connection.execute(f"EXPLAIN (ANALYZE) {query}", {"tasks": tasks, "now": now}).fetchall()
+            plan = "\n".join(str(row[0]) for row in explained)
+            assert not [scan for scan in MERGED_SCANNED if scan in f"{plan} "], f"{name}\n{plan}"
+            figures[f"read_inputs_all ({name})"] = _slowest(partial(store.read_inputs_all, connection, tasks, now))
+            for mode in ("force_custom_plan", "force_generic_plan"):
+                connection.execute(f"SET plan_cache_mode = {mode}")
+                try:
+                    read = partial(_rows, connection, query, tasks, now, prepare=True)
+                    figures[f"_INPUTS_ALL {mode} ({name})"] = _slowest(read)
+                finally:
+                    connection.execute("RESET plan_cache_mode")
+    print("\n".join(f"ADR-1191 about to close, {name}: {value * 1000:.2f} ms" for name, value in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures

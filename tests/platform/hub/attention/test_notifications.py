@@ -13,8 +13,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub import signals as hub_signals
+from agent_hub.attention import store
+from agent_hub.attention import signals as attention_signals
 from agent_hub.attention.derive import QUIET_WAITS
 from agent_hub.notifications import rules, signals
+from agent_hub.sessions.work import RETRY_STARTS
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.orgs.support import new_id
@@ -137,6 +140,50 @@ def test_a_turn_that_ends_in_a_wait_for_github_is_not_told_as_done(situation: Si
     assert situation.kind(task) == ("pending", "github_wait")
     assert _notifications(situation, rules.TASK_IDLE) == []
     assert _notifications(situation) == []
+
+
+def _ends_in_a_retry(situation: Situation) -> tuple[str, str]:
+    """A turn of 30 s ends in the wait for its continuation (`blocked/model_retry`): nobody is told."""
+    task, session = situation.working()
+    until = situation.hub.clock() + timedelta(minutes=20)
+    situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", until, session)
+    situation.hub.clock.advance(30)
+    situation.step(session, "idle")
+    assert situation.kind(task) == ("blocked", "model_retry")
+    assert _notifications(situation, rules.TASK_IDLE) == []
+    return task, session
+
+
+def test_a_wait_that_ends_without_a_turn_tells_the_end_of_the_turn_before_it(situation: Situation) -> None:
+    """ADR-4783: the state of the task does not change with the end of the wait, its record does."""
+    task, _session = _ends_in_a_retry(situation)
+    situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
+    assert attention_signals.follow_times(situation.hub.app.state.hub) == 1
+    assert situation.kind(task) == ("done", "idle")
+    assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+    situation.refresh(task)
+    hub_signals.emit(store.RESTED, task_id=UUID(task))
+    assert len(_notifications(situation, rules.TASK_IDLE)) == 1  # once
+
+
+def test_a_short_turn_after_a_wait_tells_what_the_wait_held_back(situation: Situation) -> None:
+    task, session = _ends_in_a_retry(situation)
+    situation.step(session, "working")  # the continuation, which ends the wait
+    situation.step(session, "idle")  # after one second
+    assert situation.kind(task) == ("done", "idle")
+    assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+    situation.step(session, "working")
+    situation.step(session, "idle")
+    assert len(_notifications(situation, rules.TASK_IDLE)) == 1  # nothing was held back since
+
+
+def test_a_short_answer_to_a_person_after_a_wait_is_not_told(situation: Situation) -> None:
+    """The person wrote after the long turn and reads the answer: as every short turn, it tells nobody."""
+    task, session = _ends_in_a_retry(situation)
+    situation.prompt(task)
+    situation.step(session, "working")
+    situation.step(session, "idle")
+    assert _notifications(situation, rules.TASK_IDLE) == []
 
 
 def test_a_failed_task_notifies_once_either_failed_or_needing_a_decision(situation: Situation) -> None:
