@@ -1586,6 +1586,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - Once a minute: every rule, because the figures they are written over are sampled once a minute.
 - With its event: `agent-runner-hub-disconnected` ([E-105](../KONZEPT.md#e-105)).
   The signal that a device was certified, connected, lost its connection or left wakes the job `alerts.connections`, which judges this rule alone; the state is stored and told within a second.
+  Two of its passes begin at least 0.2 seconds apart, so many devices that reconnect together are at most five passes and frames a second.
   A connection whose heartbeat stops ends when `stream.presence_expire` ends it, and that is its event.
   The job also wakes itself at the moment a pending row has lasted the rule's `for`.
 - The pass once a minute is the safety net for the connections: a change it finds 15 s or more after it happened is logged as a defect, `metric agent_alert_connection_missed_total` with the ID of the device.
