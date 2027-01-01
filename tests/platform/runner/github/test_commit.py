@@ -132,6 +132,42 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_push_by_the_next_session_asks_the_one_that_made_the_commit_again(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-4681 section 8: the earlier session rests on the commit and holds the task as unsaved. Red before: nobody
+    told its row of the push, so the task stayed open although a branch names the commit."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        first = await r.session()
+        root = await checked_out(r, first)
+        (root / README).write_text("changed\n")
+        made = await r.run(first, "github.commit", {"repo": REPO, "branch": "work", "message": "Change a file."})
+        assert made.result is not None, made.answer
+        newest = await r.session(2)
+        async with r.ok.env.pool.connection() as conn:
+            [tip] = await gittree.tips(conn, first)
+            assert tip.unpushed
+            await conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state)"
+                " SELECT id, task_id, org_id, wg_id, true, 'git_unsaved' FROM runner.session WHERE id = %s"
+                " ON CONFLICT (session_id) DO UPDATE SET turn_ended = true, workspace_state = 'git_unsaved',"
+                " due_at = NULL",
+                (first,),
+            )
+        params = {"repo": REPO, "branch": "work", "commit_sha": made.result["commit_sha"]}
+        pushed = await r.run(newest, "github.push", params)
+        assert pushed.state == "succeeded", pushed.answer
+        async with r.ok.env.pool.connection() as conn:
+            [tip] = await gittree.tips(conn, first)
+        assert (tip.base.commit, tip.unpushed) == (made.result["commit_sha"], False)
+        due = "SELECT due_at IS NOT NULL FROM runner.context_session WHERE session_id = %s"
+        assert await r.ok.env.rows(due, first) == [(True,)]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_commit_with_paths_compares_only_below_them(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=world())
 
