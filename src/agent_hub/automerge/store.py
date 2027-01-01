@@ -125,8 +125,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   audited when the head or the reason is new, and the link is decided again at its next report. The answer names no
   attempt, and the link's
   assignment neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is
-  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head, or after attempts
-  GitHub gave no clear answer to; `refused`
+  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head, after it gave
+  way to the merge a person asked for (`merging.requests.SUPERSEDED`), or after attempts GitHub gave no clear answer
+  to; `refused`
   (`rights_denied`) only for a refusal of exactly the head and a person's cancel; `outdated` counted as unclear for
   every other end of the hub's side; the end of a request the hub stopped is its own stop, `outdated`. A
   freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own that is
@@ -428,11 +429,12 @@ class State:
     clears it (`_handed_tell`), so it reaches
     the session exactly once (amendment of 2026-12-28 to ADR-695 section 10 point 9)."""
     noted: list[str] | None = None
-    """The waiting reasons of `head_key` audited already (`_wait_key`), so the hub's own pass writes one audit row per
-    head and reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of `reads.READ_REASONS` in
-    it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits it a second time.
+    """The waiting reasons of `head_key` audited already (`_wait_key`), so the hub's own pass writes no second
+    audit row of a reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of
+    `reads.READ_REASONS` in it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits
+    it a second time.
     `OUTDATED` in it marks that the pass named a reason in place of an order taken back, or the other way round, so the
-    next decision rests on what the last one left (`_taken_back`)."""
+    next decision rests on what the last one left (`_taken_back`); its place says with which reason (`_marked`)."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -489,7 +491,8 @@ class Link:
     carries it out, and its outcome is the executor's (`_executed`)."""
     moved: bool = False
     """The hub stopped auto-merge of the link at an older head than the pull request has now
-    (`merging.requests.HEAD_MOVED`; only with the state `stopped`): that end is the old head's (`done`)."""
+    (`merging.requests.HEAD_MOVED`; only with the state `stopped`): that end is the old head's (`lapsed`). Read with the
+    stored state, so it says nothing about a state a decision set since (`decide`)."""
 
     @property
     def wanted(self) -> bool:
@@ -506,11 +509,17 @@ class Link:
         return None if self.account else "no_merge_account"
 
     @property
+    def lapsed(self) -> bool:
+        """The state still is the stop of an older head (`moved`): it says nothing about the present one. Not any more
+        once a decision set another state for the present head."""
+        return self.moved and self.state is not None and self.state.state == STOPPED
+
+    @property
     def done(self) -> bool:
         """The hub ended auto-merge of the link: `merged`, or `stopped` at the head the pull request still has. The hub
-        stops a link for the refusals of one head, so a new head is decided anew (`moved`); a person's `off` is a
+        stops a link for the refusals of one head, so a new head is decided anew (`lapsed`); a person's `off` is a
         setting (`setting`), which no head changes."""
-        if self.state is None or (self.state.state == STOPPED and self.moved):
+        if self.state is None or self.lapsed:
             return False
         return self.state.state in ENDED
 
@@ -686,9 +695,10 @@ def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
 
 def view(link: Link) -> dict[str, Any]:
     """The `auto_merge` of a link answer (`api/objects.json#/$defs/pr_link_auto_merge`, module docstring)."""
-    # the hub stopped an older head: nothing of that state says anything about the present one (`Link.done`), which
-    # waits for its first decision
-    state = None if link.moved else link.state
+    # the hub stopped an older head: nothing of that state says anything about the present one (`Link.lapsed`), which
+    # waits for its first decision; the state that decision sets is shown, since the hub's pass keeps its order only
+    # when the answer says `merging` (`hubdecide._ordered_only`)
+    state = None if link.lapsed else link.state
     shown: dict[str, Any] = {
         "state": None if state is None else state.state,
         "reason": None if state is None else state.reason,
@@ -1001,12 +1011,31 @@ def _unmarked(noted: list[str]) -> list[str]:
     return [key for key in noted if key not in READ_REASONS and key != OUTDATED]
 
 
+def _with_mark(noted: list[str], key: str) -> list[str]:
+    """`noted` with the mark `OUTDATED` where `_marked` finds it again: first beside a shown `outdated`, else last,
+    right behind the shown wait `key`."""
+    if key == OUTDATED:
+        return [OUTDATED, *noted]
+    return [*(name for name in noted if name != key), key, OUTDATED]
+
+
+def _marked(state: State) -> bool:
+    """Whether the mark `OUTDATED` in `State.noted` was written with the reason the row shows (`_with_mark`). A hub
+    before the column, back after a rollback, writes a reason and leaves `noted`: a mark beside another reason than its
+    own says nothing."""
+    noted = state.noted or []
+    if state.reason == OUTDATED:
+        return noted[:1] == [OUTDATED]
+    return state.reason is not None and noted[-2:] == [_wait_key(state.reason, state.class_reason), OUTDATED]
+
+
 def _repeats(before: State | None, head_key: str | None, key: str) -> bool:
-    """Whether a report that moves the link to the wait `key` audits nothing: the head named it before, and nothing of
-    `RESUMED` came in between. An `outdated` the hub's own pass named ended no attempt."""
+    """Whether a report that moves the link to the wait `key` audits nothing: the head named it before, and the link
+    does not come from a reason of `RESUMED`. After one, a refused or outdated attempt or a failed read, the wait gets
+    another row although the head has one. An `outdated` the hub's own pass named ended no attempt."""
     if before is None or key not in _noted(before, head_key):
         return False
-    return before.reason not in RESUMED or (before.reason == OUTDATED and OUTDATED in (before.noted or ()))
+    return before.reason not in RESUMED or (before.reason == OUTDATED and _marked(before))
 
 
 def _at_head(state: State, facts: Facts) -> State:
@@ -1231,6 +1260,24 @@ def _write(
     return now
 
 
+def _stored(
+    connection: Connection,
+    link: Link,
+    before: State | None,
+    after: State | None,
+    *,
+    now: datetime,
+    prefetched: Prefetched,
+) -> datetime | None:
+    """`_write` of a decision, which notes whose link says something new (`Prefetched.renamed`)."""
+    said, says = (
+        None if state is None else (state.state, state.reason, state.class_reason) for state in (before, after)
+    )
+    if said != says:
+        prefetched.renamed.add((link.org_id, link.wg_id))
+    return _write(connection, (str(link.wg_id), link.epoch, link.tag), before, after, now)
+
+
 def _audit(
     connection: Connection,
     link: Link,
@@ -1348,8 +1395,12 @@ class Prefetched:
     once per report in one statement: a report that tells `not_ready` or decides a Ready for many links probes the
     device once, not once per link (ADR-1191, #1939)."""
     looks: readying.Looks | None = None
-    """The Ready reads of the report's links whose state marks a head readied (`readying.Looks`, registered by
-    `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191, #1939)."""
+    """The Ready reads of the report's links whose state marks a head readied, and of its drafts (`readying.Looks`,
+    registered by `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191,
+    #1939)."""
+    renamed: set[tuple[UUID, UUID]] = field(default_factory=set)
+    """The organization and the workgroup of every link a decision of this round stored another state or reason of
+    (`_stored`): after its commit a report wakes the job that shows it (`contexts.linkstates.wake_to_tell`)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1410,19 +1461,25 @@ def prefetch(
 
 def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]) -> readying.Looks:
     """The heads the report's links mark readied, registered for the report's Ready reads (`readying.Looks`, ADR-1191,
-    #1939): a head the link is at for `_ready_failed`, another head for `_reverted`; no statement of its own."""
+    #1939): a head the link is at for `_ready_failed`, another head for `_reverted`. The head of a draft the link does
+    not mark is one whose tries may be used up (`_not_marked`). No statement of its own."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     looks = readying.Looks()
     for key, state in locked.items():
         found = kept.get(key)
-        if state is None or found is None or state.readied is None or state.head_sha is None:
+        if found is None:
             continue
-        pull = (UUID(str(found.repo_id)), int(found.number), state.head_sha)
-        if state.readied == state.head_key:
-            looks.heads.append(pull)
-        else:
-            looks.marks.append((*pull, state.readied))
+        pull = (UUID(str(found.repo_id)), int(found.number))
+        marked = None
+        if state is not None and state.readied is not None and state.head_sha is not None:
+            if state.readied == state.head_key:
+                marked = state.head_sha
+                looks.heads.append((*pull, marked))
+            else:
+                looks.marks.append((*pull, state.head_sha, state.readied))
+        if found.facts.get("draft") is True and marked != found.head_sha:
+            looks.drafts.append((*pull, found.head_sha))
     return looks
 
 
@@ -1478,22 +1535,26 @@ def _current(connection: Connection, key: Key, prefetched: Prefetched, before: S
 
 
 _EXECUTED = (
-    "SELECT state, reason FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'hub'"
+    "SELECT state, reason, cancel_requested FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'hub'"
     " AND origin IN ('auto_merge', 'merge_order') AND idempotency_key = %s"
 )
 """The executor's request of an attempt (`_executed`), by the unique key of the hub's requests
 (`merge_request_key_hub`)."""
 STOPPED_BY_HUB = frozenset({"switch_off", "order_ended", "opt_out"})
-"""The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
+"""The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again. One
+that gave way to the merge a person asked for (`merging.requests.SUPERSEDED`) is such an end too, unless a person had
+cancelled it before (`cancel_requested`, `_executed`)."""
 HEAD_REFUSALS = (
     frozenset({"github_refused", merging_policy.WORKFLOWS_REFUSED, "stale_head", "base_mismatch", "not_open"})
     | merging_policy.HEAD_CRITERIA
+    | merge_requests.BASE_ENDS
 )
 """The ends of an executor's request that refuse exactly the head, as a device's refusal does - GitHub's refusal of a
-workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) - and the
-workgroup's own criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`,
-`checks_not_green`, `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an
-approval, a green check); every other end of the hub's side (a new policy version, an assessment without fresh facts,
+workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) -, the ends of a
+base merge the hub could not finish (`merging.requests.BASE_ENDS`, ADR-1660 section 4) and the workgroup's own criteria
+that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
+`approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
+every other end of the hub's side (a new policy version, an assessment without fresh facts,
 `assessment_failed` with `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and
 decided again, so `MAX_REFUSALS` bounds it. The refusal for `workflows` alone counts nothing (`Outcome.workflows`,
 `_against_head`; Review 2 of #4187 at 0e71c55e, Review 1 of #4332 at 36cf67d7). Where the hub watches its grant
@@ -1518,18 +1579,21 @@ def _executed(
 ) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
-    or after attempts GitHub gave no clear answer to (`merging.requests.PASSING_ENDS`: a server error, a timeout, a rate
-    limit); `outdated` counted against the head after its attempts ran out otherwise or for another stop of the hub's
+    after it gave way to the merge a person asked for (`merging.requests.SUPERSEDED`: while that request lives, `_held`
+    orders nothing beside it, and once it ended without the merge the same facts are ordered again), or after attempts
+    GitHub gave no clear answer to (`merging.requests.PASSING_ENDS`: a server error, a timeout, a rate limit);
+    `outdated` counted against the head after its attempts ran out otherwise or for another stop of the hub's
     side (`UNCLEAR`); `refused`
     (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
-    (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel. A cancel while the attempt's ground
+    (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel, also where a person's own merge then
+    ended the cancelled request `superseded` (`merging.requests._end_stopped`). A cancel while the attempt's ground
     went (`gone`, `_gone`) is the hub's own stop (`_stopped`) and `outdated` like it, and so is the executor's
     `assessment_failed` while the link's workgroup is no longer judged (`unjudged`, `_judged`): the executor refused the
     workgroup's own constraints, not the head. `known`: the report's read of the request (`Prefetched.executed_of`),
     used when it names this attempt."""
     attempt = cast(UUID, state.attempt)
     if known is not None and known[0] == attempt:
-        row: Sequence[Any] | None = known[1:3]
+        row: Sequence[Any] | None = known[1:4]
     else:
         row = connection.execute(_EXECUTED, (link.wg_id, _key_of(attempt))).fetchone()
     if row is None or row[0] in ("queued", "running"):
@@ -1537,7 +1601,8 @@ def _executed(
     ended, reason = str(row[0]), row[1]
     if ended == MERGED:
         return Outcome(attempt, MERGED, None)
-    if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
+    of_no_head = reason in STOPPED_BY_HUB or (reason == merge_requests.SUPERSEDED and not row[2])
+    if of_no_head or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
         return Outcome(attempt, "outdated", None)
     if ended == "failed" and reason in merge_requests.PASSING_ENDS:
         # GitHub did not answer: the executor waited between its writes, and the next request does so again
@@ -1597,15 +1662,16 @@ _HELD = (
     "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
     " AND state IN ('queued', 'running')"
     " AND (repo, number) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[]))"
-    " UNION ALL SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
+    " UNION ALL SELECT m.repo, m.number, m.wg_id, m.idempotency_key FROM hub.merge_request m WHERE org_id = %(org)s"
     " AND origin = 'owner' AND (state IN ('merged', 'cancelled') OR reason = ANY(%(lasting)s::text[]))"
-    " AND (repo, number, head_sha) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
+    " AND NOT " + merge_requests.GAVE_WAY + " AND (repo, number, head_sha) IN"
+    " (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
 )
 """The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`), and the
 hub's request of an owner's pull request that no task linked (`agent_hub.automerge.unlinked`) of exactly the head the
 report has that merged, was cancelled or was refused for exactly the head (`HEAD_REFUSALS`, by
 `merge_request_owner_head`): then a link that appears later orders nothing for that head; a refusal that passes holds
-no link."""
+no link, and neither does one that gave way to the merge a person asked for (`merging.requests.GAVE_WAY`)."""
 
 
 def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, memo: Prefetched) -> bool:
@@ -1636,10 +1702,11 @@ def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, me
 def _taken_back(state: State | None) -> bool:
     """Whether the hub took the link's last order back (`_not_ordered`): waiting `outdated`, no attempt, no facts. The
     reason the hub's own pass named since says nothing of it (`name_wait`): the mark `OUTDATED` in `State.noted` turns
-    the answer round, so it is always that of the last decision."""
+    the answer round, so it is always that of the last decision; a mark a previous hub left beside a reason of its own
+    turns nothing (`_marked`)."""
     if state is None or (state.state, state.attempt, state.facts_key) != (WAITING, None, None):
         return False
-    return (state.reason == OUTDATED) is not (OUTDATED in (state.noted or ()))
+    return (state.reason == OUTDATED) is not _marked(state)
 
 
 def _rests(connection: Connection, link: Link, state: State | None, found: hubfacts.Kept, memo: Prefetched) -> bool:
@@ -1956,8 +2023,7 @@ def _not_marked(
     head ended without the write (`readying.MAX_ATTEMPTS`; the last one that still runs or wrote is no end, whichever
     link of the pull request asked for it). None while the hub does mark it ready. `before` is the state the decision
     began with. Shown only: `_readied` and `_ready_failed` decide with the same reads. One statement, the attempts of
-    the head; those of `_ready_failed`, which `looks` keeps, for a head marked readied and once the tries are used
-    up."""
+    the head, and those of `failed` once the tries are used up; `looks` reads them once for every draft of a report."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     hold = draft_hold.hold_for(kept.facts.get(hubfacts.READY_HOLD))
@@ -2010,8 +2076,9 @@ def name_wait(
     """Name why the link waits, without a device's report (ADR-695, addendum of 2026-12-31): the hub's own pass keeps no
     decision that is only a wait (`hubdecide._decide_one`), so the reason it would show was lost with it. Stores the
     reason, the head and nothing else of `before`, the state the caller locked: no mark that a task was told, no
-    Ready, no start of the checks and no attempt; the facts of a refused attempt stay. One audit row per head and
-    reason (`State.noted`); a refused attempt is audited as such already, an order taken back never is. Nothing without
+    Ready, no start of the checks and no attempt; the facts of a refused attempt stay. An audit row only for a reason
+    the head has none of yet (`State.noted`; a report may add another, `_repeats`); a refused attempt is audited as such
+    already, an order taken back never is. Nothing without
     fresh facts, for a link that is no candidate or awaits an outcome, for one at rest during a freeze (`_rests`), which
     no report decides either, and nothing is written while the reason stays. For a head that misses nothing the caller
     says whether its pass just tried it and ordered nothing (`tried`): then the reason is why the hub cannot hand it
@@ -2051,7 +2118,7 @@ def name_wait(
     if not named:
         noted = _with(noted, _wait_key(reason, why))
     if (reason == OUTDATED) is not (_taken_back(before) and state.head_key == facts.head_key):
-        noted = [*noted, OUTDATED]
+        noted = _with_mark(noted, _wait_key(reason, why))
     after = replace(after, state=WAITING, reason=reason, class_reason=why, detail=None, noted=noted or None)
     _write(connection, key, before, after, now)
     SETTLED.pop(key, None)  # the pass's decision just undone has the same stamp: the next report decides in full
@@ -2206,7 +2273,7 @@ def decide(
     tell = _handed_tell(decision, tell, reported=delivers, task_open=link.task_open)
     if _mark_told(decision, tell, delivers=delivers):
         link = replace(link, state=decision.state)
-    stamp = _write(connection, key, before, decision.state, now)
+    stamp = _stored(connection, link, before, decision.state, now=now, prefetched=prefetched)
     # a wait for the hand-over is remembered with what it rests on (`_settled`); a stamp of a write this transaction
     # rolls back matches no row read later (`name_wait` forgets it), so it only costs a full decision
     _settle(key, decision.state, stamp, link, prefetched.kept.get(key))

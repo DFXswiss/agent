@@ -16,10 +16,11 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, mirrored, standing, unchanged
+from agent_hub.automerge import basestate, hubdecide, hubfacts, mirrored, standing, unchanged
 from agent_hub.automerge.rules import gate
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.coordinator import light as platform_light
+from agent_hub.mergepolicy import inputs
 from agent_hub.merging import conditions, requests
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.told import TOLD
@@ -483,6 +484,67 @@ def test_a_merge_of_the_hub_builds_again_before_its_push_arrives(lane: Lane) -> 
     lane.branch("develop", NEXT)
     with lane.stored.desk.hub.pool.connection() as connection:
         assert standing.tips(connection, lane.stored.repo, lane.scene.clock())["develop"] == NEXT
+
+
+# ------------------------------------------------------------------------------------------------ what the base changed
+
+
+def covered(stored: Desk, monkeypatch: pytest.MonkeyPatch, **signed: Any) -> Lane:
+    """The builds of a pull request the hub takes the base into, while the merge executor is on: they read the head's
+    commit too, whose signature GitHub calls `signed` (`basestate`)."""
+
+    async def as_built(_read: Any, _repo: str, built: hubfacts.Built, **_named: Any) -> hubfacts.Built:
+        return built
+
+    monkeypatch.setattr(inputs, "enabled", lambda _switches: True)
+    monkeypatch.setattr(inputs, "with_inputs", as_built)
+    author = {**AUTHOR, "login": "dfx-agent[bot]"}
+    state = State(pull={"user": author}, comments=list(STATES["reviewed"].comments))
+    lane = Lane(Scene(stored, monkeypatch, state), monkeypatch)
+    lane.scene.execute("UPDATE hub.core_pull SET author = %s WHERE number = %s", author["login"], NUMBER)
+    lane.scene.execute(
+        "INSERT INTO hub.org_release_branches (org_id, set_at) SELECT org_id, now() FROM hub.core_repo WHERE id = %s"
+        " ON CONFLICT DO NOTHING",
+        str(stored.repo),
+    )
+    compared(lane.github.world, BASE)
+    lane.github.world.answers |= {
+        f"/repos/{REPO}/git/ref/heads/develop": {"object": {"sha": BASE}},
+        f"/repos/{REPO}/git/commits/{HEAD}": {
+            "sha": HEAD,
+            "parents": [{"sha": BASE}],
+            "author": {"email": None},
+            "verification": signed,
+        },
+    }
+    return lane
+
+
+def test_facts_with_the_state_of_the_base_are_renewed_without_a_request(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = covered(stored, monkeypatch, verified=True, reason="valid")
+    lane.ready()
+    state = lane.kept()[0][basestate.KEY]
+    assert (state["tip"], state["merge_base"], state["total"]) == (BASE, BASE, 0)
+    assert (state["parents"], state["verified"], state["by_app"]) == ([BASE], True, False)
+    for _ in range(3):
+        lane.due(75)
+        assert lane.build() == 0
+    assert lane.kept()[0][basestate.KEY] == state
+    lane.branch("develop", NEXT)  # the base moved: what it changed is read again
+    lane.due()
+    assert lane.build() > 0
+
+
+def test_a_signature_github_could_not_check_is_read_again(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane = covered(stored, monkeypatch, verified=False, reason="gpgverify_unavailable")
+    lane.ready()
+    assert lane.kept()[0][basestate.KEY] == {"unread": True}
+    lane.github.world.answers[f"/repos/{REPO}/git/commits/{HEAD}"]["verification"] = {"verified": True}
+    lane.due()
+    assert lane.build() > 0
+    assert lane.kept()[0][basestate.KEY]["verified"] is True
 
 
 # ------------------------------------------------------------------------------------------------ the requests

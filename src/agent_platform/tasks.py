@@ -561,19 +561,20 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def main_refused(answer: dict[str, Any]) -> bool:
-    """Whether the last turn of the task's main session ended because the model provider refused the request: its row
-    carries the stop. The hub keeps the reason on the row while the session rests, is suspended or resumes without a
-    reason of that state (`agent_hub.sessions.transitions`), read over the session's whole history, so the answer does
-    not depend on the newest 100 transitions the hub serves of a session.
+    """Whether the last turn of the task's main session ended because the model provider refused the request. The hub
+    says so itself, as `main_stop` of the task answer: the class of the refusal, or null (`agent_hub.tasks.read`,
+    ADR-4581 section 2). It reads the session's whole history, whatever reason the session row names, so the answer
+    depends neither on a pause or a wake that names its own reason on the row nor on the newest 100 transitions the hub
+    serves of a session. An answer that carries the field is decided by it alone.
 
-    The served transitions decide in three cases only, in which the row names something else: a main session
-    suspended with a reason of its own after the refused turn (a pause for model quota, credit or the cost bound, which
-    the hub's readers of that pause need on the row); a main session that is `resuming` with a wake reason
-    (`terminal_wake`, `telegram_wake`, `platform_wake`), which its row names until its next `idle`; and a row a hub
-    before the kept reason wrote, which the session's next transition repairs. There the newest of the served
-    transitions that is `working` or an `idle` with a stop decides, as the hub reads it for the task
-    (`agent_hub.sessions.derive.model_stop_sql`); a stop older than the served ones is then not seen, and `task wait`
-    waits the grace of the turn's final message (`ANSWER_GRACE_S`) and answers `timed_out` true."""
+    Only an answer of a hub before that field is read as before: the row of the main session decides when it carries
+    the stop, and else the newest of the served transitions that is `working` or an `idle` with a stop, as the hub
+    reads it for the task (`agent_hub.sessions.derive.model_stop_sql`). Against such a hub a stop older than the served
+    transitions is not seen while the row does not name it. For a main session that rests so (`idle`, a row written
+    before the hub kept the stop on it) `task wait` then waits the grace of the turn's final message
+    (`ANSWER_GRACE_S`) and answers `timed_out` true; a suspended one never holds the wait (`NO_FINAL_STATES`)."""
+    if "main_stop" in answer:
+        return answer["main_stop"] in MODEL_STOPS
     item = _main_item(answer)
     if item is None:
         return False

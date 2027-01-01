@@ -4766,7 +4766,10 @@ what the runner does: it carries the order out and reports facts.
   (`runner.turn_retry`).
   It continues on the same access and ranks nothing (ADR-818 §6).
   A **subagent** whose turn ended with `authentication_failed` is continued the same way: a renewal revokes the former access token at once, and the turn goes on once the gateway holds the new token or the hub's order names another access.
-  It takes the same three waits with a count of its own, it follows a wait of its order, and after the last one the subagent fails as before (runner migration `20261231100500_turn_retry_login`).
+  The hub orders how often and after which waits (`model_fallback.child_login.backoff_s` of the device state: 10, 180 and 600 s; contracts/changes/CHILD-LOGIN-RETRY.md, KONZEPT E-76); without that field the runner continues no such turn and logs `decision_missing field=model_fallback.child_login`.
+  Before the first device state after a start of the runner the turn stays open undecided (`runner.turn_retry.undecided`); once that state is there it is scheduled or ended.
+  These continuations are counted apart from those after the other errors, both until a turn ends normally, so errors that alternate end as well (runner migrations `20261231100500_turn_retry_login` and `20261231193500_turn_retry_login_attempts`).
+  The continuation follows a wait of its order, and after the last one the subagent fails as before.
   Its prompt says "The model provider refused the login of the last request, so your last turn ended early.
   Continue the interrupted work where you stopped."; a main session is left to `model.revocation`.
   A person's waiting prompt or
@@ -5855,6 +5858,13 @@ Pipeline for every `request_operation`:
    A repository the App is not installed on is `repo_not_accessible` with the next step `install_app`
    (`<web>/apps/<slug>/installations/new`): held in a pre-check like every access refusal, the failure's message in an
    executor.
+   Only a `404` of `GET /repos/{r}/installation` says so (`app.AppTokens.located`): when GitHub refuses the mint for the repository, or no longer knows the installation the record names, the runner asks there first.
+   The one exception is `github.release_review`, which reads nothing at GitHub (`ops.write_client`): a refused mint is its `review_not_connected`.
+   Another installation GitHub names is used; an installation it names but mints no token for, and a lookup that fails for the moment, are failures of the moment (`upstream_error`, held as `github_unavailable` in a pre-check).
+   **A renamed repository.**
+   GitHub answers a former name with a redirect (`301`, a write `307`), which the runner does not follow, since the workgroup's list and the hub's rules go by the name.
+   With every kind of connection the operation is refused at once with `repo_not_accessible` and the request to use the current name (`reach.renamed`): without a next step for a person and never held.
+   A redirect of a request for one issue, branch or commit (which a branch may name) does not count (`client.moved_repo`): GitHub also redirects a transferred issue and a renamed branch, so that stays an ordinary failure.
    The account check of ADR-078 section 4 is `GET /app` with the JWT naming the record's `app_id`, once per record
    version.
    An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's
@@ -6768,7 +6778,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   (§9 "Wake").
   A turn that ends with
   `StopFailure` fails the child `agent_exited` - except a retryable model error (`rate_limit`, `overloaded`,
-  `server_error`, and a refused login, `authentication_failed`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
+  `server_error`, and a refused login, `authentication_failed`, as often as the hub orders it): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
   only when it gives up does the child fail.
   Until then the parent's next instruction waits as behind any running
   turn and the result answers `working`; `subagent.stop` ends the wait.
