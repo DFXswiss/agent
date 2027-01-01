@@ -523,6 +523,7 @@ def _insert(
     key: str,
     now: datetime,
     act: Act | None = None,
+    ended: list[UUID] | None = None,
 ) -> tuple[Any, ...]:
     merged = None if act is None else act.merged
     release_text.refuse_unapproved(repo, base, origin)  # ADR-1821: every path into main of dfxswiss/agent but one
@@ -577,7 +578,8 @@ def _insert(
         hides = now
         row = connection.execute(_INSERT, values).fetchone()  # the person's own merge takes the freed place
     if row is None and act is None and actor is not None:  # a person's merge never waits behind one the hub asked for
-        tried = _end_hub_wait(connection, org, repo, number, now=now, actor=actor)
+        gone = [] if ended is None else ended
+        tried = _end_hub_wait(connection, org, repo, number, now=now, actor=actor, ended=gone)
         if tried is not None:
             row = connection.execute(_INSERT, values).fetchone()
         if tried and row is not None:  # the ended one may have merged: the executor reads GitHub before it writes
@@ -775,15 +777,17 @@ def _end_stopped(
 
 
 def _end_hub_wait(
-    connection: Connection, org: UUID, repo: str, number: int, *, now: datetime, actor: UUID
+    connection: Connection, org: UUID, repo: str, number: int, *, now: datetime, actor: UUID, ended: list[UUID]
 ) -> int | None:
     """Make room for a person's own request where a request of the hub waits in the queue, whatever it waits for
     (ADR-1660 section 4): the hub's wait never holds a person's merge. The hub's request ends `cancelled` with the
-    reason `superseded`, audited with the person. The attempts it had, None where it freed no place."""
+    reason `superseded`, audited with the person. The attempts it had, None where it freed no place. `ended` collects
+    it for the caller's note after the commit (`note_ended`)."""
     done = connection.execute(_HUB_WAIT_END, (now, now, org, repo, number)).fetchone()
     if done is None:
         return None
     audit(connection, cast(tuple[Any, ...], done), "cancelled", now=now, actor=actor, result="denied")
+    ended.append(done[0])
     return int(done[17])
 
 
@@ -893,15 +897,19 @@ def create(
     key: str,
     now: datetime,
     session: bool = False,
+    ended: list[UUID] | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write` or an active admin of the organization, `grants.may_ask`;
     module docstring): the person's request, also when the person's local agent or hosted orchestrator sends it; an
     agent acting as a session asks through `github.merge` instead (`for_task`) and is refused here
-    (`mode_needs_instruction`)."""
+    (`mode_needs_instruction`). `ended` collects the request of the hub that gave way (`_end_hub_wait`), which the
+    caller notes after its commit (`note_ended`)."""
     grants.require_ask(connection, wg, user)
     if session:
         raise HubError("mode_needs_instruction")
-    return _request(connection, user, wg, repo=repo, number=number, base=base, head_sha=head_sha, key=key, now=now)
+    return _request(
+        connection, user, wg, repo=repo, number=number, base=base, head_sha=head_sha, key=key, now=now, ended=ended
+    )
 
 
 TASK_REASONS = frozenset({"not_open", "base_mismatch", "stale_head", "frozen", "duplicate", "idempotency_mismatch"})
@@ -1300,6 +1308,7 @@ def for_task(
     *,
     operation: UUID,
     now: datetime,
+    ended: list[UUID] | None = None,
 ) -> dict[str, Any]:
     """The merge request a platform session asks for with its operation `github.merge` (ADR-1905, module docstring):
     `target`'s pull request at exactly its head, into the base the hub's reader keeps for it, as the person the session
@@ -1310,8 +1319,9 @@ def for_task(
     The answer is `{"merge_request": <request>}` or `{"error": <code>, "reason": <reason>?}` (no exception: the
     registration that asks stays one transaction and records its own decision): `not_found` for a pull request the hub
     keeps linked to no task but another, `rights_denied` with `release_pull`, `opt_out`, `switch_off` or `no_grant`,
-    `merge_outdated` with the reason of a refused request (`TASK_REASONS`)."""
-    answer = _for_task(connection, owner, wg, task, target, key=str(operation), now=now)
+    `merge_outdated` with the reason of a refused request (`TASK_REASONS`). `ended` as in `create`; a request named
+    there that a refusal put back did not end, so `note_ended` notes nothing for it."""
+    answer = _for_task(connection, owner, wg, task, target, key=str(operation), now=now, ended=ended)
     connection.execute(
         PIN,
         (
@@ -1346,7 +1356,15 @@ def pinned(connection: Connection, operation: UUID, task: UUID, target: Target) 
 
 
 def _for_task(
-    connection: Connection, owner: UUID, wg: UUID, task: UUID, target: Target, *, key: str, now: datetime
+    connection: Connection,
+    owner: UUID,
+    wg: UUID,
+    task: UUID,
+    target: Target,
+    *,
+    key: str,
+    now: datetime,
+    ended: list[UUID] | None,
 ) -> dict[str, Any]:
     name = target.repo.lower()
     if not REPO_NAME.fullmatch(name):
@@ -1374,6 +1392,7 @@ def _for_task(
                 key=key,
                 now=now,
                 granted=True,
+                ended=ended,
             )
     except HubError as refused:
         return _task_refusal(refused)
@@ -1425,9 +1444,10 @@ def _request(
     key: str,
     now: datetime,
     granted: bool = False,
+    ended: list[UUID] | None = None,
 ) -> dict[str, Any]:
     """A person's request of `create` and `for_task` (module docstring), after the caller checked the person's write
-    rights. `granted`: only a grant covers it, also for an admin (a session's request)."""
+    rights. `granted`: only a grant covers it, also for an admin (a session's request). `ended`: as in `create`."""
     org = cast(UUID, rights.wg_org(connection, wg))
     name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
     release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
@@ -1464,6 +1484,7 @@ def _request(
         order=None,
         key=key,
         now=now,
+        ended=ended,
     )
     return view(row)
 

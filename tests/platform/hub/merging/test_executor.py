@@ -156,6 +156,27 @@ def test_an_end_that_cannot_be_noted_breaks_nothing(checkpoints: Checkpoints, mo
     assert state(checkpoints, ident)[0] == "merged"
 
 
+def test_the_hubs_request_that_gives_way_to_a_person_is_noted(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the hub's request ended `superseded` and nothing noted it. A note that cannot be made never refuses
+    the person's request."""
+    notes = noted.Noted()
+    monkeypatch.setattr(noted, "NOTED", notes)
+    engine, writer = Engine(), checkpoints.scene.writer
+    assert grant(checkpoints, writer.id)[0] == 200
+    first = automatic(checkpoints, 67, engine)
+    assert ask(checkpoints, writer, 67)[0] == 200
+    assert state(checkpoints, first)[:2] == ("cancelled", "superseded")
+    assert notes.take()[0] == [(UUID(repo_id(checkpoints)), 67)]
+    second = automatic(checkpoints, 68, engine)
+    monkeypatch.setattr(requests, "_ENDED_PULL", "SELECT 1 / 0 WHERE %s IS NOT NULL")
+    status, body = ask(checkpoints, writer, 68)
+    assert (status, body["state"]) == (200, "queued")
+    assert state(checkpoints, second)[:2] == ("cancelled", "superseded")
+    assert notes.take()[0] == []
+
+
 def test_without_a_writer_nothing_is_claimed(checkpoints: Checkpoints) -> None:
     """The shipped state (ADR-1660 section 7): no write credential, so every request waits queued as it is."""
     ident = queued(checkpoints, 32)
