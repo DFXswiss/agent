@@ -731,19 +731,18 @@ def test_the_statements_that_take_a_head_stay_within_100_ms(scene: Scene, migrat
             (org, scene.repo, scene.task, OPEN_PULLS),
         )
         admin.execute(
-            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-            " source_read_at) SELECT %s, 1000 + n, %s, lpad(to_hex(n), 40, '0'), 'develop', '{\"fork\": false}', true,"
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at) SELECT %s, 1000 + n, %s, lpad(to_hex(n), 40, '0'), 'develop', %s::jsonb, true,"
             " now(), now() FROM generate_series(1, %s::integer) AS n",
-            (scene.repo, org, OPEN_PULLS),
+            (scene.repo, org, '{"fork": false}', OPEN_PULLS),
         )
         admin.execute(
-            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, target_kind, target_id, detail,"
-            " prev_hash, hash) SELECT h.seq + n, date_trunc('milliseconds', now()), 'hub', 'ci.job', 'ok', %s, %s,"
-            " 'ci_job', 'ci:' || lpad(to_hex(n / 3), 24, '0') || CASE n %% 3 WHEN 0 THEN '' ELSE ':0000000' || n %% 3"
-            " END, '{\"stage\": \"ended\", \"basis\": \"pull_request\"}', repeat('0', 64),"
-            " encode(sha256(('row-' || n)::bytea), 'hex') FROM (SELECT coalesce(max(seq), 1) AS seq FROM hub.audit) h,"
-            " generate_series(1, %s::integer) AS n",
-            (org, fixed, KEPT_ROWS),
+            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, target_kind, target_id,"
+            " detail, prev_hash, hash) SELECT h.seq + n, date_trunc('milliseconds', now()), 'hub', 'ci.job', 'ok', %s,"
+            " %s, 'ci_job', 'ci:' || lpad(to_hex(n / 3), 24, '0') || CASE n %% 3 WHEN 0 THEN '' ELSE"
+            " ':0000000' || n %% 3 END, %s::jsonb, repeat('0', 64), encode(sha256(('row-' || n)::bytea), 'hex')"
+            " FROM (SELECT coalesce(max(seq), 1) AS seq FROM hub.audit) h, generate_series(1, %s::integer) AS n",
+            (org, fixed, '{"stage": "ended", "basis": "pull_request"}', KEPT_ROWS),
         )
     quiet(migrated_db, "hub.core_pull", "hub.core_pull_task", "hub.core_pull_facts", "hub.audit")
     definition = scene.github.at("", "", "")
@@ -769,9 +768,11 @@ def test_the_statements_that_take_a_head_stay_within_100_ms(scene: Scene, migrat
     scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
     head = scene.desk.rows("SELECT id FROM hub.ci_head LIMIT 1")[0][0]
 
+    detail = {"stage": "accepted", "reason": None, "result": None, "duration_ms": None, "workvm_id": None}
+
     def booked() -> None:
         with scene.hub.pool.connection() as connection:
-            store._audit(connection, head, now, {"stage": "accepted"}, None)
+            store._audit(connection, head, now, detail, None)
 
     _each_call("an audit row of a head from before its ground was kept", booked)
 
