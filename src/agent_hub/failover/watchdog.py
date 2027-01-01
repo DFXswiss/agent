@@ -329,6 +329,10 @@ CONNECTED_LAGS_SQL = (
     " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s ORDER BY p.device_id"
 )
 """`LAG_SQL` for every device with a heartbeat after a moment whose connection has not ended, in one statement."""
+NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', true)"
+"""JIT off for the rest of the transaction of `report_lags`, as `agent_hub.automerge.hubdecide.NO_JIT` for its
+statements: with hundreds of devices the planner counts `CONNECTED_LAGS_SQL` as expensive, and the first call of a
+connection then took up to 140 ms, the later ones 64 to 79 ms."""
 
 
 ON_TIME_SECONDS = 10
@@ -370,6 +374,7 @@ def report_lags(connection: Connection, now: datetime, online_after: datetime) -
     """`report_lag` of every device with a heartbeat after `online_after` whose connection has not ended, read with one
     statement however many devices are connected."""
     fresh = now - timedelta(seconds=LAG_FRESH_SECONDS)
+    connection.execute(NO_JIT)
     rows = connection.execute(CONNECTED_LAGS_SQL, (fresh, online_after)).fetchall()
     return {str(device): _bounded(cast("timedelta | None", lag)) for device, lag in rows}
 
