@@ -10,8 +10,9 @@ either: a wrong name would be worse than none.
 
 A head on the way that had a cause of the same kind need not have had this one. Its own checks tell (`rules.has`): where
 those that named the cause passed it is the last good commit, where they failed the same way the cause is that old, and
-else it says nothing. The hub keeps no rows of an earlier head, so for rows only the caller may know such a head
-(`Sought.without`).
+else it says nothing. The hub keeps no rows of an earlier head, so for rows the checks of their lists tell
+(`rules.has_rows`): where all of them passed no such row failed, and where one failed it is the cause only if the hub
+knows no row of it. Beside that the caller may know a head without the rows (`Sought.without`).
 
 No commit brought a cause that began on a commit that was green before, nor rows of the lists that all expired while a
 good commit stood, on whatever head the hub noticed them: `first_red_sha` is null and `pulls` empty. No pull request
@@ -102,10 +103,13 @@ class Origin:
 
 @dataclass(frozen=True)
 class Rows:
-    """What the hub knows of the failing rows of a cause: when each stopped passing, and whether it read every list."""
+    """What the hub knows of the failing rows of a cause: when each stopped passing, and whether it read every list.
+    `checks` are the checks of their lists; `alone`: only they name the cause, and the hub knows no row of it."""
 
     expired: Sequence[datetime | None] = ()
     known: bool = True
+    checks: frozenset[str] = frozenset()
+    alone: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,7 +133,9 @@ def way(connection: Any, branch: UUID, head: str) -> set[str] | None:
 
 
 def _said(connection: Any, branch: UUID, heads: Sequence[Sequence[Any]], sought: Sought) -> list[bool | None]:
-    """What each of the earlier `heads` (rows of `CHAIN`) says about the cause by its own checks (`rules.has`)."""
+    """What each of the earlier `heads` (rows of `CHAIN`) says about the cause by its own checks (`rules.has`, for rows
+    `rules.has_rows`)."""
+    rows = sought.rows
     checks: dict[str, list[rules.Check]] = {}
     asked = (branch, [row[0] for row in heads], list(ROLLUP_KINDS))
     for row in connection.execute(CHECKS, asked).fetchall():
@@ -137,7 +143,10 @@ def _said(connection: Any, branch: UUID, heads: Sequence[Sequence[Any]], sought:
     found = []
     for row in heads:
         facts = rules.Facts(sought.branch, row[1], checks.get(str(row[0]), []), rule=sought.rule)
-        found.append(rules.has(facts, sought.kind, sought.checks, sought.before_lists))
+        if rows is not None:
+            found.append(rules.has_rows(facts, rows.checks, rows.alone))
+        else:
+            found.append(rules.has(facts, sought.kind, sought.checks, sought.before_lists))
     return found
 
 
@@ -151,7 +160,7 @@ def find(connection: Any, branch: UUID, head: str, sought: Sought) -> Origin:
     span = list(takewhile(lambda row: not row[3], chain))
     good = chain[len(span)] if len(span) < len(chain) else None
     oldest = 0
-    if kind != ROWS and len(span) > 1:
+    if len(span) > 1 and (kind != ROWS or (rows is not None and rows.checks)):
         for step, has in enumerate(_said(connection, branch, span[1:], sought), 1):
             if has is False:
                 good, span = span[step], span[:step]

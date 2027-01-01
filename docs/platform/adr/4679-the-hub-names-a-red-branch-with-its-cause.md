@@ -94,11 +94,14 @@ The orders for open pull requests start from pull requests alone, and the note a
    | no commit brought them, and a row fails beside them that did not expire | is over, because a commit brought that one |
    | the check of a list named it, and the hub knows no row of that list | goes on until this check passes, also when the rows of the other list are renewed |
    | they were never read, and a later head shows the rows | goes on with them; with no older row left the origin is looked up again from that head |
+   | the check of another list fails only on a later head | goes on or ends by its own rows; that check is marked as late and then begins a cause of its own, unless it passed |
 
    A cause `infrastructure`, and any other `unclear` one, goes on while the head names it by one of the same checks.
    The way back goes over `hub.core_branch_head`, from each head to the one a plain push named before it.
    An earlier head with a cause of the same kind need not have had this one, so its own stored checks tell: passed there, failed there, or not known.
-   For a row the head judged before counts as free of it only where the hub read the list there; else the way goes past that head.
+   An earlier head is free of a row where the check of its list passed there.
+   Where that check failed, it had the cause only if the hub knows no row of the cause; else another row of the list may have failed there.
+   Beside that the head judged before counts as free of a row only where the hub read the list there; else the way goes past that head.
    After a forced push or a lost delivery the hub says that it does not know, and names no pull request.
    When the first red commit of an open cause is no longer on the way back from a new head, the hub looks the origin up again from that head.
    No commit brought a cause that began on a commit that was green before, nor rows that had all expired by their age, on whatever head the hub noticed them.
@@ -127,7 +130,7 @@ The orders for open pull requests start from pull requests alone, and the note a
 - Two defects that fail the same checks one after the other read as one cause, with the origin of the first.
 - A defect that waits behind an open cause of its kind is not named until that one is over; the red checks of the head show it.
 - The hub keeps the rows of the newest head alone.
-  A row that failed later beside an open cause therefore names every pull request since the last good commit once that cause is over.
+  A row that failed later beside an open cause therefore names every pull request since the last commit on which the check of its list passed, once that cause is over.
   A row that expired and that a later pull request then enters as failed counts as the same row.
 - The heads before this release have no recorded order, so a branch that is red at the first pass has no last good commit.
 - A pushed head that merged several pull requests at once names only the one whose merge commit it is.

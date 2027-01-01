@@ -339,15 +339,75 @@ def test_a_row_that_failed_later_has_a_cause_of_its_own_once_the_first_one_is_re
     assert world.step(60)
     second = world.causes()["rows"]
     assert second.id != first.id
-    assert (second.entries, second.came) == ((late,), Origin(sha("d"), sha("a"), unjudged=2))
+    assert (second.entries, second.came) == ((late,), Origin(sha("d"), sha("b"), unjudged=1))
     before = world.written()
     assert not world.step(1)
     assert world.written() == before
-    # the list read: every pull request since the last good commit may have brought the row
+    # the list read: every pull request since the check of this list passed may have brought the row
     world.times()
     assert world.step(1)
     assert world.causes()["rows"].id == second.id
-    assert world.causes()["rows"].came == Origin(sha("d"), sha("a"), unjudged=2, pulls=(12, 13, 14))
+    assert world.causes()["rows"].came == Origin(sha("d"), sha("b"), unjudged=1, pulls=(13, 14))
+
+
+@pytest.mark.parametrize("judged", [True, False])
+@pytest.mark.parametrize("second_list", ["read", "unread", "refused"])
+def test_a_list_check_that_fails_later_has_a_cause_of_its_own_once_the_first_row_is_renewed(
+    world: World, second_list: str, judged: bool
+) -> None:
+    """Review 1 of #4679: pull request 12 breaks a run, 13 adds an endpoint without a response time, 14 renews the run.
+    `judged`: the static checks of 14 passed, so the statuses of the lists stand there."""
+
+    def lists(**runs: timedelta | None) -> None:
+        world.runs(**runs)
+        if second_list != "unread":
+            world.times()
+        if second_list == "refused":
+            world.lost("response-times")
+
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    lists(one=None)
+    world.platform_run("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    assert (first.checks, first.came) == (("heavy results check",), Origin(sha("b"), sha("a"), pulls=(12,)))
+    world.push("c", "b", pull=13)
+    lists()
+    world.platform_run("c", runs="failure")
+    world.status("c", "response times check", "failure")
+    assert world.step(60)
+    both = world.causes()["rows"]
+    assert (both.id, both.entries, both.checks, both.came) == (first.id, first.entries, first.checks, first.came)
+    assert both.late_checks == ("response times check",)
+    before = world.written()
+    assert not world.step(60)
+    assert world.written() == before
+
+    world.push("d", "c", pull=14)
+    lists(one=MINUTE)
+    world.platform_run("d", static="success" if judged else "failure")
+    if judged:
+        world.status("d", "response times check", "failure")
+    assert world.step(60)
+    second = world.causes()["rows"]
+    assert second.id != first.id
+    assert (second.entries, second.checks, second.late_checks) == ((), ("response times check",), ())
+    # without the list nobody can tell a row the commit left out from one that expired
+    assert second.came == Origin(sha("c"), sha("b"), pulls=(13,) if second_list == "read" else None)
+    before = world.written()
+    assert not world.step(60)
+    assert world.written() == before
+
+    # only the check of that list ends it
+    world.push("e", "d", pull=15)
+    lists()
+    world.platform_run("e")
+    assert world.step(60)
+    assert world.state() == ("green", world.clock() - MINUTE)
 
 
 def test_a_list_the_hub_never_read_keeps_the_cause_its_check_named(world: World) -> None:

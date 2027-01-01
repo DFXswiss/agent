@@ -43,9 +43,9 @@ origin of its own; until then that one waits. For a defect of the code and a fai
 Of the rows only those that came with the cause count, in the same way: failing or in a list the hub could not read, it
 goes on; it is over where the check of their list passed or the hub read the list and none of them fails. A list whose
 check named the cause without a row of it (`Rule.unread`) holds the cause open until that check passes, and the rows the
-hub reads there first came with the cause. A late row that is left at the end begins a cause of its own
-(`_Judge.leftover`). A cause no commit brought is over as well when a row fails beside it that did not expire: a commit
-brought that one.
+hub reads there first came with the cause. A check of a list that fails only later holds nothing open (`late_checks`),
+as a late row does not; what is left of both at the end begins a cause of its own (`_Judge.leftover`). A cause no commit
+brought is over as well when a row fails beside it that did not expire: a commit brought that one.
 A failure on a commit that was green before goes on on the next commits too, and a check failing beside it there is a
 defect of the code.
 
@@ -164,7 +164,8 @@ class Rule:
 
 class Held(NamedTuple):
     """An open cause of the branch as it is stored; `checks` are the red checks that named it. `unbrought`: no commit
-    brought it. `more`: it has more rows than `entries`. `here`: the newest head named or kept it before."""
+    brought it. `more`: it has more rows than `entries`. `here`: the newest head named or kept it before. `late_checks`:
+    the checks of a list that failed beside a cause of the rows and did not come with it."""
 
     kind: str
     reason: str
@@ -175,6 +176,7 @@ class Held(NamedTuple):
     unbrought: bool = False
     more: bool = False
     here: bool = False
+    late_checks: tuple[str, ...] = ()
 
     @property
     def defect(self) -> bool:
@@ -208,7 +210,7 @@ class Facts:
 
 class Cause(NamedTuple):
     """A cause a head names; `before_lists`: only carriers name it, on a head without the statuses of the lists
-    (`Rule.lists_after_checks`)."""
+    (`Rule.lists_after_checks`); `late_checks` as in `Held`."""
 
     kind: str
     reason: str
@@ -216,6 +218,7 @@ class Cause(NamedTuple):
     entries: tuple[Entry, ...] = ()
     checks: tuple[str, ...] = ()
     before_lists: bool = False
+    late_checks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -363,13 +366,16 @@ class _Judge:
         return Cause(ROWS, ROW_EXPIRED, since, (*found, *rest))
 
     def leftover(self, causes: Sequence[Cause]) -> list[Cause]:
-        """The late rows an open cause that ends here leaves, as a cause of their own where the head names no rows: it
-        begins here, although the head itself does not name it."""
+        """The late rows and checks an open cause that ends here leaves, as a cause of their own where the head names no
+        rows: it begins here, although the head itself does not name it."""
         held = self.held.get(ROWS)
         if held is None or not self.judged or any(cause.kind == ROWS for cause in causes) or not self.over(held):
             return []
-        rest = [entry._replace(late=False) for entry in self.rest]
-        return [self.expired((), rest)] if rest else []
+        rest, checks = [entry._replace(late=False) for entry in self.rest], self.later(held)
+        if not rest and not checks:
+            return []
+        found = self.expired((), rest)
+        return [found._replace(reason=found.reason if rest else LIST_CHECK_FAILED, checks=checks)]
 
     # --- the causes ---
 
@@ -491,7 +497,7 @@ class _Judge:
                 if left := self.left(held):
                     found.append(held._replace(checks=left))
             elif held.kind == ROWS and ROWS in unsure and not self.over(held):
-                found.append(held._replace(entries=self.rest, checks=self.naming(held)))
+                found.append(held._replace(entries=self.rest, checks=self.naming(held), late_checks=self.later(held)))
         return tuple(found)
 
     def still(self, held: Held) -> set[str]:
@@ -512,6 +518,14 @@ class _Judge:
         """The checks that named this open cause of the rows and whose list does not pass yet."""
         lists = self.still(held)
         return tuple(name for name in held.checks if self.rule.checked.get(name) in (None, *lists))
+
+    def later(self, held: Held) -> tuple[str, ...]:
+        """The checks that failed beside this open cause of the rows and did not come with it, while their list may
+        still fail: by a late row, or by the check alone until it passes."""
+        checked = self.rule.checked
+        unread = {checked.get(name) for name in held.late_checks} - {entry.list for entry in held.entries}
+        lists = (unread | {entry.list for entry in self.rest if entry.late}) & set(self.open_lists)
+        return tuple(name for name in held.late_checks if name not in self.passed and checked.get(name) in lists)
 
     def follow(self, cause: Cause) -> tuple[Cause, bool]:
         """`cause` beside the open one of its kind, and whether that one goes on in it (module docstring)."""
@@ -536,22 +550,32 @@ class _Judge:
 
     def follow_rows(self, held: Held, cause: Cause) -> tuple[Cause, bool]:
         """`follow` for the rows: the ones that came with the cause first, the others marked `late`. A cause that goes
-        on keeps the checks that named it until their lists pass."""
+        on keeps the checks that named it until their lists pass. The check of a list by which it does not go on is
+        late as well (`late_checks`)."""
         came = {entry.key for entry in cause.entries}
         brought: set[tuple[str, str]] = set()
         if held.unbrought and held.entries and not held.more:
             known = {entry.key for entry in held.entries}
             brought = {entry.key for entry in cause.entries if entry.expired_at is None and entry.key not in known}
         on = not brought and not self.over(held)
-        if on:
-            checks = tuple(sorted({*cause.checks, *self.naming(held)}))[:CHECKS_MAX]
-            cause = cause._replace(reason=LIST_CHECK_FAILED if checks else cause.reason, checks=checks)
         if on and not held.cut:
             first = {entry.key for entry in held.entries if not entry.late}
             unread = self.rule.unread(held) & set(self.open_lists)
             came = {entry.key for entry in cause.entries if entry.key in first or entry.list in unread}
         entries = [entry._replace(late=entry.key not in (brought or came)) for entry in cause.entries]
-        return cause._replace(entries=tuple(sorted(entries, key=lambda entry: entry.late))), on
+        own = {entry.list for entry in entries if not entry.late}
+        lists = own | (self.still(held) if on else set(LISTS) - {entry.list for entry in entries})
+        named = {*cause.checks, *self.later(held)}
+        checks = {name for name in named if self.rule.checked.get(name) in lists}
+        if on:
+            checks.update(self.naming(held))
+        found = cause._replace(
+            reason=LIST_CHECK_FAILED if checks else ROW_EXPIRED,
+            entries=tuple(sorted(entries, key=lambda entry: entry.late)),
+            checks=tuple(sorted(checks)),
+            late_checks=tuple(sorted(named - checks)),
+        )
+        return found, on
 
     def has(self, kind: str, names: frozenset[str], before_lists: bool) -> bool | None:
         """Whether this head has the defect of the kind `kind` that the red checks `names` showed on a later one; None
@@ -564,6 +588,15 @@ class _Judge:
             return False
         explained = bool(failed - self.rule.carriers) or not all(check.passed for check in self.statuses.values())
         return None if explained or before_lists != self.early else bool(names & failed) or None
+
+    def has_rows(self, names: frozenset[str], alone: bool) -> bool | None:
+        """Whether this head has the cause of the rows that a later one showed, by the checks `names` of their lists:
+        all of them passed rules it out, and a failed one shows it where the cause is named by its checks `alone` -
+        else another row of the list may have failed."""
+        if names and names <= {check.name for check in self.statuses.values() if check.passed}:
+            return False
+        failed = {check.name for check in self.statuses.values() if check in self.own and _red(check)}
+        return True if alone and names & failed else None
 
 
 def _red(check: Check) -> bool:
@@ -612,3 +645,8 @@ def judge(facts: Facts, now: datetime) -> Verdict | None:
 def has(facts: Facts, kind: str, names: frozenset[str], before_lists: bool) -> bool | None:
     """Whether an earlier head has a defect that a later one showed (`_Judge.has`)."""
     return _Judge(facts, facts.seen_at).has(kind, names, before_lists)
+
+
+def has_rows(facts: Facts, names: frozenset[str], alone: bool) -> bool | None:
+    """Whether an earlier head has the cause of the rows that a later one showed (`_Judge.has_rows`)."""
+    return _Judge(facts, facts.seen_at).has_rows(names, alone)

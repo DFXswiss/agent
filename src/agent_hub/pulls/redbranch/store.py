@@ -97,8 +97,8 @@ ENTRIES: LiteralString = (
 @dataclass(frozen=True)
 class Cause:
     """One open cause of a red phase; `entries` are the first rows of the lists it names - one that did not come with it
-    has the mark `late` -, `checks` the red checks that named it, `before_lists` as in `rules.Cause`, `came` is where it
-    came in."""
+    has the mark `late` -, `checks` the red checks that named it, `before_lists` and `late_checks` as in `rules.Cause`,
+    `came` is where it came in."""
 
     id: UUID
     kind: str
@@ -109,6 +109,7 @@ class Cause:
     came: origin.Origin
     checks: tuple[str, ...] = ()
     before_lists: bool = False
+    late_checks: tuple[str, ...] = ()
 
     def held(self, here: bool) -> rules.Held:
         """The cause as the judge takes it; `here`: the newest head named or kept it before."""
@@ -122,6 +123,7 @@ class Cause:
             unbrought=self.came.first_red_sha is None,
             more=self.entries_total > len(self.entries),
             here=here,
+            late_checks=self.late_checks,
         )
 
 
@@ -155,7 +157,7 @@ class Light:
 _READ: LiteralString = (
     "SELECT b.repo_id, b.name, b.light_state, b.light_since, r.full_name, b.id, b.org_id, e.id, e.since, e.head_sha,"
     " e.checks, c.id, c.kind, c.reason, c.since, c.entries, c.entries_total, c.first_red_sha, c.last_good_sha,"
-    " c.unjudged, c.pulls, c.pulls_unnamed, c.checks, c.before_lists"
+    " c.unjudged, c.pulls, c.pulls_unnamed, c.checks, c.before_lists, c.late_checks"
     " FROM hub.core_repo r JOIN hub.core_branch b ON b.repo_id = r.id"
     " LEFT JOIN hub.core_branch_red e ON e.branch_id = b.id AND e.ended_at IS NULL"
     " LEFT JOIN hub.core_branch_red_cause c ON c.red_id = e.id AND c.ended_at IS NULL"
@@ -168,7 +170,8 @@ LIGHT: LiteralString = _READ.replace("{where}", "b.id = ANY(%s::uuid[])")
 def _cause(row: Sequence[Any]) -> Cause:
     pulls = None if row[20] is None else tuple(row[20])
     came = origin.Origin(row[17], row[18], int(row[19]), pulls, int(row[21]))
-    return Cause(row[11], row[12], row[13], row[14], tuple(row[15]), int(row[16]), came, tuple(row[22]), row[23])
+    named = (tuple(row[22]), row[23], tuple(row[24]))
+    return Cause(row[11], row[12], row[13], row[14], tuple(row[15]), int(row[16]), came, *named)
 
 
 def _lights(rows: Sequence[Sequence[Any]]) -> dict[UUID, Light]:
@@ -356,15 +359,19 @@ def _origin(
     without: str | None = None,
 ) -> origin.Origin:
     """Where `cause`, which the head `head` has, came in. Of the rows only those that came with it say when: all that
-    fail now where the stored cause does not name them, and all of a list its check alone named."""
+    fail now where the stored cause does not name them, and all of a list its check alone named. The checks of their
+    lists say which earlier head was free of them: of both lists where the cause does not name all its rows."""
     rows = None
     if cause.kind == rules.ROWS:
+        rule = facts.rule or rules.Rule()
         first = {entry.key for entry in cause.entries if not entry.late}
         every = isinstance(cause, rules.Held) and cause.more
-        unread = (facts.rule or rules.Rule()).unread(cause)
+        unread = rule.unread(cause)
         named = [row for row in facts.entries if every or row.key in first or row.list in unread]
         expired = [entry.expired_at for entry in named]
-        rows = origin.Rows(expired, facts.known >= set(LISTS))
+        lists = set(LISTS) if every else unread | {name for name, _entry in first}
+        judges = frozenset(check for check, name in rule.checked.items() if name in lists)
+        rows = origin.Rows(expired, facts.known >= set(LISTS), judges, not (first or named))
     checks = frozenset(cause.checks)
     sought = origin.Sought(cause.kind, facts.branch, checks, cause.before_lists, facts.rule, rows, without)
     return origin.find(connection, branch, head, sought)
@@ -404,9 +411,11 @@ def _goes_on(one: Standing, old: Cause, new: rules.Cause | rules.Held) -> Cause:
         left = {entry.key for entry in new.entries}
         kept = tuple(row for row in old.entries if (row["list"], row["entry"]) in left)
         total = old.entries_total - len(old.entries) + len(kept)
-        return replace(old, came=came, checks=new.checks, entries=kept, entries_total=total)
+        named = replace(old, checks=new.checks, late_checks=new.late_checks)
+        return replace(named, came=came, entries=kept, entries_total=total)
     entries, total = tuple(_entries(new)), len(new.entries)
-    return Cause(old.id, old.kind, new.reason, old.since, entries, total, came, new.checks, new.before_lists)
+    named = replace(old, checks=new.checks, late_checks=new.late_checks, before_lists=new.before_lists)
+    return replace(named, reason=new.reason, entries=entries, entries_total=total, came=came)
 
 
 def _after(one: Standing, red: Episode, verdict: rules.Verdict) -> list[tuple[Cause, Cause]]:
@@ -489,9 +498,11 @@ def _opened_by(causes: Sequence[rules.Cause]) -> str:
 def _free_before(one: Standing, red: Episode, cause: rules.Cause) -> str | None:
     """The head judged before this one, where its stored cause shows that the rows new in `cause` did not fail there:
     it names rows of their lists, all it had, and none of these. The way back takes it only where the hub read these
-    lists there (`origin.CHAIN`)."""
+    lists there (`origin.CHAIN`). Of a list the cause names by its check alone that head may have failed as well."""
     old = next((held for held in red.causes if held.kind == rules.ROWS), None)
     if cause.kind != rules.ROWS or old is None or red.head_sha == one.head or old.entries_total > len(old.entries):
+        return None
+    if (one.facts.rule or rules.Rule()).unread(cause):
         return None
     failed = {(entry["list"], entry["entry"]) for entry in old.entries}
     read = {name for name, _entry in failed}
@@ -505,8 +516,8 @@ def _begin(
     came = _origin(connection, one.id, one.head, one.facts, cause, without=without)
     connection.execute(
         "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
-        " first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks, before_lists)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks, before_lists, late_checks)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             new_id(now),
             one.org_id,
@@ -523,6 +534,7 @@ def _begin(
             came.unnamed,
             list(cause.checks),
             cause.before_lists,
+            list(cause.late_checks),
         ),
     )
 
@@ -532,8 +544,8 @@ def _write(connection: Any, new: Cause) -> None:
     came = new.came
     connection.execute(
         "UPDATE hub.core_branch_red_cause SET reason = %s, entries = %s, entries_total = %s, first_red_sha = %s,"
-        " last_good_sha = %s, unjudged = %s, pulls = %s, pulls_unnamed = %s, checks = %s, before_lists = %s"
-        " WHERE id = %s",
+        " last_good_sha = %s, unjudged = %s, pulls = %s, pulls_unnamed = %s, checks = %s, before_lists = %s,"
+        " late_checks = %s WHERE id = %s",
         (
             new.reason,
             Jsonb(list(new.entries)),
@@ -545,6 +557,7 @@ def _write(connection: Any, new: Cause) -> None:
             came.unnamed,
             list(new.checks),
             new.before_lists,
+            list(new.late_checks),
             new.id,
         ),
     )

@@ -490,7 +490,8 @@ def test_a_head_that_names_rows_of_an_unread_list_leaves_the_others_open() -> No
 
 class Part(NamedTuple):
     """One list in the table: how the open cause of the rows holds it - by a row that came with it, by a late row, by
-    its check alone or not at all -, what a new head reads of it, and the result of its check there."""
+    its check alone, by its late check alone or not at all -, what a new head reads of it, and the result of its check
+    there."""
 
     holds: str
     read: str
@@ -513,6 +514,7 @@ READS = {
     "row": ("clean", "old", "new", "unread"),
     "late": ("clean", "old", "new", "unread"),
     "check": ("clean", "new", "unread"),
+    "late check": ("clean", "new", "unread"),
     "nothing": ("clean", "new", "unread"),
 }
 
@@ -530,10 +532,11 @@ def causes_of(case: Case) -> list[Held]:
     """The open causes of the case, one of the rows and one of the code."""
     named = [(check, name, part.holds) for (check, name), part in zip(LISTED, case.parts, strict=True)]
     entries = [Entry(name, "old", late=holds == "late") for _check, name, holds in named if holds in ("row", "late")]
-    checks = () if case.expired else tuple(check for check, _name, holds in named if holds != "nothing")
+    checks = () if case.expired else tuple(check for check, _name, holds in named if holds in ("row", "check"))
+    late = tuple(check for check, _name, holds in named if holds in ("late", "late check"))
     reason = "row_expired" if case.expired else "list_check_failed"
     rows = Held("rows", reason, ago(40), tuple(sorted(entries, key=lambda entry: entry.late)), checks)
-    return [EARLY._replace(before_lists=case.early), rows]
+    return [EARLY._replace(before_lists=case.early), rows._replace(late_checks=late)]
 
 
 def head_of(case: Case) -> Facts:
@@ -556,14 +559,14 @@ def stored(facts: Facts, verdict: Verdict) -> dict[str, Held]:
         since = old[cause.kind].since if cause.kind in verdict.on else cause.since
         entries = tuple(Entry(entry.list, entry.entry, late=entry.late) for entry in cause.entries)
         named = Held(cause.kind, cause.reason, since, entries, cause.checks, here=True)
-        found[cause.kind] = named._replace(before_lists=cause.before_lists)
+        found[cause.kind] = named._replace(before_lists=cause.before_lists, late_checks=cause.late_checks)
     return found
 
 
 def proven(part: Part) -> bool:
     """Whether the head proves that what the open cause of the rows was named by in this list passes."""
     renewed = part.holds == "row" and part.read in ("clean", "new")
-    return part.result == "success" or part.holds in ("late", "nothing") or renewed
+    return part.result == "success" or part.holds in ("late", "late check", "nothing") or renewed
 
 
 def code_may_end(case: Case) -> bool:
@@ -584,6 +587,9 @@ def assert_no_row_is_lost(case: Case, after: dict[str, Held], goes_on: bool) -> 
         found = {entry.entry: entry.late for entry in entries if entry.list == name}
         if part.holds == "late" and part.read in ("old", "unread") and part.result != "success":
             assert found.get("old") is goes_on, case
+        if part.holds == "late check" and part.result != "success":
+            assert rows is not None, case
+            assert check in (rows.late_checks if goes_on else rows.checks), case
         if not proven(part):
             assert rows is not None, case
             assert found.get("old") is False if part.holds == "row" else found or check in rows.checks, case
@@ -595,7 +601,7 @@ def test_every_combination_of_open_causes_and_a_new_head_keeps_the_promises_of_t
     """An open cause of the rows and one of the code, and every head that may follow. The expected values are the
     invariants of ADR-4679 and none of a single combination."""
     cases = list(table())
-    assert len(cases) == 11826
+    assert len(cases) == 15390
     for case in cases:
         facts = head_of(case)
         verdict = rules.judge(facts, NOW)
@@ -619,6 +625,45 @@ def test_every_combination_of_open_causes_and_a_new_head_keeps_the_promises_of_t
         assert (second.state, second.kinds, second.unsure) == (verdict.state, verdict.kinds, verdict.unsure), case
         assert second.on | {held.kind for held in second.kept} == set(after), case
         assert stored(again, second) == after, case
+
+
+FIRST_LIST: tuple[tuple[str, str | None], ...] = (
+    ("old", "failure"),
+    ("unread", "failure"),
+    ("old", None),
+    ("unread", None),
+    ("clean", None),
+    ("clean", "success"),
+)
+SECOND_LIST = tuple(product(("clean", "unread"), RESULTS))
+
+
+def test_over_successive_heads_a_late_list_check_goes_with_no_older_row() -> None:
+    """A row of the first list fails, then over two heads the check of the second one, of which the hub never knows a
+    row: as long as the row may fail its cause goes on with that check as a late one, and then the check has its own."""
+    heads = list(product(FIRST_LIST, SECOND_LIST))
+    start = Held("rows", "list_check_failed", ago(40), (Entry(ROW.list, "old"),), ("heavy results",))
+    for way in product(heads, repeat=2):
+        held, late = start, False
+        for (read, result), (other, second) in way:
+            listed = ((ROW.list, read, "heavy results", result), ("response-times", other, "times", second))
+            checks = [run("types"), *(status(name, said) for _list, _read, name, said in listed if said is not None)]
+            entries = [Entry(ROW.list, "old")] if read == "old" else []
+            known = frozenset(name for name, seen, _check, _said in listed if seen != "unread")
+            found = judge(*checks, rule=RULE, held=[held], entries=entries, known=known)
+            assert found is not None, way
+            late = second == "failure" or (late and second is None)
+            goes_on = "rows" in found.on | {one.kind for one in found.kept}
+            assert goes_on is (read != "clean"), way
+            after = stored(Facts("develop", SEEN, checks, held=[held]), found).get("rows")
+            named = ("times",) if late else ()
+            if not goes_on:
+                assert (() if after is None else (*after.checks, *after.late_checks)) == named, way
+                assert after is None or after.entries == (), way
+                break
+            assert after is not None, way
+            assert (after.entries, after.late_checks) == (start.entries, named), way
+            held = after
 
 
 @pytest.mark.parametrize(

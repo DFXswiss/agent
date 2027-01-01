@@ -15,7 +15,8 @@
     ["pulls", "ARRAY"],
     ["pulls_unnamed", "integer"],
     ["checks", "ARRAY"],
-    ["before_lists", "boolean"]
+    ["before_lists", "boolean"],
+    ["late_checks", "ARRAY"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

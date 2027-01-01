@@ -15,7 +15,8 @@
 -- `unjudged` counts the heads between those two that say nothing about it; `pulls` is null where the hub does not know
 -- what lies between them, and `pulls_unnamed` counts the heads there whose pull request it does not know. Where no
 -- commit brought the cause, `pulls` is empty, whether or not the hub knows a commit without it. `before_lists` says that
--- the checks named the cause on a head without the statuses of the lists (`lists_after_checks` below).
+-- the checks named the cause on a head without the statuses of the lists (`lists_after_checks` below). `late_checks` are
+-- the checks of a list that failed beside a cause `rows` and did not come with it.
 --
 -- `core_branch_rule` says what the check names of a repository mean, as a setting and no constant: the two commit
 -- statuses that judge the lists of test runs and response times, the branches they are judged on, the checks that turn
@@ -73,6 +74,7 @@ CREATE TABLE hub.core_branch_red_cause (
   pulls_unnamed  integer     NOT NULL CHECK (pulls_unnamed >= 0),
   checks         text[]      NOT NULL DEFAULT '{{}}' CHECK (cardinality(checks) <= 200),
   before_lists   boolean     NOT NULL DEFAULT false,
+  late_checks    text[]      NOT NULL DEFAULT '{{}}' CHECK (cardinality(late_checks) <= 200),
   -- pull requests are named only between two known commits
   CHECK (COALESCE(cardinality(pulls), 0) = 0 OR last_good_sha IS NOT NULL)
 );
