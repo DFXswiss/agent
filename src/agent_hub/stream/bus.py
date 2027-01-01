@@ -173,7 +173,7 @@ def tell(connection: psycopg.Connection[Any], item: Published) -> None:
     connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, encode(NO_INSTANCE, item)))
 
 
-Connect =Callable[..., psycopg.Connection[Any]]
+Connect = Callable[..., psycopg.Connection[Any]]
 
 
 class Bus:
