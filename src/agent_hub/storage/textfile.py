@@ -39,8 +39,8 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_pulls_read_failures_total` | counter | `code` (a failed read of the hub's pull reader, ADR-1316 P5) |
 | `agent_hub_pull_facts_waiting` | gauge | - (open heads whose facts of auto-merge are older than their change) |
 | `agent_hub_pull_facts_wait_seconds` | gauge | - (how long the oldest of them waits, `agent_hub.pulls.metrics.Facts`) |
-| `agent_hub_pull_facts_lag_seconds` | histogram | - (from a change of an open head to the build of its facts) |
-| `agent_hub_pull_facts_late_total` | counter | - (builds taken more than 120 s after the change) |
+| `agent_hub_pull_facts_lag_seconds` | histogram | - (from a change of an open head to its kept facts) |
+| `agent_hub_pull_facts_late_total` | counter | - (facts kept more than 120 s after the change) |
 | `agent_hub_pull_facts_failing` | gauge | - (open heads whose last build failed, nothing changed since) |
 | `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
 | `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over their maximum) |
