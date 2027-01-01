@@ -513,6 +513,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_row", ORG_ROWS),
     TableRule("measuring_setting", ORG_ROWS),
     TableRule("measuring_night", ORG_ROWS),
+    # the repairs of the red branches, their orders to tasks and who owns new ones (ADR-4983): after the causes, the
+    # measuring runs and the tasks they name (foreign keys)
+    TableRule("core_branch_repair", ORG_ROWS),
+    TableRule("core_branch_repair_order", ORG_ROWS),
+    TableRule("core_branch_repair_owner", ORG_ROWS),
     # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
     TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
@@ -1017,6 +1022,11 @@ EXCLUDED: Mapping[str, str] = {
         "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
+    "core_repo_worked": (
+        "when a pass last worked out every open pull request of a core repository (migration"
+        " 20270101172000_core_repo_worked), derived: the restored hub's job coordinator.next_steps writes it again"
+        " within seconds"
+    ),
     "core_pull_figure": (
         "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
         " coordinator.next_steps counts them again within seconds"
@@ -1271,6 +1281,11 @@ EXCLUDED: Mapping[str, str] = {
         "up to which transition the job notifications.wake_steps looked for the ends of subagents nobody told"
         " (migration 20270101012500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
         " looks back an hour, so a restored hub does"
+    ),
+    "device_ping_turn": (
+        "which pings left out of a device's full page the device state shows it now (migration"
+        " 20270101180000_device_ping_turn), a position of the hub per device: no org's data; without a row a round"
+        " through all waiting pings begins, so a restored hub loses none"
     ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"

@@ -119,6 +119,9 @@ def test_the_search_finds_what_the_list_cuts(watch: Watch) -> None:
         assert found["summary"]["total"] == 4  # of all items: no request counts the hits
     both = browser.post(SEARCH, json={"q": "nothing", "order": "kind", "kinds": ["probe"], "states": [], "rules": []})
     assert len(both.json()["items"]) == 4
+    write(watch.hub, [item("seventh", GREEN, now, name="Rack", value={"reasons": [], "number": 7})])
+    label = browser.post(SEARCH, json={"q": "Rack · no. 7", "numbered": "Rack 7"})
+    assert [row["key"] for row in label.json()["items"]] == ["seventh"]
 
 
 @pytest.mark.parametrize(
@@ -129,6 +132,10 @@ def test_the_search_finds_what_the_list_cuts(watch: Watch) -> None:
         ({"q": "  "}, "/q"),
         ({"q": "a\n"}, "/q"),
         ({"q": "a" * 129}, "/q"),
+        ({"q": "a", "numbered": None}, "/numbered"),
+        ({"q": "a", "numbered": ""}, "/numbered"),
+        ({"q": "a", "numbered": "a 7\n"}, "/numbered"),
+        ({"q": "a", "numbered": "a" * 128 + "7"}, "/numbered"),
         ({"q": "a", "order": "name"}, "/order"),
         ({"q": "a", "limit": 0}, "/limit"),
         ({"q": "a", "limit": store.LISTED_MAX + 1}, "/limit"),

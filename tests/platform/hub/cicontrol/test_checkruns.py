@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.cicontrol import PLAN_JOB, STATUSES_JOB, checkruns, jobs, lead, statuses, store, texts
+from agent_hub.cicontrol import LINKS_JOB, PLAN_JOB, STATUSES_JOB, checkruns, jobs, lead, statuses, store, texts
 from agent_hub.ciplace import jobs as places
 from agent_hub.ghmirror import cireports
 from agent_hub.measuring.writer import NotWritten
@@ -211,6 +211,7 @@ def test_checks_that_began_while_a_pass_wrote_that_they_wait_are_shown_running(
 
     jobs.plan(scene.context)
     places.run(scene.context)
+    scene.bases()
     jobs.links(scene.context)
     with monkeypatch.context() as patch:
         patch.setattr(statuses, "_every_due", read)
@@ -354,7 +355,7 @@ def test_a_plan_that_changed_something_wakes_the_reports(scene: Scene, monkeypat
     assert woken == [STATUSES_JOB]
     jobs.plan(scene.context)
     assert woken == [STATUSES_JOB]
-    assert {job.name for job in jobs.JOBS if job.wakeable} == {PLAN_JOB, STATUSES_JOB}
+    assert {job.name for job in jobs.JOBS if job.wakeable} == {LINKS_JOB, PLAN_JOB, STATUSES_JOB}
 
 
 # -- one head's failure ------------------------------------------------------------------------------------------------

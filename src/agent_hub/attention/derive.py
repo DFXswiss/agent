@@ -95,7 +95,8 @@ record of rule 2b (ADR-4759):
    `blocked/pulls_unheard`; a task whose instruction waits for a suspended subagent until a used-up model quota is free
    and whose state names no wait for it (`Inputs.instruction_until`) → `blocked/quota_wait` (ref: the main session)
    with that time; a task whose main session the hub could not wake for the end of a step it waited for
-   (`Inputs.wake_undelivered`, ADR-4685: the hub's attempts are used up and the session began no turn since) →
+   (`Inputs.wake_undelivered`, ADR-4685: the hub's attempts are used up, nothing proves since that the session was told
+   and it began no turn since but those of the platform's prompts) →
    `blocked/wake_undelivered` (ref: the main session); a task whose live main session is being woken for the end of a
    step (`Inputs.wake_since`, ADR-4685: the hub's attempts still run) → `blocked/wake_pending` (ref: the main session),
    or `blocked/wake_unknown` while the session's device is offline or retired, since nobody knows then what the session
@@ -431,8 +432,8 @@ RESTING: frozenset[Outcome] = frozenset({(DONE, IDLE), ENDED_EARLY, *((BLOCKED, 
 """The records of `RESTS`."""
 WAKE_UNDELIVERED: Outcome = (BLOCKED, "wake_undelivered")
 """Rule 6 (ADR-4685): a step the idle task waited for ended, and the hub could not wake its main session for it within
-its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping. The next turn of the session ends
-it."""
+its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping. A late acknowledgement, a read of the
+step or the next turn that no prompt of the platform began ends it."""
 WAKE_PENDING: Outcome = (BLOCKED, "wake_pending")
 """Rule 6 (ADR-4685, KONZEPT E-106): a step the idle task waited for ended, and the hub is waking its main session for
 it. No agent works yet and the task is not finished: a wait of its own, which ends when the session's device confirms
@@ -884,8 +885,8 @@ class Inputs:
     unsaved: str | None = None
     """What a close of the idle task that rested as long may lose, one of `UNSAVED` (rule 6, ADR-4681 section 8)."""
     wake_undelivered: bool = False
-    """The hub gave up waking the main session for the end of a step, and the session began no turn since (ADR-4685,
-    rule 6)."""
+    """The hub gave up waking the main session for the end of a step, nothing proves that it was told, and it began no
+    turn since but those of the platform's prompts (ADR-4685, rule 6)."""
     wake_since: datetime | None = None
     """Since when the hub is waking the live main session: the end of the oldest step whose wake its device has not
     confirmed (ADR-4685, rule 6), None while it is not."""

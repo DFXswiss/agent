@@ -181,7 +181,9 @@ What existed before this decision:
   The first of these that applies decides it: with the proof of the hub's facts it ends `merged`; with a cancel mark it waits for those facts (`S` in the table below), at every attempt; else it returns to `queued` with the reason `read_failed` and is taken again after the same wait, and after three attempts it ends `failed` with `read_failed`.
 - When that read cannot begin because the hub does not know the repository scope yet (`scope_unknown`, after a restart), the request returns to `queued` without an attempt and keeps the reason `unclear` or `read_failed` it waited with; every other reason becomes `writer_unavailable`.
   So a restart of the hub during an outage does not turn its end into `attempts_exhausted`, which counts against the head.
-- The last counted attempt names the end: two drops of the merge queue and then one failed read end with `read_failed`.
+- A request whose worker stopped while it ran (its lease ran out) keeps the reason `unclear` or `read_failed` it waited with as well, with one more attempt (`executor._EXPIRED`).
+  Without such a reason it waits with `lease_expired`: the stopped worker recorded nothing, so the hub cannot know more.
+- The last counted attempt the hub learned something from names the end: two drops of the merge queue and then one failed read end with `read_failed`.
 - An end with `unclear` or `read_failed` says nothing about the head, so auto-merge does not count it and orders the head again (`requests.PASSING_ENDS`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10 point 6).
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
   Amended after Review 2 of #4187 at 515e2272 ([E-93](../KONZEPT.md#e-93) points 3 and 8): no refusal reads GitHub, neither where no write was sent nor after one.
@@ -220,7 +222,7 @@ What existed before this decision:
   The states: `W` waits `queued` with `merge_unconfirmed` or `merge_unconfirmed_workflows` (the rows above); `S` is `W` that a cancel marked.
   `P` is the request of a person's own account (ADR-3726) that took the place of `S` or of another `P` and carries their uncertainty on (`unconfirmed_at`), its act not written.
   `P+c` is `P` that a cancel marked; `Pw` is `P` whose act was written, with GitHub's answer.
-  `L` is an ordinary request of the executor whose lease was taken back after its worker stopped (`lease_expired`, an attempt counted), or that went back after another attempt (an unclear answer, a failed read): GitHub may have merged it before the worker recorded that.
+  `L` is an ordinary request of the executor whose lease was taken back after its worker stopped (`lease_expired`, or the `unclear` or `read_failed` it waited with; an attempt counted), or that went back after another attempt (an unclear answer, a failed read): GitHub may have merged it before the worker recorded that.
   `R` is a running request of the executor that a cancel marked while it ran and whose worker stopped before its lease was taken back.
   The wait is 600 seconds: from `unconfirmed_at` for `W`, `S` and `P+c` (`executor.CONFIRM_SECONDS`, `personacts.settle.UNCLEAR`), from GitHub's answer for `Pw` (`settle.UNCLEAR`, `settle.CONFIRM` after a reported merge).
   Proof is the hub's own facts of a merge at exactly the pinned head with its merge commit ([E-93](../KONZEPT.md#e-93)): the reader's row of the pull request merged at that head and the mirror's merge commit for that same head; a merge commit the mirror names for another head is no proof (note 7).

@@ -1045,9 +1045,15 @@ class Remote:
         for child_id, (ended_child, instruction_id) in list(self.closing.items()):
             if not self._end_settled(ended_child):
                 continue
-            del self.closing[child_id]
             self.line(f"end_settled child_session_id={child_id} state={ended_child.state}")
-            await self._ping(ended_child, f"{child_id}:end", instruction_id)
+            try:
+                await self._ping(ended_child, f"{child_id}:end", instruction_id)
+            except Exception as exc:
+                # the store did not answer, so nothing was told and the end is not marked as pinged: it stays in
+                # `closing`, and the next tick tells it; the ends of the other children go on
+                self.line(f"end_ping_failed child_session_id={child_id} error={type(exc).__name__}")
+                continue
+            self.closing.pop(child_id, None)
 
     async def _restore(self, conn: AsyncConnection[Any]) -> list[tuple[RemoteChild, str]]:
         """The end pings that a former daemon may not have sent: `reconcile` recorded the end in the store, but
@@ -1130,7 +1136,8 @@ class Remote:
         suspended parent (`released`). The ID an end is first told with is kept in the child's row before the ping goes
         out (`remote_child.end_ping`), and every later ping of that end repeats it, also by a later daemon
         (`_restore`): so a repeat is dropped as one, and an end told under its last turn's ID is not told again as a
-        release once that ping is stored."""
+        release once that ping is stored. A store that fails before that ID is kept raises, with the key not marked as
+        pinged: `tick` leaves the end in `closing` and tries it again."""
         from agent_runner.subagents.controller import ping_id as child_ping_id  # noqa: PLC0415 - imports this module
         from agent_runner.subagents.turns import ping_id, released_ping_id  # noqa: PLC0415 - turns uses this module
 
@@ -1155,7 +1162,6 @@ class Remote:
                 told = turn in self.told or await _turn_stored(conn, child, instruction_id, found)
         if parent is None or parent.state in FINAL:
             return
-        self.pinged.add(key)
         if chosen is not None:
             # the end was told before, by this daemon or a former one: the same ID again, whatever the memory and the
             # stored pings say now - the end's own ping may be the one stored under its last turn's ID
@@ -1167,6 +1173,8 @@ class Remote:
         if end and chosen is None:
             async with self.env.transaction() as conn:
                 await conn.execute(_KEEP_END, (found, child.session_id))
+        # only now: a write above that failed leaves the key unpinged, and `tick` keeps the end pending for it
+        self.pinged.add(key)
         try:
             ping = FinishedPing(child.parent_id, child.session_id, found, wake=not moved)
             await self.c.notify(self.env.context, ping)

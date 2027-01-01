@@ -20,7 +20,6 @@ from agent_runner.metrics import outbox
 from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as metrics_workvm
 from agent_runner.metrics.workvm import GIB, WorkvmEntry, entries
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import jobs, work_cap
 from agent_runner.workvm.manager import CI_SCOPE, RUN_SCOPE, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -36,14 +35,12 @@ SHA = "e" * 40
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     async def host_values(_tools: Any, _instances: Any) -> dict[str, Any]:
         return {}
 
     monkeypatch.setattr(metrics_vm, "host_values", host_values)
-    return World(dsn=runner_dsn, tmp=tmp_path)
+    return World(dsn=migrated_dsn, tmp=tmp_path)
 
 
 def test_each_work_vm_names_its_assignment_while_the_hub_takes_it(world: World) -> None:
