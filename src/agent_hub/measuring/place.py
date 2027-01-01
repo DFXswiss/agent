@@ -394,8 +394,8 @@ def place_waiting(context: Any) -> int:
     with transaction(context.pool) as connection:
         now = context.clock()
         settled = store.settle(connection, now)
-        store.give_up(connection, now)  # also a job `settle` made for a run past its last limit
-        for org_id in store.ended(connection, now) if settled else ():
+        given_up = store.give_up(connection, now)  # also a job `settle` made for a run past its last limit
+        for org_id in store.ended(connection, now) if settled or given_up else ():
             told.run(effects, org_id)
         jobs = store.waiting(connection, PER_PASS, now - timedelta(seconds=refusal_hold()), renewal.urgent(now))
     effects.flush()
@@ -422,8 +422,4 @@ def place_waiting(context: Any) -> int:
             continue
         count += 1
         _tell([placement.device_id])
-        if urgent:
-            effects = Effects()
-            told.rows(effects, job.org_id)  # a stored row may have waited for this VM
-            effects.flush()
     return count

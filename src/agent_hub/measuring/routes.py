@@ -46,7 +46,7 @@ from agent_hub.events import views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.measuring import orders, plan, read, renewal, settings, sources, store, told
-from agent_hub.measuring.rules import MAX_ROWS, MOVED
+from agent_hub.measuring.rules import MAX_ROWS, MOVED, NO_ORDER
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
 from agent_hub.sessions.effects import Effects
@@ -305,12 +305,12 @@ async def start_job(id: str, body: JobStart, context: Context, principal: Active
             moved.append(source["state"] == sources.WAITING)  # the first request of a VM is answered so
             return {"order": None, "sources": source}
         claimed = store.claim(connection, placement, claim, now)
-        if claimed is None:
-            moved.append(True)  # a runner that restarted lost its VM
+        if claimed is None or claimed == "lost":
+            moved.append(claimed == "lost")  # a runner that restarted lost its VM; a stale placement changed nothing
             return {"order": None}
         order = orders.order(connection, placement.job_id, first=claimed == "first")
         if order is None:
-            store.refused(connection, placement, "no_order", now)
+            store.refused(connection, placement, NO_ORDER, now)
         return {"order": order}
 
     moved: list[bool] = []

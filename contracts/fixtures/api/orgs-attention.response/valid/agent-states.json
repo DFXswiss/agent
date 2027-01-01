@@ -52,11 +52,20 @@
         "main_session_id": "01930032-0000-7000-8000-000000000032",
         "title_event_id": null,
         "pr_links": 0,
-        "pr_open": 0
+        "pr_open": 0,
+        "waits": [
+          {
+            "cause": "queued",
+            "since": "2026-11-21T12:00:00.000Z",
+            "until": null,
+            "session_id": null,
+            "operation_id": null
+          }
+        ]
       },
       "attention": {
         "task_id": "01930012-0000-7000-8000-000000000012",
-        "category": "working",
+        "category": "pending",
         "reason": "queued",
         "ref_kind": null,
         "ref_id": null,
@@ -67,9 +76,9 @@
         "updated_at": "2026-11-21T12:00:00.000Z",
         "agent_state": "starting",
         "since_kind": "starting",
-        "overview": "working",
-        "situation": "working",
-        "work_state": "working",
+        "overview": "pending",
+        "situation": "pending",
+        "work_state": "pending",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
@@ -320,10 +329,11 @@
         "ref_kind": "session",
         "ref_id": "01930051-0000-7000-8000-000000000051",
         "since": "2026-11-21T12:00:00.000Z",
-        "seq": 1,
+        "seq": 2,
         "subagents_total": 0,
         "subagents_active": 0,
         "updated_at": "2026-11-21T12:00:00.000Z",
+        "pulls_unfinished": true,
         "agent_state": "failed",
         "since_kind": "blocked",
         "overview": "no_agent",
@@ -380,8 +390,8 @@
         "org_id": "01930001-0000-7000-8000-000000000001",
         "wg_id": "01930002-0000-7000-8000-000000000002",
         "owner_id": "0193000a-0000-7000-8000-00000000000a",
-        "state": "working",
-        "state_reason": null,
+        "state": "pending",
+        "state_reason": "quota_wait",
         "created_at": "2026-11-21T12:00:00.000Z",
         "state_at": "2026-11-21T12:00:00.000Z",
         "last_activity_at": "2026-11-21T12:00:00.000Z",
@@ -389,7 +399,16 @@
         "main_session_id": "01930040-0000-7000-8000-000000000040",
         "title_event_id": null,
         "pr_links": 0,
-        "pr_open": 0
+        "pr_open": 0,
+        "waits": [
+          {
+            "cause": "quota_wait",
+            "since": "2026-11-21T12:00:00.000Z",
+            "until": "2026-11-21T14:00:00.000Z",
+            "session_id": "01930040-0000-7000-8000-000000000040",
+            "operation_id": null
+          }
+        ]
       },
       "attention": {
         "task_id": "01930020-0000-7000-8000-000000000020",
@@ -529,6 +548,98 @@
         "org_id": "01930001-0000-7000-8000-000000000001",
         "wg_id": "01930002-0000-7000-8000-000000000002",
         "owner_id": "0193000a-0000-7000-8000-00000000000a",
+        "state": "pending",
+        "state_reason": "test_vm",
+        "created_at": "2026-11-21T12:00:00.000Z",
+        "state_at": "2026-11-21T12:00:00.000Z",
+        "last_activity_at": "2026-11-21T12:00:00.000Z",
+        "closed_at": null,
+        "main_session_id": "01930031-0000-7000-8000-000000000031",
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0,
+        "waits": [
+          {
+            "cause": "test_vm",
+            "since": "2026-11-21T12:00:00.000Z",
+            "until": null,
+            "session_id": "01930031-0000-7000-8000-000000000031",
+            "operation_id": "01930041-0000-7000-8000-000000000041"
+          }
+        ]
+      },
+      "attention": {
+        "task_id": "01930024-0000-7000-8000-000000000024",
+        "category": "pending",
+        "reason": "test_vm",
+        "ref_kind": null,
+        "ref_id": null,
+        "since": "2026-11-21T12:00:00.000Z",
+        "seq": 1,
+        "subagents_total": 0,
+        "subagents_active": 0,
+        "updated_at": "2026-11-21T12:00:00.000Z",
+        "agent_state": "waits",
+        "since_kind": "waits",
+        "overview": "pending",
+        "situation": "pending",
+        "work_state": "pending",
+        "next_action": null,
+        "waits_for": "0193000a-0000-7000-8000-00000000000a"
+      }
+    },
+    {
+      "task": {
+        "task_id": "01930025-0000-7000-8000-000000000025",
+        "org_id": "01930001-0000-7000-8000-000000000001",
+        "wg_id": "01930002-0000-7000-8000-000000000002",
+        "owner_id": "0193000a-0000-7000-8000-00000000000a",
+        "state": "unknown",
+        "state_reason": "device_silent",
+        "created_at": "2026-11-21T12:00:00.000Z",
+        "state_at": "2026-11-21T12:00:00.000Z",
+        "last_activity_at": "2026-11-21T12:00:00.000Z",
+        "closed_at": null,
+        "main_session_id": "01930031-0000-7000-8000-000000000031",
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0,
+        "waits": [
+          {
+            "cause": "device_silent",
+            "since": "2026-11-21T12:00:00.000Z",
+            "until": null,
+            "session_id": "01930031-0000-7000-8000-000000000031",
+            "operation_id": null
+          }
+        ]
+      },
+      "attention": {
+        "task_id": "01930025-0000-7000-8000-000000000025",
+        "category": "unknown",
+        "reason": "device_silent",
+        "ref_kind": null,
+        "ref_id": null,
+        "since": "2026-11-21T12:00:00.000Z",
+        "seq": 1,
+        "subagents_total": 0,
+        "subagents_active": 0,
+        "updated_at": "2026-11-21T12:00:00.000Z",
+        "agent_state": "unknown",
+        "since_kind": "unknown",
+        "overview": "unknown",
+        "situation": "unknown",
+        "work_state": "unknown",
+        "next_action": null,
+        "waits_for": "0193000a-0000-7000-8000-00000000000a"
+      }
+    },
+    {
+      "task": {
+        "task_id": "01930026-0000-7000-8000-000000000026",
+        "org_id": "01930001-0000-7000-8000-000000000001",
+        "wg_id": "01930002-0000-7000-8000-000000000002",
+        "owner_id": "0193000a-0000-7000-8000-00000000000a",
         "state": "idle",
         "state_reason": null,
         "created_at": "2026-11-21T12:00:00.000Z",
@@ -541,7 +652,7 @@
         "pr_open": 1
       },
       "attention": {
-        "task_id": "01930024-0000-7000-8000-000000000024",
+        "task_id": "01930026-0000-7000-8000-000000000026",
         "category": "blocked",
         "reason": "pulls_unheard",
         "ref_kind": "session",

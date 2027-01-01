@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 
 SCRIPT = Path(__file__).resolve().parents[2] / "docs" / "platform" / "measurements" / "device-load" / "measure.py"
 
@@ -141,7 +141,7 @@ def test_an_owner_keeps_its_longest_single_statement_and_pipeline_wait(load: Mod
     assert owner.__dict__[load.LONGEST][0] == 0.030
     assert timing.TIMINGS.failures == 0  # the hub's own measurement went on: what the script hangs on it takes its call
     [kept] = [found for found in timing.TIMINGS.snapshot().statements if found.shape.text.startswith("UPDATE")]
-    assert kept.limit == timing.maximum.statement_seconds("POST", "/v1/device/outbox")  # with the maximum it named
+    assert kept.limit == maximum.statement_seconds("POST", "/v1/device/outbox")  # with the maximum it named
 
 
 def test_the_control_notes_each_device_request_with_its_longest_statement(

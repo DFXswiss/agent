@@ -27,13 +27,14 @@ SIGNAL = "measuring.rows"
 
 class Event(NamedTuple):
     """An event of an organization, or of every one (`org_id` None). With `repo_id` and `number` it is a pull request,
-    which counts only when such a row rests on it; `unread` counts only while such a row waits for the lists of develop.
-    Every other event always counts."""
+    which counts only when such a row rests on it; `unread` counts only while such a row waits for the lists of develop,
+    `vm` only while one waits for a VM. Every other event always counts."""
 
     org_id: UUID | None
     repo_id: UUID | None = None
     number: int | None = None
     unread: bool = False
+    vm: bool = False
 
 
 class Told:

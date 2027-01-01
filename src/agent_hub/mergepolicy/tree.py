@@ -691,7 +691,7 @@ DRIVER_WAITS = (
     "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
     "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
     "review2_unread", "silent", "person_merge", "earlier_open", "heavy_queue", "base_red", "session_asked",
-    "review_waits_device", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
+    "review_waits_device", "review_refused", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")

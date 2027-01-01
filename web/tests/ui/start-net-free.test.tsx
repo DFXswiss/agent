@@ -399,6 +399,9 @@ describe('the start page of net free', () => {
       `/o/${t.org}/tasks/all?org=${t.org}&work_state=working`,
       `/o/${t.org}/tasks/all?org=${t.org}&work_state=noagent`,
       `/o/${t.org}/tasks/all?org=${t.org}&done_today=1`,
+      // the line below the tiles: what goes on by itself and what is not known
+      `/o/${t.org}/tasks/all?org=${t.org}&work_state=pending`,
+      `/o/${t.org}/tasks/all?org=${t.org}&work_state=unknown`,
       `/o/${t.org}/situation?show=steps`,
       // "Waiting for you": the reader's tasks that wait or wait for the merge
       `/o/${t.org}/tasks?org=${t.org}&mine=1&overview=waiting`,

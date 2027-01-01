@@ -1098,7 +1098,7 @@ The two routes with the filter Platform name no repository and stay as they are.
 | `GET /device/core-pulls/{pull}` | `contexts/routes.py:1047` | title, branches, checks | Device |
 | `GET /device/core-reviews/{owner}/{name}/{head}` | `contexts/routes.py:1088` | reviews of a head | Device |
 | `GET /device/core-local-ci/{pull}` | `contexts/routes.py:1015` | head and records of local checks | Device |
-| `GET /device/core-writer/{owner}/{name}` | `contexts/routes.py:1186` | the company account that writes the repository | Device |
+| `GET /device/core-writer/{owner}/{name}` | `contexts/routes.py:1229` | the company account that writes the repository | Device |
 | `GET /device/pr-watch` | `contexts/routes.py:481` | watched pull requests and names of core repositories | Device |
 | `GET /device/pr-links/{wg}/{epoch}/{tag}` | `contexts/routes.py:468` | link with outcome, body sealed | Device |
 | `GET /device/ci-starts` | `cistart/routes.py:141` | repository, number, head, checks | Device |

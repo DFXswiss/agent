@@ -41,12 +41,12 @@ _RESTS = (
     " OR EXISTS (SELECT FROM hub.entry_repair WHERE repo_id = %(repo)s AND number = %(number)s)"
 )
 """Whether a pull request is one of a measuring run or the named repair of a row."""
-_UNREAD = (
+_NAMED = (
     "SELECT EXISTS (SELECT FROM hub.measuring_setting WHERE org_id = %s AND jsonb_path_exists(given_up,"
-    " '$.rows[*].reason ? (@ == $unread || @ == $refused)',"
-    " jsonb_build_object('unread', %s::text, 'refused', %s::text)))"
+    " '$.rows[*].reason ? (@ == $one || @ == $other)',"
+    " jsonb_build_object('one', %s::text, 'other', %s::text)))"
 )
-"""Whether a stored row waits for lists the hub does not hold."""
+"""Whether a stored row has one of two reasons."""
 
 
 class Look(NamedTuple):
@@ -73,7 +73,7 @@ def _missed(kept: Sequence[Any], rows: Sequence[Any], earlier: Sequence[Any], un
     """How many rows changed since they were stored for another reason than the time: what is known now already gave
     another answer when the hub last looked (`earlier`) than the one stored, however long ago that was. A row that waits
     for the lists of one of the repositories `unread`, which the hub still held then, is none of them: the push that
-    took them away brings no event, as the hub reads them again at once. Nor is one whose VM no device took: that begins
+    took them away brings no event, as the hub reads them again at once. Nor is one whose VM is not there: that begins
     with the time alone (`renewal.PATIENT`), also when a device gave the VM back."""
     before, after, then = _named(kept), _named(rows), _named(earlier)
     begun = {
@@ -120,7 +120,9 @@ def _counts(connection: store.Connection, event: told.Event) -> bool:
     if event.number is not None:
         found = connection.execute(_RESTS, {"repo": event.repo_id, "number": event.number}).fetchone()
     elif event.unread:
-        found = connection.execute(_UNREAD, (event.org_id, plan.LISTS_NOT_READ, plan.LISTS_REFUSED)).fetchone()
+        found = connection.execute(_NAMED, (event.org_id, plan.LISTS_NOT_READ, plan.LISTS_REFUSED)).fetchone()
+    elif event.vm:
+        found = connection.execute(_NAMED, (event.org_id, rules.NOT_PLACED, rules.NOT_PLACED)).fetchone()
     else:
         return True
     assert found is not None
@@ -150,7 +152,8 @@ class Passes:
             raise
         if sweep:
             self.swept_at = now
-        self._report(told_of, now)
+        # a sweep may have stored what a VM changed before its event came, which then finds no such row any more
+        self._report(told_of | {event.org_id for event in events if event.org_id and event.vm}, now)
         for org_id in sorted(every | told_of):
             self._derive(context, org_id, sweep=sweep, announced=org_id in told_of)
         return len(every | told_of)
@@ -184,6 +187,15 @@ class Passes:
 
 
 PASSES = Passes()
+
+
+def moved(context: Any, job: UUID) -> None:
+    """The VM of a job is there, ended or was lost, and that is committed (`agent_hub.measuring.signals`): the next pass
+    takes the rows off the page that waited for it."""
+    with transaction(context.pool) as connection:
+        found = connection.execute("SELECT org_id FROM hub.measuring_job WHERE id = %s", (job,)).fetchone()
+    if found is not None:
+        told.announce([told.Event(found[0], vm=True)])
 
 
 def run_job(context: Any) -> int:

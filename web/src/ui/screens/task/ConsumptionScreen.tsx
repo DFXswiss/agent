@@ -15,6 +15,7 @@ import {
 import { rowModel } from '../../../core/chat/claude';
 import '../../../core/i18n/lazy/consumption';
 import '../../../core/i18n/lazy/watching';
+import { shownState } from '../../../core/sessions/shown';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { FullListPage } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
@@ -131,8 +132,8 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
   const name = useServedName(blocks);
   const now = useNow(true, 60_000);
   const items = useMemo(
-    () => rows.map((session): SessionItem => ({ kind: 'session', row: session, name, now })),
-    [rows, name, now],
+    () => rows.map((session): SessionItem => ({ kind: 'session', row: session, task: row.task_id, name, now })),
+    [rows, row.task_id, name, now],
   );
   const sorts = useListSorts(items, itemKey, { given: 'newest', back: true }, list.paging);
   // the search covers what the row says of the session: its role, its ID, its model and its state
@@ -142,7 +143,7 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
       session.sessionId,
       rowModel(session, t('consumption.model.none')),
       session.modelId ?? '',
-      t(`task.state.${session.state}`),
+      t(`task.state.${shownState(session)}`),
     ].join(' ');
   const testId = 'task.consumption.sessions.page';
   return (

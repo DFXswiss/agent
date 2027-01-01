@@ -1189,10 +1189,7 @@ class Reader:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
                 continue
             try:
-                if found.text is None or found.cut:
-                    raise lists.ListUnreadable("too_large" if found.cut else "unreadable")
-                kind = item.spec.list
-                rows = lists.parse(kind, lists.texts(kind, found.text, found.entries, found.production))
+                rows = lists.read(item.spec.list, found.text, found.entries, found.production, cut=found.cut)
             except lists.ListUnreadable as error:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:

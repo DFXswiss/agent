@@ -23,7 +23,9 @@
     ["text_again_at", "timestamp with time zone"],
     ["stands_since", "timestamp with time zone"],
     ["stands_at", "timestamp with time zone"],
-    ["stands_why", "text"]
+    ["stands_why", "text"],
+    ["stands_failed", "text"],
+    ["stands_failed_at", "timestamp with time zone"]
   ],
   "indexes": [
     "(repo_id) WHERE (ended_at IS NULL)",
@@ -35,7 +37,7 @@
   ],
   "closed": [
     ["state", ["listing", "measuring", "entering", "publishing", "done", "failed", "stopped"]],
-    ["stands_why", ["not_planned", "not_published", "no_task", "no_device", "not_started", "not_placed", "vm_silent", "unknown"]]
+    ["stands_why", ["not_planned", "not_published", "no_task", "no_device", "no_order", "not_started", "not_placed", "vm_silent", "unknown"]]
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -47,8 +49,9 @@
       "since 20261226190000_measuring_placements, `beside` and `beside_heads` since 20261227073000_measuring_sources,",
       "`follows_sha` and `text_base` since 20261230155500_measuring_refresh, `text_sha` and `open_text`, the text the",
       "hub makes from the names, results and times of its own rows, since 20261230232000_measuring_pull_text,",
-      "`text_again_at`, when that text goes out once more, since 20261231074000_measuring_text_again, and",
-      "`stands_since`, `stands_at` and `stands_why` since 20261231083319_measuring_standstill"
+      "`text_again_at`, when that text goes out once more, since 20261231074000_measuring_text_again,",
+      "`stands_since`, `stands_at` and `stands_why` since 20261231083319_measuring_standstill, and `stands_failed`, the",
+      "kind of an error as a code, and `stands_failed_at` since 20270101113000_measuring_standstill_repairs"
     ],
     "writer": [
       "a run moves from state to state and is never deleted (E-66)"

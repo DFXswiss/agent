@@ -58,6 +58,14 @@ describe('the reads of the measuring runs', () => {
     }
   });
 
+  it('reads since when and by which error the hub cannot write a standstill, also from a hub without it', async () => {
+    const stands_failed = { since: '2026-12-31T03:16:00.000Z', reason: 'check_violation' };
+    const { read } = await served(runPage([runRow(RUN, { stands_failed }), runRow(OLDER)]));
+    expect((await read()).runs.map((run) => run.standsFailed)).toEqual([stands_failed, null]);
+    const broken = await served(runPage([runRow(RUN, { stands_failed: { since: stands_failed.since } })]));
+    await expect(broken.read()).rejects.toMatchObject({ code: 'response_invalid' });
+  });
+
   it('reads the nights without a run, with the page after them', async () => {
     const nights = { nights: [nightRow(OLDER, { repo: null, alias: 'api' })], next_nights_before: OLDER };
     const { t, asked, read } = await served(runPage([], nights));
