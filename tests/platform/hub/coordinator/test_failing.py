@@ -28,6 +28,7 @@ from agent_hub.records import hub_records
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG
+from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_carry import OLD, SCOPE_ON, _observed
 from tests.platform.hub.coordinator.test_carry import ON as CARRY_ON
 from tests.platform.hub.coordinator.test_carry import _context as _reading
@@ -55,7 +56,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _turn,
     comments_decide,
 )
-from tests.platform.hub.coordinator.test_hand_back import PULL, _not_core, _repo, _take_part
+from tests.platform.hub.coordinator.test_hand_back import ELSEWHERE, PULL, _not_core, _repo, _take_part
 from tests.platform.hub.coordinator.test_step_job import _task
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -270,6 +271,83 @@ def test_a_hand_back_that_fails_keeps_no_other_one_from_its_job(
     assert _handed(ops, task).keys() == {first, second}
     [again] = _jobs(ops)
     assert again["id"] == _handed(ops, task)[first]["order"]["id"]
+
+
+def test_a_kept_hand_back_whose_read_fails_stays_and_keeps_no_other_one_from_its_job(
+    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the hub leads, whether anybody works on a kept hand-back is read for each by itself."""
+    core_org(ops.scene.org)
+    lead(ops.desk)
+    task, session = _on(ops)
+    _take_part(ops, task, session, "created", ELSEWHERE)
+    _take_part(ops, task, session, "created", {**ELSEWHERE, "number": 8}, tag=OTHER)
+    _session(ops, session, "idle")
+    now, first, second = _now(ops), store.hand_key(1, TAG), store.hand_key(1, OTHER)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    before = _handed(ops, task)
+    assert before.keys() == {first}
+
+    def broken(connection: Any, *_args: Any, **_values: Any) -> None:
+        connection.execute("SELECT 1 / 0")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_offered_back", broken)
+        _sweep(ops, now + MINUTE)
+    assert _counts(ops, task) == {first: (1, "DivisionByZero")}
+    after = _handed(ops, task)
+    assert after.keys() == {first, second}
+    assert after[first] == before[first]
+    [other] = _jobs(ops)
+    assert other["id"] == after[second]["order"]["id"]
+    _sweep(ops, now + 2 * MINUTE)
+    assert _counts(ops, task) == {}
+    assert _handed(ops, task).keys() == {first, second}
+
+
+def test_a_hand_back_that_dropped_out_stays_while_its_turn_cannot_be_read(
+    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its pull request is merged. Its turn may still run as far as the hub knows, so it holds the next hand-back; once
+    the turn is read, and is over, it drops out and the next one comes."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    _take_part(ops, task, session, "created", ELSEWHERE)
+    _take_part(ops, task, session, "created", {**ELSEWHERE, "number": 8}, tag=OTHER)
+    _session(ops, session, "idle")
+    now, first, second = _now(ops), store.hand_key(1, TAG), store.hand_key(1, OTHER)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    before = _handed(ops, task)
+    assert before.keys() == {first}
+    ops.desk.execute(
+        "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now() WHERE tag = %s", TAG
+    )
+
+    real = store._running
+
+    def broken(connection: Any, state: machine.State, **values: Any) -> bool:
+        if store._delivered(state):  # only the turn of a delivered job is read
+            connection.execute("SELECT 1 / 0")
+        return real(connection, state, **values)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_running", broken)
+        _sweep(ops, now + MINUTE)
+    assert _counts(ops, task) == {first: (1, "DivisionByZero")}
+    assert _handed(ops, task) == before
+    assert _jobs(ops) == []
+    _sweep(ops, now + 2 * MINUTE)
+    assert _counts(ops, task) == {}
+    [other] = _jobs(ops)
+    after = _handed(ops, task)
+    assert after.keys() == {second}
+    assert after[second]["order"]["id"] == other["id"]
 
 
 def test_the_audit_of_a_failing_hand_back_names_its_number(ops: Ops) -> None:
@@ -634,6 +712,26 @@ def test_the_starts_take_turns_once_all_failed_equally_often(ops: Ops, monkeypat
     assert tried == [NEWER, NUMBER] * (failing.LIMIT + 2)
     assert _counts(ops, task) == dict.fromkeys((NEWER_KEY, OLDER_KEY), (failing.LIMIT, "RuntimeError"))
     assert len(_failed_audits(ops)) == 2  # one row each, however long it lasts
+
+
+def test_an_untried_start_keeps_no_failure_of_a_state_that_is_readable_again(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start for the newest one fails, so the older one's is not tried in this pass. Red before: its entry stayed,
+    with the wait of a state nobody could read, though this pass had read it."""
+    task, _session_id, _second = _two(ops)
+    now = _now(ops)
+    _sweep(ops, now)
+    since = format_time(store.in_ms(now))
+    entry = {"count": 2, "error": "KeyError", "since": since, "unreadable_since": since}
+    _keep(ops, task, {**_driver(ops, task), failing.FAILED: {OLDER_KEY: entry}})
+
+    def broken(*_args: Any, **_values: Any) -> Any:
+        raise RuntimeError("an invented failure")
+
+    monkeypatch.setattr(store, "wake", broken)
+    _sweep(ops, now + MINUTE)
+    assert _counts(ops, task) == {NEWER_KEY: (1, "RuntimeError")}
 
 
 def test_a_start_that_fails_keeps_the_job_and_is_tried_again(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

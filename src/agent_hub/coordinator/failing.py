@@ -179,16 +179,16 @@ class Failures:
         return self.now - since > UNREAD_WAIT
 
     def keep(self, key: str) -> None:
-        """What failed for `key` before stays counted: this pass did not try it again."""
-        if key in self.kept:
+        """What failed for `key` before stays counted: this pass did not try it again. Not the entry of a kept
+        state that could not be read: this pass has read it or gone on without it."""
+        if key in self.kept and UNREAD_SINCE not in self.kept[key]:
             self.found.setdefault(key, self.kept[key])
 
     def still(self, key: str) -> None:
         """The state of `key` that was given up is kept as it is stored after this pass too: what failed for it before
         stays counted, and it stays given up, whatever else failed for it in this pass."""
         if self.over(key):
-            self.keep(key)
-            self.found[key] = {**self.found[key], UNREAD_SINCE: self.kept[key][UNREAD_SINCE]}
+            self.found[key] = {**self.found.get(key, self.kept[key]), UNREAD_SINCE: self.kept[key][UNREAD_SINCE]}
 
     def count(self, key: str, error: Exception) -> None:
         """Count the failure `error` of `key`, once a pass."""

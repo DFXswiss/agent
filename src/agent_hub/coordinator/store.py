@@ -86,6 +86,7 @@ and the machine no longer runs.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from bisect import bisect_left, bisect_right
@@ -2169,8 +2170,32 @@ hub started a main session for it (`wake`)."""
 
 def _job(order: machine.Order) -> dict[str, str]:
     """What an audit row names of a job: its kind and the head it is for (gap 2 of the second live test); a hand-back
-    of a pull request the hub keeps no head of names none."""
-    return {"job": order.kind, **({"head": order.head} if order.head else {})}
+    of a pull request the hub keeps no head of names none. A job that comes again on the same head for another cause
+    names its cause (`_cause`)."""
+    cause = _cause(order)
+    return {
+        "job": order.kind,
+        **({"head": order.head} if order.head else {}),
+        **({"cause": cause} if cause is not None else {}),
+    }
+
+
+def _cause(order: machine.Order) -> str | None:
+    """What a job `fix_checks` or `write_back` is for, so that the figures tell a second one for another cause from a
+    doubled one (`agent_hub.coordinator.figures`); None for every other job. A `write_back` names the kind of its write;
+    a `fix_checks` what `machine._red` compares: the rows of the heavy runs or a light check, the findings of a review,
+    the database change notice, and the refused rows by a digest, never by their names."""
+    if order.kind == machine.WRITE_BACK:
+        return order.reason
+    if order.kind != machine.FIX_CHECKS:
+        return None
+    named = [order.reason or "light"]
+    named += ["findings"] if order.findings or order.comment_id is not None else []
+    named += ["notice"] if order.notice else []
+    if order.refused:
+        rows = "\n".join("\t".join(row) for row in sorted(order.refused))
+        named += ["refused", hashlib.sha256(rows.encode()).hexdigest()[:12]]
+    return "_".join(named)
 
 
 def _new(before: machine.Order | None, after: machine.Order | None) -> bool:

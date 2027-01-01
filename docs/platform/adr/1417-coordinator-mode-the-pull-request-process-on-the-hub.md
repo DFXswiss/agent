@@ -830,7 +830,13 @@ This amends the addendum "The hub leads every pull request": what it says for th
   The waits of the whole hub for the budget of GitHub count every identity and organization, so only a platform admin sees them.
   They are never stored with the figures, which every reader of the workgroup gets and the export of its organization holds; each answer to an admin reads them anew.
 - **Errors and what is allowed stand apart.**
-  A job or review that came again on purpose is `repeated` and not `doubled`; a merge a rule of the repository allows before a review is `permitted` and not `skipped`.
+  A job, review or start of checks that came again on purpose is `repeated` and not `doubled`; a merge a rule of the repository allows before a review is `permitted` and not `skipped`.
+- **A merge is judged by what stood when it was merged.**
+  `hub.core_check` keeps one row per name, so a run after the merge hides the one that counted; the figures then read the mirror of GitHub, which keeps every run under its own ID.
+  The history of the rows (`hub.row_history`) has no index by row, so a read there would pass every later change of every check of the hub.
+  Where neither holds how a check stood, the merge is `not_stored` and never guessed.
+- **The audit row names the cause of a job.**
+  A job `fix_checks` or `write_back` can come again on one head for another cause, which is no double; `task.mode_driver` therefore names it as a code (`cause`), with a digest for refused rows and never a name.
 - **The command asks again until its answer is there, and that is no path of an event** (rule [E-105](../KONZEPT.md#e-105)).
   - The rule is about news: whatever alters what a user sees has to appear in the open app within a second, without a timer on the way.
   - Here nothing happened that a user waits to be told: a caller asks a question about the past, and the command waits for the answer to exactly that question.
@@ -873,9 +879,10 @@ This amends the addendum "The hub leads every pull request": what it says for th
   Failures of another kind before that pass, for example statements that ran into their time limit, use up nothing of this wait.
   Then an open pull request goes on without it (`machine.rebuilt`) as if the job of the next missing review had just been delivered, because that review may be running.
   A result the hub holds moves it on at once, and a review is started again only once the run has ended or its longest wait passed, so no review is ordered twice.
-  After a clean Review 1 that review is Review 2, also while a light check runs again, when the unreadable state names a Review 2 of the head or a review of the pull request runs.
+  After a clean Review 1 that review is Review 2, also while a light check runs again, when the unreadable state names a Review 2 of the head or a review of the pull request runs that started after the result of Review 1.
   Without either sign Review 2 waits for the light checks as always.
   A head without a change is observed again (`observe`) and gets no review.
+  So is a new head whose changed files are not counted yet: it waits for the count as every new head does.
   What reads by itself stays: the rounds and their total (ADR-4718), and for the same head its carried reviews, its scope, the hub's own writes, its closing step, its age in the queue for the heavy runs and the time it waited for a red base.
   A job `closing` no session got is lost with the state, so the head does not count as closed and the job comes again.
   Where the hub posts the closing comment itself and that write does not read, the job stays lost, because a second comment could follow.

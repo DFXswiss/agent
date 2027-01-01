@@ -231,7 +231,8 @@ def test_a_review_2_that_may_run_is_not_ordered_again_while_a_light_check_runs_a
     """Red before: the state became the wait for Review 1, whose result was there, so Review 2 was ordered a second time
     once the light check was green again."""
     broken = {"repo": REPO, "number": 7, "head": HEAD, **named}
-    known = facts(leads=True, records=True, helpers_read=True, review1=clean(1), ci="pending")
+    first = clean(1, NOW - timedelta(minutes=10))
+    known = facts(leads=True, records=True, helpers_read=True, review1=first, ci="pending")
     if running:
         known = replace(known, reviewing_since=NOW - timedelta(minutes=9), helper_busy_since=NOW - timedelta(minutes=9))
     found = machine.rebuilt(broken, known, NOW)
@@ -246,6 +247,41 @@ def test_a_review_2_that_may_run_is_not_ordered_again_while_a_light_check_runs_a
     # nor does what the state says of another head count
     other = replace(plain, head=OTHER)
     assert machine.rebuilt({**broken, "step": "review_2"}, other, NOW).step == "review_1"
+
+
+@pytest.mark.parametrize("minutes", [9, 0], ids=["before the result", "with the result"])
+def test_the_helper_of_a_clean_review_1_is_no_review_2_when_the_state_cannot_be_read(minutes: int) -> None:
+    """Review 1 has its result, its helper still runs, and a light check is pending. Red before: the helper was taken
+    for a Review 2, and once it ended Review 2 was ordered before the check was green."""
+    began, broken = NOW - timedelta(minutes=minutes), {"repo": REPO, "number": 7, "head": HEAD, "step": "review_1"}
+    ended = facts(leads=True, records=True, helpers_read=True, review1=clean(1), ci="pending")
+    runs = replace(ended, reviewing_since=began, helper_busy_since=began)
+    found = machine.rebuilt(broken, runs, NOW)
+    assert (found.step, found.order) == ("review_1", None)
+    waiting = step(runs, found)
+    assert (waiting.step, waiting.order) == ("checks", None)
+    later = step(ended, waiting, machine.REVIEW_IDLE * 2)  # the helper ended, the light check did not
+    assert (later.step, later.order) == ("checks", None)
+    green = step(replace(ended, ci="success"), later, machine.REVIEW_IDLE * 2 + timedelta(minutes=1)).order
+    assert green is not None
+    assert green.kind == "review_2"
+
+
+def test_a_new_head_nobody_counted_is_observed_when_the_state_cannot_be_read() -> None:
+    """Red before: it became the wait for a Review 1 nobody ordered, which an empty head then got."""
+    broken = {"step": "review_1", "head": HEAD}
+    unread = facts(head=OTHER, change_read=False)
+    found = machine.rebuilt(broken, unread, NOW)
+    assert (found.step, found.head, found.order, found.tries) == ("observe", OTHER, None, 0)
+    waiting = step(unread, found)
+    assert (waiting.step, waiting.order) == ("observe", None)
+    empty = step(facts(head=OTHER, unchanged=True), waiting, machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert (empty.step, empty.order) == ("observe", None)
+    counted = step(facts(head=OTHER), waiting, timedelta(minutes=1)).order
+    assert counted is not None
+    assert (counted.kind, counted.head) == ("review_1", OTHER)
+    # the head the state names may have a review that runs, counted or not
+    assert machine.rebuilt(broken, facts(change_read=False), NOW).step == "review_1"
 
 
 def test_a_head_without_a_change_is_observed_again_when_its_state_cannot_be_read() -> None:
@@ -612,6 +648,18 @@ def test_a_hub_that_leads_names_the_person_once_nobody_started_the_checks_of_a_f
     # without a hub that leads nothing changed
     alone = step(replace(fork, leads=False), named, machine.LIGHT_WAIT + second)
     assert (alone.wait_reason, alone.wait_until, alone.order) == ("fork_head", None, None)
+
+
+def test_the_end_of_a_fork_s_wait_does_not_move_while_its_facts_are_unread() -> None:
+    """The 15 minutes run on over a pass that reads no facts, so the first that reads them again names the person."""
+    fork = _on_a_fork(records=True, leads=True)
+    named = step(fork, State())
+    assert (named.wait_reason, named.wait_until) == ("fork_head", NOW + timedelta(minutes=15))
+    unread = step(replace(fork, wait=("read_throttled", None, ())), named, timedelta(minutes=14))
+    assert (unread.wait_reason, unread.wait_until, unread.fork_wait) == ("read_throttled", None, True)
+    over = step(fork, unread, timedelta(minutes=16))
+    assert (over.step, over.wait_reason, over.wait_until) == ("checks", "person_merge", None)  # no new deadline
+    assert (over.since, over.fork_wait, over.order) == (NOW, True, None)
 
 
 def test_the_person_named_for_a_fork_s_head_goes_with_the_first_run_of_its_checks() -> None:
