@@ -2,9 +2,10 @@
 // reviews, for the list page of these and for the one of the release action.
 //
 // - It reads on mount, on every live frame `pulls` of the person's organizations (a new release, a new head: the page
-//   shows it at once), on every reconnect and when the page becomes visible again. Every `EVERY_MS` while visible it reads
-//   again only while the release is known or the newest read failed: a new release comes by the frame alone, so the timer
-//   never hides that one was lost.
+//   shows it at once), on every reconnect and when the page becomes visible again. A total the hub still counts is null in
+//   the answer; the hub sends the person a frame `pulls` of its own after the count, so the number never waits for a
+//   timer. Every `EVERY_MS` while visible the page reads again only while the release is known or the newest read failed:
+//   a new release comes by the frame alone, so the timer never hides that one was lost.
 // - A list page names the list it shows (`part`): its further pages come while scrolling (`more`), and a new read covers
 //   the pages read so far, also those that came while it was on its way.
 // - An older answer that arrives late never replaces a newer one, and a new frame never takes away the answer that is on

@@ -517,7 +517,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "release_total_due": (
             "retention",
             "one per change that moves a stored total of a release; the job release.totals counts and deletes them"
-            " every 2 s (KONZEPT E-101, 20270101203000_release_total)",
+            " right after its commit (KONZEPT E-101, 20270101203000_release_total)",
         ),
         "session_figure_delta": (
             "retention",

@@ -13,7 +13,8 @@ Additive contract change (ADR-027 section 3) without a feature switch.
   - `places`: the workgroups of the person's live grants for the release in all of these organizations, as `{org_id, wg_id}`, because the release action on the page needs them.
 - With `part` (`reviews` or `places`) it answers `{part, <part>, total, next_before}`, a page of that list alone, continued with `before`.
 - `limit` is 1 to 10, default 10.
-- A total is stored and null for the moment in which a change of it waits for its count (about two seconds); the page shows the number with its next read, at the latest after 30 seconds while it is visible; the cursor still says whether there is more.
+- A total is stored and null for the moment in which a change of it waits for its count (well under a second); the cursor still says whether there is more.
+- After each count the hub sends every person it counted, who keeps or kept a release, the live frame `pulls` with one of the person's organizations (until now only to the browsers of an organization); the page reads again and shows the number within one second of the change.
 - A malformed value is `400 request_invalid`; an unknown `part`, and `before` without `part`, at `/part`, a malformed cursor at `/before`.
 
 `GET /v1/orgs/{org}/release-reviews` stays as it is, for older clients and the command line.
@@ -27,6 +28,8 @@ Additive contract change (ADR-027 section 3) without a feature switch.
 - `places` is its own list, because `start_in` stands only in the entries of one page and holds at most ten of its organization.
 - At most 10 entries a page, because one answer derives the state of every review on it; an answer needs at most five statements however many organizations the person has, and a sixth only to record the accesses of a support person under a release.
 - No request counts a total (KONZEPT E-101): triggers mark whose totals a change moves, and the job `release.totals` counts them, as the totals of the device lists; a total is missing for a moment and never wrong.
+- No timer brings a total (CONTRIBUTING E-105): the trigger wakes that job with the commit of the change, and the job waits for the moment the next counted grant ends; its pass every 60 seconds is only the safety net and logs what it finds.
+- The frame after the count goes to the person, because the live channel of a page carries the frames of one organization alone, and also when the number stays as it was, because the page shows none since the change.
 - The cursor is the key of the last entry, not its position, so an entry that goes between two pages hides no other one.
   An organization whose pull request closes between two pages changes its place and may come a second time; the client keeps one of each.
 

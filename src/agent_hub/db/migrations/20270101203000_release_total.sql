@@ -14,8 +14,13 @@
 -- organization and counts in later statements and removes the marks it read, so its count holds every change whose mark
 -- it removes. A reader shows a total only while no mark of the person or of an organization of the person stands: a
 -- total is missing for a moment and never wrong. The end of a grant (`merge_grant.until`) changes no row: `until` keeps
--- the earliest one among the counted grants, from then on the total of the grants counts no more and the job counts it
--- again.
+-- the earliest one among the counted grants, from then on the total of the grants counts no more and the job, which waits
+-- for the first of these moments, counts it again.
+--
+-- The change wakes the job with its commit (CONTRIBUTING E-105): the trigger notifies the channel `hub_job_wake`, which
+-- every hub process listens to (`agent_hub.stream.bus`). A commit that notifies holds the server's one lock of these
+-- commits until it is on the disk (ADR-1191), so the conditions of the triggers let only a change through that moves a
+-- total: a member, an access, a grant, a workgroup, a listed repository or a release that comes, goes or changes.
 --
 -- The triggers are enabled always: a restore inserts the rows of a backup with the other triggers off, and carries
 -- neither table. Additive: the previous hub code starts on this schema, names neither table, and its writes leave their
@@ -59,6 +64,8 @@ BEGIN
       FROM (SELECT (r.changed ->> TG_ARGV[1])::uuid AS named
               FROM unnest(ARRAY[to_jsonb(OLD), to_jsonb(NEW)]) AS r(changed)) AS c
       WHERE c.named IS NOT NULL;
+  -- delivered with the commit, once per transaction however many marks it leaves
+  PERFORM pg_notify('hub_job_wake', 'release.totals');
   RETURN NULL;
 END
 $$;

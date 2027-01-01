@@ -551,6 +551,25 @@ describe('the reviews of a release', () => {
     expect(count()).toBeNull();
   });
 
+  it('shows the number by the frame of the count when the frame of the change came before it', async () => {
+    // the page's timer of 30 s never runs out here: the whole test may take 5 s, and no time is advanced
+    const { t, given } = await many(11);
+    expect(await screen.findByTestId('release.reviews.orgs.show-all')).toHaveTextContent(/^Show all 12$/);
+    const all = () => screen.getByTestId('release.reviews.orgs.show-all');
+    const entries = () => [...given.others, [t.org, answer(t.wg)] as const];
+    // the change: its frame asks before the hub counted
+    t.client.on(MINE, (_body, target) => ({ ...mine(entries(), target), reviews_total: null, places_total: null }));
+    frame(t);
+    await waitFor(() => expect(all()).toHaveTextContent(/^Show all$/));
+    const reads = t.client.of(MINE).length;
+    // the count: its own frame names one organization of the person
+    given.others = [...given.others, ['0190f000-0000-7000-8000-00000000f200', answer(t.wg)] as const];
+    t.client.on(MINE, (_body, target) => mine(entries(), target));
+    frame(t);
+    await waitFor(() => expect(all()).toHaveTextContent(/^Show all 13$/));
+    expect(t.client.of(MINE)).toHaveLength(reads + 1);
+  });
+
   /** The list page with its first page shown; a refresh asked before the second page and that page wait for their
    *  answers, which the test gives in its order. */
   async function racing() {

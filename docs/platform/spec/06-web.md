@@ -4548,6 +4548,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   While one of them failed it says "Not every organization could be searched right now.", without a number.
   A pull request no organization of the user keeps as a release shows nothing.
   The page reads again at once on every live frame `pulls` of one of these organizations, so a release the hub learns of after the page opened appears by itself; the own acts of the sub-page and of the section "With your GitHub account" (`ui/personacts/PersonActs.tsx`) follow the same frame, also after a `404`.
+  While the hub counts a total anew the page shows no number; the hub sends the person the same frame right after the count, so the number stands there within one second of the change ([E-105](../KONZEPT.md#e-105)).
   It also reads again after a reconnect and when it becomes visible again.
   Every 30 seconds while visible it reads only while the release is known or the newest read failed, and of the own acts only those whose read failed: a new release comes by the frame alone, so no timer hides a lost one.
   Several organizations that keep the release are told apart by their name.

@@ -1,11 +1,15 @@
 """U-HUB-release (stored totals, KONZEPT E-101, migration `20270101203000_release_total`): which change marks whose
 totals of a release, that `GET /v1/me/release-reviews` names no total while a mark stands and the right one after the
-job, and that no count hides a later change (`agent_hub.release.totals`).
+job, that no count hides a later change (`agent_hub.release.totals`), and that the commit of a change and the end of a
+grant reach the open page within a second (CONTRIBUTING E-105).
 
 Red on the old state: the request counted both totals itself, and the hub knew no such table."""
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import timedelta
 from importlib.resources import files
 from typing import Any
@@ -14,8 +18,12 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.jobs import runner as job_runner
+from agent_hub.pulls import frames
 from agent_hub.release import totals
 from agent_hub.release.jobs import JOBS
+from agent_hub.stream.bus import JOB_CHANNEL
+from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import REPO, repo_id
@@ -34,6 +42,15 @@ def page(checkpoints: Checkpoints) -> Page:
     made = Page.opened(checkpoints)
     settle(made)
     return made
+
+
+@pytest.fixture
+def published(page: Page) -> Iterator[MemoryPublisher]:
+    """What the hub sends to open pages since the page's totals were counted."""
+    recorder = MemoryPublisher()
+    previous = set_publisher(recorder)
+    yield recorder
+    set_publisher(previous)
 
 
 def settle(page: Page) -> Any:
@@ -117,15 +134,25 @@ GRANTED = " WHERE wg_id = %(wg)s AND person_id = %(writer)s"
     ],
 )
 def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
-    page: Page, statement: str, expected: set[tuple[str | None, str | None]], after: tuple[int, int]
+    page: Page,
+    migrated_db: HubDatabase,
+    statement: str,
+    expected: set[tuple[str | None, str | None]],
+    after: tuple[int, int],
 ) -> None:
+    """A change that moves a total wakes the job with its commit, and no other change does."""
     desk = page.desk
     ids = {"writer": page.writer.id, "org": desk.org, "wg": desk.wg}
     values = {**ids, "repo": repo_id(page.checkpoints), "number": NUMBER, "head": HEAD}
     values["fork"] = Jsonb({"fork": True, "heavy_rows_v2": "success", "rules_files": "none"})
     assert named(page) == (1, 1)
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(statement, values)
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as listener:
+        listener.execute(f"LISTEN {JOB_CHANNEL}")
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(statement, values)
+            assert list(listener.notifies(timeout=0.05)) == []  # not before the commit
+        woken = [found.payload for found in listener.notifies(timeout=0.2)]
+    assert woken == ([totals.JOB] if expected else [])
     assert marks(page) == {(ids.get(person or ""), ids.get(org or "")) for person, org in expected}
     settle(page)
     assert named(page) == after
@@ -159,6 +186,131 @@ def test_the_end_of_a_grant_moves_the_total_without_a_change(page: Page) -> None
         settle(page)
     clock.advance(301)
     assert named(page) == (1, 2)
+
+
+def told(published: MemoryPublisher) -> list[tuple[str, dict[str, Any]]]:
+    """The persons who got a frame `pulls`, each with its data."""
+    return [
+        (str(item.audience.id), dict(item.data))
+        for item in published.items()
+        if (item.audience.kind, item.frame) == ("user", "pulls")
+    ]
+
+
+def test_a_page_that_read_before_the_count_is_told_after_it(page: Page, published: MemoryPublisher) -> None:
+    """The frame of the change reaches the page before the count, so its read names no number: the count sends a frame
+    of its own. Red on the state before: it sent none, and the number waited for the page's timer."""
+    org = organization(page, 1)
+    frames.send([org])
+    assert (named(page), told(published)) == ((None, None), [])
+    settle(page)
+    # one frame, and it names one organization of the person: a page hears one organization alone
+    assert told(published) == [(str(page.writer.id), {"org_id": org})]
+    assert named(page) == (2, 1)
+    # also when the count finds the number of before, because the page shows none since the change
+    published.clear()
+    page.desk.execute("UPDATE hub.merge_grant SET until = now() + interval '9 years'")
+    assert named(page) == (None, None)
+    settle(page)
+    assert (len(told(published)), named(page)) == (1, (2, 1))
+    # without a mark there is nothing to tell, and nobody is told who keeps no release
+    published.clear()
+    settle(page)
+    assert told(published) == []
+    page.desk.execute("UPDATE hub.core_pull SET release = false")
+    settle(page)
+    assert {person for person, _data in told(published)} >= {str(page.writer.id)}
+    published.clear()
+    page.desk.execute("UPDATE hub.merge_grant SET revoked_at = now(), revoked_by = person_id")
+    settle(page)
+    assert (told(published), marks(page)) == ([], set())
+
+
+async def _until(condition: Callable[[], object]) -> None:
+    """Wait for `condition`, within the second every event has (CONTRIBUTING E-105)."""
+    async with asyncio.timeout(1):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+def test_a_commit_and_the_end_of_a_grant_reach_the_page_at_once(page: Page, published: MemoryPublisher) -> None:
+    """The real job in its loop, whose interval is an hour: only the commit of the change and then the end of the grant
+    begin a pass, and each is told within a second."""
+    desk, clock = page.desk, page.desk.hub.clock
+    [job] = [item for item in JOBS if item.name == totals.JOB]
+    assert job.wakeable
+    still = replace(job, interval_seconds=3600, initial_delay_seconds=3600)
+    until = clock() + timedelta(seconds=0.4)
+
+    async def run() -> tuple[Any, Any]:
+        jobs = job_runner.JobRunner([still], desk.hub.app.state.hub, workers=1, start_offsets=job_runner.no_offsets)
+        jobs.start()
+        try:
+            await _until(lambda: totals.JOB in job_runner._LOOPS)
+            await asyncio.to_thread(desk.execute, "UPDATE hub.merge_grant SET until = %s", until)
+            await _until(lambda: told(published))
+            first = await asyncio.to_thread(named, page)
+            published.clear()
+            clock.advance(0.4)
+            await _until(lambda: told(published))
+            return first, await asyncio.to_thread(named, page)
+        finally:
+            await jobs.stop()
+
+    assert asyncio.run(run()) == ((1, 1), (1, 0))
+
+
+def test_a_pass_asks_for_the_next_one_when_its_work_falls_due(
+    page: Page, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, float]] = []
+    monkeypatch.setattr(totals, "next_pass", lambda job, seconds: asked.append((job, seconds)))
+    settle(page)
+    assert asked[-1] == (totals.JOB, totals.NET_SECONDS)
+    page.desk.execute("UPDATE hub.merge_grant SET until = %s", page.desk.hub.clock() + timedelta(seconds=7))
+    settle(page)
+    assert asked[-1] == (totals.JOB, 7)
+    # another process counts, or the pass fails: this one looks again soon, since that process may not come through
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other, other.transaction():
+        other.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (totals.LOCK,))
+        settle(page)
+    assert asked[-1] == (totals.JOB, totals.AGAIN_SECONDS)
+    asked.clear()
+    monkeypatch.setattr(totals, "step", lambda _connection, _now: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        settle(page)
+    assert asked == [(totals.JOB, totals.AGAIN_SECONDS)]
+
+
+def test_marks_the_timer_finds_are_a_defect_of_the_event_path(
+    page: Page, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    events = [0]
+    monkeypatch.setattr(totals, "wakes", lambda _job: events[0])
+    monkeypatch.setattr(totals, "_PASSES", totals._Passes())
+
+    def found(*, event: bool, late: bool = False) -> bool:
+        """A change, a pass that an event began or the timer, and the pass after it (`late`: woken by the event)."""
+        caplog.clear()
+        page.desk.execute("UPDATE hub.merge_grant SET until = now() + random() * interval '9 years'")
+        events[0] += event
+        assert settle(page) > 0
+        assert "defect of the event path" not in caplog.text  # its wake may still be on its way
+        events[0] += late
+        settle(page)
+        return "defect of the event path" in caplog.text
+
+    assert not found(event=False)  # the first pass of a process finds what came before it
+    assert found(event=False)
+    assert not found(event=True)
+    assert not found(event=False, late=True)
+    # a pass that fails leaves its marks to the next one
+    with monkeypatch.context() as broken:
+        broken.setattr(totals, "step", lambda _connection, _now: 1 / 0)
+        events[0] += 1
+        with pytest.raises(ZeroDivisionError):
+            settle(page)
+    assert not found(event=False)
 
 
 def test_a_change_during_the_count_keeps_its_mark(page: Page, migrated_db: HubDatabase) -> None:

@@ -3,7 +3,8 @@
 After every write that changed what a read of the stored pull requests answers, the writer calls `send` with the
 organizations whose rows changed, after its transaction committed: each organization's browsers get one content-free
 frame `pulls` (`{org_id}`) and read the pull requests again. The pull reader (`agent_hub.pulls.reader`) and the
-webhook hand-off of ADR-1137 section 3 share this one function.
+webhook hand-off of ADR-1137 section 3 share this one function. `send_persons` sends it to persons instead, after the
+count of what they read over all their organizations (`agent_hub.release.totals`).
 
 A writer of what the page "Pull Requests" counts calls `counted` instead: it also wakes the job `pulls.course`, whose
 chart over time then follows by the event (KONZEPT E-105, ADR-1516 section 17). `tell` notes of which organizations an
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from uuid import UUID
 
 from agent_hub.jobs import wake
@@ -34,6 +35,13 @@ def send(org_ids: Iterable[UUID | str]) -> list[UUID]:
     for org in found:
         publish(Audience("org", org), FRAME, {"org_id": str(org)})
     return found
+
+
+def send_persons(persons: Mapping[UUID, UUID]) -> None:
+    """One frame `pulls` to each person, naming one of the person's organizations (`{person: organization}`): for what a
+    page reads over every organization of the person, since an open page hears the frames of one organization alone."""
+    for person, org in sorted(persons.items()):
+        publish(Audience("user", person), FRAME, {"org_id": str(org)})
 
 
 def counted(org_ids: Iterable[UUID | str]) -> None:
