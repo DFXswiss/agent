@@ -1289,8 +1289,10 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `next_step` and the kinds `limit` and `unheard` (hub migration `20261231071500_core_pull_order_limit`, ADR-1517 section 10): the open step the order names (`agent_hub.openpulls.wakes.STEPS`), the record that the wakes are used up, and the record that the session's device took no notice since `silent_since`.
     `next_step` is `unknown` on an order of an own pull request made while the hub knew no open step, and null on every order older than the limit and on those of other authors: only an order with a value counts as a wake.
     The indexes (`task_id`, `ordered_at` DESC) WHERE `kind` = `limit` (`core_pull_order_limit`) and WHERE `kind` = `unheard` (`core_pull_order_unheard`) serve the attention record of the task.
-    `retired_at` (hub migration `20270101090000_core_pull_order_retired`, ADR-1517 section 10): when the guard found that an order on offer no longer holds, because its step was done meanwhile, something runs or a person has the next step.
-    Such an order is listed no more and counts as no wake (`agent_hub.openpulls.wakes.gone`), unless the device reports after all that it handed it: then `delivered_at` is set as well and it counts.
+    `retired_at` (hub migration `20270101090000_core_pull_order_retired`, ADR-1517 section 10): when the guard found that an order on offer no longer holds, because its step was done meanwhile, something runs, a person has the next step or another task became responsible for the pull request.
+    Such an order is listed no more, and its audit row names the task it was made for.
+    A `notice` with it woke nobody and counts as no wake (`agent_hub.openpulls.wakes.gone`), unless the device reports after all that it handed it: then `delivered_at` is set as well and it counts.
+    A `start` with it always counts as a wake, handed or not, since its session ran; the comment of that migration speaks of a `notice` alone.
     The device of the session reports a notice delivered (`agent_hub.notices.pull`); never deleted (E-66), every overwrite is kept by `hub.keep_row()`.
 - Table: `core_pull_wait` **(new, ADR-1517 section 10)**
   - Columns: `pull_id` PK (the ID of a `core_pull` row, no foreign key), `org_id`, `head_sha` (40 or 64 lower-case hex), `awaited` text NULL (a word of `agent_hub.openpulls.wakes.STEPS`, or the ID of the session or operation that has the step), `since` NULL (set exactly with `awaited`), `outdated_since` NULL; writer grants SELECT, INSERT, UPDATE
@@ -4756,6 +4758,13 @@ wipe never changes the identity (legacy rule).
     `_BOUND` reads at most `BOUND_LIMIT` (100) rows after the last row of the page before, a range of the partial index `platform_prompt_notice` on (`created_at`, `prompt_id`) in its order.
     `_BOUND_LISTED` reads at most the 100 rows the hub's listing names by the primary key `prompt_id`.
     `_DECIDED` reads one `platform_prompt` row and one `session_turn` row, each by its primary key, in one statement.
+- Column: `platform_prompt.notice_unreported` uuid NULL (#5303, runner migration `20270101233000_platform_prompt_unreported`)
+  - Index `platform_prompt_unreported` (`created_at`, `prompt_id`) WHERE `notice_unreported` IS NOT NULL AND `accepted_at` IS NOT NULL: holds only the accepted prompts with an open report.
+  - Notes: the notice of an open pull request the prompt hands, while the hub has not taken its `delivered` (`agent_runner.notices.delivery.STORED`).
+    It is written with `notice_covers` right before the registration goes to the guest (`_keeping`); the list then holds the order and the marks of the refused rows its text names.
+    Once the guest accepted the prompt, every fetch reports it until the hub took it or answered `404`, listed or not, also after a restart of the daemon (`unreported`, `cleared`).
+    A prompt the guest refused or never took reports nothing, and one an older runner handed has no value.
+  - Statements: `_SEND` and `_CLEAR` update one row by the primary key `prompt_id`; `_UNREPORTED` reads at most `BOUND_LIMIT` (100) rows after the last row of the page before, a range of the partial index in its order.
 - Table: `prompt_delivery`
   - Columns: `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at`
   - Notes: `withdrawn`: final, never handed to a guest (ADR-083 §3)
