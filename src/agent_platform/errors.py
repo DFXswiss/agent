@@ -1280,8 +1280,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "hub may read a quiet pull request only every half an hour, and one its GitHub App cannot read never: there a "
         "session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of "
         "that head (`review.verdict`). The record makes it the head the hub keeps when the session read the pull "
-        "request for it at least five minutes after the last push through the platform and the hub still takes a "
-        "record of that review; the command then starts the checks."
+        "request for it at least five minutes after the last push through the platform, that read is newer than "
+        "everything the hub has seen of the pull request, and the hub still takes a record of that review; the "
+        "command then starts the checks. Where the hub saw the earlier head again meanwhile, the session reads the "
+        "pull request once more and gives the same record again."
     ),
     ("hub_refused", "ci_start_review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "

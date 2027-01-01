@@ -2532,14 +2532,19 @@ class Controller:
         nobody (`NOBODY`): one that controller had queued already comes back with its head (`_resume`) and would start
         for whichever workgroup bears the run now. It waits like a check ordered for another workgroup
         (`_borne_by_another`) until a new order of it names who asks (`_bear`); a running check is left alone. The
-        ledger keeps it with `bearers`. An order a later one without a workgroup lifted (None) stays lifted."""
+        ledger keeps it with `bearers`. A name `bearers` does not hold was ordered before every entry it keeps, so it
+        stands first, and a later order of every light check without a workgroup still lifts it (`_bearer_changed`).
+        Where `bearers` held another check already, the older controller wrote the unscoped one as None: an order
+        without a workgroup that lifts takes the name out of `PollOnly.orders`, so a None of a name still there is of
+        the unscoped start and becomes `NOBODY` in its place. The entry of another head is left alone."""
         known, named = self.bearers.get(key, (sha, {}))
         if known != sha:
             return
-        named = dict(named)
-        for name in sorted(names):
-            named.setdefault(name.removeprefix(AGAIN), NOBODY)
-        self.bearers[key] = (sha, named)
+        orders = {name.removeprefix(AGAIN) for name in names}
+        placed: dict[str, str | None] = {order: NOBODY for order in sorted(orders) if order not in named}
+        for order, wg in named.items():
+            placed[order] = NOBODY if wg is None and order in orders else wg
+        self.bearers[key] = (sha, placed)
 
     def _load_starts(self, starts: object) -> None:
         """The hub's starts whose end the hub had not confirmed when the last start stopped (`_starts`): their end is

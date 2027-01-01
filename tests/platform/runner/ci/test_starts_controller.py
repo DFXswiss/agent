@@ -2470,11 +2470,43 @@ def test_a_check_an_older_controller_queued_without_a_workgroup_waits_for_a_new_
         _ticks(again, clock, 4)
         assert again.bearers == {KEY: (SHA, {"lint": NOBODY})}
         assert _lints(link) == 0
+    # it says why it waits, and nothing is fetched for a check that starts nowhere (KONZEPT E-93)
+    [run] = [run for run in again.heads[KEY].runs if run.check.name == "lint"]
+    assert run.waiting is not None
+    assert (run.waiting[0], run.waiting[1].split(" since ")[0]) == (
+        "owner",
+        "its start named no workgroup: start the check again",
+    )
+    fetched = len(github.archives)
+    _ticks(again, clock, 4)
+    assert (len(github.archives), _lints(link)) == (fetched, 0)
     link.hub.starts[FOURTH] = outside_start(FOURTH)
     link.beyond.add(FOURTH)
     _ticks(again, clock, 4)
     assert (link.hub.ended[FOURTH][0], _lints(link)) == ("taken", 1)
     assert again.bearers == {KEY: (SHA, {"lint": WG})}
+
+
+def test_the_check_without_a_workgroup_is_the_oldest_order_and_takes_the_place_of_its_own_none(tmp_path: Path) -> None:
+    """Review 1 of #5414. A name `bearers` does not hold was ordered before all it keeps: it stands first, so a later
+    order of every light check without a workgroup still lifts it, where the marker put last held the check. A None the
+    older controller wrote for the unscoped check itself, beside another check's workgroup, becomes the marker in its
+    place, where it was read as lifted and the check started. The entry of another head is left alone (Review 2)."""
+    control, _link, _github, _clock, _logs = _followed(tmp_path)
+    head = control.heads[KEY]
+    [lint] = [check for check in head.checks if check.name == "lint"]
+    control.bearers[KEY] = (SHA, {"unit": WG, ALL_LIGHT: None})
+    control._bear_nobody(KEY, SHA, {"lint"})
+    assert list(control.bearers[KEY][1].items()) == [("lint", NOBODY), ("unit", WG), (ALL_LIGHT, None)]
+    assert not control._bearer_changed(head, lint)
+    control.bearers[KEY] = (SHA, {"unit": WG, "lint": None})
+    control._bear_nobody(KEY, SHA, {"lint"})
+    assert list(control.bearers[KEY][1].items()) == [("unit", WG), ("lint", NOBODY)]
+    assert control._bearer_changed(head, lint)
+    other = "b" * 40
+    control.bearers[KEY] = (other, {"lint": WG})
+    control._bear_nobody(KEY, SHA, {"lint"})
+    assert control.bearers[KEY] == (other, {"lint": WG})
 
 
 OLDER: dict[str, Any] = {"repo": REPO.lower(), "number": 7, "sha": SHA, "names": ["lint"], "member": True}
