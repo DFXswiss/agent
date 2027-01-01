@@ -1369,7 +1369,10 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     characters) is the state, the counts and the durations in plain.
     `priority` (0-2, default 2) orders the waiting rows.
     `waits` jsonb NULL (migration `20261231140000_ci_placement_waits`) says why a `requested` one has no device yet: `why` (`room`, `queue` or `busy`), `since`, and for `room` `devices` (device ID → the first point it fails on, a word without a figure) and `judged`.
-    It is null until a round of the job kept a reason; a placement keeps `room` with its time and drops the others; it describes a wait that goes on, so `row_history` does not keep it
+    It is null until a round of the job kept a reason; a placement keeps `room` with its time and drops the others; it describes a wait that goes on, so `row_history` does not keep it.
+    `task_id` uuid NULL (migration `20270101185500_ci_placement_task`) is the task of the head of its `check_id`, which never changes: the trigger `ci_placement_task` sets it with the insert of a row that names none.
+    It is null for a check a device's controller handed over and for a row that had ended before the migration.
+    `ci_placement_waiting` (`task_id`, `priority`, `created_at`, `id`) WHERE `state` = 'requested' AND `task_id` IS NOT NULL (hub migration `20270101185600_ci_placement_waiting`, built concurrently): the checks of a task that wait for a device, in the order of the queue (`agent_hub.cicontrol.waits`)
 - Table: `ci_controller` (migration `20261230133000_hub_ci_controller`, [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a)
   - Columns: `id` PK (always 1), `heard_at`, `seen_at`, `leads` (default false)
   - Notes: when the CI controller of a platform device last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute; an organization's own device is not counted.
@@ -1383,7 +1386,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `basis` NULL (`pull_request`, `repository_task`: the ground the head was taken on, which each of its audit rows `ci.job` names; NULL for a head from before hub migration `20270101171500_ci_head_basis`),
     and since migration `20270101124500_ci_check_base` `base_sha` NULL (the merge base of the head with its base branch, read by `pulls.ready`; emptied when a check of the head is started again)
   - Keys: UNIQUE (`repo_id`, `number`) WHERE `state` = 'open'; index (`post_after`, `id`) WHERE `settled_at` IS NULL;
-    `ci_head_open_task` (`task_id`) WHERE `state` = 'open' (hub migration `20270101145500_ci_head_open_task`, built concurrently): the checks of a task that wait for a device (`agent_hub.cicontrol.waits`)
+    `ci_head_open_task` (`task_id`) WHERE `state` = 'open' (hub migration `20270101145500_ci_head_open_task`, built concurrently): the open heads of a task; the hub read its checks that wait for a device by it before migration `20270101185600_ci_placement_waiting`, and no statement needs it since
   - Notes: a head of a pull request whose checks the hub runs under one definition; never deleted (E-66), an overwritten row is kept in `row_history`
 - Table: `ci_check` (same migration)
   - Columns: `id` PK, `head_id` → `ci_head`, `org_id`, `name`, `place` (its place among the light checks of the definition), `command`, `cwd`, `cpus`, `timeout_seconds`, `n` (the run of this name, the newest counts), `attempt`, `held` (it waits for the Review 1),
