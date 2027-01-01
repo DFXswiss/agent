@@ -34,11 +34,7 @@
     ["vm_claim", "text"],
     ["vm_claim_at", "timestamp with time zone"],
     ["vm_claim_outcome", "text"],
-    ["vm_claim_missing_since", "timestamp with time zone"],
-    ["fresh_issued_at", "timestamp with time zone"],
-    ["fresh_until", "timestamp with time zone"],
-    ["fresh_sig", "bytea"],
-    ["fresh_client", "jsonb"]
+    ["vm_claim_missing_since", "timestamp with time zone"]
   ],
   "unique": [
     "user_id, gen) WHERE (gen IS NOT NULL"
@@ -54,8 +50,7 @@
       "KOR-42, migration 0017",
       "KOR-57, migration 0026 (ADR-082)",
       "KOR-57, migration 0032 (ADR-082 section 6)",
-      "ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim",
-      "ADR-4880, migration 20270101010000_agent_renewal"
+      "ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim"
     ],
     "unique": [
       "ADR-432, migration 0087_agents_alongside"

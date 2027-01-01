@@ -3418,25 +3418,6 @@
       "owner": "KOR-24"
     },
     {
-      "method": "PUT",
-      "path": "/v1/me/agents/{agent_id}/renewal",
-      "name": "me-agents-renewal-put",
-      "section": "11.4",
-      "auth": "browser",
-      "rights": [
-        "user"
-      ],
-      "path_params": {
-        "agent_id": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/me-agents-renewal-put.request.json",
-      "response": "api/me-agents-renewal-put.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-4880"
-    },
-    {
       "method": "POST",
       "path": "/v1/agent/claim",
       "name": "agent-claim",

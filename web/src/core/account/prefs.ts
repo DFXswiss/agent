@@ -1,8 +1,7 @@
 // Non-secret preferences of this browser in `localStorage`: the last org a user worked in (route `/app`, 06-web.md
 // section 2.4) and, for the community (14-community.md section 6), the display name the user chose there and the
 // identity keys of authors the user has seen (pinned on first sight), and the agents whose pairing this browser
-// confirmed with their certificates (ADR-082: the job `agents` adds an agent from the hub's list only then), the agents
-// the user disconnected here (ADR-4880: the same job never renews their access), and the
+// confirmed with their certificates (ADR-082: the job `agents` adds an agent from the hub's list only then), and the
 // credential-key losses this browser already rotated for (a rotation is owed once, not at every sign-in). Only IDs, public keys and the public community
 // name – no secret keys, no other names, no content (those stay in memory or in the IndexedDB entries of `persist/`).
 // The bandwidth choice of the live browser picture (06-web.md section 5.4b) and the choice "Stay signed in" of the
@@ -87,35 +86,18 @@ export class Prefs {
     this.#set(`confirmed-agents.${userId}`, JSON.stringify({ ...this.confirmedAgents(userId), [agent]: cert }));
   }
 
-  /** The agents the user disconnected in this browser (ADR-4880): it never renews their access again, also when the hub
-   *  keeps the revocation back and still lists them as active (malformed: none). */
-  revokedAgents(userId: string): string[] {
-    return this.#list(`revoked-agents.${userId}`);
-  }
-
-  /** Remembers that the user disconnected `agents` in this browser; an ID is never used again, so it stays. */
-  addRevokedAgents(userId: string, agents: readonly string[]): void {
-    const known = new Set([...this.revokedAgents(userId), ...agents]);
-    this.#set(`revoked-agents.${userId}`, JSON.stringify([...known]));
-  }
-
   /** The credential-key losses this browser handled for the user (`jobs/credential-rewrap.ts`; malformed: none). */
   handledLosses(userId: string): string[] {
-    return this.#list(`handled-losses.${userId}`);
-  }
-
-  setHandledLosses(userId: string, keys: readonly string[]): void {
-    this.#set(`handled-losses.${userId}`, JSON.stringify(keys));
-  }
-
-  /** A stored JSON list of strings (malformed data is empty). */
-  #list(key: string): string[] {
     try {
-      const value: unknown = JSON.parse(this.#get(key) ?? '[]');
+      const value: unknown = JSON.parse(this.#get(`handled-losses.${userId}`) ?? '[]');
       return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
     } catch {
       return [];
     }
+  }
+
+  setHandledLosses(userId: string, keys: readonly string[]): void {
+    this.#set(`handled-losses.${userId}`, JSON.stringify(keys));
   }
 
   /** A stored JSON object of strings (malformed data is empty). */

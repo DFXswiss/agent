@@ -2,13 +2,7 @@
 // itself, the `agent` member of `genesis`/`accept`, rights through `acting`, generations and replacement, removal with
 // and without its user, R in the batch or pending, events, credential readers, revoked agents and catch-up.
 import { beforeAll, describe, expect, it } from 'vitest';
-import {
-  CERT_VERSION_ACCESS,
-  CERT_VERSION_REPLACING,
-  FRESH_MS,
-  signCert,
-  signFresh,
-} from '../../../src/core/crypto/agent';
+import { CERT_VERSION_ACCESS, CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { CryptoError } from '../../../src/core/crypto/errors';
 import { buildEntries, type LogFields, signLogEntry, logBody } from '../../../src/core/log/entries';
 import { agentSlots, confirmedSlots, missingCredWraps, missingWraps } from '../../../src/core/log/catchup';
@@ -29,7 +23,6 @@ import {
 import { newHeader, sealEvent } from '../../../src/core/crypto/event';
 import { utf8 } from '../../../src/core/encoding/bytes';
 import { actors, type Actor, EXPIRES, idOf, inviteFor, TS, World } from './world';
-import { signedInBrowser } from '../signed-in-browser';
 
 const code = async (promise: Promise<unknown>) => {
   try {
@@ -684,9 +677,8 @@ describe('credential readers and revoked agents', () => {
   });
 });
 
-describe('an agent with full access for a verifier that does not trust the hub (ADR-4880)', () => {
-  it('passes only with the renewal of its user, the kind of its log and while no log revokes it', async () => {
-    const at = Date.parse(TS);
+describe('an agent with full access for a verifier that reads the log itself (ADR-4880)', () => {
+  it('passes by the kind of its log alone, while no log revokes it', async () => {
     const world = await org();
     const pub = bobBot.identity.public();
     const certified = { agent: bobBot.id, pub, user: bob.id, gen: 1 };
@@ -694,50 +686,30 @@ describe('an agent with full access for a verifier that does not trust the hub (
     const full = { type: 'agent_add', subject: bobBot.id, user: bob.id, pub, gen: 1, cert } as const;
     await world.batch(bob, [{ ...full, alongside: true, access: 'full' }]);
     await world.batch(bob, [{ ...(await agentAdd(bob, bobBot2, 2)), alongside: true } as LogFields]);
-    const fields = { agentId: bobBot.id, agentSig: bobBot.identity.sigPublic(), gen: 1, userId: bob.id };
-    const { signer, passkeys } = await signedInBrowser(at);
-    const good = await signFresh(bob.identity.sig.privateKey, signer, fields, at);
-    const check = (renewal: unknown, now = at, agent = bobBot, person = bob, others = [] as VerifiedLog[]) =>
+    const check = async (agent = bobBot, person = bob, others: VerifiedLog[] = []) =>
       requireFullAgent(
         world.state,
         person.id,
         agent.id,
-        renewal,
-        now,
-        passkeys,
         others.map((log) => log.state),
       );
-    expect((await check(good)).id).toBe(bobBot.id);
+    expect((await check()).id).toBe(bobBot.id);
     // no kind proven, an agent of another person, an unknown one
-    expect(await code(check(good, at, bobBot2))).toBe('log_rights');
-    expect(await code(check(good, at, bobBot, alice))).toBe('log_rights');
-    expect(await code(check(good, at, mallory))).toBe('log_rights');
-    // no renewal, one that is over, one of another identity
-    expect(await code(check(null))).toBe('access_not_fresh');
-    expect(await code(check(good, at + FRESH_MS))).toBe('access_not_fresh');
-    expect(await code(check(await signFresh(mallory.identity.sig.privateKey, signer, fields, at)))).toBe(
-      'signature_invalid',
-    );
-    // the identity alone is not enough: an agent that holds a copy of it has no browser its person's passkey signed in
-    const { client: _client, ...bare } = good;
-    expect(await code(check(bare))).toBe('header_invalid');
-    const own = await signFresh(bob.identity.sig.privateKey, (await signedInBrowser(at)).signer, fields, at);
-    expect(await code(check(own))).toBe('signature_invalid');
-    // revoked in another log of its user: a renewal that still runs helps nothing
+    expect(await code(check(bobBot2))).toBe('log_rights');
+    expect(await code(check(bobBot, alice))).toBe('log_rights');
+    expect(await code(check(mallory))).toBe('log_rights');
+    // revoked in another log of its user, then in this one
     const elsewhere = new World(await idOf('org of bob'), await idOf('wg of bob'));
     elsewhere.add(bob, bobBot);
+    const { defaultWg } = elsewhere;
     await elsewhere.batch(bob, [
-      {
-        type: 'genesis',
-        subject: bob.id,
-        pub: bob.identity.public(),
-        default_wg: elsewhere.defaultWg,
-        private: true,
-      },
+      { type: 'genesis', subject: bob.id, pub: bob.identity.public(), default_wg: defaultWg, private: true },
     ]);
     await elsewhere.batch(bob, [{ ...full, alongside: true, access: 'full' }]);
     await elsewhere.batch(bob, [{ type: 'remove', subject: bobBot.id }]);
-    expect(await code(check(good, at, bobBot, bob, [elsewhere.log!]))).toBe('log_rights');
+    expect(await code(check(bobBot, bob, [elsewhere.log!]))).toBe('log_rights');
+    await world.batch(bob, [{ type: 'remove', subject: bobBot.id }]);
+    expect(await code(check())).toBe('log_rights');
   });
 });
 

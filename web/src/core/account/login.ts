@@ -14,7 +14,7 @@ import { parseRecoveryCode } from '../crypto/recovery';
 import type { Secret } from '../crypto/secret';
 import { requestOptions } from '../passkey/options';
 import { prfOutput } from '../passkey/prf';
-import { type CertificateJson, certificateJson } from '../passkey/response';
+import { certificateJson } from '../passkey/response';
 import { buildStatement, sessionExpiry, sessionKeyId, statementChallenge } from '../passkey/statement';
 import { isRecord } from '../registry';
 import type { AnonRequest } from './anon';
@@ -33,8 +33,6 @@ export interface SignIn {
   readonly publicKey: Uint8Array;
   /** b64u credential ID of the passkey used. */
   readonly credentialId: string;
-  /** The certificate the passkey made for the session key (kept with it, ADR-4880). */
-  readonly certificate: CertificateJson;
   /** The PRF output of this login, null without PRF (`prf_missing`). */
   readonly prf: Secret | null;
   /** The passkey slot of the bundle, null if none was uploaded for this passkey. */
@@ -94,7 +92,6 @@ export async function signIn(input: SignInInput): Promise<SignIn> {
     privateKey: sessionKey.privateKey,
     publicKey: sessionKey.publicKey,
     credentialId: certificate.credential_id,
-    certificate,
     prf,
     bundleCt: typeof bundle === 'string' ? bundle : null,
     prfExpected: finished.prf_expected === true,

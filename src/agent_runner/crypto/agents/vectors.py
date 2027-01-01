@@ -8,24 +8,19 @@ handover sealed to the agent, the return code and the typed forms of a code, and
 (rule E-27, KOR-62) the registration and recovery texts with their signatures, and for the agent's own identity
 (ADR-082) the delegation certificate and the user's anchor sealed to the agent, and for the main orchestrator on
 platform hardware the device's signature over the session's keys and the owner's signature over the sealed handover,
-and the statement an agent with full access signs for an act with the renewal of that access by its user (ADR-4880),
-all with fixed keys, nonces and HPKE ephemeral keys. Negative vectors name an operation of `OPS` (this module), its
-arguments and the expected error code; the generator refuses a vector whose code differs.
+and the statement an agent with full access signs for an act (ADR-4880), all with fixed keys, nonces and HPKE
+ephemeral keys. Negative vectors name an operation of `OPS` (this module), its arguments and the expected error code;
+the generator refuses a vector whose code differs.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Callable
 from typing import Any
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
-
-from agent_runner.crypto import aead, agent, hpke, invite, keys, sessionproof
+from agent_runner.crypto import aead, agent, hpke, invite, keys
 from agent_runner.crypto.bundle import bundle_plaintext
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode, parse_time
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.vectors import ACTORS, Section, fixed, fixed_id, identity
 
@@ -474,139 +469,6 @@ def build_act(bot: keys.Identity, alice: keys.Identity, user: str) -> tuple[Json
     return {**signed, "text": b64u_encode(text)}, invalid
 
 
-OPS["require_fresh"] = lambda a: agent.require_fresh(
-    _b(a["signer"]),
-    a["renewal"],
-    agent_id=a["agent_id"],
-    agent_sig=_b(a["agent_sig"]),
-    gen=a["gen"],
-    now=parse_time(a["now"]),
-    passkeys=sessionproof.Passkeys({name: _b(point) for name, point in a["passkeys"].items()}, a["origin"], a["rp_id"]),
-    user_id=a["user_id"],
-)
-
-
-def _altered_client(client: Json, flags: int | None = None, **members: object) -> Json:
-    """`client` with other flags in its authenticator data or other members in its client data (an absent one for
-    None); the passkey signs the altered bytes again, so only the check of the altered field can refuse it."""
-    data = bytearray(_b(client["authenticator_data"]))
-    data[32] = data[32] if flags is None else flags
-    named = json.loads(_b(client["client_data_json"])) | members
-    text = json.dumps({key: item for key, item in named.items() if item is not None}, separators=(",", ":")).encode()
-    signed = bytes(data) + hashlib.sha256(text).digest()
-    key = keys.p256_private(fixed("agent-fresh-passkey"))
-    signature = key.sign(signed, ec.ECDSA(hashes.SHA256(), deterministic_signing=True))
-    return {
-        **client,
-        "authenticator_data": b64u_encode(bytes(data)),
-        "client_data_json": b64u_encode(text),
-        "signature": b64u_encode(signature),
-    }
-
-
-def build_fresh(bot: keys.Identity, alice: keys.Identity, user: str) -> tuple[Json, list[Json]]:
-    """The renewal of an agent's full access the user's identity and a signed-in client sign (ADR-4880), and its
-    negatives: missing, over, of another identity, for another agent or key, altered, replayed after the last one the
-    user signed, and made without a client the user's passkey signed in."""
-    bound: dict[str, Any] = {"agent_id": AGENT_ID, "agent_sig": bot.sig_public(), "gen": 1, "user_id": user}
-    passkey, session = (keys.p256_private(fixed(f"agent-fresh-{name}")) for name in ("passkey", "session"))
-    credential, origin, rp_id = fixed("agent-fresh-credential", 16), ORIGIN, "agent.example"
-    start = "2026-12-31T12:00:00.000Z"
-
-    def signed_in(end: str = "2026-12-31T23:00:00.000Z", key: Any = passkey, **other: Any) -> dict[str, str]:
-        named = {"origin": origin, "rp_id": rp_id, "hub_value": fixed("agent-fresh-hub-value"), **other}
-        return sessionproof.certify_session(key, credential, session, parse_time(end), **named)
-
-    def renewal(
-        until: str,
-        issued: str = start,
-        signer: keys.Identity = alice,
-        certificate: dict[str, str] | None = None,
-        by: Any = session,
-    ) -> Json:
-        times: Json = {"fresh_until": until, "issued_at": issued}
-        text = agent.fresh_text(**bound, **times)
-        client = sessionproof.sign_session_proof(by, certificate or signed_in(), text)
-        return {**times, "client": client, "sig": agent.sign_text(signer.sig, text)}
-
-    good = renewal("2027-01-01T12:00:00.000Z")
-    args: Json = {**bound, "agent_sig": b64u_encode(bot.sig_public()), "signer": alice.public()["sig"]}
-    args |= {"renewal": good, "now": "2026-12-31T18:00:00.000Z", "origin": origin, "rp_id": rp_id}
-    args["passkeys"] = {b64u_encode(credential): b64u_encode(keys.p256_public_raw(passkey))}
-    OPS["require_fresh"](args)
-    text = agent.fresh_text(**bound, fresh_until=good["fresh_until"], issued_at=good["issued_at"])
-    old = "access_not_fresh"
-    changes: list[tuple[str, Json, str]] = [
-        ("missing", {"renewal": None}, old),
-        ("expired", {"now": good["fresh_until"]}, old),
-        ("replayed_after_revocation", {"now": "2027-01-03T12:00:00.000Z"}, old),
-        ("longer_than_a_day", {"renewal": renewal("2027-01-01T12:00:00.001Z")}, old),
-        ("from_the_future", {"now": "2026-12-31T11:57:59.999Z"}, old),
-        ("by_another_identity", {"renewal": renewal(good["fresh_until"], signer=identity("bob"))}, SIG),
-        ("by_the_agent", {"renewal": renewal(good["fresh_until"], signer=bot)}, SIG),
-        ("later_end", {"renewal": {**good, "fresh_until": "2027-01-01T12:00:01.000Z"}}, SIG),
-        ("other_agent", {"agent_id": OTHER_AGENT}, SIG),
-        ("other_key", {"agent_sig": alice.public()["sig"]}, SIG),
-        ("other_gen", {"gen": 2}, SIG),
-        ("other_user", {"user_id": ACTORS["bob"]}, SIG),
-        ("extra_key", {"renewal": {**good, "x": "y"}}, "header_invalid"),
-        ("end_malformed", {"renewal": {**good, "fresh_until": "2027-01-01T12:00:00Z"}}, "header_invalid"),
-    ]
-    day, client = good["fresh_until"], good["client"]
-    other_key = keys.p256_private(fixed("agent-fresh-other"))
-
-    def made(**how: Any) -> Json:
-        return {"renewal": renewal(day, **how)}
-
-    def with_client(**change: object) -> Json:
-        return {"renewal": {**good, "client": {**client, **change}}}
-
-    def statement(change: Callable[[list[str]], list[str]]) -> Json:
-        lines = _b(client["statement"]).decode().split("\n")
-        return with_client(statement=b64u_encode("\n".join(change(lines)).encode()))
-
-    bare = {key: value for key, value in good.items() if key != "client"}
-    # what an agent that holds its person's identity can make: the identity's signature, and no client of the person
-    changes += [
-        ("without_a_client", {"renewal": bare}, "header_invalid"),
-        ("client_null", {"renewal": {**good, "client": None}}, "header_invalid"),
-        ("client_key_of_an_agent", made(by=other_key), SIG),
-        ("client_of_an_unknown_passkey", {"passkeys": {}}, SIG),
-        ("client_certified_by_another_key", made(certificate=signed_in(key=other_key)), SIG),
-        ("client_signature_of_another_renewal", with_client(sig=renewal(day, issued=day)["client"]["sig"]), SIG),
-        ("client_signature_not_der", with_client(signature=client["sig"]), SIG),
-        ("client_signature_zero", with_client(signature=b64u_encode(bytes.fromhex("3006020100020101"))), SIG),
-        ("client_of_another_origin", {"origin": "https://other.example"}, SIG),
-        ("client_data_of_another_origin", with_client(**_altered_client(client, origin="https://a.example")), SIG),
-        ("client_data_of_a_registration", with_client(**_altered_client(client, type="webauthn.create")), SIG),
-        ("client_data_of_another_challenge", with_client(**_altered_client(client, challenge="AAAA")), SIG),
-        ("client_data_from_a_frame", with_client(**_altered_client(client, crossOrigin=True)), SIG),
-        ("client_data_below_another_page", with_client(**_altered_client(client, topOrigin="https://a.example")), SIG),
-        ("client_data_no_object", with_client(client_data_json=b64u_encode(b"[]")), "header_invalid"),
-        ("client_of_another_rp_id", {"rp_id": "other.example"}, SIG),
-        ("client_without_presence", with_client(**_altered_client(client, flags=0x04)), SIG),
-        ("client_without_verification", with_client(**_altered_client(client, flags=0x01)), SIG),
-        ("client_with_attested_data", with_client(**_altered_client(client, flags=0x45)), SIG),
-        ("client_data_after_the_counter", with_client(authenticator_data=client["authenticator_data"] + "AAAA"), SIG),
-        ("client_authenticator_short", with_client(authenticator_data="AAAA"), "header_invalid"),
-        ("client_extra_key", with_client(x="y"), "header_invalid"),
-        ("client_statement_other_label", statement(lambda lines: ["agent-session-v2", *lines[1:]]), "header_invalid"),
-        ("client_statement_six_lines", statement(lambda lines: [*lines, ""]), "header_invalid"),
-        ("client_statement_end_form", statement(lambda lines: [*lines[:4], lines[4][:-1]]), "header_invalid"),
-        ("client_statement_not_utf8", with_client(statement="_w"), "header_invalid"),
-        ("client_statement_altered_end", statement(lambda lines: [*lines[:4], "2027-06-01T00:00:00Z"]), SIG),
-        # the client signed in more than seven days and the length of a session before, or for longer than a session
-        ("client_signed_in_too_long_ago", made(certificate=signed_in("2026-12-24T11:59:59.000Z")), old),
-        ("client_session_too_long", made(certificate=signed_in("2027-01-01T00:00:01.000Z")), old),
-    ]
-    # the oldest sign-in that still renews
-    OPS["require_fresh"]({**args, **made(certificate=signed_in("2026-12-24T12:00:00.000Z"))})
-    invalid = [negative("fresh_" + name, "require_fresh", {**args, **change}, error) for name, change, error in changes]
-    secrets = {"passkey_sk": b64u_encode(fixed("agent-fresh-passkey"))}
-    secrets["session_sk"] = b64u_encode(fixed("agent-fresh-session"))
-    return {**args, **secrets, "text": b64u_encode(text)}, invalid
-
-
 def build_agent() -> Json:
     """Every format of 11-agent-access.md section 3."""
     bot, alice, user = identity("agent"), identity("alice"), ACTORS["alice"]
@@ -636,7 +498,6 @@ def build_agent() -> Json:
     own_identity, own_identity_invalid = build_own_identity(bot, alice, user, secret)
     orchestrator, orchestrator_invalid = build_orchestrator(bot, alice, remote["handover"]["sealed"])
     act, act_invalid = build_act(bot, alice, user)
-    fresh, fresh_invalid = build_fresh(bot, alice, user)
     return {
         "about": "Delegated agent access of 11-agent-access.md section 3 (ADR-056, remote pairing ADR-067, account "
         "of an agent alone KOR-62, own identity of the agent and the orchestrator on platform hardware ADR-082, "
@@ -669,7 +530,6 @@ def build_agent() -> Json:
         "own_identity": own_identity,
         "orchestrator": orchestrator,
         "act": act,
-        "fresh": fresh,
         "invalid": [
             negative(
                 "pop_other_pairing",
@@ -724,7 +584,6 @@ def build_agent() -> Json:
             *own_identity_invalid,
             *orchestrator_invalid,
             *act_invalid,
-            *fresh_invalid,
         ],
     }
 

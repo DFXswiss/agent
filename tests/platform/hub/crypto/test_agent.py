@@ -6,22 +6,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import hpke as pyca_hpke
-from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from agent_hub.agents import vectors as agent_vectors
-from agent_hub.crypto import aead, agent, hpke, keys, sessionproof, vectors
+from agent_hub.crypto import aead, agent, hpke, keys, vectors
 from agent_hub.crypto.bundle import bundle_plaintext
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
@@ -477,47 +474,3 @@ def test_the_statement_of_an_act_is_reproduced_with_independent_code() -> None:
     assert b(case["text"]) == text
     Ed25519PublicKey.from_public_bytes(b(bot["sig"])).verify(b(case["signature"]), text)
     assert len([item for item in DATA["invalid"] if item["name"].startswith("act_")]) == 13
-
-
-def test_the_renewal_of_full_access_is_reproduced_with_independent_code() -> None:
-    """ADR-4880: the user's identity signs the agent, its signing key and generation, the kind of access and both
-    times; a renewal made now holds 24 hours and not a millisecond longer."""
-    case, bot, user = DATA["fresh"], DATA["agent"], DATA["user"]
-    times = {"fresh_until": case["renewal"]["fresh_until"], "issued_at": case["renewal"]["issued_at"]}
-    text = canonical_text(
-        b"agent-fresh\x00",
-        {"access": "full", "agent": bot["id"], "gen": 1, "sig": bot["sig"], "user": user["id"], "v": 1, **times},
-    )
-    assert b(case["text"]) == text
-    Ed25519PublicKey.from_public_bytes(b(user["sig"])).verify(b(case["renewal"]["sig"]), text)
-    assert len([item for item in DATA["invalid"] if item["name"].startswith("fresh_")]) == 43
-    # the same text under the session key a passkey certified: an authenticator signs its data and the hash of the
-    # client data, whose challenge is the hash of the statement that names the session key
-    client = case["renewal"]["client"]
-    ((credential, point),) = case["passkeys"].items()
-    assert client["credential_id"] == credential
-    label, origin, session_point, _hub_value, end_of_session = b(client["statement"]).decode().split("\n")
-    assert (label, origin, end_of_session) == ("agent-session-v1", case["origin"], "2026-12-31T23:00:00Z")
-    named = json.loads(b(client["client_data_json"]))
-    assert b(named["challenge"]) == hashlib.sha256(b(client["statement"])).digest()
-    signed = b(client["authenticator_data"]) + hashlib.sha256(b(client["client_data_json"])).digest()
-    assert signed.startswith(hashlib.sha256(case["rp_id"].encode()).digest())
-    curve, scheme = ec.SECP256R1(), ec.ECDSA(hashes.SHA256())
-    ec.EllipticCurvePublicKey.from_encoded_point(curve, b(point)).verify(b(client["signature"]), signed, scheme)
-    r, s = (int.from_bytes(b(client["sig"])[at : at + 32], "big") for at in (0, 32))
-    ec.EllipticCurvePublicKey.from_encoded_point(curve, b(session_point)).verify(
-        encode_dss_signature(r, s), text, scheme
-    )
-    alice, start = vectors.identity("alice"), datetime(2026, 12, 31, 12, tzinfo=UTC)
-    fields: dict[str, Any] = {"agent_id": bot["id"], "agent_sig": b(bot["sig"]), "gen": 1, "user_id": user["id"]}
-    certificate = {name: value for name, value in client.items() if name != "sig"}
-    session = keys.p256_private(b(case["session_sk"]))
-    renewal = agent.sign_fresh(alice.sig, session, certificate, issued_at=start, **fields)
-    assert renewal == case["renewal"]
-    passkeys = sessionproof.Passkeys({credential: b(point)}, case["origin"], case["rp_id"])
-    end = start + timedelta(days=1)
-    for now in (start - timedelta(seconds=agent.FRESH_SKEW_SECONDS), start, end - timedelta(milliseconds=1)):
-        assert agent.require_fresh(alice.sig_public(), renewal, now=now, passkeys=passkeys, **fields) == end
-    with pytest.raises(CryptoError) as over:
-        agent.require_fresh(alice.sig_public(), renewal, now=end, passkeys=passkeys, **fields)
-    assert over.value.code == "access_not_fresh"

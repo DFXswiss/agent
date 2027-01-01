@@ -134,7 +134,6 @@ On 2027-01-01 #4917 added the module line of `src/agent_runner/queries/elsewhere
 On 2027-01-01 the module line of `src/agent_runner/contexts/rest.py` (ADR-4681 section 8, which #4681 added without it) was added; it names CT-01 and CT-04, whose entries now say what the module decides about a checkpoint of a session at rest.
 The item SE-65 (the suspension of a child whose refused turn waits, before its own unit's runtime ends, which #4686 added and the inventory had missed) was added with the verdict "stays", and the module lines of `subagents/turns.py` and `subagents/controller.py` name it: 607 items, 1094 module lines, of which 570 name no item.
 The item SE-66 (the hold of the end of a resting child for a move while a job runs for it in a work VM, which #4761 added and the inventory had missed) was added with the verdict "stays", and the module line of `subagents/turns.py` names it: 608 items, 1094 module lines, of which 570 name no item.
-On 2027-01-01 #4880 added the module line of `src/agent_runner/crypto/sessionproof.py` (ADR-4749), which names no item, and counted the module table again, with one line no count above included: 608 items, 1096 module lines, of which 571 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -5643,8 +5642,6 @@ covers that.
   - Items: none - envelope format
 - Module: `src/agent_runner/crypto/runlog.py`
   - Items: none - format, contract bounds
-- Module: `src/agent_runner/crypto/sessionproof.py`
-  - Items: none - signed format of a browser sign-in and its session key (copy of the hub's module; crypto, ADR-4749)
 - Module: `src/agent_runner/crypto/signed.py`
   - Items: none - sealed object shape
 - Module: `src/agent_runner/crypto/storage.py`

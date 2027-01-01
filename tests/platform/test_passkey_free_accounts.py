@@ -18,7 +18,6 @@ HUB = REPO_ROOT / "src" / "agent_hub"
 WEB = REPO_ROOT / "web" / "src"
 TABLES = re.compile(r"\bhub\.(?:passkey|browser_session)\b")
 REVIEWED = {
-    "agents/renewal.py": "the passkeys that may stand behind a renewal (an agent account has none and renews nothing)",
     "agents/store.py": "has_passkey: the one test 'account of a person or of an agent alone'; the gesture session",
     "auth/approval_keys.py": (
         "the active approval keys of a release, sign-in passkeys among them: only a person in the browser approves, an"

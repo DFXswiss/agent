@@ -2,30 +2,13 @@
 // logs, or revoked at the hub – is removed from a log where it is still active, with R in the same batch, and the
 // credential key is rotated after it; the hub's active own-identity agent is added where it is missing, with the
 // certificate of a verified log or – for a pairing this browser confirmed – of the hub's list; the cases in which
-// nothing is sent; the silent renewal of an agent's full access and the cases in which nothing is renewed (ADR-4880).
+// nothing is sent.
 import { describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../../src/core/account/prefs';
 import type { Row } from '../../../src/core/agents/list';
-import {
-  CERT_VERSION,
-  CERT_VERSION_ACCESS,
-  CERT_VERSION_REPLACING,
-  FRESH_MS,
-  FRESH_SIGN_IN_MS,
-  requireFresh,
-  signCert,
-  signFresh,
-} from '../../../src/core/crypto/agent';
-import type { SessionSigner } from '../../../src/core/crypto/sessionproof';
+import { CERT_VERSION, CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import type { JobContext } from '../../../src/core/jobs';
-import {
-  agentAddOf,
-  agentsPlanner,
-  hubAgents,
-  RENEW_BELOW_MS,
-  renewAgents,
-  syncAgents,
-} from '../../../src/core/agents/sync';
+import { agentAddOf, agentsPlanner, hubAgents, syncAgents } from '../../../src/core/agents/sync';
 import { job } from '../../../src/core/jobs/agents';
 import { rewrap } from '../../../src/core/credentials/rotation';
 import { entryHash, type LogFields, logBody, signLogEntry } from '../../../src/core/log/entries';
@@ -37,7 +20,6 @@ import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
 import { ensureOrg, orgEntry, setLog } from '../../../src/core/store/slices/orgs';
 import { credWorld, type CredWorld } from '../credentials/world';
 import { actor, type Actor, idOf, TS, World } from '../log/world';
-import { signedInBrowser } from '../signed-in-browser';
 
 const T = '2026-11-21T12:00:00.000Z';
 
@@ -107,13 +89,6 @@ async function setup(options: { member?: boolean } = {}) {
     }));
   };
   serve(t.world);
-  t.client.on('GET /v1/platform/log', async (_body, target) => ({
-    entries: t.platform.entries
-      .map((entry, seq) => ({ seq, entry }))
-      .filter((item) => item.seq > Number(new URL(target, 'https://hub.example').searchParams.get('after') ?? -1)),
-    head: { seq: t.platform.entries.length - 1, hash: await entryHash(t.platform.entries.at(-1)!) },
-    next_after: null,
-  }));
   t.client.on('GET /v1/me/agents', () => ({ agents: rows }));
   const addOrg = async () => {
     const world = await secondOrg(t.me);
@@ -129,10 +104,9 @@ async function setup(options: { member?: boolean } = {}) {
   return { t, rows, addOrg, sync };
 }
 
-function jobContext(t: CredWorld, prefs: Prefs = new Prefs(null), signer: SessionSigner | null = null): JobContext {
+function jobContext(t: CredWorld, prefs: Prefs = new Prefs(null)): JobContext {
   return {
     prefs,
-    signer: () => signer,
     store: t.store,
     client: t.client,
     rootKey: t.platform.root,
@@ -326,6 +300,13 @@ describe('the agents job', () => {
     rows[0] = row(bot.id, 'active', { pub, cert: genuine });
     // another client appended first: the log is read again and the batch rebuilt
     await t.world.batch(t.me, [{ type: 'rotate', scope: 'org', scope_id: t.org, epoch: 2 }]);
+    t.client.on('GET /v1/platform/log', async (_body, target) => ({
+      entries: t.platform.entries
+        .map((entry, seq) => ({ seq, entry }))
+        .filter((item) => item.seq > Number(new URL(target, 'https://hub.example').searchParams.get('after') ?? -1)),
+      head: { seq: t.platform.entries.length - 1, hash: await entryHash(t.platform.entries.at(-1)!) },
+      next_after: null,
+    }));
     expect(await syncAgents(context, runOf(t))).toBe(true);
     expect(types(t, t.world)).toEqual([['agent_add'], ['agent_add']]);
     const after = orgEntry(t.store.getState().orgs, t.org).log!.state;
@@ -365,142 +346,6 @@ describe('the agents job', () => {
     t.client.on('GET /v1/me/agents', () => ({ agents: null }));
     setIdentity(t.store, t.me.identity);
     await expect(job.run(context, runOf(t))).rejects.toThrow('unavailable');
-  });
-});
-
-describe('the renewal of full access (ADR-4880)', () => {
-  /** An org with one agent per kind of access (null: a certificate that names none), all active at the hub. */
-  async function renewable() {
-    const s = await setup();
-    const agents = { full: await actor('bot one'), session: await actor('bot two'), none: await actor('bot three') };
-    s.t.world.add(agents.full, agents.session, agents.none);
-    const kinds = [
-      [agents.full, 'full'],
-      [agents.session, 'session'],
-      [agents.none, null],
-    ] as const;
-    for (const [index, [agent, access]] of kinds.entries()) {
-      const pub = agent.identity.public();
-      const certified = { agent: agent.id, pub, user: s.t.me.id, gen: index + 1 };
-      const version = access === null ? CERT_VERSION : CERT_VERSION_ACCESS;
-      const cert = await signCert(s.t.me.identity.sig.privateKey, certified, version, access);
-      const fields = { type: 'agent_add', subject: agent.id, user: s.t.me.id, pub, gen: index + 1, cert };
-      const named = access === null ? {} : { access };
-      await s.t.world.batch(s.t.me, [{ ...fields, ...named, alongside: true } as LogFields]);
-      s.rows.push(row(agent.id, 'active', { gen: index + 1 }));
-      s.t.client.on(`PUT /v1/me/agents/${agent.id}/renewal`, (body) => {
-        s.rows[index] = { ...s.rows[index]!, renewal: body };
-        return {};
-      });
-    }
-    s.sync();
-    const fields = {
-      agentId: agents.full.id,
-      agentSig: agents.full.identity.sigPublic(),
-      gen: 1,
-      userId: s.t.me.id,
-    };
-    const sent = () =>
-      Object.values(agents).map((agent) => s.t.client.of(`PUT /v1/me/agents/${agent.id}/renewal`).length);
-    const browser = await signedInBrowser(s.t.clock.now);
-    const context = (prefs?: Prefs) => jobContext(s.t, prefs, browser.signer);
-    return { ...s, agents, fields, sent, context, browser };
-  }
-
-  it('renews only the agent the log names with full access, and again once less than 20 hours are left', async () => {
-    const { t, rows, fields, sent, browser, context: contextOf } = await renewable();
-    const context = contextOf();
-    await syncAgents(context, runOf(t));
-    expect(sent()).toEqual([1, 0, 0]);
-    const start = t.clock.now;
-    const end = await requireFresh(t.me.identity.sigPublic(), rows[0]!.renewal, fields, start, browser.passkeys);
-    expect(end).toBe(start + FRESH_MS);
-    await syncAgents(context, runOf(t));
-    t.clock.now = end - RENEW_BELOW_MS;
-    await syncAgents(context, runOf(t));
-    expect(sent()).toEqual([1, 0, 0]);
-    t.clock.now += 1;
-    await syncAgents(context, runOf(t));
-    expect(sent()).toEqual([2, 0, 0]);
-  });
-
-  it('never renews an agent the user disconnected here, whatever the hub still lists', async () => {
-    const { t, agents, sent, context } = await renewable();
-    const prefs = new Prefs(null);
-    vi.spyOn(prefs, 'revokedAgents').mockReturnValue([agents.full.id]);
-    await syncAgents(context(prefs), runOf(t));
-    expect(sent()).toEqual([0, 0, 0]);
-  });
-
-  it('never renews an agent the hub revoked, or one the hub does not list', async () => {
-    const { t, rows, agents, sent, context } = await renewable();
-    rows[0] = row(agents.full.id, 'revoked', { revoked_reason: 'revoked' });
-    await syncAgents(context(), runOf(t));
-    rows.splice(0, 1);
-    await syncAgents(context(), runOf(t));
-    expect(sent()).toEqual([0, 0, 0]);
-  });
-
-  it('never renews an agent another org of the user removed, also while the hub lists it as active', async () => {
-    const { t, agents, addOrg, sync, rows, sent, context } = await renewable();
-    const other = await addOrg();
-    other.add(agents.full);
-    const pub = agents.full.identity.public();
-    const certified = { agent: agents.full.id, pub, user: t.me.id, gen: 1 };
-    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_ACCESS, 'full');
-    const add = { type: 'agent_add', subject: agents.full.id, user: t.me.id, pub, gen: 1, cert };
-    await other.batch(t.me, [{ ...add, access: 'full', alongside: true } as LogFields]);
-    await other.batch(t.me, [{ type: 'remove', subject: agents.full.id }]);
-    sync(other);
-    expect(await renewAgents(context(), runOf(t), rows)).toEqual([]);
-    expect(sent()).toEqual([0, 0, 0]);
-  });
-
-  it('replaces a renewal that is not the user’s own and signs nothing after a sign-out', async () => {
-    const { t, rows, fields, agents, sent, browser, context } = await renewable();
-    const mallory = await actor('mallory');
-    const forged = await signFresh(mallory.identity.sig.privateKey, browser.signer, fields, t.clock.now);
-    rows[0] = { ...rows[0]!, renewal: forged };
-    expect(await renewAgents(context(), runOf(t), rows)).toEqual([agents.full.id]);
-    expect(await renewAgents(context(), runOf(t, t.org, t.store.generation - 1), rows)).toEqual([]);
-    setIdentity(t.store, null);
-    expect(await renewAgents(context(), runOf(t), rows)).toEqual([]);
-    expect(sent()).toEqual([1, 0, 0]);
-  });
-
-  it('reads the log up to its head before it signs: a removal another client wrote ends the renewal', async () => {
-    const { t, rows, agents, sent, context } = await renewable();
-    const held = orgEntry(t.store.getState().orgs, t.org).log!.head;
-    // another client of the user removed the agent; this browser was not told and the hub still lists it as active
-    await t.world.batch(t.me, [{ type: 'remove', subject: agents.full.id }]);
-    expect(rows[0]!.state).toBe('active');
-    expect(orgEntry(t.store.getState().orgs, t.org).log!.head).toEqual(held);
-    expect(await renewAgents(context(), runOf(t), rows)).toEqual([]);
-    expect(orgEntry(t.store.getState().orgs, t.org).log!.head).toEqual(t.world.log!.head);
-    expect(sent()).toEqual([0, 0, 0]);
-  });
-
-  it('signs nothing while the log cannot be read, or when the hub serves a shorter one', async () => {
-    const { t, rows, sent, context } = await renewable();
-    const path = `GET /v1/orgs/${t.org}/log`;
-    t.client.on(path, () => {
-      throw new HubError('unavailable', 503);
-    });
-    await expect(renewAgents(context(), runOf(t), rows)).rejects.toMatchObject({ code: 'unavailable' });
-    t.client.on(path, () => ({ entries: [], head: { seq: 0, hash: 'x' }, next_after: null }));
-    await expect(renewAgents(context(), runOf(t), rows)).rejects.toMatchObject({ code: 'log_rollback' });
-    expect(sent()).toEqual([0, 0, 0]);
-  });
-
-  it('signs nothing without a passkey sign-in, or later than seven days after the session it certified', async () => {
-    const { t, rows, agents, sent, context } = await renewable();
-    const end = t.clock.now;
-    expect(await renewAgents(jobContext(t), runOf(t), rows)).toEqual([]);
-    t.clock.now = end + FRESH_SIGN_IN_MS + 1000;
-    expect(await renewAgents(context(), runOf(t), rows)).toEqual([]);
-    expect(sent()).toEqual([0, 0, 0]);
-    t.clock.now = end + FRESH_SIGN_IN_MS;
-    expect(await renewAgents(context(), runOf(t), rows)).toEqual([agents.full.id]);
   });
 });
 

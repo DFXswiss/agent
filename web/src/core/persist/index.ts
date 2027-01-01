@@ -7,7 +7,6 @@
 import type { Head } from '../log/entries';
 import type { Pinned } from '../log/verify';
 import type { CursorMap } from '../net/cursors';
-import type { CertificateJson } from '../passkey/response';
 
 export const DB_NAME = 'agent-platform';
 export const DB_VERSION = 1;
@@ -30,11 +29,7 @@ export interface StoredSession {
   readonly expiresAt: number;
   /** When a tab of this browser last renewed the session (Unix ms, rule E-40); absent before the first renewal. */
   readonly renewedAt?: number;
-  /** The certificate the passkey made for the key (ADR-4880); absent in an entry an earlier release stored. */
-  readonly certificate?: CertificateJson;
 }
-
-const CERTIFICATE = ['authenticator_data', 'client_data_json', 'credential_id', 'signature', 'statement'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -44,9 +39,6 @@ const isSeq = (value: unknown): value is number => Number.isSafeInteger(value) &
 export function isHead(value: unknown): value is Head {
   return isRecord(value) && isSeq(value.seq) && isText(value.hash);
 }
-
-const isCertificate = (value: unknown): value is CertificateJson =>
-  isRecord(value) && Object.keys(value).sort().join() === CERTIFICATE.join() && Object.values(value).every(isText);
 
 function isSession(value: unknown): value is StoredSession {
   return (
@@ -64,8 +56,7 @@ function isSession(value: unknown): value is StoredSession {
     isText(value.userId) &&
     isText(value.credentialId) &&
     isSeq(value.expiresAt) &&
-    (value.renewedAt === undefined || isSeq(value.renewedAt)) &&
-    (value.certificate === undefined || isCertificate(value.certificate))
+    (value.renewedAt === undefined || isSeq(value.renewedAt))
   );
 }
 

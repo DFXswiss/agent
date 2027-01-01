@@ -20,10 +20,8 @@
 // workgroup released to support (`OrgState.supportReads`); the wrapper is a holder of that epoch from the org (support
 // persons never wrap). The roster is empty by default, so a verifier without it accepts no support recipient.
 import { b64uDecode } from '../encoding/b64u';
-import { requireFresh } from '../crypto/agent';
 import { fail } from '../crypto/errors';
 import * as F from '../crypto/fields';
-import type { Passkeys } from '../crypto/sessionproof';
 import { verifyWrap } from '../crypto/wrap';
 import { refusalCode } from './entries';
 import {
@@ -105,26 +103,21 @@ export function revokedAgents(states: Iterable<OrgState>): Set<string> {
 }
 
 /**
- * The agent `agentId` of `person`, when a verifier that does not trust the hub may take its act as one of an agent with
- * full access at `now` (Unix ms, its own clock; ADR-4880): the verified log `state` names it as an active agent of this
- * active person with the kind of access `full`, and no log of the person, this one or one of `others`, says it is
- * revoked (else `log_rights`); and `renewal` is the person's, for this agent and its key, and not over (`requireFresh`;
- * `passkeys` are those of the person in the verifier's own configuration).
+ * The agent `agentId` of `person`, when a verifier that reads the log itself may take its act as one of an agent with
+ * full access (ADR-4880): the verified log `state` names it as an active agent of this active person with the kind of
+ * access `full`, and no log of the person, this one or one of `others`, says it is revoked (else `log_rights`). A
+ * revocation ends it here as soon as the verified log shows it; nothing else ends it, no time and no sign-in of the
+ * person.
  */
-export async function requireFullAgent(
+export function requireFullAgent(
   state: OrgState,
   person: string,
   agentId: string,
-  renewal: unknown,
-  now: number,
-  passkeys: Passkeys,
   others: Iterable<OrgState> = [],
-): Promise<Principal> {
+): Principal {
   const [found, user] = [state.member(agentId), state.member(person)];
   if (found === null || user === null || found.parent !== person || found.access !== 'full') fail('log_rights');
   if (revokedAgents([state, ...others]).has(agentId)) fail('log_rights');
-  const fields = { agentId, agentSig: b64uDecode(found.sig), gen: found.gen, userId: person };
-  await requireFresh(b64uDecode(user.sig), renewal, fields, now, passkeys);
   return found;
 }
 

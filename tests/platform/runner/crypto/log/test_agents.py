@@ -5,17 +5,12 @@ U-HUB-rights (ADR-082): agents as sub-principals of their users in the membershi
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import cast
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 
-from agent_runner.crypto import agent as agent_format
-from agent_runner.crypto import sessionproof, vectors
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode, parse_time
+from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.keys import p256_private, p256_public_raw
 from agent_runner.crypto.log import catchup, platform, rotation, verify, wraps
 from agent_runner.crypto.log.batch import check_batch
 from agent_runner.crypto.log.state import ORG, WG, OrgState
@@ -33,7 +28,6 @@ from agent_runner.crypto.log.vectors import (
     agents_builder,
     alongside_builder,
     edge_builder,
-    identity,
     make_wrap,
     other_org_builder,
     pid,
@@ -417,58 +411,28 @@ def test_a_removal_records_whether_the_owner_revoked_the_agent() -> None:
     assert pid("bot4") not in wraps.revoked_agents([removed])
 
 
-def test_a_full_agent_passes_only_with_the_renewal_of_its_user_and_while_no_log_revokes_it() -> None:
-    """ADR-4880: a verifier that does not trust the hub takes the kind of access from the log alone and needs a renewal
-    that is not over."""
-    log = _verify(access_builder().entries)
-    alice, start = pid("alice"), parse_time(ts(60))
-    passkey, session, stranger = (
-        p256_private(vectors.fixed(f"full-agent-{name}")) for name in ("passkey", "session", "other")
-    )
-    origin, rp_id = "https://agent.example", "agent.example"
-    passkeys = sessionproof.Passkeys({b64u_encode(b"passkey"): p256_public_raw(passkey)}, origin=origin, rp_id=rp_id)
+def test_a_full_agent_passes_by_the_log_alone_while_no_log_revokes_it() -> None:
+    """ADR-4880: a verifier that reads the log itself takes the kind of access from it and asks for nothing else of the
+    person; a revocation ends the agent as soon as a log shows it."""
+    log, alice = _verify(access_builder().entries), pid("alice")
 
-    def renewal(name: str, gen: int, signer: str = "alice", by: EllipticCurvePrivateKey = passkey) -> dict[str, object]:
-        key = b64u_decode(pub(name)["sig"])
-        certificate = sessionproof.certify_session(by, b"passkey", session, start, origin=origin, rp_id=rp_id)
-        return agent_format.sign_fresh(
-            identity(signer).sig,
-            session,
-            certificate,
-            agent_id=pid(name),
-            agent_sig=key,
-            gen=gen,
-            issued_at=start,
-            user_id=alice,
-        )
-
-    def refusal(state: OrgState, name: str, shown: object, later: int = 0, others: tuple[OrgState, ...] = ()) -> str:
+    def refusal(state: OrgState, name: str, others: tuple[OrgState, ...] = ()) -> str:
         with pytest.raises(CryptoError) as refused:
-            wraps.require_full_agent(state, alice, pid(name), shown, start + timedelta(hours=later), passkeys, others)
+            wraps.require_full_agent(state, alice, pid(name), others)
         return refused.value.code
 
     final, before = log.state, log.state_at(4)
-    good = renewal("bot", 1)
-    assert wraps.require_full_agent(final, alice, pid("bot"), good, start, passkeys).sig == pub("bot")["sig"]
-    assert wraps.require_full_agent(before, alice, pid("bot8"), renewal("bot8", 2), start, passkeys).id == pid("bot8")
+    assert wraps.require_full_agent(final, alice, pid("bot")).sig == pub("bot")["sig"]
+    assert wraps.require_full_agent(before, alice, pid("bot8")).id == pid("bot8")
     # no kind proven yet, the limits of a session, taken back to them, an agent of another person, an unknown one
-    assert refusal(before, "bot", good) == "log_rights"
-    assert refusal(final, "bot9", renewal("bot9", 3)) == "log_rights"
-    assert refusal(final, "bot8", renewal("bot8", 2)) == "log_rights"
-    assert refusal(final, "bot2", renewal("bot2", 1)) == "log_rights"
-    assert refusal(final, "bot11", renewal("bot11", 1)) == "log_rights"
-    # no renewal, one that is over, one of another identity, the renewal of another agent
-    assert refusal(final, "bot", None) == "access_not_fresh"
-    assert refusal(final, "bot", good, later=24) == "access_not_fresh"
-    assert refusal(final, "bot", renewal("bot", 1, signer="bob")) == "signature_invalid"
-    assert refusal(final, "bot", renewal("bot8", 2)) == "signature_invalid"
-    # an agent that holds a copy of its user's identity makes none: no passkey of the user certified its key
-    assert refusal(final, "bot", renewal("bot", 1, by=stranger)) == "signature_invalid"
-    # revoked: in this log or in another one of its user, a renewal that still runs helps nothing
+    assert refusal(before, "bot") == "log_rights"
+    for name in ("bot9", "bot8", "bot2", "bot11"):
+        assert refusal(final, name) == "log_rights"
+    # revoked: in this log or in another one of its user
     other = LogBuilder(pid("org/b"))
     other.genesis(default_wg=pid("wg/b"), agent="bot")
     other.add("remove", "alice", subject=pid("bot"))
-    assert refusal(final, "bot", good, others=(_verify(other.entries).state,)) == "log_rights"
+    assert refusal(final, "bot", others=(_verify(other.entries).state,)) == "log_rights"
     removed = access_builder()
     removed.add("remove", "alice", subject=pid("bot"))
-    assert refusal(_verify(removed.entries).state, "bot", good) == "log_rights"
+    assert refusal(_verify(removed.entries).state, "bot") == "log_rights"

@@ -79,22 +79,6 @@ describe('persist', () => {
     expect((await persist.loadSession())!.renewedAt).toBe(1_700_000_000_000);
   });
 
-  it('keeps the certificate of the sign-in with the key, and refuses a malformed one (ADR-4880)', async () => {
-    const persist = await Persist.open(new IDBFactory());
-    const certificate = {
-      statement: 'c3Q',
-      credential_id: 'Y3JlZA',
-      authenticator_data: 'YWQ',
-      client_data_json: 'Y2Q',
-      signature: 'c2ln',
-    };
-    await persist.saveSession({ ...(await session()), certificate });
-    expect((await persist.loadSession())!.certificate).toEqual(certificate);
-    for (const wrong of [{ ...certificate, statement: '' }, { ...certificate, extra: 'x' }, {}, null]) {
-      await expect(persist.saveSession({ ...(await session()), certificate: wrong as never })).rejects.toThrow();
-    }
-  });
-
   it('keeps pinned heads, the platform head and cursors; sign-out deletes session and cursors only', async () => {
     const factory = new IDBFactory();
     const persist = await Persist.open(factory);

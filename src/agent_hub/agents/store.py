@@ -835,8 +835,7 @@ def _time(value: datetime | None) -> str | None:
 
 LISTED_COLUMNS = (
     "id, state, label_ct, created_at, confirmed_at, claimed_at, last_used_at, revoked_at, expires_at,"
-    " replaces, remote, own_identity, held_identity, gen, revoked_reason, kem_pub, sig_pub, cert, session_id,"
-    " fresh_issued_at, fresh_until, fresh_sig, fresh_client"
+    " replaces, remote, own_identity, held_identity, gen, revoked_reason, kem_pub, sig_pub, cert, session_id"
 )
 """The columns `listed` reads, also of the paged list (`agent_hub.agents.listing`)."""
 
@@ -845,9 +844,8 @@ def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[
     """The user's agents, newest first; an unclaimed one past its deadline is `expired`; `remote` for one paired from
     another computer (the web client's banner, ADR-067 section 4.4); `own_identity`, `held_identity` (it held a copy
     of the user's identity: the honest revocation dialog, ADR-082 section 4), `pub`, `gen` and `cert` (the user's
-    clients add the active agent to a log that does not name it yet, ADR-082 section 4), `revoked_reason`,
-    `session_id` (the orchestrator session of stage b, null until then) and `renewal` (the newest renewal of its full
-    access, which the user's clients sign again before it is over, ADR-4880)."""
+    clients add the active agent to a log that does not name it yet, ADR-082 section 4), `revoked_reason` and
+    `session_id` (the orchestrator session of stage b, null until then)."""
     rows = connection.execute(
         f"SELECT {LISTED_COLUMNS} FROM hub.agent WHERE user_id = %s ORDER BY created_at DESC, id DESC", (user,)
     ).fetchall()
@@ -879,20 +877,9 @@ def listed(rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]
                 "pub": _public_json((bytes(row[15]), bytes(row[16]))),
                 "cert": None if row[17] is None else b64u_encode(bytes(row[17])),
                 "session_id": None if row[18] is None else str(row[18]),
-                "renewal": _renewal_json(*row[19:23]),
             }
         )
     return agents
-
-
-def _renewal_json(
-    issued: datetime | None, until: datetime | None, sig: bytes | None, client: dict[str, str] | None
-) -> dict[str, Any] | None:
-    """The stored renewal of an agent's full access as its person's client signed it (`agents.renewal`)."""
-    if issued is None or until is None or sig is None:
-        return None
-    times = {"fresh_until": format_time(until), "issued_at": format_time(issued)}
-    return {**times, "client": client, "sig": b64u_encode(bytes(sig))}
 
 
 REVOKED_REASONS = frozenset({"revoked", "replaced", "unclaimed", "session_ended"})
@@ -904,8 +891,7 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
 
     What the agent has open ends in the same transaction (ADR-4880): its challenges and its approvals nobody acted on
     are void (`proofend.void`), and from the commit on no device is served a request the agent signed
-    (`agent_hub.requests.store.serves`). The stored renewal of its access goes too (`agents.renewal`). The audit lock
-    comes before the row (`fullaccess`, **Locks**)."""
+    (`agent_hub.requests.store.serves`). The audit lock comes before the row (`fullaccess`, **Locks**)."""
     fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state FROM hub.agent WHERE id = %s AND user_id = %s FOR UPDATE", (agent_id, user)
@@ -919,8 +905,7 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
         raise ValueError("unknown revocation reason")
     connection.execute(
         "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, revoked_reason = %s, bundle_ct = NULL,"
-        " user_ct = NULL, handover_ct = NULL, handover_sig = NULL, fresh_issued_at = NULL, fresh_until = NULL,"
-        " fresh_sig = NULL, fresh_client = NULL WHERE id = %s",
+        " user_ct = NULL, handover_ct = NULL, handover_sig = NULL WHERE id = %s",
         (now, reason, agent_id),
     )
     proofend.void(connection, agent_id, now)

@@ -35,7 +35,6 @@ import * as opaque from '../../../src/core/crypto/opaque';
 import * as recovery from '../../../src/core/crypto/recovery';
 import * as request from '../../../src/core/crypto/request';
 import { Secret } from '../../../src/core/crypto/secret';
-import type { Passkeys } from '../../../src/core/crypto/sessionproof';
 import { subtle } from '../../../src/core/crypto/subtle';
 import * as vault from '../../../src/core/crypto/vault';
 import * as wrap from '../../../src/core/crypto/wrap';
@@ -197,14 +196,6 @@ const accountFields = (a: Any): agent.AccountFields => ({
   userKem: b(a.pub.kem),
   userSig: b(a.pub.sig),
 });
-/** The verifier's own list of the user's passkeys. */
-const freshPasskeys = (a: Any): Passkeys => ({
-  points: new Map(Object.entries(a.passkeys as Record<string, string>).map(([id, point]) => [id, b(point)])),
-  origin: a.origin,
-  rpId: a.rp_id,
-});
-const freshFields = (a: Any) => ({ agentId: a.agent_id, agentSig: b(a.agent_sig), gen: a.gen, userId: a.user_id });
-
 const actFields = (a: Any) => ({
   act: a.act,
   agentId: a.agent_id,
@@ -285,8 +276,6 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   cert_access: async (a) =>
     agent.certAccess(b(a.signer), a.cert, { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen }),
   verify_act: async (a) => agent.verifyText(b(a.signer), a.signature, agent.actText(actFields(a))),
-  require_fresh: async (a) =>
-    agent.requireFresh(b(a.signer), a.renewal, freshFields(a), parseTime(a.now), freshPasskeys(a)),
   open_user: async (a) => agent.openUser(await kem(a.agent_kem_sk), b(a.secret), a.agent_id, a.user_id, a.sealed),
   verify_orchestrator_key: async (a) =>
     agent.verifyText(b(a.signer), a.signature, agent.orchestratorKeyText(a.fp, a.pairing_id, a.session_id)),
@@ -581,22 +570,6 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     const actStatement = agent.actText(actFields(actCase));
     same(actStatement, actCase.text, 'act text');
     await agent.verifyText(b(actCase.signer), actCase.signature, actStatement);
-    // ADR-4880: the renewal of its full access by the user's identity
-    const fresh = data.fresh;
-    const { issued_at: issued, fresh_until: until } = fresh.renewal;
-    same(agent.freshText(freshFields(fresh), issued, until), fresh.text, 'renewal text');
-    const { sig: sessionSig, ...certificate } = fresh.renewal.client;
-    const browser = { privateKey: (await p256FromScalar(b(fresh.session_sk))).privateKey, certificate };
-    const signed = await agent.signFresh(alice.sig.privateKey, browser, freshFields(fresh), parseTime(issued));
-    // WebCrypto draws a new number for every ECDSA signature, so only the session key's own signature differs
-    const comparable = { ...signed, client: { ...signed.client, sig: sessionSig } };
-    same(comparable, fresh.renewal, 'renewal');
-    for (const renewal of [fresh.renewal, signed]) {
-      const now = parseTime(fresh.now);
-      const end = await agent.requireFresh(b(fresh.signer), renewal, freshFields(fresh), now, freshPasskeys(fresh));
-      same(end, parseTime(until), 'end of the renewal');
-      same(await agent.ownFreshEnd(b(fresh.signer), renewal, freshFields(fresh), now), end, 'own end of the renewal');
-    }
     const anchor = { cert: cert.cert, kem: user.kem, sig: user.sig };
     same(agent.userInfo(ag.id, user.id), anchorVector.info, 'user info');
     same(fromUtf8(agent.userPlaintext(anchor)), anchorVector.plaintext, 'user plaintext');

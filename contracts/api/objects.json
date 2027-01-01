@@ -15533,47 +15533,6 @@
         "outside"
       ],
       "additionalProperties": false
-    },
-    "session_proof": {
-      "type": "object",
-      "description": "the proof of a signed-in browser of the user over the text of a renewal: the session certificate of its sign-in (04-crypto.md section 4.9) and `sig`, the raw r || s of that session key over the same text (section 4.20, ADR-4880)",
-      "properties": {
-        "statement": {
-          "$ref": "../common.json#/$defs/b64u",
-          "type": "string",
-          "maxLength": 1024
-        },
-        "credential_id": {
-          "$ref": "../common.json#/$defs/credential_id"
-        },
-        "authenticator_data": {
-          "$ref": "../common.json#/$defs/b64u",
-          "type": "string",
-          "maxLength": 8192
-        },
-        "client_data_json": {
-          "$ref": "../common.json#/$defs/b64u",
-          "type": "string",
-          "maxLength": 8192
-        },
-        "signature": {
-          "$ref": "../common.json#/$defs/b64u",
-          "type": "string",
-          "maxLength": 256
-        },
-        "sig": {
-          "$ref": "../common.json#/$defs/b64u_64"
-        }
-      },
-      "required": [
-        "statement",
-        "credential_id",
-        "authenticator_data",
-        "client_data_json",
-        "signature",
-        "sig"
-      ],
-      "additionalProperties": false
     }
   }
 }
