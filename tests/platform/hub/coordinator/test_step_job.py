@@ -164,7 +164,7 @@ def test_an_event_during_the_rest_and_the_retry_of_a_step_is_decided_within_a_se
             _built(repo, base.NUMBER)
             continue
         due.remove(earliest := min(due))
-        clock[0] = max(clock[0], earliest + 1e-6)  # a timer never ends early
+        clock[0] = max(clock[0], earliest + 1e-6)  # here no timer ends early; those that do have a test below
         before = len(steps)
         if clock[0] >= rested and "held" not in ways:
             with transaction(ops.hub.pool) as other:
@@ -277,10 +277,11 @@ def test_a_task_another_transaction_holds_is_tried_again_only_when_it_is_due(
     assert [at for found, at in tried if found == task] == due
 
 
-def test_a_wake_one_float_step_early_leaves_no_task_without_its_step(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The wake for a held task and the one for a task just decided each come one float step before their time. Red
-    before: the pass took nothing and asked for no further wake, so the task waited for another event or the interval
-    of the job."""
+@pytest.mark.parametrize("early", [0.0, 0.0015], ids=["one float step", "the rounding of the event loop"])
+def test_an_early_wake_leaves_no_task_without_its_step(ops: Ops, monkeypatch: pytest.MonkeyPatch, early: float) -> None:
+    """The wake for a held task and the one for a task just decided each come before their time: one float step, or as
+    far as a loop that counts whole milliseconds rounds. Red before: the pass took nothing and asked for no further
+    wake, so the task waited for another event or the interval of the job."""
     now = base._now(ops)
     task, _session, _repo = _task(ops)
     steps, clock, woken = _steps(monkeypatch), [100.0], cast(list[float], [])
@@ -291,13 +292,13 @@ def test_a_wake_one_float_step_early_leaves_no_task_without_its_step(ops: Ops, m
         holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
         jobs.step_noted(_context(ops, now))
     assert (len(steps), len(woken)) == (0, 1)
-    clock[0] = math.nextafter(jobs._waiting[UUID(task)], 0.0)
+    clock[0] = math.nextafter(jobs._waiting[UUID(task)] - early, 0.0)
     jobs.step_noted(_context(ops, now))
     assert (len(steps), len(woken)) == (1, 1)
     noted.note_task(UUID(task))
     jobs.step_noted(_context(ops, now))
     assert (len(steps), len(woken)) == (1, 2)  # it rests after its decision
-    clock[0] = math.nextafter(jobs._waiting[UUID(task)], 0.0)
+    clock[0] = math.nextafter(jobs._waiting[UUID(task)] - early, 0.0)
     jobs.step_noted(_context(ops, now))
     assert (len(steps), len(woken)) == (2, 2)
     assert (jobs._waiting, jobs._alarm) == ({}, [math.inf])

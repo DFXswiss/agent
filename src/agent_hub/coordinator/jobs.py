@@ -51,9 +51,10 @@ HELD_S = 0.2
 """When `coordinator.step` tries a task again whose mode another transaction held (it may have read before the event),
 and the notes of a pass that could not read its tasks; each further failed read in a row doubles that wait, at most to
 `SWEEP_INTERVAL_SECONDS`."""
-EARLY_S = 0.001
-"""How long before its time a wait of `coordinator.step` counts as over: the wake asked for it may come a rounding step
-early, and a pass that took nothing then would leave the task without a wake (`_due`, `_arm`)."""
+EARLY_S = 0.002
+"""How long before its time a wait of `coordinator.step` counts as over: the wake asked for it may come early, and a
+pass that took nothing then would leave the task without a wake (`_due`, `_arm`). The event loop of the hub (uvloop)
+counts its timers in whole milliseconds, so one may end up to about 1.5 ms before its time."""
 _unread = [0]
 """How many passes of `coordinator.step` in a row could not read their tasks; only its one running pass uses it."""
 _stepped: dict[UUID, float] = {}
