@@ -900,7 +900,8 @@ def _free(push: PushContext, item: RawItem, body: object) -> bool:
     """The item may share its part with events (rule 2a). It takes no lock other writers wait for before the end of the
     part - a `metrics` item, a `job_memory` item (it adds a row of the pushing device alone), a `runtime` item that
     runs no statement (`PushContext.quiet`) and a `usage` item that books no cost of a device's key (its charge on a
-    platform device is written at the end of the part, `agent_hub.billing.charges`) - or only locks behind the audit lock, which the part takes before the first of them (`REPORTS`)."""
+    platform device is written at the end of the part, `agent_hub.billing.charges`) -
+    or only locks behind the audit lock, which the part takes before the first of them (`REPORTS`)."""
     if item.item_kind not in FREE_KINDS:
         return False
     if isinstance(body, Unparsed):  # refused in its place, by nothing but its rejection

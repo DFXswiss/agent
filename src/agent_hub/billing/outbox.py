@@ -51,8 +51,8 @@ the nil UUID `UNATTRIBUTED` -, kind; KOR-46, ADR-083 section 2: a breakdown only
 bookings of a per-device DFX key name nobody and count as unattributed), and left in `hub.charge_pending` for the
 settle job, which takes it from the org's credit (`agent_hub.billing.credit`); the push never locks the org's account.
 The charges of tokens and the runtime charges of the Lima VMs are read for and written once per push, all of them
-together (`agent_hub.billing.charges`, ADR-1191); every other charge is booked by its item (`book`), and only its share of the
-person's sum, a row pushes of other devices write too, waits for the end of the push (`charges.Share`).
+together (`agent_hub.billing.charges`, ADR-1191); every other charge is booked by its item (`book`), and only its
+share of the person's sum, a row pushes of other devices write too, waits for the end of the push (`charges.Share`).
 A charge without a session (the share of a per-device key no session reported, ADR-081 section 7) has no workgroup,
 task or session and is summed per day under the nil workgroup ID `NO_WG`. Without a price list in force nothing is
 booked.
