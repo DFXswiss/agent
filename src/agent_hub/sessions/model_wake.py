@@ -33,9 +33,10 @@ login was refused is continued by its runner alone; `on_refused` tells the perso
 never stood still for it. Each stop is decided in a transaction of its own under its task's lock.
 
 **The tasks that wait for a login** are looked at in one circle of the process (`_Look`), `LOGIN_PAGE_LIMIT` tasks per
-pass (`_look`). `on_access` is the event path of a renewed login: after the changes of the accesses were decided, the
-notification worker goes round once, however many events came (`signals.queue_last`), and page after page lets the
-decisions that came meanwhile go first. A change that falls into an open circle adds one further circle after it.
+pass (`_look`). `on_access` is the event path of a renewed login: after the decisions that waited at the change, the
+notification worker goes round once for all events until then (`signals.queue_last`), and page after page lets the
+decisions that came meanwhile go first. Later decisions never put the look off, however many keep coming: an event
+behind them gets a look of its own after them. A change that falls into an open circle adds one further circle after it.
 `logins` is the safety net, a job of its own every `LOGIN_JOB_SECONDS`: it goes on with an open circle or begins one,
 and is woken again until the circle is closed. A restart of the hub loses the position alone: the job begins anew.
 
@@ -626,14 +627,18 @@ def after_access(context: Any) -> None:
 
 
 def go_on(context: Any) -> None:
-    """One pass of the circle on the notification worker, and the next one behind what was queued meanwhile."""
+    """One pass of the circle on the notification worker, and the next one behind what was queued meanwhile; none when
+    the circle is closed already and nothing changed since, as the job or a pass before may have left it."""
+    with _LOOK_LOCK:
+        if _Look.after == _FIRST and not _Look.again:
+            return
     if _look(context)[1]:
         worker.queue_last(go_on, worker.DECISIONS)
 
 
 def on_access(_name: str, _ids: Mapping[str, Any]) -> None:
-    """`access.pending` (`agent_hub.models.signals`): once for all events whose look has not begun, after the worker
-    decided the open rows (`pending.on_pending`), the last of their drains included."""
+    """`access.pending` (`agent_hub.models.signals`): a look after the worker decided the rows that are open now
+    (`pending.on_pending`), one for all events until it begins; events behind later decisions share the next one."""
     worker.queue_last(after_access, worker.DECISIONS)
 
 

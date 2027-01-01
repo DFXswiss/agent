@@ -395,7 +395,65 @@ def test_the_look_after_changes_of_accesses_comes_once_and_after_the_last_drain(
         worker.bind(None)
 
 
-def _two_waiting(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def test_a_stream_of_other_decisions_never_puts_the_look_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each drain meets the event of a further unrelated decision, so the lane never empties: the look comes after the
+    drain that waited at the event, and the events behind the later drains get theirs as well."""
+    ran: list[str] = []
+    begin = threading.Event()
+
+    def event() -> None:
+        for subscriber in model_signals.SUBSCRIBERS[pending.SIGNAL]:
+            subscriber(pending.SIGNAL, {})
+
+    def drain(_context: Any) -> None:
+        ran.append("drain")
+        if ran.count("drain") < 20:
+            other = threading.Thread(target=event)
+            other.start()
+            other.join()
+
+    def look(_context: Any) -> tuple[dict[str, int], bool]:
+        ran.append("look")
+        return {}, False
+
+    def hold(_context: Any) -> None:
+        begin.wait(30)
+
+    monkeypatch.setattr(pending, "worker", worker)  # not the one of the test hub, which runs the work at once
+    monkeypatch.setattr(pending, "after_answer", drain)
+    monkeypatch.setattr(model_wake, "_look", look)
+    worker.bind(SimpleNamespace(pool=SimpleNamespace(closed=False)))
+    try:
+        worker.queue(hold, worker.DECISIONS)
+        event()
+        begin.set()
+        worker.wait()
+        assert ran[:2] == ["drain", "look"]
+        assert (ran.count("drain"), ran[-1]) == (20, "look")
+    finally:
+        begin.set()
+        worker.wait()
+        worker.bind(None)
+
+
+def test_a_pass_of_a_circle_that_is_closed_already_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The job may have closed the circle while the next pass waited on the worker: it opens no new one."""
+    looked: list[Any] = []
+
+    def look(context: Any) -> tuple[dict[str, int], bool]:
+        looked.append(context)
+        return {}, False
+
+    monkeypatch.setattr(model_wake, "_look", look)
+    monkeypatch.setattr(model_wake._Look, "after", model_wake._FIRST)
+    monkeypatch.setattr(model_wake._Look, "again", False)
+    model_wake.go_on("context")
+    assert looked == []
+    model_wake.after_access("context")
+    assert looked == ["context"]
+
+
+def _two_waiting(keys: Keys,monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Two tasks that stood still for a login that works again, looked at one per pass."""
     sessions = _on_own(keys, keys.kind)
     for session in sessions:

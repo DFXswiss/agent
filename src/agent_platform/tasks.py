@@ -187,7 +187,10 @@ MODEL_RETRY = "model_retry"
 MODEL_REFUSED = "model_refused"
 """The attention reason of a task of whose refused turn no continuation is known (`diagnose`)."""
 QUOTA_WAIT = "quota_wait"
-"""The attention reason of a task whose session waits for model quota until the record's `wait_until` (`diagnose`)."""
+"""The attention reason of a task whose session waits for model quota until the record's `wait_until`
+(`provider_stop`)."""
+CREDIT_STOP = "model_billing_error"
+"""The one of `MODEL_STOPS` no wait for quota ends: a person adds credit."""
 ACCESS_MISSING = "model_access_missing"
 """The attention reason of an `idle` task of which a subagent waits for a model access that does not exist
 (`provider_stop`, `diagnose`)."""
@@ -550,6 +553,27 @@ def standstill(row: dict[str, Any], record: object) -> dict[str, str | None]:
     }
 
 
+def _subagent_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The stop of an open task whose own row names none although its record says that a turn was refused, which is a
+    subagent's: `reason` the class the row of a session names (null when none does), `at` the record's `since`, the
+    times as in `provider_stop`. None without such a record."""
+    row, record = answer["task"], answer.get("attention")
+    named = record_field(row, record, "reason")
+    if row.get("state") in ("closed", "failed") or named not in (MODEL_RETRY, MODEL_REFUSED):
+        return None
+    sessions = [item.get("session") for item in _objects(answer.get("sessions"))]
+    reasons = [session.get("state_reason") for session in sessions if isinstance(session, dict)]
+    until = record_field(row, record, "wait_until") if named == MODEL_RETRY else None
+    due = answer.get("retry_at")
+    retry = until if until is not None else due if isinstance(due, str) else None
+    return {
+        "reason": next((reason for reason in reasons if reason in MODEL_STOPS), None),
+        "at": record_field(row, record, "since") or row.get("state_at"),
+        "retry_at": retry,
+        "continues": retry is not None,
+    }
+
+
 def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of a task whose model provider refused the request (ADR-4581), None for every other task: `reason` (one
     of `MODEL_STOPS` on an `idle` task, `MODEL_ACCESS_STOP` on a `failed` one), `at` (the time of the stop, the task's
@@ -561,12 +585,15 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
 
     A record that outranks `blocked/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
     operation that waits for a person) carries no time of the continuation: the answer's `retry_at` is that time,
-    apart from the record."""
+    apart from the record. Without one, as from a hub before that field, a quota wait with a known end goes on then: the
+    session got an access that waits for quota, and the turn goes on with it (never after `CREDIT_STOP`).
+
+    `task show`, `task wait` and `diagnose` all take their answer from here, so none of them decides it again."""
     row = answer["task"]
     state, reason = row.get("state"), row.get("state_reason")
     refused = state == "idle" and reason in MODEL_STOPS
     if not refused and not (state == "failed" and reason == MODEL_ACCESS_STOP):
-        return None
+        return _subagent_stop(answer)
     record = answer.get("attention")
     retry, continues = None, False
     if refused:
@@ -584,6 +611,9 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
             continues = retry is not None
         elif record.get("category") in ("pending", "working"):
             continues = True
+        elif waits == QUOTA_WAIT and not continues and reason != CREDIT_STOP:
+            retry = record_field(row, record, "wait_until")
+            continues = retry is not None
         elif waits == ACCESS_MISSING:  # no try is made before an access exists, whatever time was named before
             retry, continues = None, False
     return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": continues}
