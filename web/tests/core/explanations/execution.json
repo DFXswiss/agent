@@ -115,7 +115,6 @@
     "agents.held": "warning",
     "agents.hint.connected": "state",
     "agents.hint.failed": "state",
-    "agents.passkeys": "content",
     "agents.runs.session": "label",
     "agents.unconfirmed.dialog.body": "warning",
     "analysis.adopt.visibility.org": "consent",

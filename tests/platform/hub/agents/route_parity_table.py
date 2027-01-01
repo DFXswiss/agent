@@ -74,6 +74,18 @@ Refusal = tuple[int, str]
 FORBIDDEN: Refusal = (403, "forbidden")
 UNCONFIRMED: Refusal = (403, "confirmation_required")
 CONFLICT: Refusal = (409, "conflict")
+NOT_FOUND: Refusal = (404, "not_found")
+
+OWN_ANSWER: Mapping[str, tuple[Refusal, Refusal]] = {
+    # the plain request holds neither the person's gesture nor a certificate of the agent's own key
+    "POST /v1/me/agents": ((403, "pairing_gesture_required"), (409, "client_outdated")),
+    # it holds an assertion, which no agent hands in; the confirmation it names does not exist
+    "POST /v1/me/step-confirmations/{confirmation_id}/confirm": (NOT_FOUND, FORBIDDEN),
+    # a claim needs the name of its holder, which the hosted orchestrator always has; nobody took the claim it renews
+    "POST /v1/me/orchestration/claim": (CONFLICT, NOT_FOUND),
+}
+"""The answers `(person, agent)` of the routes whose plain request refuses each side for a reason of its own: the two
+prove themselves differently there (ADR-5003). Nobody succeeds with it; what each side does is played by its case."""
 
 
 @dataclass(frozen=True)
@@ -131,7 +143,7 @@ KEPT: tuple[Kept, ...] = (
     ),
     Kept("B3", "deploy_target", ("POST /v1/workgroups/{wg}/deploy-targets",), CONFIRM, UNCONFIRMED),
     Kept("B4", "deploy_sign", ("POST /v1/deploy-targets/{id}/signatures",), CONFIRM, UNCONFIRMED),
-    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", FORBIDDEN, whole=()),
+    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", NOT_FOUND, whole=()),
     # C: acts on GitHub with the person's own account
     Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM, UNCONFIRMED),
     # D: screens, bridges, secrets and what acts between two agents
@@ -591,6 +603,7 @@ REFUSALS: Mapping[str, tuple[str, ...]] = {
     ),
     "the state of the scene does not allow the step": (
         "DELETE /v1/me/registration",  # the registration is finished
+        "PUT /v1/orgs/{org}/devices/{device}/operator-root",  # its device's runner takes no decisions of the hub
         "PUT /v1/tasks/{task}/agent-profile",  # its devices announce no profiles
         "PUT /v1/tasks/{task}/handling",  # its session runs
         "PUT /v1/tasks/{task}/monitor",  # its mode is off

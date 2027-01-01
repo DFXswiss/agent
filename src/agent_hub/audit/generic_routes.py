@@ -45,6 +45,9 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   (`POST /v1/orgs/{org}/person-pulls`, ADR-3819), kept with what was read in `hub.person_pull` in the same way, whose
   later `GET` and act write their own rows; and the figures of named tasks a reader of a workgroup asks for
   (`POST /v1/workgroups/{wg}/coordinator-figures`), kept with who asked and the answer in `hub.coordinator_figures`;
+* it extends what a person already gave: `PUT /v1/me/agents/{agent_id}/renewal`, the short-lived renewal of an agent's
+  full access that the person's open client signs about once a day (ADR-4880), kept on the agent's row, whose earlier
+  values stay in `hub.row_history`; the confirmation and the end of the agent write their own rows;
 * it is anonymous UI health telemetry: `POST /v1/telemetry/ui` adds to daily counters that name nobody (ADR-086
   section 5); a row of its own would add nothing but a trace of the sender;
 * it is a GitHub webhook delivery: `POST /v1/github/webhooks` stores the verified delivery's routed fields in
@@ -128,6 +131,7 @@ from __future__ import annotations
 GENERIC: frozenset[tuple[str, str]] = frozenset(
     {
         ("POST", "/v1/passkeys/register/begin"),
+        ("PUT", "/v1/me/agents/{agent_id}/renewal"),
         ("POST", "/v1/passkeys/login/begin"),
         ("POST", "/v1/recovery/finish"),
         ("POST", "/v1/vnc/{request}/passes"),

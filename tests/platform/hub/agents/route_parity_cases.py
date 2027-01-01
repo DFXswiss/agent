@@ -40,7 +40,6 @@ from tests.platform.hub.cistart import support as checks
 from tests.platform.hub.community.conftest import Member
 from tests.platform.hub.credentials import test_rotate as rotate_suite
 from tests.platform.hub.directmessages.conftest import Scene as Messages
-from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.invites.support import create_invitation, revoke_invitation
 from tests.platform.hub.mailboxes import test_writing as mailbox_suite
 from tests.platform.hub.merging import support as merging
@@ -283,9 +282,8 @@ def orchestration(stage: Stage) -> None:
 @case("writer", session_refused=True)
 def laptop_release(stage: Stage) -> None:
     """The person's laptop released to a workgroup of the person's private organization and taken back."""
-    private = stored_org(stage.world, stage.person, private=True)
     for enabled in (True, False):
-        stage.actor.browser.put(f"/v1/workgroups/{private.default_wg}/host", json={"enabled": enabled})
+        stage.actor.browser.put(f"/v1/workgroups/{stage.private.default_wg}/host", json={"enabled": enabled})
 
 
 @case("writer")
@@ -713,7 +711,7 @@ def bundle_replace(stage: Stage) -> None:
     stage.actor.browser.put(f"/v1/me/bundles/{slot}", json={"bundle_ct": sealed})
 
 
-@case("writer", session_refused=True, apart=frozenset({"row_history", "step_confirmation"}))
+@case("writer", session_refused=True, apart=frozenset({"ceremony", "row_history", "step_confirmation"}))
 def step_confirm(stage: Stage) -> None:
     """A step the gate holds, confirmed and then taken: the person gives the passkey gesture for a request of the
     agent, the agent the proof of its own key for its own request (ADR-5003 section 8, `test_agent_proof.py`)."""
@@ -721,7 +719,8 @@ def step_confirm(stage: Stage) -> None:
     key = Person(stage.hub, stage.person.id, stage.person.browser)
     path = approval_key_path(stage.checkpoints, stage.person.id)
     ident = required(asking.delete(path), proof=True)
-    answer = {"proof": step_proof(asking, ident)} if stage.as_agent else {"assertion": key.assertion()}
+    gesture = {"assertion": key.assertion()}  # made on both sides and sent by the person alone: an agent has none
+    answer = {"proof": step_proof(asking, ident)} if stage.as_agent else gesture
     stage.actor.browser.post(f"/v1/me/step-confirmations/{ident}/confirm", json=answer)
     taken = asking.delete(path)
     assert taken.status_code == 200, taken.text

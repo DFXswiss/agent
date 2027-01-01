@@ -125,7 +125,9 @@ def deploy_sign(stage: Stage) -> None:
 @case("writer", session_refused=True)
 def person_act(stage: Stage) -> None:
     acts = Acts(stage.checkpoints, sealer=stage.desk)
-    acts.ask("merge", actor=stage.actor, sealed=acts.sealed(by=stage.actor))
+    # an agent brings no sealed request of its own: the person's confirmation seals it (`personacts.models.asked`)
+    own: dict[str, Any] = {"request": None} if stage.as_agent else {"request": acts.sealed(by=stage.actor)}
+    acts.ask("merge", actor=stage.actor, **own)
 
 
 # --- group D: screens, bridges and secrets ----------------------------------------------------------------------------

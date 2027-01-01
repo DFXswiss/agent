@@ -97,8 +97,13 @@ AUTHOR_COLUMNS: Mapping[str, frozenset[str]] = {
 """The same for columns of single tables. A column is named here only when nothing but the shown author follows from it
 (the costs of a task opened by an agent are its person's, `agent_hub.costs.attribution`), so any other table whose
 `created_by` holds the agent is a difference: rules may ask such a column for the person."""
-AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {"pr.rules_release": frozenset({"session_id"})}
-"""The same for the detail of single audit actions: the session of the orchestrator the act came through."""
+AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {
+    "orchestration.lead": frozenset({"holder", "holder_agent"}),
+    "orchestration.watch": frozenset({"holder", "holder_agent"}),
+    "pr.rules_release": frozenset({"session_id"}),
+}
+"""The same for the detail of single audit actions: the orchestrator that asked, and the session the act came
+through."""
 VOLATILE = frozenset({"count_xid", "nonce", "rank", "rank_last", "xact"})
 """Fields that differ between two runs of one caller: random values, transaction IDs, places derived from an ID."""
 OWN_TABLES = frozenset(
@@ -120,6 +125,15 @@ TOLD = "agent.account_change"
 PROOF = "agent.proof"
 """The audit row of the proof an agent gives with its own key (ADR-4880): only an agent's act has one. The numbers of
 the audit rows are not compared for it: each such row moves the later ones on by one."""
+PIPELINE = "request.write"
+"""The row the hub writes for a successful write that left no row (ADR-063 section 1). The proof of an agent is a row,
+so it stands for the person's request alone."""
+DRAWN = re.compile(
+    r"SHA256:[A-Za-z0-9+/]{43}|ssh-ed25519 [A-Za-z0-9+/=]+|nonce [0-9a-f]{32}"
+    r"|-----BEGIN SSH SIGNATURE-----.*?-----END SSH SIGNATURE-----",
+    re.DOTALL,
+)
+"""Keys a scene draws anew for each run, their fingerprints and what they signed, inside a longer text."""
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
@@ -150,7 +164,7 @@ def text(value: str, names: Mapping[str, str]) -> Any:
             return plain(json.loads(value), names)
         except ValueError:
             pass
-    found = UUID.sub(lambda match: names.get(match.group(0), "<id>"), value)
+    found = UUID.sub(lambda match: names.get(match.group(0), "<id>"), DRAWN.sub("<drawn>", value))
     found = TIME.sub("<time>", found)
     if found == value and SEALED.fullmatch(value) and not WORDS.fullmatch(value):
         return "<sealed>"
@@ -277,7 +291,7 @@ class Stage:
         about = str(row["table_name"]) if table_name == "row_history" else table_name
         if about in OWN_TABLES or (about == "notification" and row.get("kind") == TOLD):
             return None
-        if about == "audit" and row.get("action") == PROOF:
+        if about == "audit" and row.get("action") in (PROOF, PIPELINE):
             return None
         authors = AUTHOR_COLUMNS.get(about, frozenset()) | ({"seq"} if about == "audit" else set())
         names = {**self.names, self.agent.id: "<person>"} if about in own else self.names

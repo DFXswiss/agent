@@ -541,11 +541,8 @@ def check_own(
     if confirming is not None:
         _check_chained(connection, user, agent_id, pub, own, confirming)
         return
-    current = (agent_format.CERT_VERSION,)
-    if cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current):
-        return
-    kind = fullaccess.kind_of(connection, agent_id)
-    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=(), access=(kind,)):
+    current, kind = (agent_format.CERT_VERSION,), fullaccess.kind_of(connection, agent_id)
+    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current, access=(kind,)):
         raise HubError("signature_invalid")
 
 

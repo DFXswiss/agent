@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from typing import Any
@@ -47,6 +47,8 @@ UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PARAM = re.compile(r"\{([^}:]+)[^}]*\}")
 LAST = ("DELETE /v1/me/agents", "DELETE /v1/me/registration", "POST /v1/session/end")
 """The routes that can end the caller's own access: compared after every other one, the one that always does at last."""
+ALONE = "DELETE /v1/me/agents"
+"""The route that ends every agent of the person, also the one that asks: compared on a stage of its own."""
 GATED = frozenset(
     f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS, *scope.FULL_ACCESS_STEPS)
 )
@@ -130,9 +132,9 @@ def _routes() -> list[str]:
     return [*sorted(table.ENTRIES - set(LAST), key=_order), *LAST]
 
 
-def _sent(stage: Stage, client: SignedClient, known: Json) -> Answers:
-    """`{route: (status, plain answer)}` of one request per route by `client`. The clock moves on between two requests,
-    so the limit of requests per minute is met by no side."""
+def _sent(stage: Stage, client: SignedClient, known: Json, routes: Sequence[str] | None = None) -> Answers:
+    """`{route: (status, plain answer)}` of one request per route (`routes`: every one) by `client`. The clock moves on
+    between two requests, so the limit of requests per minute is met by no side."""
     requests = _requests()
     made: dict[str, str] = {}
     answers = {}
@@ -143,7 +145,7 @@ def _sent(stage: Stage, client: SignedClient, known: Json) -> Answers:
             return str(stage.scene.org)
         return str(known.get(name) or FIXED.get(name) or made.setdefault(name, uuid7()))
 
-    for route in _routes():
+    for route in _routes() if routes is None else routes:
         method, path = route.split(" ", 1)
         kind, request = requests.get(PARAM.sub("{}", route), ("body", {}))
         options: Json = {"extensions": NO_CONTRACT}
@@ -160,8 +162,11 @@ def _sent(stage: Stage, client: SignedClient, known: Json) -> Answers:
 
 @cache
 def _generic(by: Role, side: Side) -> Answers:
-    with staged(by, side) as stage:
-        return _sent(stage, stage.actor.browser, _known(stage))
+    answers: Answers = {}
+    for routes in ([route for route in _routes() if route != ALONE], [ALONE]):
+        with staged(by, side) as stage:
+            answers |= _sent(stage, stage.actor.browser, _known(stage), routes)
+    return answers
 
 
 def _code(answer: tuple[int, Any]) -> tuple[int, Any]:
@@ -178,7 +183,7 @@ def test_the_agent_gets_the_answer_of_its_person_on_every_writing_route(by: Role
     for route in _routes():
         person = _generic(by, "local" if route in table.LAPTOP else "person")[route]
         same = _code(person) == _code(own[route]) if route in table.OWN_SIGN_IN else person == own[route]
-        if not same:
+        if not same and (_code(person), _code(own[route])) != table.OWN_ANSWER.get(route):
             different[route] = {"person": person, "agent": own[route]}
     kept = {route for route in _routes() if table.kept_route(route, by, agent)}
     unnamed = {route: answers for route, answers in different.items() if route not in kept}

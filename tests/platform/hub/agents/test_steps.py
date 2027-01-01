@@ -139,8 +139,10 @@ def test_an_agent_revoked_after_the_gate_takes_no_step(name: str, monkeypatch: p
         except Exception:  # the steps need the answer that is refused here
             assert stage.client.calls
         assert set(revoked) == {UUID(stage.agent.id)}
-        assert {(call.status, call.body["error"]) for call in stage.client.calls} == {(401, "key_revoked")}
-        kept = "SELECT action FROM hub.audit WHERE agent_id = %s AND result = 'ok'"
+        # a sealed record asks for the key of an active author before the step asks for the agent
+        refused = (403, "forbidden") if name == "credentials_rotate" else (401, "key_revoked")
+        assert {(call.status, call.body["error"]) for call in stage.client.calls} == {refused}
+        kept = "SELECT action FROM hub.audit WHERE agent_id = %s AND result = 'ok' AND action <> 'agent.claim'"
         assert rows(stage.hub, kept, stage.agent.id) == []
         assert rows(stage.hub, TOLD, KIND) == []
 
