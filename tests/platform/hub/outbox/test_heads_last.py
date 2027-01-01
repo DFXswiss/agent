@@ -348,7 +348,7 @@ def test_a_rerun_with_the_audit_lock_first_that_holds_only_events_takes_no_audit
     """Another push of the device stored the items between the two runs, so the rerun (rule 2c) finds only the events
     behind them: these have no audit row, and a part that holds a head never waits for the audit lock."""
     session = outbox.session()[1]
-    original = routes.process
+    original = vars(routes)["process"]  # the one of `runs`
 
     def again(*args: Any, **kwargs: Any) -> Any:
         return original(*args, **{**kwargs, "apart": apart, "audited": True})
