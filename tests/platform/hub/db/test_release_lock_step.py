@@ -1,4 +1,4 @@
-"""MIG-01 for migration 20270101030100_release_tables_lock_order: the migrations that wait for the next release run
+"""MIG-01 for migration 20270101060100_release_tables_lock_order: the migrations that wait for the next release run
 beside a hub of the release before, and neither waits for the other."""
 
 from __future__ import annotations
@@ -15,13 +15,15 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEP = "20270101030100_release_tables_lock_order"
+STEP = "20270101060100_release_tables_lock_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 PENDING = frozenset(
     {
         "release_tables_lock_order",
         "browser_operate",
+        "installation_reach_read_only",
+        "core_branch_place_characters",
         "release_total",
         "pull_record_pull_no_checks_held",
         "merge_request_written_at",
