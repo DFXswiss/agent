@@ -39,7 +39,7 @@
   CPU, memory and disk use and load figure, as `GET /v1/platform/fleet/series` and
   `GET /v1/platform/fleet/{device}/series` send them to a platform admin (ADR-3035).
 - `platform alerts`: every alert rule of the platform with its state, as `GET /v1/platform/alerts` sends them to a
-  platform admin (ADR-4754), and whether the hub's evaluation still counts (`stale`).
+  platform admin (ADR-4754), and whether the hub's evaluation still counts (`stale`; the state is `unknown` if not).
 - `security`: what the security page shows: the hash of the delivered `build-manifest.json`, its version and commit,
   whether its root key fingerprint is the pinned platform root key's, and the pinned hub key.
 """
@@ -438,11 +438,18 @@ def platform_fleet_series(account: Account, range_id: str, device: str | None = 
 
 def platform_alerts(account: Account) -> dict[str, Any]:
     """Every alert rule of the platform with the state the hub evaluated last (`GET /v1/platform/alerts`, ADR-4754), the
-    most urgent first, as the hub sends them; the hub answers platform admins only (`forbidden`). A row counts until its
-    `stale_at`: from then on its state is unknown, and `stale` says so."""
+    most urgent first, in the hub's order; the hub answers platform admins only (`forbidden`). A row counts until its
+    `stale_at`: from then on it says `stale: true` and its `state` is `unknown`, as on the page, while `last_state` keeps
+    the state the hub stored."""
     rows = rows_of(account.call("GET", "/v1/platform/alerts"), "alerts")
     now = time.time()
-    return {"alerts": [{**row, "stale": _ended(row.get("stale_at"), now)} for row in rows]}
+    return {"alerts": [_judged(row, now) for row in rows]}
+
+
+def _judged(row: dict[str, Any], now: float) -> dict[str, Any]:
+    if not _ended(row.get("stale_at"), now):
+        return {**row, "stale": False}
+    return {**row, "state": "unknown", "last_state": row.get("state"), "stale": True}
 
 
 def _ended(stale_at: object, now: float) -> bool:

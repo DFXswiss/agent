@@ -289,8 +289,9 @@ def test_platform_fleet_series(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_platform_alerts(tool: Tool, hub: HubFake, account: User) -> None:
-    """`platform alerts` prints the rules in the hub's order and says of each whether the hub's evaluation still counts;
-    the hub refuses others than platform admins, and a row without its end is invalid."""
+    """`platform alerts` prints the rules in the hub's order and says of each whether the hub's evaluation still counts,
+    with the state `unknown` where it does not; the hub refuses others than platform admins, and a row without
+    its end is invalid."""
     route = ("GET", "/v1/platform/alerts")
     hub.hooks[route] = lambda body, request: (403, {"error": "forbidden"})
     assert tool.run("platform", "alerts")[1]["hub_error"] == "forbidden"
@@ -298,7 +299,8 @@ def test_platform_alerts(tool: Tool, hub: HubFake, account: User) -> None:
     ended = {"rule": "agent-runner-hub-disconnected", "state": "ok", "stale_at": "2026-01-01T00:00:00.000Z"}
     hub.hooks[route] = lambda body, request: (200, {"alerts": [ended, current]})
     code, shown = tool.run("platform", "alerts")
-    assert (code, shown["alerts"]) == (0, [{**ended, "stale": True}, {**current, "stale": False}]), shown
+    unknown = {**ended, "state": "unknown", "last_state": "ok", "stale": True}
+    assert (code, shown["alerts"]) == (0, [unknown, {**current, "stale": False}]), shown
     broken: dict[str, Any] = {}
     hub.hooks[route] = lambda body, request: (200, {"alerts": [{**current, **broken}]})
     for stale_at in (None, "soon"):
