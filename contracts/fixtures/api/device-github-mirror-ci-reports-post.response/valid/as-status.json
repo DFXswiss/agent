@@ -1,0 +1,28 @@
+{
+  "kept": false,
+  "settled": false,
+  "creations": [
+    {
+      "id": "01940000-0000-7000-8000-000000000002",
+      "attempts": 1,
+      "decision": "status",
+      "run": null,
+      "reason": "not_served",
+      "report": "success"
+    },
+    {
+      "id": "01940000-0000-7000-8000-000000000003",
+      "attempts": 1,
+      "decision": "status",
+      "run": null,
+      "reason": "id_conflict",
+      "report": "success"
+    }
+  ],
+  "refused": {
+    "name": "agent/ci",
+    "decision": "status",
+    "reason": "github_refused",
+    "report": "success"
+  }
+}

@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-alerts.response.json",
+  "title": "GET /v1/platform/alerts response",
+  "description": "The platform's alert rules as the hub evaluated them last, in the stored order: firing critical, firing warning, pending, no data, in order (03-api.md section 4.17, ADR-4754). A rule has one row, or one per series that is not in order.",
+  "type": "object",
+  "properties": {
+    "alerts": {
+      "type": "array",
+      "maxItems": 1407,
+      "items": {
+        "$ref": "#/$defs/alert"
+      }
+    }
+  },
+  "required": [
+    "alerts"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "alert": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "description": "The identifier of the rule, the same as in the operator's monitoring.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "critical",
+            "warning"
+          ]
+        },
+        "component": {
+          "type": "string",
+          "enum": [
+            "agent-platform",
+            "ci"
+          ]
+        },
+        "operator": {
+          "description": "`gt`: the rule is violated above its threshold; `lt`: below it.",
+          "type": "string",
+          "enum": [
+            "gt",
+            "lt"
+          ]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "for_seconds": {
+          "description": "How long a violation lasts before the rule fires.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "labels": {
+          "description": "What the series is about, for example `device` (its ID); empty for the row of the rule itself.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "device_name": {
+          "description": "The name of the device `labels.device` for display; null without one.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "state": {
+          "description": "`no_data`: the hub does not hold the input of the rule, `reason` says why; such a rule is never `ok`.",
+          "type": "string",
+          "enum": [
+            "ok",
+            "pending",
+            "firing",
+            "no_data"
+          ]
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "value": {
+          "description": "The value the rule compared, for the row of a rule its worst series; null without one.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "reason": {
+          "description": "Why there is no data, or `more_series`: more series are not in order than the list holds one by one.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "device_only",
+                "device_similar",
+                "device_first_only",
+                "device_sync_stopped",
+                "ci_controller",
+                "figures_old",
+                "no_series",
+                "no_history",
+                "more_series"
+              ]
+            }
+          ]
+        },
+        "evaluated_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "stale_at": {
+          "description": "From then on the state counts as unknown, whatever `state` says: the hub did not evaluate the rule again.",
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "rule",
+        "title",
+        "severity",
+        "component",
+        "operator",
+        "threshold",
+        "for_seconds",
+        "labels",
+        "device_name",
+        "state",
+        "since",
+        "value",
+        "reason",
+        "evaluated_at",
+        "stale_at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

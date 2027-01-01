@@ -11,6 +11,7 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
 - `retire_hook`: ends a hook now (its row stays, E-66).
 - `active_secrets`: the hooks a delivery may be signed with at `now`, newest first (bounded by `MAX_ACTIVE`), with
   their kind and an `app` hook's App - the one statement the route made before (`ACTIVE_SECRETS`).
+- `active_hook`: one hook by its key while it is active, without its secret (`ACTIVE_HOOK`), for the delivery ledger.
 - `bound`: after the signature verified, `RAW_LOCK` and whether a public organization of the platform bound the
   delivery's installation to the `app` hook's App, in one statement (`BOUND_LOCK`, which says what that unverified
   binding protects and what not).
@@ -283,6 +284,20 @@ def active_secrets(connection: Any, now: datetime) -> list[Hook]:
         Hook(UUID(str(row[0])), str(row[1]), bytes(row[2]), str(row[3]), None if row[4] is None else int(row[4]))
         for row in rows
     ]
+
+
+ACTIVE_HOOK = "SELECT id, owner, kind, app_id FROM hub.github_hook WHERE id = %(id)s AND {where}"
+"""One active hook by its key (`active_hook`)."""
+
+
+def active_hook(connection: Any, hook_id: UUID, now: datetime) -> Hook | None:
+    """The hook `hook_id` while it is active at `now`, None otherwise; without its secret, for a reader that checks no
+    signature (`agent_hub.deliveryledger.contents`)."""
+    where, params = _active(now)
+    row = connection.execute(ACTIVE_HOOK.format(where=where), {**params, "id": hook_id}).fetchone()
+    if row is None:
+        return None
+    return Hook(UUID(str(row[0])), str(row[1]), b"", str(row[2]), None if row[3] is None else int(row[3]))
 
 
 BOUND_LOCK = (
