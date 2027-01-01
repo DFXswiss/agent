@@ -14,8 +14,8 @@ certificate check is replaced.
 The volume is the one of `test_program_limits_timing.py` (`_estate`: many sessions of many owners, a long log of
 decisions and limits, many stored records of other owners) plus a reading kept for every stored subscription login of
 another owner (`hub.subscription_quota`) and `BLOCKS` blocks of the writer's own key of the family, each ended by a
-write that kept the login, and as many a reading ended before the login was written: a reading that ends the one open
-block goes through all of them for an end that confirms it (`limits._OWN_WORKS`). It is an estimate of production's:
+write that kept the login, and as many that a reading ended, all since the login was written: a reading that ends the
+one open block goes through all of them for a confirmed one (`limits._CONFIRMED`). It is an estimate of production's:
 no production row was read.
 
 Before and after (CONTRIBUTING.md, the rule of the maximum response times: "measured the same way"), per test:
@@ -124,10 +124,10 @@ def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDa
             connection.execute(_READINGS, values)
             key = limits.own_key(keys.bill.scene.writer.id, FAMILY)
             connection.execute(_BLOCKS, {"key": key, "blocks": BLOCKS, "now": _now(keys), "session": codex})
-            # the login is older than the readings the test pushes and newer than the ends by a reading
+            # the login is older than all of these blocks
             connection.execute(
                 "UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s",
-                (_now(keys) - timedelta(hours=2), keys.bill.scene.writer.id),
+                (_now(keys) - timedelta(days=3), keys.bill.scene.writer.id),
             )
         owner.execute("ANALYZE hub.access_limit")
         owner.execute("ANALYZE hub.subscription_quota")

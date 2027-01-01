@@ -150,15 +150,17 @@ both read from stored rows only (`ended_by`, `identity`, `at`, `ended_at`, the `
   deferred until `PROBATION_SPACING` (600 s, the time of one act of a session, `ONE_ACT`) after the newest order made
   since the end that runs another live session on it (`agent_hub.models.access.candidates`), and waits for that or
   takes another access. A record that really works leaves probation with the next answer of a session on it.
-- **Confirmation**: a block made within `CONFIRMED_WITHIN` (24 hours) after an earlier block of the same record
-  version was ended - by a reading or by an answered request - is confirmed when the refused session ran on an order
-  the hub made since that end (its order in effect at the block's `at`, `hub.access_decision`): neither a reading nor
-  an answered request ends it, only a new version (a new login or a renewal). Only a session placed on the record
-  after the end can confirm a block - every session the decision placed there since the end, on probation one at a
-  time (`PROBATION_SPACING` apart) and after it: it was provisioned with the token of the current version. A session
-  on an older order may still hold a token a renewal revoked (the race after a renewal, also when its gateway was
-  provisioned anew in place without a new order), so its refusal makes an ordinary block that the next reading ends.
-  24 hours is longer than one version of a record lives between two automatic renewals (measured up to 7.5 hours).
+- **Confirmation**: a block made within `CONFIRMED_WITHIN` (24 hours) after an earlier block of the same login (a
+  write that keeps the login raises the version and changes nothing of this, `_LOGIN_AT`) was ended - by a reading or
+  by an answered request - is confirmed when the refused session ran on an order the hub made since that end (its
+  order in effect at the block's `at`, `hub.access_decision`): neither a reading nor an answered request ends it, only
+  a new version (a new login or a renewal); nor does one end a later block of that login, whichever order its session
+  ran on. Only a session placed on the record after the end can confirm a block - every session the decision placed
+  there since the end, on probation one at a time (`PROBATION_SPACING` apart) and after it: it was provisioned with
+  the token of the current version. A session on an older order may still hold a token a renewal revoked (the race
+  after a renewal, also when its gateway was provisioned anew in place without a new order), so its refusal makes an
+  ordinary block that the next reading ends. 24 hours is longer than one version of a record lives between two
+  automatic renewals (measured up to 7.5 hours).
 
 So a version whose model requests the provider really refuses costs, per 24 hours: the sessions on it that were
 refused before its first block moved them; after a reading or an answered request ended that block, the one session on
@@ -1130,16 +1132,29 @@ _WORKS = (
 made before `at`, of that version, which was written before `at`, or of an earlier version with the same login
 (`_SAME_LOGIN`). Such a block holds no more, but its end is the fact that shows the login works
 (`agent_hub.models.refused_login`)."""
-_UNCONFIRMED = (
-    " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
-    " AND p.identity = l.identity AND p.ended_by IS NOT NULL AND p.ended_at <= l.at"
-    " AND p.ended_at > l.at - %(within)s AND (SELECT o.decided_at FROM hub.access_decision o"
-    " WHERE o.session_id = l.session_id AND o.decided_at <= l.at ORDER BY o.decided_at DESC, o.seq DESC LIMIT 1)"
-    " >= p.ended_at)"
+_CONFIRMED = (
+    "SELECT 1 FROM (SELECT e.at, max(e.ended) OVER (PARTITION BY e.access_key ORDER BY e.moment, e.at IS NOT NULL)"
+    " AS ended FROM (SELECT p.access_key, NULL::timestamptz AS at, p.ended_at AS moment, p.ended_at AS ended"
+    " FROM hub.access_limit p WHERE p.access_key = ANY({keys}) AND p.kind = 'blocked' AND p.ended_by IS NOT NULL"
+    " AND p.ended_at >= {login} UNION ALL SELECT b.access_key, b.at, o.decided_at, NULL FROM hub.access_limit b"
+    " CROSS JOIN LATERAL (SELECT x.decided_at FROM hub.access_decision x WHERE x.session_id = b.session_id"
+    " AND x.decided_at <= b.at ORDER BY x.decided_at DESC, x.seq DESC LIMIT 1) o"
+    " WHERE b.access_key = ANY({keys}) AND b.kind = 'blocked' AND b.at >= {login} AND {made}) e) f"
+    " WHERE f.ended > f.at - %(within)s"
 )
-"""Only a block that is not confirmed: no reading or answered request ended a block of the same version within
-`CONFIRMED_WITHIN` before it while the refused session ran on an order made since that end (module docstring,
-"Confirmation")."""
+"""The confirmed blocks of the access keys `keys` since a login was written at `login`, those `made` selects, ended or
+not (module docstring, "Confirmation"): a reading or an answered request ended an earlier block of the login within
+`CONFIRMED_WITHIN` before it, and the refused session ran on an order made since that end. The ends and the orders the
+blocks were made on are sorted together, so each order finds the newest end before it in one pass: a long history is
+read once and not once per block."""
+_UNCONFIRMED = (
+    " AND NOT EXISTS ("
+    + _CONFIRMED.format(keys="ARRAY[l.access_key]", login=_LOGIN_AT, made="b.at < %(at)s")
+    + ")"
+)
+"""Only while no block of the login that the record `c` holds is confirmed (`_CONFIRMED`): a confirmed one proves that
+the provider refuses this login, whichever version of it the block `l` was made for and whichever order its session
+ran on."""
 
 
 def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
@@ -1207,45 +1222,36 @@ def read(
 _OWN_WORKS = (
     "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
     " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
-    " AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s"
-    " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
-    " AND p.ended_by IS NOT NULL AND p.ended_at <= l.at AND p.ended_at > l.at - %(within)s"
-    " AND p.ended_at >= " + _LOGIN_AT + " AND (SELECT o.decided_at FROM hub.access_decision o"
-    " WHERE o.session_id = l.session_id AND o.decided_at <= l.at ORDER BY o.decided_at DESC, o.seq DESC LIMIT 1)"
-    " >= p.ended_at)"
+    " AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s" + _UNCONFIRMED
 )
 """End the blocks of the owner's own subscription whose primary record's current version worked at `at` (a readable
 reading of it, `read`): made before `at`, while that version was written before `at`. The usage endpoint accepted the
 token of the current version, so a block made of one wrong `401`/`403` keeps no session of the owner away beyond the
 next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session.
 
-Only a block that is not confirmed, by the rule of a record of the organization (`_UNCONFIRMED`, "Bounded flapping"
-of the module docstring): a block made within `CONFIRMED_WITHIN` after a reading ended an earlier block of the same
-version - ended since the login it holds was written (`_LOGIN_AT`), which stands for the version an own block does not
-carry: a write that keeps the login proves nothing of it; no answered request ends an own block (`worked` reads
-records only) - is confirmed when the refused session ran on an order the hub made since that end, and only the next
-version (`renewed`) ends it; one that keeps the login leaves the refusal proven (`doubted`). A
-session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the
-next reading ends. The own key has no probation (`probation` reads records only), so an own subscription whose usage
-endpoint answers while its requests are refused costs, per version and 24 hours, one round: every session placed on
-it between the end by a reading and the first refusal of such a session, which confirms the block - not one round
-after every reading (Review 2 of #1426)."""
+Only a block that is not confirmed, by the rule of a record of the organization (`_UNCONFIRMED`, "Bounded flapping" of
+the module docstring): a block made within `CONFIRMED_WITHIN` after a reading ended an earlier block of the same login
+(`_LOGIN_AT`; no answered request ends an own block, `worked` reads records only) is confirmed when the refused
+session ran on an order the hub made since that end, and only the next version (`renewed`) ends it; one that keeps the
+login leaves the refusal proven (`doubted`). A session on an older order may still hold a token a renewal revoked, so
+its refusal makes an ordinary block that the next reading ends. The own key has no probation (`probation` reads
+records only), so an own subscription whose usage endpoint answers while its requests are refused costs, per version
+and 24 hours, one round: every session placed on it between the end by a reading and the first refusal of such a
+session, which confirms the block - not one round after every reading (Review 2 of #1426)."""
 
 
 _DOUBTED = (
-    "SELECT l.at >= %(at)s OR EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key"
-    " AND p.kind = 'blocked' AND p.ended_by IS NOT NULL AND p.ended_at BETWEEN %(login)s AND l.at"
-    " AND p.ended_at > l.at - %(within)s AND (SELECT o.decided_at FROM hub.access_decision o"
-    " WHERE o.session_id = l.session_id AND o.decided_at <= l.at ORDER BY o.decided_at DESC, o.seq DESC LIMIT 1)"
-    " >= p.ended_at) FROM hub.access_limit l WHERE l.access_key = ANY(%(keys)s) AND l.kind = 'blocked'"
-    " AND l.at >= %(login)s AND (%(later)s OR l.at < %(at)s) ORDER BY l.at DESC, l.id DESC LIMIT 1"
+    "SELECT EXISTS ("
+    + _CONFIRMED.format(keys="%(keys)s", login="%(login)s", made="(%(later)s OR b.at < %(at)s)")
+    + ") OR %(later)s AND EXISTS (SELECT 1 FROM hub.access_limit l WHERE l.access_key = ANY(%(keys)s)"
+    " AND l.kind = 'blocked' AND l.at >= GREATEST(%(login)s, %(at)s))"
 )
 
 
 def doubted(connection: Connection, keys: Sequence[str], login: datetime, at: datetime, *, later: bool) -> bool:
-    """A readable reading at `at` does not show that the login written at `login` works: the newest block of `keys`
-    since then, ended or not, is confirmed (module docstring, "Bounded flapping"; whichever version of the same login
-    it was made for) or, with `later`, was made after the reading. Without `later` the blocks after it are left out."""
+    """A readable reading at `at` does not show that the login written at `login` works: a block of `keys` since then,
+    ended or not, is confirmed (`_CONFIRMED`) - a later one that is not proves nothing else - or, with `later`, one was
+    made after the reading. Without `later` the blocks after it are left out."""
     values = {"keys": list(keys), "login": login, "at": at, "later": later, "within": CONFIRMED_WITHIN}
     row = connection.execute(_DOUBTED, values).fetchone()
     return row is not None and bool(row[0])

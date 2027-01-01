@@ -465,6 +465,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The request that ended the block does not end the probation; a record that really works leaves it with the next answer of the session placed on it.
   While it is on probation the decision places one session at a time on it: a further session finds it deferred until 600 s after the newest order that placed a session on it since the end.
   A block made within 24 hours after an earlier block of the same record version was ended, by a reading or an answered request, is confirmed when the refused session ran on an order the hub made since that end: only a new version ends it.
+  Amended 2027-01-01: the earlier block is one of the same login, so a write that raises the version and keeps the login confirms as well, and it neither ends the proof nor lets a reading end a later block of that login (ADR-4686 section 3).
   A session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the next reading ends.
   So a version whose model requests the provider really refuses costs, per 24 hours, the sessions refused before its first block moved them, the one session on probation (one more for each further 600 s in which it made no request), and, only when an answered request after the end ends the probation, the sessions placed at once after it.
   The next block of that version by a session placed since the end is confirmed.

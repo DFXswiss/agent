@@ -37,7 +37,7 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models.pending_support import drained
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _further, _read
+from tests.platform.hub.models.test_access import _further, _limit, _read
 from tests.platform.hub.models.test_limits import _observe, _placed
 from tests.platform.hub.models.test_own_new_login import _again, _new_version, _stored
 from tests.platform.hub.usage.support import window
@@ -525,12 +525,18 @@ def _blocks(keys: Keys) -> list[tuple[Any, ...]]:
     return keys.rows("SELECT ended_at, ended_by FROM hub.access_limit WHERE kind = 'blocked' ORDER BY at, id")
 
 
-CONFIRMING = (
-    "INSERT INTO hub.access_limit (id, access_key, kind, at, ended_at, ended_by, org_id, session_id, device_id,"
-    " created_at) SELECT gen_random_uuid(), %s, 'blocked', a.decided_at, a.decided_at, 'reading', s.org_id, s.id,"
-    " s.device_id, a.decided_at FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id WHERE s.id = %s"
-)
-"""A reading ended a block right when the session was placed, so its next refusal is a confirmed one."""
+def _confirming(keys: Keys, key: str, session: str, identity: str | None = None) -> None:
+    """A reading ended a block of the access `key` right when the session was placed, so the session's next refusal is a
+    confirmed one."""
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, identity, at, ended_at, ended_by, org_id, session_id,"
+        " device_id, created_at) SELECT gen_random_uuid(), %s, 'blocked', %s, a.decided_at - interval '1 second',"
+        " a.decided_at, 'reading', s.org_id, s.id, s.device_id, a.decided_at FROM hub.session s"
+        " JOIN hub.session_access a ON a.session_id = s.id WHERE s.id = %s",
+        key,
+        identity,
+        session,
+    )
 
 
 @each_kind()
@@ -598,7 +604,7 @@ def test_a_new_name_makes_no_confirmed_block_of_an_own_login_a_wrong_one(keys: K
     writer = keys.bill.scene.writer.id
     [session] = _on_own(keys, subscription_kind, 1)
     record = _record_id(keys, writer)
-    keys.execute(CONFIRMING, keys.own_key(writer), session)
+    _confirming(keys, keys.own_key(writer), session)
     stopped_at = keys.hub.clock()
     assert _observe(keys, session, "401") == ("ok", None)
     drained(keys)
@@ -613,6 +619,67 @@ def test_a_new_name_makes_no_confirmed_block_of_an_own_login_a_wrong_one(keys: K
     assert [cause for _ended, cause in _blocks(keys)] == ["reading", None]
     keys.hub.clock.advance(60)
     _new_version(keys, writer, subscription_kind)
+    assert _renewed(keys, session, stopped_at)
+
+
+@each_kind()
+def test_a_refusal_under_an_older_order_leaves_a_confirmed_one_proven(keys: Keys, subscription_kind: str) -> None:
+    """A session placed before the end that the confirmed block followed is refused later. Its own block is an ordinary
+    one, but the login stays the refused one: no reading ends that block or shows that the login works."""
+    writer = keys.bill.scene.writer.id
+    [older] = _on_own(keys, subscription_kind, 1)
+    session, _order = _placed(keys)
+    _settled(keys)
+    record, own = _record_id(keys, writer), keys.own_key(writer)
+    _confirming(keys, own, session)
+    stopped_at = keys.hub.clock()
+
+    def renamed() -> None:
+        keys.hub.clock.advance(60)
+        _kept_version(keys, record)
+        with transaction(keys.hub.pool) as connection:
+            limits.renewed(connection, writer, keys.hub.clock(), keys.bill.meter.family)
+
+    _limit(keys, own, "blocked", session, at=stopped_at)
+    renamed()
+    keys.hub.clock.advance(60)
+    _limit(keys, own, "blocked", older, at=keys.hub.clock())
+    assert _readable(keys, record) == 0
+    renamed()
+    assert _readable(keys, record) == 0
+    assert [cause for _ended, cause in _blocks(keys)] == ["reading", None, None]
+    assert not _renewed(keys, session, stopped_at)
+    keys.hub.clock.advance(60)
+    _new_version(keys, writer, subscription_kind)
+    assert _renewed(keys, session, stopped_at)
+
+
+@each_kind()
+def test_a_new_name_of_a_record_of_the_organization_confirms_its_next_refusal(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """A reading ended a block of the version before the new name. The next refusal is one of the same login, so it is
+    confirmed: no reading ends it, and no further name makes the login a working one."""
+    keys.kind = subscription_kind
+    record = _further(keys, keys.bill.scene.reader.id, 20)
+    session, _order = _placed(keys)
+    _settled(keys)
+    _confirming(keys, record, session, "1")
+    stopped_at = keys.hub.clock()
+    keys.hub.clock.advance(60)
+    _kept_version(keys, record)
+    keys.hub.clock.advance(60)
+    _limit(keys, record, "blocked", session, at=keys.hub.clock(), identity="2")
+    assert _readable(keys, record) == 0
+    assert not _renewed(keys, session, stopped_at)
+    keys.hub.clock.advance(60)
+    _kept_version(keys, record)  # the block was made for the version before: it holds no more
+    assert _readable(keys, record) == 0
+    assert _blocks(keys)[-1] == (None, None)
+    assert not _renewed(keys, session, stopped_at)
+    keys.hub.clock.advance(60)
+    now = keys.hub.clock()
+    keys.execute("UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE id = %s", now, record)
     assert _renewed(keys, session, stopped_at)
 
 
@@ -670,7 +737,7 @@ def test_the_refused_record_at_another_owner_works_again_with_a_reading(
     [session] = _on_own(keys, subscription_kind, 1)
     record, stopped_at = _record_id(keys, writer), keys.hub.clock()
     if confirmed:
-        keys.execute(CONFIRMING, keys.own_key(writer), session)
+        _confirming(keys, keys.own_key(writer), session)
     assert _observe(keys, session, "401") == ("ok", None)
     drained(keys)
     keys.hub.clock.advance(60)
@@ -709,6 +776,7 @@ def test_the_mark_at_a_time_is_read_from_the_next_kept_row(
     keys: Keys,
     owner: psycopg.Connection[Any],
     subscription_kind: str,
+    *,
     then: str | None,
     was: dict[str, Any],
     now: bool | None,

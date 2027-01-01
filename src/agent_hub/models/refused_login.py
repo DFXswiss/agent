@@ -9,7 +9,7 @@ it: it goes on once the session has an access that works.
   a `blocked` limit of the access ended after it, because a reading or an answered request showed that it works, or
   the newest reading the hub keeps of the record is readable and from after it (`_read_at`): that one counts also where
   the block ended with a write that kept the login, or stayed under the key of the record's former owner. It shows
-  nothing while the newest block of the login is confirmed or came after it (`agent_hub.models.limits.doubted`). A
+  nothing while a block of the login is confirmed or came after it (`agent_hub.models.limits.doubted`). A
   login written up to `limits.REACH` before the stop counts too: the refused request may still have carried the former
   token. A write that keeps the login - a new name, a new key, a transfer - is no renewal
   (`agent_hub.credentials.records.LOGIN_AT`), nor is a new order for the same record. An own access names no record, so
@@ -202,8 +202,14 @@ def renewed(connection: Connection, session: UUID, stopped_at: datetime, now: da
     refused = None if former is None else record_of(connection, former, stopped_at)
     if refused is None or record.id != refused.id:  # the refused one may be removed or moved since
         return again or record.logged_in
-    if not record.logged_in:
-        return False
+    return record.logged_in and _works_again(connection, record, order, former, stopped_at)
+
+
+def _works_again(
+    connection: Connection, record: Record, order: Order, former: Order | None, stopped_at: datetime
+) -> bool:
+    """The refused login of `record`, which `order` names again, was written or shown to work since the stop (module
+    docstring); `former` is the order in effect then."""
     keys = [order.key] if order.key else []
     if record.login_at > stopped_at - limits.REACH or _ended_since(connection, keys, record) > stopped_at:
         return True
