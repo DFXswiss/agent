@@ -279,6 +279,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the reads of the opened VMs, which render nothing; the rows are the WindowedList of the page',
   },
+  'src/ui/screens/devices/StorageWarning.tsx': {
+    count: 1,
+    reason:
+      'the causes that hold stopped VMs on one device: the closed set of eight reasons of the contract (STORAGE-NOTICE, ' +
+      '`vm_upgrade_hold`), each named once with its number of VMs',
+  },
   'src/ui/browser/BrowserTab.tsx': {
     count: 1,
     reason: 'the three bandwidth choices (closed list)',
@@ -632,6 +638,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the points of the merge as the segments of one bar and the entries of one level of the tree (each at most ten, ' +
       'the bound of workgroup-merge-conditions.response.json)',
   },
+  'src/ui/task-tabs/ci/Waits.tsx': {
+    count: 1,
+    reason:
+      'the devices of one waiting check as one line per reason (the closed list WAIT_REASONS of core/ci/waits.ts); the ' +
+      'waiting checks themselves are an OverviewList',
+  },
   // milestones (ADR-1049 section 9)
   'src/ui/records/PullRecords.tsx': {
     count: 3,
@@ -802,6 +814,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful), what the ' +
       'last start gave for each of them, and the fields of the four bounds of the setting (BOUND_NAMES, ADR-2852)',
+  },
+  'src/ui/screens/repos/light.tsx': {
+    count: 3,
+    reason:
+      'the three fixed branches of a repository (BRANCHES), the open causes of a red one (the closed set CAUSES, four) ' +
+      'and the first ten pull requests of a cause (OVERVIEW_LIMIT), all of them on the list page repos.branches',
   },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,

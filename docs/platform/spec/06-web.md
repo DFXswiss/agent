@@ -241,6 +241,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/ci/checks`
   - Screen: the full list of the checks of one of these runs (`?run=`, §5.6a, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/ci/waiting`
+  - Screen: the full list of the checks of the task that wait for a device, with `?run=` those of one run (§5.6a, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/links`
   - Screen: the full list of the links of the task (§5.2b, ADR-796)
   - Right: task:read
@@ -370,6 +373,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - List pages: the sub-pages `/all`, `/people` and `/obligations` of the workgroup are the list pages of the one page's lists, whatever the switch says (ADR-1516 section 12)
     - they have no defaults: an address that names no person and no age shows every entry, so a link of the one page names both choices
   - Right: wg:read
+- Route: `/o/:org/repos/:owner/:name/branches`
+  - Screen: every red check, row of the lists and pull request in question behind the red branches of one repository, with search, two orders and the filters branch, cause and kind (§5.5b, ADR-4679)
+  - Right: org:member
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/:owner/:name` and `/o/:org/repos/:owner/:name/pulls`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first five pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
   - Right: org:member
@@ -421,6 +427,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the state, the blockers, the next actor and the next step are the hub's stored `state`, `blockers`, `next` and `work`; a blocker the state already names is not repeated
     - a pull request the hub's merge decision holds is no ready one: its row, here and on the page of one repository, names the condition of the hub's answer (`merge_hold`, `pulls.every.hold`, `repos.pull.hold`)
     - what happens next (the hub's field `work`, ADR-3368): running, ordered, waiting for an event, the owner's merge or "Nothing is running", with the step, who has it, since when and until when; a time the hub does not know is not shown, and for a pull request the hub has not worked out yet the row says so
+      - while something repeats without an end (`work.repeats`, ADR-4718) one more line names it with its count: how many rounds there were so far, or how often the same job came again without a result
     - filters repository, state, age, "No task" (while no person is chosen), "Who acts next" and "Kind", orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `onext`, `kind`, `sort`)
     - the filter repository offers every repository the hub counts (`GET /v1/orgs/{org}/pulls/open-counts` without a limit), above ten choices as a searched field
     - it shows the total the hub stored for exactly its filters, and no number where the hub stores none (`total` null); with a person chosen it names the workgroup its pull requests come from and leads to the others
@@ -3314,6 +3321,7 @@ The task list links here
 
 - Sessions, their charges and consumption, operations, history, links, the action record and the versions of a whiteboard entry: newest first or oldest first; the links by name as well.
 - Linked pull requests and the runs of the platform's own checks: newest first or oldest first, both by the hub.
+- The checks that wait for a device: the order of the queue or by name.
 - Watchers, work logs and the runs of the rules: newest first or oldest first, both by the hub, or by name, of the person or of the rule, which only the client knows.
 - The files of a run: newest first, oldest first or by path.
 - The queue: the next one first or last.
@@ -3956,7 +3964,7 @@ The central repository overview, a page of the category "Tasks" for every member
 retired `repo_overview`).
 The landing page reads `GET /v1/orgs/{org}/pulls/summary` and opens with two summary figures that no column shows - the
 repositories blocked by a red `develop` or `staging` and the superseded pull requests, both the hub's -, the note of
-every repository whose `develop` or `staging` is red (it blocks every merge there), the note of a reader that does not
+every repository whose `develop` or `staging` is red (it holds no merge), the note of a reader that does not
 read ("not configured" without the hub's GitHub App, "throttled until <time>" while GitHub holds it back), how many open
 pull requests the user ignores (left out of every figure), and a table with one row per core repository - open,
 drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the age or the error of the
@@ -3974,6 +3982,13 @@ where the hub names one) with the filters class, author and "without task", whic
 The filter `counted` (`counted_as`) lists exactly the pull requests a count of the overview page of the GitHub owner
 counts (§5.6c), the ones the user ignores included; the switches for release and ignored ones are not shown with it,
 nor is the number of open ones in the facts, which leaves the ignored ones out.
+A red branch names its causes in a word each below its ring in the table, and the page of the repository has the card "State of the branches" ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)).
+The card shows each branch the hub judged with its state and since when, and for a red one each cause with its reason, the first red commit, the last commit without it and the pull requests in question.
+Where the hub does not know a commit or the pull requests, or no commit brought the cause, the card says so.
+Each branch shows one state everywhere, the hub's last verdict, so a red branch stays red while a new commit is still being checked; only a branch without a verdict shows the checks of its newest commit.
+The card names at most ten red checks, rows and pull requests of each cause.
+With more, "Show all {n}" with the hub's number leads to the list page `/o/:org/repos/:owner/:name/branches`, narrowed to that branch, cause and kind; it reads the summary of this one repository with `evidence=all`.
+Where the hub counts more rows than it keeps by name, the list page says how many it names.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
 The page shows the first five of them (`limit=5`), since more rows below the facts and the filters exceed the height of C2, and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.
@@ -4314,6 +4329,15 @@ The page states no number of the nights, because the hub names none ([E-101](../
   After a failed read, for a run with more events than the page reads, and for one with an event that does not verify or is left out, it says "Could not be read in full" / "Konnte nicht vollständig gelesen werden" (`data-state="unread"`).
   An event whose header is missing or names no usable run may belong to any run of the task, so while the page holds one it shows no state of any of them.
   The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away; one that names another kind or task has no effect.
+- **Waiting for a device** (contracts/changes/CI-WAITS.md).
+  Above the runs a card names the checks of the hub's own queue that no device has yet (`ui/task-tabs/ci/Waits.tsx`, `core/ci/waits.ts`): no event tells of them, and their public check run says nothing about the devices.
+  Checks of one run that wait since the same time for the same reason are one entry: pull request and commit, the names with their cores, since when they wait, why, and each device of the workgroup by its name under the first point it fails on.
+  "Why" is that no device can take it with the time of that judgement, that it stands behind an earlier check or that other placements went first, each since when, or that no judgement of the devices is stored: before the first round, and after a device gave the check back.
+  The tab shows the first ten checks of the queue, the address of one run the first ten of its own (`waiting_run`), and with more "Show all" leads to the list page `/o/:org/t/:task/ci/waiting`, which keeps the run (`?run=`).
+  The link and the page state no number, because the hub stores none of a queue that moves on ([E-101](../KONZEPT.md#e-101)).
+  That page has one row per check, ten a page while scrolling, with a search over pull request, commit and check, in the order of the queue or by name.
+  The list (`waiting` of the runs' route, read as `?limit=1&events=1`) is read on opening, at every live frame `ci_waits` of the task and after a reconnect; a failed read keeps what was read and offers "Try again".
+  While every check of a run waits, its address shows this card in place of "not known".
 - **One head.**
   `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
@@ -4330,13 +4354,14 @@ The page states no number of the nights, because the hub names none ([E-101](../
   That page reads ten runs at a time by the hub's cursor while scrolling, newest first or oldest first by the hub, with a search over the runs read so far.
   The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
-  volume gate measures the tab and both list pages (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
+  volume gate measures the tab and its three list pages (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
 - Test IDs: `task.ci` (`data-status`), `ci.runs`, `ci.run` (`data-run`, `data-state`), `ci.run.head`, `ci.run.state`,
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again"),
   `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`),
-  `ci.checks.reading` (`data-state`: `reading`, `unread`).
+  `ci.checks.reading` (`data-state`: `reading`, `unread`), `ci.waits` (`.list`, `.overview.show-all`, `.failed`), `ci.waiting.all`, `ci.wait` (`data-run`, `data-why`),
+  `ci.wait.head`, `ci.wait.checks`, `ci.wait.why`, `ci.wait.devices` (`data-reason`).
 
 ### 5.6b Deep link of a pull request (`/github/:owner/:repo/pull/:number`, PR-DEEP-LINK)
 
@@ -5068,6 +5093,10 @@ all still shown, in these places:
   Below the name and the model a row says "Differs from the other devices" / "Weicht von den anderen Geräten ab" for a device the hub names a `feature_difference` for (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md), followed by the features it has more and those it lacks: "only here: ci.checks · missing here: vnc" / "nur hier: ci.checks · fehlt hier: vnc".
   That is no state and no reason of one: it describes the device, so it stands with its name, never beside its one state.
   The page compares no devices; without the field, or with a malformed one, it shows nothing.
+  Below it a row says what fills the device's disk, from the hub's `storage_notice` (contracts/changes/STORAGE-NOTICE.md): "Disk too full for another VM" / "Speicher zu voll für eine weitere VM", or "Disk too full for the next image build" / "Speicher zu voll für den nächsten Image-Bau" where the hub names that need, with the free and the needed space,
+  and "Stopped VMs held for long" / "Gestoppte VMs lange festgehalten" with their number and size.
+  The page of the device also names each cause with its number of VMs and since when the oldest holds; the causes it does not know stand together as "Another reason" / "Anderer Grund".
+  This is no state either; without the field, or with a malformed one, the page shows nothing.
   **One figure of the free capacity**: the column "Free capacity" / "Freie Kapazität" shows the hub's `load_use.free_pct` as one percentage with one bar, "38% free" / "38 % frei", the bar the free part; the resource that binds (`load_use.binding`: CPU, memory or disk) and the time of the measurement are the hint of the cell.
   The bar warns from 20 % free down, the limit of the meter (§12.3a) read from the free side; at 0 % it is empty and the figure itself is red, grey once it is the last report.
   No row states the use: every percentage of a device on these pages is what is free of it.

@@ -12,12 +12,15 @@ every result, which it does not meet or does not judge, and why.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
 import httpx
 
-from tests.platform.trial.actors import NO_ORDER, Crew, Explained, Plan, Session, Task, Work, body_of
+from agent_hub.coordinator import machine
+from tests.platform.trial.actors import NO_ORDER, READ_AGAIN, Crew, Explained, Plan, Session, Task, Work, body_of
 from tests.platform.trial.driver import IN_PASS
 from tests.platform.trial.github import DEFAULT, OUTSIDE, Repo, Run, Write
 
@@ -54,6 +57,8 @@ LATE_START = 20.0
 (`machine.LATE_AFTER`), and only once it has read the head again."""
 LATE_WEBHOOK = 20.0
 """The most minutes a delivery comes late; the hub's own reading finds a lost one sooner."""
+UNHEARD = 10.0
+"""The minutes in which the hub must find the end of a check no notice told it of (`invariants.MISSED_MINUTES`)."""
 ON_ITS_WAY = 35.0
 """The minutes a review that began before a person pushed or closed can still take: the turn that reads its job, the
 longest review and the minutes its record is given again (`actors.Times`)."""
@@ -70,9 +75,11 @@ head the hub could not read yet. A decision of the hub that fails is none of the
 OF_TOKENS = r"\b(401|unauthorized|token_refused)\b"
 OF_LIGHT_STARTS = r"^agent_hub\.(prflow|cistart)\b(?s:.*)\b(502|http_502|unavailable)\b|\blight_late\b"
 OF_MERGES = r"^agent_hub\.merging\S* merging\.execute .*\bfailed\b(?s:.*)\b(502|http_502|unavailable)\b"
-OF_WEBHOOKS = r"\b(late|head_not_seen)\b"
-OF_A_PERSON = r"^record .*\b(stale_head|not_open)\b"
-"""The head a review read is gone once a person pushed or closed."""
+OF_LATE_FACTS = r"^agent_hub\.automerge\S* pulls\.facts late: "
+"""The hub's error over the pull requests whose facts it has read too late. By itself it names only the five longest
+waits (`hubfacts.LATE_SHOWN`); in a trial it names every one (`process.HubProcess._patched`), so each is judged."""
+LAST_LIGHT = "platform-pr-check.yml"
+"""The light workflow that ends last of a head's (`actors.Times`)."""
 ITSELF = "the trial itself"
 REACHED: Mapping[str, tuple[str, ...]] = {
     "G1": ("light_start_fails", "runner_failure"),
@@ -138,7 +145,10 @@ def _within(crew: Crew, window: tuple[float, float]) -> bool:
 
 def _refuses(crew: Crew, window: tuple[float, float]) -> None:
     """GitHub refuses the hub in the window (`Crew.hub_refused`). That alone explains no error (`_refused`)."""
-    crew.hub_refused.append((window[0] * MINUTE, window[1] * MINUTE))
+    first, last = window[0] * MINUTE, window[1] * MINUTE
+    crew.hub_refused.append((first, last))
+    crew.look_at(first)
+    crew.look_at(last + READ_AGAIN)
 
 
 def _refused(crew: Crew, name: str, pattern: str, pause: float = 0.0) -> None:
@@ -148,13 +158,13 @@ def _refused(crew: Crew, name: str, pattern: str, pause: float = 0.0) -> None:
     _excuse(crew, name, OF_LATE_STEPS, pause + AFTERWARDS)
 
 
-def _excuse(crew: Crew, name: str, pattern: str, minutes: float) -> None:
-    """The disturbance `name` did its harm now: it explains what `pattern` finds from now on for `minutes`. A span that
-    still runs only gets a later end, so many faults leave few spans."""
+def _excuse(crew: Crew, name: str, pattern: str, minutes: float, pull: int | None = None) -> None:
+    """The disturbance `name` did its harm now: it explains what `pattern` finds from now on for `minutes`, of `pull`
+    alone when it is named. A span that still runs only gets a later end, so many faults leave few spans."""
     now = crew.driver.clock.elapsed()
-    found = Explained(name, pattern, now, now + minutes * MINUTE)
+    found = Explained(name, pattern, now, now + minutes * MINUTE, pull)
     for place, one in enumerate(crew.explained):
-        if (one.name, one.pattern) == (name, pattern) and one.first <= now <= one.last:
+        if (one.name, one.pattern, one.pull) == (name, pattern, pull) and one.first <= now <= one.last:
             crew.explained[place] = replace(one, last=max(one.last, found.last))
             return
     crew.explained.append(found)
@@ -196,7 +206,10 @@ def _crash_before(crew: Crew, _alone: bool) -> None:
     taken = crew.take
 
     def take(device, notice):  # type: ignore[no-untyped-def]
-        if notice["session_id"] == task.main and not done["crashed"]:
+        main = crew.main_of(task)
+        # a job that reached another device is wrong, and `Crew.take` says so
+        own = main is not None and (notice["session_id"], device.id) == (main.id, main.device.id)
+        if own and not done["crashed"]:
             done["crashed"] = True
             crew.crash(task, "before the report of a delivery")
             return
@@ -387,7 +400,9 @@ def _paused(crew: Crew, name: str, window: tuple[float, float]) -> Callable[[htt
 
 
 def _light_start_fails(crew: Crew, _alone: bool) -> None:
-    """Every third start of a light workflow is answered with an error, and no run begins."""
+    """Every third start of a light workflow is answered with an error, and no run begins. The hub starts two workflows
+    of a head at once and counts such a start as not carried out, though the other one runs. Until it has read that run,
+    which a lost or late notice delays, it calls the start of this head missing; of no other one."""
     asked = {"count": 0}
 
     def answer(request: httpx.Request) -> httpx.Response | None:
@@ -397,6 +412,10 @@ def _light_start_fails(crew: Crew, _alone: bool) -> None:
         if asked["count"] % 3 != 1:
             return None
         _excuse(crew, "light_start_fails", OF_LIGHT_STARTS, LATE_START)
+        inputs = json.loads(request.content).get("inputs") or {}
+        number, head = re.escape(str(inputs.get("pr"))), re.escape(str(inputs.get("head")))
+        missing = rf"^agent_hub\.prflow\S* prflow start missing repo=\S+ number={number} head={head}: "
+        _excuse(crew, "light_start_fails", missing, LATE_START)
         return httpx.Response(502, json={"message": "Bad Gateway"})
 
     _fault(crew, "a start of the light checks failed", answer)
@@ -419,15 +438,38 @@ def _merge_fails(crew: Crew, _alone: bool) -> None:
     _fault(crew, "a merge call failed", answer)
 
 
+def _unheard(crew: Crew, number: int) -> None:
+    """A notice of the pull request does not reach the hub in time: for a while its facts may be late, and the hub may
+    not know the head it has now. That explains nothing of another pull request or of another head."""
+    head = crew.repo.head_of(crew.repo.pulls[number])
+    _excuse(crew, "webhooks", OF_LATE_FACTS, LATE_WEBHOOK + AFTERWARDS, number)
+    record = rf"^record (?s:.*)\bhead_not_seen\b(?s:.*) \(#{number} at {head[:8]}\)$"
+    _excuse(crew, "webhooks", record, LATE_WEBHOOK + AFTERWARDS)
+
+
+def _heard_of(crew: Crew, number: int) -> None:
+    """The pull request has a new head: what a notice of the one before explained ends with it."""
+    end = crew.driver.clock.elapsed() + AT_ONCE * MINUTE
+    for place, one in enumerate(crew.explained):
+        if (one.name, one.pull) == ("webhooks", number):
+            crew.explained[place] = replace(one, last=min(one.last, end))
+
+
 def _webhooks(crew: Crew, _alone: bool) -> None:
-    """Of ten deliveries one is lost, two come 5 to 20 minutes late and two come twice."""
+    """Of ten deliveries one is lost, two come 5 to 20 minutes late and two come twice; and of one final light check no
+    notice arrives at all (`_unheard_check`)."""
     usual = crew.deliveries
+    heads: dict[int, str] = {}
 
     def deliveries(number: int) -> list[float]:
         found = usual(number)
+        head = crew.repo.head_of(crew.repo.pulls[number])
+        if heads.setdefault(number, head) != head:
+            heads[number] = head
+            _heard_of(crew, number)
         lot = crew.draw(f"lot/{number}", (0, 10))
         if lot < 3:
-            _excuse(crew, "webhooks", OF_WEBHOOKS, LATE_WEBHOOK + AFTERWARDS)
+            _unheard(crew, number)
         if lot < 1:
             crew.effects["a webhook was lost"] += 1
             return []
@@ -440,6 +482,66 @@ def _webhooks(crew: Crew, _alone: bool) -> None:
         return found
 
     crew.deliveries = deliveries
+    _unheard_check(crew)
+
+
+@dataclass
+class _Unheard:
+    """The final light check no notice tells the hub of."""
+
+    work: Work | None = None
+    head: str = ""
+    at: float = 0.0
+    done: bool = False
+
+
+def _awaited(crew: Crew, work: Work) -> bool:
+    """Whether the hub says that it waits for the checks of `work`."""
+    return any(
+        state.number == work.number and state.wait_reason == machine.CHECKS_PENDING for state in crew.states(work.task)
+    )
+
+
+def _is_final(crew: Crew, run: Run, work: Work) -> bool:
+    """Whether the end of `run` is the last one the head of `work` waits for."""
+    others = [one for one in crew.repo.runs.values() if one.sha == run.sha and one is not run]
+    head = crew.repo.head_of(crew.repo.pulls[work.number])
+    return run.file == LAST_LIGHT and run.sha == head and all(one.status == "completed" for one in others)
+
+
+def _unheard_check(crew: Crew) -> None:
+    """The first final light check that ends green while the hub waits for it: no notice of its end arrives, and none of
+    its pull request either while the hub still waits, so only the hub's own reading can find the end. It counts once
+    the hub went on at that head, or waited longer than it may, which breaks the limit of that wait."""
+    found, before = _Unheard(), crew.checks_end
+
+    def ends(repo: Repo, run: Run) -> str:
+        conclusion, work = before(repo, run), crew.works.get(run.pull or 0)
+        fits = work is not None and work.open and conclusion == "success" and found.work is None and not found.done
+        if work is not None and fits and _is_final(crew, run, work) and _awaited(crew, work):
+            found.work, found.head, found.at = work, run.sha, crew.driver.clock.elapsed()
+            _unheard(crew, work.number)
+            crew.note(work, "no notice of the end of its final check arrives")
+            crew.driver.after(MINUTE, "unheard", watch)
+        return conclusion
+
+    def watch() -> None:
+        work = found.work
+        if work is None:
+            return
+        same = work.open and crew.repo.head_of(crew.repo.pulls[work.number]) == found.head
+        waits = same and _awaited(crew, work)
+        long = crew.driver.clock.elapsed() - found.at > UNHEARD * MINUTE
+        if same and not found.done and (long or not waits):
+            found.done = True
+            crew.effects["no notice of one final check arrived"] += 1
+        if waits:
+            crew.driver.after(MINUTE, "unheard", watch)
+        else:
+            found.work = None
+
+    crew.checks_end = ends
+    crew.arrives = lambda number: found.work is None or found.work.number != number
 
 
 # --- the base and the checks ---
@@ -552,8 +654,9 @@ def _side_by_side(place: int, plan: Plan) -> Plan:
 
 def _mutual_order(crew: Crew, _alone: bool) -> None:
     """Two pull requests of the first task name each other in their merge order. No person helps: the hub must find the
-    ring and give a session the job to correct the text (`machine.MERGE_RING`, `Crew.unordered`); when it never does,
-    both stay open and the trial fails."""
+    ring and give a session the job to correct the text of exactly one of them (`machine.MERGE_RING`,
+    `Crew.unordered`). When it never does, both stay open and the trial fails; when both get it, the second is a wrong
+    job (`Crew._one_of_the_ring`)."""
 
     def name() -> bool:
         found = _task(crew, 0).works[:2]
@@ -621,6 +724,12 @@ def _instruct(crew: Crew) -> bool:
     return True
 
 
+def _gone(crew: Crew, work: Work) -> None:
+    """A person pushed to the pull request or ended it: the head a review of it read is gone."""
+    record = rf"^record (?s:.*)\b(stale_head|not_open)\b(?s:.*) \(#{work.number} at \w+\)$"
+    _excuse(crew, "person", record, ON_ITS_WAY)
+
+
 def _person(crew: Crew, _alone: bool) -> None:
     """A person acts in the middle: on four pull requests of the last task, on the mode of the task before it and in
     the main session of the first."""
@@ -639,7 +748,7 @@ def _person(crew: Crew, _alone: bool) -> None:
         return act
 
     def push(work: Work) -> str:
-        _excuse(crew, "person", OF_A_PERSON, ON_ITS_WAY)
+        _gone(crew, work)
         with crew.github.lock:
             branch = f"trial/{work.name}"
             sha = crew.repo.push(branch, {f"src/trial/{work.name}_two.py": "TWO = 2\n"}, "Add a file.", STRANGER)
@@ -648,7 +757,7 @@ def _person(crew: Crew, _alone: bool) -> None:
         return f"pushed {sha[:8]}"
 
     def close(work: Work) -> str:
-        _excuse(crew, "person", OF_A_PERSON, ON_ITS_WAY)
+        _gone(crew, work)
         crew.github.close(crew.repo, crew.repo.pulls[work.number])
         return "closed it"
 
@@ -666,7 +775,7 @@ def _person(crew: Crew, _alone: bool) -> None:
         pull = crew.repo.pulls[work.number]
         if crew.repo.conflicts(pull):
             return None
-        _excuse(crew, "person", OF_A_PERSON, ON_ITS_WAY)
+        _gone(crew, work)
         crew.github.merge(crew.repo, pull, STRANGER)
         return "merged it"
 
@@ -744,7 +853,15 @@ DISTURBANCES: dict[str, Disturbance] = {
     ),
     "light_start_fails": Disturbance(("a start of the light checks failed",), begin=_light_start_fails),
     "merge_fails": Disturbance(("a merge call failed",), begin=_merge_fails),
-    "webhooks": Disturbance(("a webhook was lost", "a webhook came late", "a webhook came twice"), begin=_webhooks),
+    "webhooks": Disturbance(
+        (
+            "a webhook was lost",
+            "a webhook came late",
+            "a webhook came twice",
+            "no notice of one final check arrived",
+        ),
+        begin=_webhooks,
+    ),
 }
 PROFILES: dict[str, tuple[str, ...]] = {
     "undisturbed": (),

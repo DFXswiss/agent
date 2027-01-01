@@ -307,17 +307,18 @@ _INPUTS = (
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
     f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
     # rule 6 (ADR-4685): the hub gave up a wake of the main session, which began no turn since (`LINK_OPEN` says why
-    # it asks for one row in the order of the index, here `session_ping_undelivered`)
+    # it asks for one row in the order of the index, here `session_ping_undelivered`). The turn began after that by the
+    # clock of its device too: a device that was away reports a turn of before when it comes back
     " (SELECT true FROM hub.session_ping g WHERE g.session_id = m.id AND g.delivered_at IS NULL"
-    " AND g.gave_up_at IS NOT NULL AND g.gave_up_at >= COALESCE((SELECT w.received_at FROM hub.session_transition w"
-    " WHERE w.session_id = m.id AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1), '-infinity'::timestamptz)"
-    " ORDER BY g.created_at LIMIT 1) IS NOT NULL,"
-    # rule 6 (ADR-4685, KONZEPT E-106): since when the hub is waking the main session for the end of a step - the oldest
-    # wake that is neither delivered nor given up and that no turn of the session followed (the same index)
-    " (SELECT g.created_at FROM hub.session_ping g WHERE g.session_id = m.id AND g.delivered_at IS NULL"
-    " AND g.next_at < 'infinity' AND g.created_at > COALESCE((SELECT w.received_at FROM hub.session_transition w"
-    " WHERE w.session_id = m.id AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1), '-infinity'::timestamptz)"
-    " ORDER BY g.created_at LIMIT 1),"
+    " AND g.gave_up_at IS NOT NULL AND g.gave_up_at >= COALESCE((SELECT LEAST(w.received_at, w.at)"
+    " FROM hub.session_transition w WHERE w.session_id = m.id AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1),"
+    " '-infinity'::timestamptz) ORDER BY g.created_at LIMIT 1) IS NOT NULL,"
+    # rule 6 (ADR-4685, KONZEPT E-106): since when the hub is waking the main session for the end of a step - the end of
+    # the oldest step whose wake is neither delivered nor given up (the same index; an aggregate reads every row its
+    # condition keeps, so no early end tempts the planner to a scan). Only the delivery ends the wait: a turn the hub
+    # heard of since may be an old one
+    " (SELECT min(COALESCE(g.step_ended_at, g.created_at)) FROM hub.session_ping g WHERE g.session_id = m.id"
+    " AND g.delivered_at IS NULL AND g.next_at < 'infinity'),"
     # since when the session's device is away (as `agent_hub.sessions.derive.works_sql` judges it), for the same wake
     # and for a prompt no turn took yet
     " (SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = m.device_id),"

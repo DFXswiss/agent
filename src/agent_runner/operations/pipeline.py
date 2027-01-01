@@ -31,7 +31,8 @@
    operation_id, operation_type, repo?, for_user, until}` (`for_user`: the task owner, who is asked to connect;
    device-authored, workgroup scope of the session; only checked
    values: a known type, a repository of valid form, device times). Every scan checks it again, and a stored `github`
-   credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`); when the check no longer
+   credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`), as does a key that opens one
+   (`keys_stored`); when the check no longer
    fails with that code the hold ends and the operation goes on (the session's MCP call answered `pending` after 20 s,
    so the result comes with `operation.finished`). At `until` the hold ends with `github_not_connected` and
    `TIMEOUT_MESSAGES` (registered `rejected` like every local rejection). A held operation whose session ended
@@ -1765,6 +1766,14 @@ class Pipeline:
 def existing(context: Any) -> Pipeline | None:
     found = getattr(context, ATTRIBUTE, None)
     return found if isinstance(found, Pipeline) else None
+
+
+def keys_stored(context: Any) -> None:
+    """This device stored a scope key (`reconcile.wraps.sync_wraps`, `platformkey.sync.sync`): the pipeline of this
+    daemon, if it has one, checks what it holds again at once (`credentials.identities.generation`)."""
+    found = existing(context)
+    if found is not None:
+        found.wake()
 
 
 def install(context: Any, pipeline: Pipeline) -> Pipeline:

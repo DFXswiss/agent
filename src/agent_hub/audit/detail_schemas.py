@@ -324,6 +324,30 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["cause", "ended", "added"],
     },
     "board.unarchive": {"properties": {}, "required": []},
+    "branch.red": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["opened", "changed", "closed"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "red_check",
+                        "row_expired",
+                        "unfinished_run",
+                        "causes_changed",
+                        "checks_green",
+                        "unlisted",
+                    ],
+                }
+            ],
+            "red_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "before": [{"type": "string", "pattern": "^[a-z_:,]{1,256}$"}],
+            "causes": [{"type": "string", "pattern": "^[a-z_:,]{1,256}$"}],
+        },
+        "required": ["step", "reason", "red_id", "before", "causes"],
+    },
     "build_rule.put": {
         "properties": {
             "result": [{"type": "string", "enum": ["stored"]}],
@@ -3790,6 +3814,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.core_reviews": {"properties": {}, "required": []},
+    "read.device.core_writer": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
@@ -5457,8 +5482,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "silent",
                         "person_merge",
                         "earlier_open",
+                        "heavy_queue",
+                        "base_red",
                         "review_late",
                         "light_late",
+                        "session_asked",
+                        "review_waits_device",
+                        "parked",
+                        "turn_hung",
+                        "session_busy",
+                        "session_paused",
+                        "session_updating",
+                        "session_offline",
+                        "no_device",
+                        "rounds_pause",
+                        "many_rounds",
+                        "job_again",
                         "step_failed",
                     ],
                 }
@@ -5504,9 +5543,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "cause": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}],
             "number": [{"type": "integer", "minimum": 1}],
             "begun": [{"type": "boolean", "enum": [True]}],
             "mid": [{"type": "boolean", "enum": [True]}],
+            "count": [{"type": "integer", "minimum": 1}],
         },
         "required": ["mode", "step"],
     },
