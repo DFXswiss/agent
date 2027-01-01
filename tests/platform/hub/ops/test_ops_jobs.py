@@ -201,11 +201,34 @@ def test_a_pass_that_waited_stores_what_is_true_when_its_turn_comes(watch: Watch
     jobs.collect_items(context)
     assert colours(watch.hub)[key] != RED
     with ThreadPoolExecutor(max_workers=1) as worker:
-        with writers_held(watch.hub, waiting=1):
+        with writers_held(watch.hub) as until:
             waited = worker.submit(jobs.collect_items, context)
+            until(1)
             watch.desk.offline(watch.own)
         waited.result(timeout=20)
     assert colours(watch.hub)[key] == RED
+
+
+def test_two_delayed_passes_of_the_alerts_bring_no_old_state_back(
+    watch: Watch, published: MemoryPublisher, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two hub processes begin a pass while an alert fires and wait for another writer; the alert recovers meanwhile and
+    its wake is spent on them. Whichever stores last, the page says that nothing fires, and the second has nothing to
+    store."""
+    context, operator = context_of(watch.hub), UUID(admin(watch).id)
+    judged(watch)
+    state(watch, VOLUME, {}, "firing", 0)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alert", VOLUME, "firing", RED)]
+    told(published)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        with writers_held(watch.hub) as until:
+            passes = [workers.submit(jobs.store_alerts, context) for _ in range(2)]
+            until(2)
+            watch.desk.execute(JUDGED_SQL, VOLUME)
+        assert [found.result(timeout=20) for found in passes] == [1, 1]
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+    assert told(published) == [operator]
 
 
 def test_a_process_with_an_old_figure_never_replaces_the_newer_one_of_another(
