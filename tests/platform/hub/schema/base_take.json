@@ -20,7 +20,7 @@
     ["sent_at", "timestamp with time zone"]
   ],
   "unique": [
-    "(pull_id, head_sha, base_tip)"
+    "pull_id, head_sha, base_tip"
   ],
   "indexes": [
     "(org_id, repo, base, held_until) WHERE (state = 'sent'::text)"

@@ -95,10 +95,13 @@ class PKit:
         )
 
     async def journal(self, records_: list[tuple[str | None, str, dict[str, Any]]], wg_id: str = WG) -> VmJournal:
-        """Hand journal records of the workgroup's VM to the ping handler."""
+        """Hand journal records of the workgroup's VM to the handlers and the state observer of the pings."""
         from agent_runner.pings.journal import HANDLERS  # noqa: PLC0415
+        from agent_runner.pings.session_state import OBSERVERS  # noqa: PLC0415
+        from agent_runner.sessions.journal import session_state  # noqa: PLC0415
 
-        reader = VmJournal(self.kit.session_env, await self.vm(wg_id), handlers=HANDLERS)
+        handlers = {**HANDLERS, "session.state": session_state}
+        reader = VmJournal(self.kit.session_env, await self.vm(wg_id), handlers=handlers, observers=OBSERVERS)
         for sid, kind, body in records_:
             self.guest.emit(sid, kind, body)
         await reader.handle(self.guest.records[-len(records_) :])
