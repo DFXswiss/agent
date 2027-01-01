@@ -3145,7 +3145,8 @@ The backup exports none of them: a restored hub projects its audit again.
     The first save of a setting writes the row, and the migration did for the settings before it; the job `coordinator.next_steps` keeps it.
     After every change of the setting the job `coordinator.saved_settings` writes it at once by the last pass that ended (CONTRIBUTING E-105): a repository counts when that pass worked out every open pull request of it and each still has the row `core_pull_shown` of its present facts, and `worked_at` and `counted_at` stay at that pass's end.
 - Table: `core_pull_count` **(new, KONZEPT E-101)**
-  - Columns: `id` PK, `org_id`, `repo_id` NULL (over every listed core repository), `user_id` NULL (for everybody), the counts `open`, `draft`, `conflict`, `red`, `merge_ready`, `superseded`, `release`, `ignored`, `listed`, `listed_draft`, `listed_conflict`, `listed_red`, `listed_ready`, `listed_waiting`, `listed_superseded`, `state_open`, `state_conflict`, `state_red`, `state_ready`, `state_review`, `state_progress`, and `stored_at`
+  - Columns: `id` PK, `org_id`, `repo_id` NULL (over every listed core repository), `user_id` NULL (for everybody), the counts `open`, `draft`, `conflict`, `red`, `merge_ready`, `superseded`, `release`, `ignored`,
+    `listed`, `listed_draft`, `listed_conflict`, `listed_red`, `listed_ready`, `listed_waiting`, `listed_superseded`, `state_open`, `state_conflict`, `state_red`, `state_ready`, `state_review`, `state_progress`, and `stored_at`
     The writer has the grants SELECT, INSERT, UPDATE.
   - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `repo_id`, `user_id`) (`core_pull_count_once`)
   - Notes: how many open pull requests each listed core repository has (hub migration `20270101183200_core_pull_count`), written by the job `pulls.counts` (`agent_hub.pulls.counts`) when a number changed.
