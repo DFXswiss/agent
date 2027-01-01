@@ -201,6 +201,42 @@ def model_stop_sql(task: str) -> str:
     )
 
 
+def held_stop_sql(session: str) -> str:
+    """SQL, a scalar subquery: the stop by the model provider that still holds the session whose ID is the SQL
+    expression `session`, NULL without one. The rule of `model_stop_sql` for one session: the newest of its transitions
+    that is `working` or an `idle` with a reason of `MODEL_STOP_REASONS` decides, read from the newest entries of its
+    own transitions (`session_transition_pkey`) over its whole history. The same text as
+    `agent_hub.sessions.transitions._STOP_HELD`, which writes the session row by it (a test holds the two together)."""
+    return (
+        "(SELECT x.reason FROM (SELECT n.state, n.reason FROM hub.session_transition n"
+        f" WHERE n.session_id = {session}"
+        f" AND (n.state = '{WORKING}' OR (n.state = '{IDLE}' AND n.reason IN"
+        f" ({_quoted(MODEL_STOP_REASONS)}))) ORDER BY n.seq DESC LIMIT 1) x"
+        f" WHERE x.state = '{IDLE}')"
+    )
+
+
+MAIN_STOP_STATES = (IDLE, SUSPENDED, RESUMING)
+"""The states in which a main session rests or comes back between a turn the model provider refused and its next turn
+(`agent_hub.sessions.transitions._STOP_KEPT`): only there `main_stop_sql` names a stop. A session that works runs its
+next turn, a start-up state begins a start, and an ended session has no last turn anybody waits for."""
+
+
+def main_stop_sql(task: str) -> str:
+    """SQL, a scalar subquery: the class of the refusal (`MODEL_STOP_REASONS`) when the last turn of the main session of
+    the task whose ID is the SQL expression `task` was refused by the model provider, NULL otherwise - no main session,
+    one in a state outside `MAIN_STOP_STATES`, or one whose last turn was not refused. The main session is the newest
+    session of depth 0 (`agent_hub.sessions.rows`, `main_session_id`), found in the order of the index `session_task`;
+    its stop is `held_stop_sql`, whatever reason its row names: a pause for model quota, credit or the cost bound and
+    the wake of a resume name their own reason on the row while the refusal of the last turn still holds. `main_stop`
+    of `GET /v1/tasks/{task}` (`agent_hub.tasks.read`, ADR-4581 section 2)."""
+    return (
+        f"(SELECT {held_stop_sql('m.id')} FROM (SELECT s.id, s.state FROM hub.session s"
+        f" WHERE s.task_id = {task} AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1) m"
+        f" WHERE m.state IN ({_quoted(MAIN_STOP_STATES)}))"
+    )
+
+
 def moded_sql(task: str) -> str:
     """SQL, a boolean: a person put the task whose ID is the SQL expression `task` into the working mode whose own
     driver wakes its main session. The wakes, bounds and repeated instructions of ADR-4685 leave such a task as it was
@@ -235,7 +271,7 @@ def retry_until_sql(now: str) -> str:
     time, so the record does not turn into a wait for a person between the named time and the turn (KONZEPT E-106).
     A runner restarted during the wait never reports its end, so a time that passed longer ago is none. The one rule of
     the attention record's `blocked/model_retry`
-    (`agent_hub.attention.store`) and of `retry_at` of `GET /v1/tasks/{task}` (`agent_hub.tasks.read.retry_at`), which
+    (`agent_hub.attention.store`) and of `retry_at` of `GET /v1/tasks/{task}` (`agent_hub.tasks.read.stop_facts`), which
     names it whatever record wins (ADR-4581)."""
     starts = f"interval '{RETRY_STARTS_S} seconds'"
     return (

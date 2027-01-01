@@ -14,7 +14,9 @@ parent's and the child's device locally before:
   `operation.params` event (`child_prompts` of the child in `sessions`, `placed`: at most `LIST_MAX` per child, oldest
   first, only while its operation is `accepted` or `executing`) until that device answers step `accepted`, or step
   `refused` with the code when it can never hand it over - only for a session that runs on it and an instruction
-  routed to it; the first answer counts. Repeated items change nothing.
+  routed to it; the first answer counts. Repeated items change nothing and send no hint: a device answers again with
+  every reconcile while the hub still lists the instruction, so a hint for each repetition made the devices of parent
+  and child reconcile, and answer, over and over while their outboxes were late.
 - **What the parent's device sees** (`remote_children` of its device state, `listing`): every child of its sessions on
   another device that has not ended or ended within `RECENT`, with its state and the `subagent.instruct` operations
   the child's device accepted (`accepted`) or refused (`refused`, with the code) whose operation the parent's device
@@ -438,17 +440,23 @@ def _routed(item: ItemContext, body: ChildPromptBody) -> None:
 
 
 def _answered(item: ItemContext, body: ChildPromptBody) -> None:
-    """Step `accepted` or `refused` of the child's device: the first answer of an instruction counts."""
+    """Step `accepted` or `refused` of the child's device: the first answer of an instruction counts. Only that one
+    writes and tells the parent's device; a repeated one changes nothing (module docstring)."""
     session_id = body.session_id
     refused = body.code if body.step == "refused" else None
     row = item.connection.execute(
-        "UPDATE hub.child_prompt SET accepted_at = CASE WHEN refusal IS NULL AND %s::text IS NULL"
-        " THEN COALESCE(accepted_at, %s) ELSE accepted_at END, refusal = CASE WHEN accepted_at IS NULL"
-        " THEN COALESCE(refusal, %s) ELSE refusal END WHERE operation_id = %s AND session_id = %s"
+        f"UPDATE hub.child_prompt r SET accepted_at = CASE WHEN %s::text IS NULL THEN %s::timestamptz END, refusal = %s"
+        f" WHERE r.operation_id = %s AND r.session_id = %s AND {OPEN_SQL}"
         " RETURNING (SELECT p.device_id FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         " WHERE c.id = %s)",
         (refused, item.now, refused, body.operation_id, session_id, session_id),
     ).fetchone()
     if row is None:
-        raise HubError("not_found")
+        answered = item.connection.execute(
+            "SELECT 1 FROM hub.child_prompt WHERE operation_id = %s AND session_id = %s",
+            (body.operation_id, session_id),
+        ).fetchone()
+        if answered is None:
+            raise HubError("not_found")
+        return
     item.effects.hint(cast(UUID, row[0]), RECONCILE_HINT, {})  # the parent's device lists the acceptance
