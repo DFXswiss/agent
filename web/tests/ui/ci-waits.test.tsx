@@ -98,7 +98,7 @@ describe('the checks that wait for a device', () => {
     waits = () => list([{ ...lint, why: 'queue', devices: [] }]);
     frame(t);
     await waitFor(() => expect(entries()).toEqual([[lint!.run, 'queue', 'lint (2 CPU)']]));
-    // the device refused the VM of this check or of another one, or was lost before it took this one: words true for each
+    // the device refused the VM of this check or any other VM, or was lost before it took this one: words true for each
     const refused = lint!.devices.map(({ device_id }) => ({ device_id, reason: 'refused' }));
     waits = () => list([{ ...lint, devices: refused }]);
     frame(t);

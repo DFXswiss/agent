@@ -181,6 +181,25 @@ def test_a_device_lost_before_its_claim_is_named_like_one_that_refused(scene: Sc
     assert ahead["devices"] == [{"device_id": ident, "reason": "refused"} for ident in sorted((first.id, other.id))]
 
 
+def test_a_device_that_refused_the_vm_of_a_session_is_named_so_until_it_reports(scene: Scene) -> None:
+    """It refused no check: its report is older than its refusal of the session's VM, so no check goes there either."""
+    first, other = scene.checkpoints.outbox.device, scene.desk.scene.other_device
+    scene.hub.clock.advance(61)  # the other device has not reported since
+    scene.desk.online(first, ROOM)
+    _task, session = scene.desk.started()
+    scene.hub.clock.advance(1)
+    scene.desk.transition(session, "failed", "capacity_exhausted", device=first)
+    scene.review()
+    jobs.plan(scene.context)
+    assert rounds.run(scene.context) == 0
+    assert scene.desk.rows("SELECT DISTINCT cardinality(refused) FROM hub.ci_placement") == [(0,)]
+    reasons = sorted(((first.id, "refused"), (other.id, places.OFFLINE)))
+    ahead = read(scene)["waiting"][0]
+    assert ahead["devices"] == [{"device_id": device, "reason": reason} for device, reason in reasons]
+    scene.hub.clock.advance(1)
+    assert round_with(scene, ROOM) == 2
+
+
 def test_a_frame_that_cannot_be_sent_fails_no_pass(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*_args: object, **_named: object) -> None:
         raise RuntimeError("no stream")
