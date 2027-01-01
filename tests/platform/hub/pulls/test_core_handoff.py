@@ -149,18 +149,58 @@ def test_a_pull_request_payload_is_written_at_once_and_its_read_queued(writer: C
     assert changes(writer) == [("class", None, "waiting", "delivery", 7), ("opened", None, "open", "delivery", 7)]
 
 
-def test_the_ids_are_always_those_of_the_newest_payload(writer: Connection) -> None:
-    """ADR-1153: they prove whose release it is, so those of a replaced pull request never stay beside another one's
-    fields, and a payload that names none leaves none."""
+def ids(writer: Connection) -> tuple[Any, Any]:
+    found = row(writer, columns="node_id, github_id")
+    return found["node_id"], found["github_id"]
+
+
+def test_a_delivery_never_gives_a_kept_row_the_ids_of_another_pull_request(writer: Connection) -> None:
+    """ADR-1153, Review 2 of #5053: the IDs prove whose release it is. Red before: a late delivery of the replaced pull
+    request wrote its own ones back. The row holds none until GitHub was read, whichever pull request the delivery is
+    of and however many follow, while its other fields are written as ever."""
+    repo = listed(writer)
+    opened(writer)
+    assert ids(writer) == ("PR_1212", 1212)
+    assert opened(writer, seq=2, id=99, title="Replaced") == [Read(Key.pull(repo, 12), "pull_request")]
+    assert ids(writer) == (None, None)
+    assert row(writer, columns="title, written_by, delivery_seq") == {
+        "title": "Replaced",
+        "written_by": "delivery",
+        "delivery_seq": 2,
+    }
+    for seq, named in ((3, 99), (4, 1212)):
+        opened(writer, seq=seq, id=named)
+        assert ids(writer) == (None, None)
+
+
+def test_a_delivery_completes_the_ids_of_the_pull_request_it_proves_the_same(writer: Connection) -> None:
+    """One ID both name proves it: the other one is learned or kept. A payload that names none proves nothing."""
     listed(writer)
     opened(writer)
-    opened(writer, seq=2, id=99)
-    assert row(writer, columns="node_id, github_id") == {"node_id": "PR_99", "github_id": 99}
-    payload = gh.pull_request(double(), pull(), "edited", 1100)
-    for name in ("id", "node_id"):
-        del payload["pull_request"][name]
-    hand(writer, "pull_request", payload, 3)
-    assert row(writer, columns="node_id, github_id") == {"node_id": None, "github_id": None}
+    for seq, missing in enumerate(("github_id", "node_id"), start=2):
+        writer.execute(f"UPDATE hub.core_pull SET {missing} = NULL")
+        opened(writer, seq=seq)
+        assert ids(writer) == ("PR_1212", 1212)
+    for seq, left_out, kept in ((4, ("id",), ("PR_1212", 1212)), (5, ("id", "node_id"), (None, None))):
+        payload = gh.pull_request(double(), pull(), "edited", 1100)
+        for name in left_out:
+            del payload["pull_request"][name]
+        hand(writer, "pull_request", payload, seq)
+        assert ids(writer) == kept
+
+
+def test_an_older_payload_of_another_pull_request_takes_the_ids_alone(writer: Connection) -> None:
+    """A repository moved to the name can hold the older pull request of the number, so GitHub's times do not say which
+    of the two is the present one. A read that began before this write is refused (`store.write_pull`)."""
+    repo = listed(writer)
+    hand(writer, "pull_request", gh.pull_request(double(), pull(), "opened", 2000), 1)
+    before = row(writer)
+    older = gh.pull_request(double(), pull(id=99, title="Older", draft=True), "edited", 1999)
+    assert hand(writer, "pull_request", older, 2, at=5) == [Read(Key.pull(repo, 12), "pull_request")]
+    after = row(writer)
+    moved = {name for name, value in after.items() if before[name] != value}
+    assert moved == {"node_id", "github_id", "read_at", "changed_at", "delivery_seq"}
+    assert (ids(writer), after["read_at"]) == ((None, None), FIXED_NOW + timedelta(seconds=5))
 
 
 def test_an_older_payload_writes_nothing_and_one_of_the_same_time_writes(writer: Connection) -> None:
@@ -319,13 +359,17 @@ def test_a_ready_with_another_change_is_not_noted(writer: Connection, change: di
     assert read.readied is None
 
 
-def test_a_ready_that_only_brings_the_ids_the_row_did_not_hold_yet_is_noted(writer: Connection) -> None:
+def test_a_ready_that_only_brings_an_id_the_row_did_not_hold_yet_is_noted(writer: Connection) -> None:
+    """Without any ID the row does not prove that the Ready is one of its pull request."""
     listed(writer)
     opened(writer, draft=True)
-    writer.execute("UPDATE hub.core_pull SET node_id = NULL, github_id = NULL")
+    writer.execute("UPDATE hub.core_pull SET github_id = NULL")
     [read] = ready(writer)
     assert read.readied is not None
-    assert row(writer)["github_id"] == 1212
+    assert ids(writer) == ("PR_1212", 1212)
+    writer.execute("UPDATE hub.core_pull SET node_id = NULL, github_id = NULL, draft = true")
+    [read] = ready(writer, 3)
+    assert (read.readied, ids(writer)) == (None, (None, None))
 
 
 def test_a_ready_older_than_the_row_and_a_draft_are_not_noted(writer: Connection) -> None:

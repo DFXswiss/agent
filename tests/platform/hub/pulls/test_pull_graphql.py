@@ -1517,6 +1517,8 @@ def test_what_makes_a_listed_pull_request_differ() -> None:
     assert reader._differs(seen, listed(), base, no_model)
     assert not differs(stored(review2_model="model-a"), listed(), base)  # no Review 2 comment: the model is no matter
     assert differs(stored(unmodelled=True), listed(), base)  # a Review 2 row whose model was never read
+    for records in (False, True):  # a delivery took its node ID and the read queued with it was lost (ADR-1153)
+        assert reader._differs(stored(unidentified=True), listed(), base, no_model, records=records)
     assert differs(None, listed(), base)
     assert differs(stored(state="closed"), listed(), base)
     assert differs(stored(), listed(comments=1), base)

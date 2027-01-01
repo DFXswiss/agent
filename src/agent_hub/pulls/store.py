@@ -805,6 +805,10 @@ class Stored:
     written while `agent/hub` still counted), or it is `failure` or `pending` by the status of a heavy check alone
     (written before the facts of the head named that check). It equals GitHub's rollup, so the reconciliation reads the
     pull request for this alone (`reader._differs`), once - the read writes `none`, or the checks that do count."""
+    unidentified: bool = False
+    """The open pull request has no node ID: a delivery that did not prove the same one took it
+    (`handoff._same_pull`), and no release of an admin holds until a read wrote the present one (ADR-1153). The read
+    queued with that delivery does; where it was lost, the reconciliation orders it (`reader._differs`)."""
     superseded_by: frozenset[int] = frozenset()
     """On an open pull request's head with the status of a heavy check that did not pass, for a stored `ci` of `failure`
     or `pending`: the GitHub IDs of the runs that supersede the checks behind it (`derive.superseding`), none when one
@@ -878,7 +882,7 @@ def _stored(records: bool) -> str:
         + _COUNTED
         + " AND "
         + _BEHIND
-        + " LIMIT 1) IS NULL ELSE false END,"
+        + " LIMIT 1) IS NULL ELSE false END, (p.state = 'open' AND p.node_id IS NULL),"
         " CASE WHEN p.state = 'open' AND s.stopped AND p.ci IN ('failure', 'pending') THEN (SELECT"
         " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion, c.completed_at))"
         + _COUNTED
@@ -916,7 +920,7 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
     found: dict[int, Stored] = {}
     for pull, *values, checks in rows:
         values[14] = tuple(values[14])  # labels
-        values[-2] = tuple(values[-2])  # own
+        values[-3] = tuple(values[-3])  # own
         stored = Stored(*values)
         if checks is not None:
             judged = frozenset(
@@ -1237,16 +1241,25 @@ def read_at(connection: Any, repo_id: UUID, number: int) -> datetime | None:
 
 def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
     row = connection.execute(
-        f"SELECT {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR UPDATE",
+        f"SELECT node_id, github_id, {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR UPDATE",
         (repo.id, number),
     ).fetchone()
     if row is None:
         return None
-    found = dict(zip(_COLUMNS, row, strict=True))
+    found = dict(zip(("node_id", "github_id", *_COLUMNS), row, strict=True))
     found["review"] = _review_text(
         found["review1_result"], found["review1_on_head"], found["review2_result"], found["review2_on_head"]
     )
     return found
+
+
+def _identified(before: dict[str, Any] | None, pull: Pull) -> bool:
+    """Whether the read gave the row an ID of GitHub it did not hold, or another one. Alone it is a change as well: it
+    may begin or end an admin's release (ADR-1153), so the reader asks for the stored level (`automerge.asked`)."""
+    if before is None:
+        return True
+    learned = pull.github_id is not None and before["github_id"] != pull.github_id
+    return bool(before["node_id"] != pull.node_id or learned)
 
 
 def review2_model(repo: str | None, base: str) -> str | None:
@@ -1488,6 +1501,7 @@ def write_pull(
         # last: it holds the row of the setting
         renewal.moved(connection, repo.org_id, repo.id, pull.number, now, effects=announced)
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
+    answered = answered or _identified(before, pull)
     # an answer the base moved under is asked again like one GitHub still computes
     unanswered = mergeable_unanswered(pull) or (moved and pull.state == "open")
     another_state = before is None or before["state"] != pull.state

@@ -723,8 +723,8 @@ def test_a_release_taken_back_after_the_hand_over_holds_the_write(checkpoints: C
 
 # --------------------------------------------------------------------------------- another pull request of the number
 
-OLD_IDS = "node_id = 'PR_old', github_id = 111"
-NEW_IDS = "node_id = 'PR_new', github_id = 222"
+OLD_IDS = "node_id = 'PR_111', github_id = 111"
+NEW_IDS = "node_id = 'PR_222', github_id = 222"
 NO_IDS = "node_id = NULL, github_id = NULL"
 REPLACED = {
     "the same author in the same second": NEW_IDS,
@@ -895,7 +895,7 @@ def test_a_release_that_names_no_pull_request_releases_nothing(checkpoints: Chec
     assert holds(checkpoints) == (False, False)
     replace(checkpoints, NEW_IDS)
     assert save(checkpoints, pull_path(checkpoints))[1]["level"] == "pull"
-    assert desk.rows("SELECT pull_node_id FROM hub.core_pull_merge_release") == [("PR_new",)]
+    assert desk.rows("SELECT pull_node_id FROM hub.core_pull_merge_release") == [("PR_222",)]
     assert again(checkpoints) == 1
 
 

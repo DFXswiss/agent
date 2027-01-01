@@ -27,11 +27,12 @@ logs what it finds while nothing is asked for (`Asked.idle`) as a defect of the 
 
 The set lives in the hub process only: the mirror process, which runs the reconciliation, the projector and the ledger
 (ADR-4716), sends its asks to the hub (`relay`, `agent_hub.mirror.link`), at once as well; when their connection stands
-again, the hub asks for every open pull request. Beyond `KEYS_MAX` keys the set becomes the one key `EVERY`, so none is
-dropped, and where one of them named a release (`RELEASED`) also the key `RELEASES`, which comes first: `EVERY` alone
-would order no new decision for a release whose answer its save stored already, and would leave out the closed pull
-requests of a released task. Every function takes at most one lock and is called on any thread. This module imports no
-other area, so each of them can ask.
+again, the hub asks for every open pull request. Beyond `KEYS_MAX` keys the set becomes `EVERY` and `ENDED`, every open
+and then every other pull request, so none is dropped: an ask for one pull request, of a delivery, of a read or of the
+mirror, may concern one that ended, whose answer nothing else would store again. Where one of the keys named a release
+(`RELEASED`), the key `RELEASES` comes before both: they alone would order no new decision for a release whose answer
+its save stored already. Every function takes at most one lock and is called on any thread. This module imports no other
+area, so each of them can ask.
 """
 
 from __future__ import annotations
@@ -46,15 +47,16 @@ from agent_hub.jobs import wake
 
 JOB = "automerge.merge_after"
 KEYS_MAX = 4096
-"""The most keys kept (`tests/platform/fixed_limits.json`); beyond them all become `EVERY`, those of a release
-`RELEASES`."""
+"""The most keys kept (`tests/platform/fixed_limits.json`); beyond them all become `EVERY` and `ENDED`, those of a
+release also `RELEASES`."""
 EVERY, ORG, REPO, TASK, PULL, LINKED, MIRRORED = "every", "org", "repo", "task", "pull", "linked", "mirrored"
-RELEASES = "releases"
+RELEASES, ENDED = "releases", "ended"
 Key = tuple[str | int | UUID, ...]
 """What was asked for: one of the words above and what it names. `EVERY`, `ORG` and `REPO` are the open pull requests of
 the hub, of an organization and of a repository (`hub.core_repo.id`); `TASK` those a task wrote to; `PULL`, `LINKED` and
 `MIRRORED` one pull request, by the repository's ID, its name or its ID at GitHub, and the number. `RELEASES` are those
-of every release the hub keeps, of one pull request or of a task, standing or taken back, open or not."""
+of every release the hub keeps, of one pull request or of a task, standing or taken back, open or not; `ENDED` are all
+that are not open. Only an overrun asks for these two."""
 RELEASED = frozenset({LINKED, TASK, RELEASES})
 """The asks of a changed release or of a new link to a task that may be released: each pull request of them is decided
 again whether its answer changed or not. The save of a pull request's own release stored its answer already, and the
@@ -80,6 +82,7 @@ class Asked:
                 if released:
                     self._keys[RELEASES,] = orgs
                 self._keys[EVERY,] = orgs
+                self._keys[ENDED,] = orgs  # the last: most of them, and nobody waits to merge one
 
     def take(self) -> tuple[Key, frozenset[UUID]] | None:
         """The oldest key, no longer kept: one asked for again meanwhile is worked out again. None without one."""

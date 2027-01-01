@@ -19,9 +19,11 @@ push of the base reads no field of the pull request, so its write keeps the mark
 bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.facts`) never take it for a read:
 
 - `pull_request`: number, title (cut to 300 characters), author, draft, labels, state (`merged` when GitHub says it was
-  merged), base and head branch, head SHA, who merged it, GitHub's four times and its two immutable IDs of the pull
-  request (`IDENTITY`, which prove the release of an admin, ADR-1153) - when the payload's `updated_at` is not older
-  than the stored one. A new head or base makes the merge state not current and the CI of the new head is
+  merged), base and head branch, head SHA, who merged it and GitHub's four times - when the payload's `updated_at` is
+  not older than the stored one. GitHub's two immutable IDs of the pull request (`IDENTITY`, which prove the release of
+  an admin, ADR-1153) are written with a new row and completed on a row they prove the same; a payload that does not
+  prove it takes them from the row, and only the queued read gives a kept row other ones (`_same_pull`). A new head or
+  base makes the merge state not current and the CI of the new head is
   computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their defaults
   (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
   title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
@@ -172,8 +174,8 @@ PULL_COLUMNS = (
     "github_id",
 )
 IDENTITY = ("node_id", "github_id")
-"""GitHub's two immutable IDs of the pull request, which tell it from another one of its number. They always are those
-of the payload: one of a payload that names none, which GitHub never sends, is null, never the one from before."""
+"""GitHub's two immutable IDs of the pull request, which tell it from another one of its number. A kept row never takes
+them from a payload of another one (`_same_pull`): they are null then until GitHub was read."""
 WRITTEN = (
     *IDENTITY,
     "title",
@@ -546,13 +548,28 @@ def _changed_at(connection: Any, repo: Repo, number: int) -> datetime | None:
     return found
 
 
+def _same_pull(old: Mapping[str, Any], fields: Mapping[str, Any]) -> bool | None:
+    """Whether the payload is one of the pull request the row holds, by the IDs (`IDENTITY`) both name: true when they
+    agree, false when one differs, None when there is none to compare.
+
+    After a repository was replaced under its name, a delivery of the old pull request of the number can come after the
+    new one was read. Nothing else tells the two apart in time: `updated_at` belongs to each of them, and a repository
+    moved to the name can be the older one; the delivery's `seq` is the order of arrival; the repository's ID in the
+    hub's row is as old as its last read. So a payload that does not prove the same pull request never gives the row its
+    IDs, whether it is late or the first one of a real replacement: the row holds none (`write_pull`), which every
+    release refuses (`automerge.mergerules`), until the read queued with it wrote those GitHub names now."""
+    both = [(old[name], fields[name]) for name in IDENTITY if old[name] is not None and fields[name] is not None]
+    return all(held == named for held, named in both) if both else None
+
+
 def _only_readied(old: Mapping[str, Any] | None, fields: Mapping[str, Any]) -> bool:
     """Whether the payload takes the open pull request out of draft and names nothing else anew but GitHub's time. An ID
-    (`IDENTITY`) the row did not hold yet is nothing new of the pull request; another one is."""
+    (`IDENTITY`) the row did not hold yet is nothing new of a pull request the other one proves (`_same_pull`)."""
     if old is None or old["state"] != "open" or old["draft"] is not True or fields["draft"] is not False:
         return False
-    learned = {name for name in IDENTITY if old[name] is None}
-    return all(old[name] == value for name, value in fields.items() if name not in {"draft", "updated_at", *learned})
+    if not _same_pull(old, fields):
+        return False
+    return all(old[name] == value for name, value in fields.items() if name not in {"draft", "updated_at", *IDENTITY})
 
 
 def write_pull(
@@ -568,8 +585,10 @@ def write_pull(
     titled: list[int] | None = None,
     effects: Effects | None = None,
 ) -> bool:
-    """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
-    request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
+    """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer, which then loses
+    its IDs alone when the payload names another pull request (`_same_pull`): one of the two is not the present one, and
+    only the queued read tells which. That write counts as the delivery's, so a read that began before it is refused
+    and read again (`store.write_pull`). A new pull request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
     repository's claim lock is taken before the row's (`tasks.lock_claims`). With `count_contained` (switch
     `task_todos` on) a write that makes a release pull request new or changes its state, base or head, or that links a
     merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
@@ -581,9 +600,15 @@ def write_pull(
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
+    same = None if old is None else _same_pull(old, fields)
     if old is not None and old["updated_at"] > fields["updated_at"]:
+        if same is False:
+            store_pull(connection, repo, number, old, values=dict.fromkeys(IDENTITY), seq=seq, now=now)
         return False
     values = dict(fields)
+    if old is not None:
+        # an ID the payload leaves out stays beside the other one that proves it
+        values |= {name: (fields[name] or old[name]) if same else None for name in IDENTITY}
     moved = old is None or old["head_sha"] != fields["head_sha"]
     if moved:
         values["ci"], values["ci_counts"] = head_ci(connection, repo.id, fields["head_sha"])

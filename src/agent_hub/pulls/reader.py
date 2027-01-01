@@ -1575,11 +1575,12 @@ def _differs(
     The hub's own statuses and those a heavy check left (`agent_hub.pulls.leftovers`) alone never do: GitHub's rollup
     counts them and the stored CI does not, so the stored one is compared together with them (`derive.with_own`); a CI
     that counts them, of an older hub or of before the facts named the heavy check, is read once
-    (`Stored.miscounted`)."""
+    (`Stored.miscounted`). So is one whose node ID a delivery took and no read brought back (`Stored.unidentified`)."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
     healing = not records and (stored is not None and (stored.unmodelled or stored.unflagged))
+    healing = healing or (stored is not None and stored.unidentified)  # with either source of the reviews
     # `stale_source`: review columns of the source the switch does not count (the activation, the way back), read and
     # count again; `miscounted`: a CI that rests on entries the stored one leaves out, as an older hub wrote it or a
     # write before the facts named a heavy check

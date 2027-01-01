@@ -322,11 +322,16 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   - Only GitHub's immutable IDs prove it, never a time or an author: a replacement can have the same author and the same second, and the end of an operation can arrive late.
     A missing ID on either side releases nothing.
   - The release of one pull request keeps the node ID of the one it was given to (migration `20270101234500_merge_release_identity`, `mergerules.released_to`) and holds only while the present one has that ID.
-    While the hub holds no node ID of the pull request the write refuses the release with `409 conflict` and the reason `pull_unread`, since a row without it would never hold; the next delivery or read brings the ID.
+    While the hub holds no node ID of the pull request the write refuses the release with `409 conflict` and the reason `pull_unread`, since a row without it would never hold; the next read of GitHub brings the ID.
     Taking back is never refused for it.
     A row without an ID, from before that migration, releases nothing until an admin releases again; production held none.
   - A task's operation counts only when the ID it reported (`hub.core_pull_task.pull_id`) is the one the hub read of the present pull request (`hub.core_pull.github_id`, same migration, `mergerules.TASK_RELEASE`).
     A pull request the hub kept before that migration gets its ID with its next delivery or read; until then its task's release waits, and an admin can release the pull request itself.
+  - Only a read of GitHub gives a kept pull request other IDs, never a webhook delivery (amended 2027-01-02, `pulls.handoff._same_pull`).
+    A delivery of the replaced pull request can arrive after the new one was read, and neither GitHub's times nor the order of arrival tell the two apart, since a repository moved to the name can be the older one.
+    So a delivery that names another ID, or that no ID proves to be of the same pull request, leaves the row without IDs.
+    Every release stops holding at once, the stored level is asked for again after the commit, and the read queued with the delivery brings the IDs of the present pull request.
+    Where that read was lost, the reconciliation reads an open pull request without a node ID again.
 - **Which pull requests.**
   Those of a listed, coordinated core repository, never a release pull request and never one into `staging` or `main`.
   The write refuses the others with `409 conflict` and the reason `not_core`, `release_pull` or `release_base`, and every decision asks again, so one retargeted there since waits for both reviews.
@@ -353,8 +358,9 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   The save of a pull request's own release writes it in its transaction.
   Every other event that may change it - a task's release, the setting, a person of the merge owners, a new, reopened or retargeted pull request, a task's new link, a change of the core repositories or of whose work the head is - wakes the job `automerge.merge_after` after its commit (`automerge.asked` names each one).
   The job stores the pull requests concerned at once, in bounded pages outside the request, and only then sends the frame `pulls`, so a page that reads on the frame finds the new level ([KONZEPT E-105](../KONZEPT.md#e-105)).
-  When more is asked for than its queue keeps, the job goes through every open pull request and through those of every release, closed ones too (`asked.RELEASES`).
+  When more is asked for than its queue keeps, the job goes through every pull request in bounded pages: where a release was asked for, first those of every release (`asked.RELEASES`), then every open one, and last every one that ended (`asked.ENDED`), since a single ask can concern a closed one whose level nothing else would store again.
   It asks the job `evaluation.decide` for a new decision of each, and that job's queue drops no name either: when more is asked for than it keeps, its next pass, begun at once, decides every open pull request and every ended one whose decision is still shown again (`decide.again`).
+  A failure in that job loses nothing either: what the committed decisions owe the pages and the job `evaluation.hold` is sent all the same, and a named pull request it could not decide keeps its name for the next pass, a few seconds later (`decide.RETRY_SECONDS`).
   The job `coordinator.next_steps` works every open one out again every few seconds, only as the safety net for a wake a restart lost.
   The stored decision keeps the level, the person and the time of the release it was taken with (`release` in `hub.core_pull_decision.rules`), and the tree names that one.
   So an old decision is never shown beside another admin or another release; a later one shows with the next decision, which every change of a release orders: the job `evaluation.decide` begins its pass at once and not with its timer.

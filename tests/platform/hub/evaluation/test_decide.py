@@ -356,6 +356,125 @@ def test_an_overrun_whose_pages_cannot_be_read_is_left_to_the_next_pass(monkeypa
     assert decided == [41, 99, 42, 43, 44, 45, 1, 2, 3]
 
 
+def telling(monkeypatch: pytest.MonkeyPatch, fails: Callable[[int], bool] = lambda _number: False) -> list[int]:
+    """Every decision changes what its page shows, or fails; the numbers decided, in their order. The pass tells nothing
+    by time alone."""
+    decided: list[int] = []
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, *, told: Any) -> str:
+        decided.append(number)
+        if fails(number):
+            raise RuntimeError("lost connection")
+        told(SimpleNamespace(tell=ORG_ID, found=False))
+        return "wait"
+
+    monkeypatch.setattr(decide, "decide_switched", one)
+    monkeypatch.setattr(decide, "TELL_SECONDS", 3600.0)
+    return decided
+
+
+def wakes_of(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The jobs woken from here on."""
+    woken: list[str] = []
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        del after
+        woken.append(name)
+        return True
+
+    monkeypatch.setattr(decide, "wake", wake)
+    return woken
+
+
+def test_what_the_pages_before_a_failed_one_committed_is_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5053, KONZEPT E-105. Red before: what the pass owed the browsers and the job `evaluation.hold` for
+    the decisions it had committed was lost with the page that failed, and the next pass found them unchanged."""
+    pool = FakePool([], {})
+    overrun(monkeypatch, pool)
+    telling(monkeypatch)
+    pool.ended_views = None
+    sent, woken = frames_of(monkeypatch), wakes_of(monkeypatch)
+    with pytest.raises(AttributeError):
+        decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+    assert decide._EVERY == [True]
+    assert sent == [{ORG_ID}] * 4, "the named one, then the three pages of the open ones"
+    assert woken == [decide.HOLD_JOB] * 4
+
+
+def test_a_pass_that_breaks_off_tells_what_it_committed_and_keeps_what_it_did_not_reach(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Also where the failure is no page of an overrun: the end of the ended decisions, and the read of the batch before
+    the pull request the ageing step found, which it finds only once."""
+    sent, woken, decided = frames_of(monkeypatch), wakes_of(monkeypatch), telling(monkeypatch)
+    pool: Any = FakePool([(REPO_ID, 42)], {})
+    pool.ended = None
+    with pytest.raises(TypeError):
+        decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert (decided, sent, woken) == ([42], [{ORG_ID}], [decide.HOLD_JOB])
+    pool = FakePool([], {})
+    pool.opened = None
+    pool.aged = [(REPO_ID, 43, NOW, VIEW, True, ORG_ID)]
+    with pytest.raises(TypeError):
+        decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert (decided, decide._ASKED) == ([42], {(REPO_ID, 43): None})
+    pool.opened = []
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+    assert (decided, decide._ASKED) == ([42, 43], {})
+
+
+def test_a_pull_request_that_failed_after_an_overrun_is_decided_by_the_next_pass(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #5053, KONZEPT E-105. Red before: its failure was logged and the overrun counted as worked off, so an
+    ended pull request, which no cycle comes to again, kept its outdated decision for good. It is tried once per pass,
+    and its name begins none at once, so one that fails every time never loops."""
+    pool = FakePool([], {})
+    overrun(monkeypatch, pool)
+    broken = {2, 42}
+    decided = telling(monkeypatch, lambda number: number in broken)
+    woken = wakes_of(monkeypatch)
+    for outcomes in ({"wait": 7, "failed": 2}, {"failed": 2}):
+        assert decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False) == outcomes
+        assert (sorted(decide._ASKED), decide._EVERY) == ([(REPO_ID, 2), (REPO_ID, 42)], [False])
+    assert "number=2 failed" in caplog.text
+    assert decide.JOB not in woken
+    broken.clear()
+    decided.clear()
+    for _pass in range(2):
+        decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+    assert (decided, decide._ASKED) == ([2, 42], {})
+    monkeypatch.setattr(decide, "ASKED_MAX", 1)
+    broken |= {2, 42}
+    for number in (2, 42):
+        decide._ASKED[(REPO_ID, number)] = None
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+    assert (decide._ASKED, decide._EVERY) == ({}, [True]), "more than are kept become a pass over all, as ever"
+
+
+def test_after_a_failure_the_next_pass_begins_soon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A name kept after its failure, and a pass that broke off, wait `RETRY_SECONDS` and not for the next batch."""
+    at = [1000.0]
+    waits: list[tuple[str, float]] = []
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(decide, "next_pass", lambda name, seconds: waits.append((name, round(seconds, 3))))
+    broken = {7}
+    telling(monkeypatch, lambda number: number in broken)
+    wakes_of(monkeypatch)
+    pool: Any = FakePool([], {})
+    decide.again(REPO_ID, 7)
+    decide.run(context(pool, E93_AGENT_DB_AUTHORITY))
+    broken.clear()
+    at[0] += decide.RETRY_SECONDS
+    decide.run(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert waits == [(decide.JOB, decide.RETRY_SECONDS), (decide.JOB, decide.INTERVAL_SECONDS - decide.RETRY_SECONDS)]
+    at[0] += decide.INTERVAL_SECONDS
+    pool.ended = None
+    with pytest.raises(TypeError):
+        decide.run(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert waits[2:] == [(decide.JOB, decide.RETRY_SECONDS)]
+
+
 def test_a_new_review_record_begins_the_next_pass_with_its_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
     """KONZEPT E-101: the entries of the reviews are stored, so the view follows a record with the next pass and not
     with the pull request's turn in the cycle. Each name counts once, for one pass, and moves the cycle nowhere."""

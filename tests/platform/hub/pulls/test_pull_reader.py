@@ -567,6 +567,30 @@ def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothi
     assert [(reason in item.reasons) for item in again] == [True], "the refused read was not queued again"
 
 
+@pytest.mark.parametrize("lost", [False, True], ids=["the queued read", "the reconciliation after a lost read"])
+def test_the_read_brings_the_ids_a_delivery_took_and_asks_for_the_stored_level(scene: Scene, *, lost: bool) -> None:
+    """Review 2 of #5053 (ADR-1153): a delivery that does not prove the row's pull request leaves it without GitHub's
+    IDs. The read queued with it writes those of the present one, and that alone is a change, so the level stored for
+    the page follows; where the queue was lost, the reconciliation orders the read although GitHub lists nothing new,
+    once."""
+    scene.run()
+    scene.run(30)
+    repo = scene.repo().id
+    scene.writer.execute("UPDATE hub.core_pull SET node_id = NULL, github_id = NULL WHERE number = 11")
+    asked.ASKED.clear()
+    if not lost:
+        scene.queue.enqueue(Key.pull(repo, 11), "pull_request")
+    scene.run(60 if lost else 1)
+    assert scene.pull(11, "node_id, github_id") == ("PR_node11", 900011)
+    found = []
+    while (item := asked.ASKED.take()) is not None:
+        found.append(item[0])
+    assert (asked.PULL, repo, 11) in found
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]
+
+
 def meanwhile(scene: Scene, patch: pytest.MonkeyPatch, work: Any) -> None:
     """Run `work` once, after GitHub computed its answer to the first page of a reconciliation of `NAME` and before the
     hub has it."""

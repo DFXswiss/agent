@@ -854,7 +854,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Every other event that may change them - a task's release, the setting, a person whose pull requests the hub merges at once, a new pull request or base, a task's new link - wakes the job `automerge.merge_after` after its commit, which stores them at once and then sends the frame `pulls`; the pass of `coordinator.next_steps` every few seconds is only the safety net.
     Until a new pull request is stored for the first time `level` is null and `releasable` false.
     `404 not_found` for a pull request the hub does not keep; `PUT` with `review1` answers `409 conflict` with the reason `not_core` (no listed, coordinated core repository), `release_pull` or `release_base` (`staging`, `main`),
-    and with `pull_unread` while the hub holds no node ID of the pull request, by which a release names it; the next delivery or read brings it, and taking back works without it.
+    and with `pull_unread` while the hub holds no node ID of the pull request, by which a release names it; the next read of GitHub brings it, and taking back works without it.
     Only an admin of the organization changes it, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same value again changes nothing.
     A change counts with the hub's next decision and sends the frame `pulls`; audit `pr.merge_release {repository, number, base, before_merge_after, merge_after}`, which waits for no audit lock; read audit `read.org.pull_merge_release`
 - Endpoint: `GET /v1/tasks/{task}/merge-release` / `PUT /v1/tasks/{task}/merge-release` **(ADR-1153, amendment of 2026-12-30)**

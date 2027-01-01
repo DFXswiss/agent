@@ -359,8 +359,8 @@ def test_the_pages_an_event_asks_for_are_measured(
 ) -> None:
     """Every page of the job `automerge.merge_after` as its pass runs it, read and stored in one transaction: of two
     repositories with 1,000 open pull requests each, of a released task, of one pull request, and, as after a queue that
-    ran over, of every release beside 50,000 others of each kind, in the end with 50 released tasks that each have
-    1,000 links; each once with every answer new and once with none changed, as after most events. And the statement
+    ran over, of every pull request that ended and of every release beside 50,000 others of each kind, in the end with
+    50 released tasks that each have 1,000 links; each once with every answer new and once with none changed, as after most events. And the statement
     that reads the released tasks, over all of them."""
     hub, org, now, (five, _ones) = released(checkpoints, owner, migrated_db, monkeypatch)
     context = hub.app.state.hub
@@ -389,6 +389,7 @@ def test_the_pages_an_event_asks_for_are_measured(
         "a task": lambda: asked.task(task, UUID(org)),
         "one pull request": lambda: asked.pulls(keys),
         "every release": lambda: asked.ask([(asked.RELEASES,)]),
+        "every ended one": lambda: asked.ask([(asked.ENDED,)]),
     }
     many = f"every release, {LINKED_TASKS} tasks with {2 * LINKED_PULLS} links each"
     asks[many] = asks["every release"]

@@ -8,14 +8,16 @@ changed, and to the one a saved setting named in any case. So a page that reads 
 It also names the pull requests to the job of the stored decisions, which keep the release they were taken with
 (`agent_hub.evaluation.decide.again`): those whose answer changed, and every one of a release (`asked.RELEASED`). Where
 the safety net stored a changed answer first, it names them itself (`agent_hub.coordinator.nextstore`). When the queue
-ran over, the pass goes through the pull requests of every release the hub keeps (`asked.RELEASES`, `_releases`), so no
-release loses its decision and no closed pull request its answer; the job of the decisions loses no name either, however
-many it gets.
+ran over, the pass goes through the pull requests of every release the hub keeps where a release was asked for
+(`asked.RELEASES`, `_releases`), through every open one and through every one that ended (`asked.ENDED`), so no release
+loses its decision and no closed pull request its answer; the job of the decisions loses no name either, however many it
+gets.
 
-That pass reads every release ever given, also those taken back and those of pull requests that ended. It is bounded all
-the same: only a click of an admin writes such a row, one per pull request or task, so there are as many as admins ever
-clicked; it runs after an overrun of the queue alone, outside every request; and each of its statements reads at most
-`PAGE` releases, or the links of one task.
+That pass reads every release ever given, also those taken back and those of pull requests that ended, and every pull
+request the hub keeps. It is bounded all the same: only a click of an admin writes a release, one per pull request or
+task, so there are as many as admins ever clicked; it runs after an overrun of the queue alone, outside every request,
+the ended ones last; and each of its statements reads at most `PAGE` releases or pull requests, or the links of one
+task.
 
 An ask that failed is kept at the end of the queue, and the pass ends; the next one begins with the next event or after
 `INTERVAL_SECONDS`. Without an ask a pass runs no statement.
@@ -45,6 +47,11 @@ _OPEN: LiteralString = (
     " ORDER BY number LIMIT %(page)s"
 )
 """One page of the open pull requests of a repository: a range of `core_pull_open_number`."""
+_ENDED: LiteralString = (
+    "SELECT id, id FROM hub.core_pull WHERE state <> 'open' AND id > %(after)s ORDER BY id LIMIT %(page)s"
+)
+"""One page of the pull requests that are not open, of every repository: a range of the primary key, of which only the
+few open ones are passed over."""
 _TASK: LiteralString = (
     "SELECT q.id, q.id FROM (SELECT DISTINCT p.id FROM hub.core_pull_task lt JOIN hub.core_pull p"
     " ON p.repo_id = lt.repo_id AND p.number = lt.number WHERE lt.task_id = %(of)s AND lt.source = 'operation'"
@@ -146,6 +153,8 @@ def _keep(context: Any, key: asked.Key, changed: set[UUID]) -> None:
         _pages(context, _TASK, of[0], (NOWHERE,), changed, released=True)
     elif kind == asked.RELEASES:
         _releases(context, changed)
+    elif kind == asked.ENDED:
+        _pages(context, _ENDED, None, (NOWHERE,), changed)
     elif kind == asked.REPO:
         _pages(context, _OPEN, of[0], (0,), changed)
     else:

@@ -43,7 +43,17 @@ from tests.platform.hub.automerge.test_decision import facts
 from tests.platform.hub.automerge.test_hubdecide import hub_pass
 from tests.platform.hub.automerge.test_merge_owners import PROTECTED, authored, on_line, owner_role
 from tests.platform.hub.automerge.test_merge_owners import put as put_owner
-from tests.platform.hub.automerge.test_mergereleases import pull_path, read, save, task_of, task_path
+from tests.platform.hub.automerge.test_mergereleases import (
+    NEW_IDS,
+    given,
+    holds,
+    pull_path,
+    read,
+    replace,
+    save,
+    task_of,
+    task_path,
+)
 from tests.platform.hub.automerge.test_mergerules import put as put_rule
 from tests.platform.hub.automerge.test_mergerules import waiting_for_review_2
 from tests.platform.hub.automerge.test_selfmerge import OTHER, fresh_memory, pull_of, switched
@@ -243,6 +253,67 @@ def test_a_new_and_a_reopened_pull_request_show_with_their_delivery(checkpoints:
     deliver(checkpoints, "reopened", 2, number=new, id=9900)
     page.run()
     assert page.shown(new) == (None, True)
+
+
+def held_ids(checkpoints: Checkpoints) -> tuple[Any, Any]:
+    """GitHub's IDs of the pull request as the hub holds them."""
+    [found] = checkpoints.outbox.desk.rows("SELECT node_id, github_id FROM hub.core_pull WHERE number = %s", NUMBER)
+    return found[0], found[1]
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["a newer time", "an older time"])
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_late_delivery_of_the_replaced_pull_request_brings_no_release_back(
+    checkpoints: Checkpoints, page: Page, level: str, *, older: bool
+) -> None:
+    """Review 2 of #5053, HIGH. Red before: a delivery of the old pull request of the number that came after the read
+    of its replacement wrote both old IDs back, so the old release held for the new pull request, and the hub merged it
+    without a Review 2, until the next read. Whatever GitHub's times say, and however many of them come."""
+    given(checkpoints, level)
+    replace(checkpoints, NEW_IDS)  # the reader found the replacement
+    if older:
+        replace(checkpoints, "updated_at = now() + interval '1 day'")
+    page.settle()
+    assert (holds(checkpoints), page.shown()) == ((False, False), (None, True))
+    for at in range(2):
+        deliver(checkpoints, "edited", at, id=111)
+        assert (holds(checkpoints), held_ids(checkpoints)) == ((False, False), (None, None))
+        page.run()
+        assert page.shown() == (None, True)
+    replace(checkpoints, NEW_IDS)  # the read queued with the delivery
+    assert holds(checkpoints) == (False, False)
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_the_first_delivery_of_a_replacement_ends_every_release_at_once(
+    checkpoints: Checkpoints, page: Page, level: str
+) -> None:
+    """The stored level and the page follow the delivery, and the read that brings the new IDs gives no release back."""
+    given(checkpoints, level)
+    page.settle()
+    assert (holds(checkpoints), page.shown()) == ((True, True), (level, True))
+    deliver(checkpoints, "opened", 0, id=222)
+    assert (holds(checkpoints), held_ids(checkpoints)) == ((False, False), (None, None))
+    page.run()
+    assert page.told == [(None, True)]
+    replace(checkpoints, NEW_IDS)
+    assert holds(checkpoints) == (False, False)
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_delivery_of_the_released_pull_request_keeps_its_release(
+    checkpoints: Checkpoints, page: Page, level: str
+) -> None:
+    """Also where the row is from before the hub kept GitHub's database ID, which the delivery then brings."""
+    given(checkpoints, level)
+    page.settle()
+    deliver(checkpoints, "edited", 0, id=111)
+    page.run()
+    assert (holds(checkpoints), page.shown(), page.told) == ((True, True), (level, True), [])
+    replace(checkpoints, "github_id = NULL")
+    assert holds(checkpoints) == ((True, True) if level == "pull" else (False, False))
+    deliver(checkpoints, "edited", 1, id=111)
+    assert (holds(checkpoints), held_ids(checkpoints)) == ((True, True), ("PR_111", 111))
 
 
 def test_a_new_link_to_a_released_task_shows_at_once(
@@ -500,14 +571,16 @@ def test_the_queue_is_bounded_and_drops_nothing() -> None:
     found.ask((asked.ORG, org), (org,))
     found.ask((asked.LINKED, OTHER, asked.KEYS_MAX))
     told = frozenset({org})
-    assert [found.take() for _ in range(3)] == [((asked.RELEASES,), told), ((asked.EVERY,), told), None]
-    for number in range(asked.KEYS_MAX + 1):  # none of a release
-        found.ask((asked.MIRRORED, 1, number))
-    assert (found.take(), found.take()) == (((asked.EVERY,), frozenset()), None)
+    every = [(asked.EVERY,), (asked.ENDED,)]
+    assert [found.take() for _ in range(4)] == [*((key, told) for key in ((asked.RELEASES,), *every)), None]
+    for kind in (asked.PULL, asked.MIRRORED):  # none of a release, but each may be a pull request that ended
+        for number in range(asked.KEYS_MAX + 1):
+            found.ask((kind, 1, number))
+        assert [found.take() for _ in range(3)] == [*((key, frozenset()) for key in every), None]
     found.ask((asked.RELEASES,))
     for number in range(asked.KEYS_MAX):  # it runs over again before its releases were worked out
         found.ask((asked.MIRRORED, 1, number))
-    assert [item and item[0] for item in (found.take(), found.take())] == [(asked.RELEASES,), (asked.EVERY,)]
+    assert [item and item[0] for item in (found.take() for _ in range(4))] == [(asked.RELEASES,), *every, None]
 
 
 def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_ones(
@@ -539,12 +612,41 @@ def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_one
         assert save(checkpoints, pull_path(checkpoints, number=own), wanted)[0] == 200
         asked.org(desk.org)
         looks.clear()
-        assert page.run() == 2
+        assert page.run() == 3
         assert sorted(named) == [(repo, number) for number in (NUMBER, closed, own)]
         assert looks == [0, 3]
         levels = [page.shown(number) for number in (NUMBER, closed, own, other)]
         assert levels == [(of_task, True), (of_task, True), (of_pull, True), (None, True)]
         named.clear()
+
+
+@pytest.mark.parametrize("kind", [asked.PULL, asked.MIRRORED])
+def test_an_overrun_of_single_pull_requests_alone_stores_the_answers_of_closed_ones(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Review 2 of #5053, KONZEPT E-105. Red before: an overrun without the ask of a release became `EVERY` alone, so a
+    closed pull request kept the old stored level for good: here one whose release no longer holds, since another pull
+    request has the number, and one without a release whose level the organization's rule gave."""
+    waiting_for_review_2(checkpoints)
+    desk, repo = checkpoints.outbox.desk, pull_of(checkpoints)[0]
+    released, ruled = NUMBER + 1, NUMBER + 2
+    seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
+    seed.pull(str(repo), released, state="merged", node_id="PR_released")
+    seed.pull(str(repo), ruled, state="closed")
+    merge_rule(desk, OTHER)
+    assert save(checkpoints, pull_path(checkpoints, number=released))[0] == 200
+    asked.ask([(asked.ENDED,)])
+    page.settle()
+    assert [page.shown(number) for number in (released, ruled)] == [("pull", True), ("org", True)]
+    desk.execute("UPDATE hub.core_pull SET node_id = 'PR_another' WHERE number = %s", released)
+    desk.execute("UPDATE hub.core_pull SET base = 'staging' WHERE number = %s", ruled)
+    decide._ASKED.clear()
+    monkeypatch.setattr(asked, "KEYS_MAX", 2)
+    monkeypatch.setattr(mergestore, "PAGE", 1)
+    asked.ask([(kind, repo if kind == asked.PULL else 1, number) for number in (released, ruled, NUMBER)])
+    assert page.run() == 2
+    assert [page.shown(number) for number in (released, ruled)] == [("org", True), (None, False)]
+    assert set(decide._ASKED) == {(repo, released), (repo, ruled)}
 
 
 def test_no_decision_of_a_release_is_lost_where_both_queues_run_over(
