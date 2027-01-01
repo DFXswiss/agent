@@ -504,7 +504,7 @@ _MARK = (
 def _mark_left_out(connection: Any, repo_id: UUID, head_sha: str, runs: Sequence[int], now: datetime) -> None:
     """Mark the `runs` a read counted although its answer leaves them out; those of the answer take the mark with their
     row. A run whose row came after the read asked is not among them, since nothing says that it was known then, nor is
-    one that stands apart: it counts beside every other, which says nothing of its place. The mark is a column of its own:
+    one that stands apart: it counts beside every other, whatever its place is. The mark is a column of its own:
     `read_at` says how new the state of a run is (`_newest`), and a read that counts the run does not make its state
     newer."""
     if runs:
