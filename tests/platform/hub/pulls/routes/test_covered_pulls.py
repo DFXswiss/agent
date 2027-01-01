@@ -20,18 +20,21 @@ from uuid import UUID, uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub import jobs
-from agent_hub.coordinator import nextstep, nextstore
+from agent_hub import jobs as hub_jobs
+from agent_hub.coordinator import jobs, nextstep, nextstore, readers, signals
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import every, frames, history, shown, states
+from agent_hub.pulls import every, frames, history, persons, shown, states
 from agent_hub.pulls.covered import created
+from agent_hub.stream import publish
 from agent_hub.stream.bus import RELAY_JOB
 from agent_hub.webhooks import relay
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.bars_support import CORE, bar, bars_world, check, people
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
 from tests.platform.hub.pulls.routes.test_pull_overview import count, counts_path, get, open_list, put
+from tests.platform.hub.pulls.routes.test_pull_overview import frames as sent_frames
 
 Json = dict[str, Any]
 NOBODY = {"unreadable_total": 0, "pending_total": 0}
@@ -561,7 +564,7 @@ def test_a_delivery_only_the_timed_pass_handed_on_is_logged_as_a_lost_announceme
 
     def announced() -> None:
         """The announcement of the store transaction reaches this process (`agent_hub.stream.service`)."""
-        jobs.wake(RELAY_JOB)
+        hub_jobs.wake(RELAY_JOB)
 
     def lost() -> list[str]:
         """One pass of the job, and the deliveries it logged as lost."""
@@ -590,9 +593,9 @@ def test_a_delivery_only_the_timed_pass_handed_on_is_logged_as_a_lost_announceme
     delivered()
     delivered()
     announced()
-    wakes = jobs.wakes(RELAY_JOB)
+    wakes = hub_jobs.wakes(RELAY_JOB)
     assert lost() == []
-    assert jobs.wakes(RELAY_JOB) == wakes + 1  # full: the next pass is begun, without the timer
+    assert hub_jobs.wakes(RELAY_JOB) == wakes + 1  # full: the next pass is begun, without the timer
     delivered()
     assert (lost(), lost(), lost()) == ([], [], [])
     assert desk.fleet.rows("SELECT seq FROM hub.github_delivery_relay WHERE id = 1") == [(seq + 5,)]  # all handed on
@@ -629,7 +632,7 @@ def test_a_delivery_an_announced_pass_failed_at_is_no_lost_announcement(
 
     assert passed() == []  # the first pass of the process
     repository_delivery(desk, seed, hook, "example-org/tool", "edited", seq=1)
-    jobs.wake(RELAY_JOB)  # its announcement
+    hub_jobs.wake(RELAY_JOB)  # its announcement
     assert passed(fails=2) == []  # the woken pass and a timed one fail, the next timed one hands it on
     assert desk.fleet.rows("SELECT seq FROM hub.github_delivery_relay WHERE id = 1") == [(1,)]
     assert (passed(), passed()) == ([], [])
@@ -916,3 +919,179 @@ def test_the_states_refuse_an_unknown_place_and_a_stranger(desk: Desk, seed: Cov
         assert ask(desk, "states", status=400, after=after) == refused
     response = desk.scene.stranger.browser.get(pulls_path(desk, "states"), extensions=NOT_CONTRACT)
     assert response.status_code == 404
+
+
+# The bars per responsible person over both tables (ADR-1516 section 16), against the count of `bars_support.check`.
+
+
+def test_every_bar_age_and_kind_is_the_count_of_its_pull_requests_for_each_reader(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For two members and an admin who reads one workgroup more: they get different bars and the same total."""
+    world, scene = bars_world(desk, seed, monkeypatch), desk.scene
+    shared = (world.default, world.wg)
+    everybody = (world.writer, world.admin, str(scene.reader.id))
+    check(desk, scene.reader, world.pulls, shared, everybody)
+    check(desk, scene.writer, world.pulls, shared, everybody)
+    check(desk, scene.admin, world.pulls, (*shared, world.secret), everybody)
+    member, admin = (bar(desk, "open-counts", actor) for actor in (scene.reader, scene.admin))
+    assert people(member) != people(admin)
+    assert (member["total"], persons.HIDDEN in people(admin)) == (admin["total"], False)
+
+
+def test_a_figure_of_a_person_within_a_workgroup_stays_that_of_the_workgroup(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page that was open during the deployment (`every.FORM_WG`), and a read of the present form with a `wg`."""
+    world = bars_world(desk, seed, monkeypatch)
+
+    def of(wg: str) -> int:
+        return sum(pull.wg == wg and pull.person == world.writer for pull in world.pulls)
+
+    for form in every.FORMS:
+        for wg in (world.wg, world.default):
+            found = bar(desk, "open-counts", wg=wg, person=world.writer, form=form)
+            assert (found["total"], found["people"]) == (of(wg), None), form
+    before = bar(desk, "open-counts", person=world.writer, form=every.FORM_WG)
+    assert (before["total"], before["people"]) == (of(world.default), None)
+    assert bar(desk, "open-counts", person=world.writer)["total"] == of(world.wg) + of(world.default)
+    # neither group is a person of a workgroup, and a page from before knows no `hidden`
+    refused = {"error": "request_invalid", "detail": {"pointers": ["/person"]}}
+    routes: dict[str, dict[str, str]] = {"open-counts": {}, "open-list": {"repo": CORE}, "open-all": {}}
+    for route, more in routes.items():
+        for who in persons.GROUPS:
+            assert bar(desk, route, status=400, wg=world.wg, person=who, **more) == refused, (route, who)
+        assert bar(desk, route, status=400, person="hidden", form=every.FORM_WG, **more) == refused, route
+        assert bar(desk, route, status=400, person="nobody", **more) == refused, route
+
+
+def stored_reaches(desk: Desk) -> int:
+    [(number,)] = desk.fleet.rows("SELECT count(DISTINCT reach) FROM hub.core_pull_person_figure")
+    return int(number)
+
+
+def test_a_changed_access_is_in_effect_at_once_and_names_no_figure_of_before(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    """The entry of the membership log wakes the job that counts them; no pass of `coordinator.next_steps` runs after
+    the change (KONZEPT E-105)."""
+    world, reader = bars_world(desk, seed, monkeypatch), desk.scene.reader
+    context, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    woken: list[str] = []
+    monkeypatch.setattr(readers, "ASKED", readers.Asked())
+    monkeypatch.setattr(readers, "wake", lambda name, after=0.0: woken.append(name))
+    assert (readers.JOB in jobs.JOBS, readers.JOB.wakeable) == (True, True)
+    reaches = stored_reaches(desk)
+    row = {"wg": world.wg, "user": str(reader.id)}
+    assert people(bar(desk, "open-counts"))[world.admin] > 0
+    seed.run("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s", row)
+    # nobody read exactly the default workgroup before, so these figures are not counted yet
+    found = bar(desk, "open-counts")
+    assert (found["people"], found["total"]) == (None, len(world.pulls))
+    one = bar(desk, "open-counts", person=world.admin)
+    assert (one["people"], one["total"], one["figures"]) == (None, None, None)
+    assert {entry["open"] for entry in one["repos"]} == {None}
+    rows = bar(desk, "open-all", kind="all", person=world.admin)
+    assert (rows["total"], rows["pulls"]) == (None, [])
+    sent = len(sent_frames(published))
+    [appended] = signals.SUBSCRIBERS["log.appended"]
+    appended("log.appended", {"org_id": org, "seq": 1})
+    assert woken == [readers.NAME]
+    assert (readers.run_job(context), len(sent_frames(published))) == (1, sent + 1)
+    check(desk, reader, world.pulls, (world.default,), (world.writer, world.admin))
+    assert stored_reaches(desk) == reaches + 1
+    # given back: the figures of the members who read the same workgroups are there already, those of the set nobody
+    # reads any more go, and the page is told although it gains no figure
+    seed.run("UPDATE hub.wg_access SET revoked_seq = NULL WHERE wg_id = %(wg)s AND user_id = %(user)s", row)
+    check(desk, reader, world.pulls, (world.default, world.wg), (world.writer, world.admin))
+    appended("log.appended", {"org_id": org, "seq": 2})
+    assert (readers.run_job(context), len(sent_frames(published))) == (1, sent + 2)
+    assert stored_reaches(desk) == reaches
+    assert (readers.run_job(context), len(sent_frames(published))) == (0, sent + 2)  # nothing is asked for any more
+
+
+def test_a_changed_access_is_counted_later_while_another_hub_holds_the_figures(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    """It waits in no statement and forgets no organization; one without a page is not counted at all."""
+    bars_world(desk, seed, monkeypatch)
+    context, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    woken: list[float] = []
+    monkeypatch.setattr(readers, "ASKED", readers.Asked())
+    monkeypatch.setattr(readers, "wake", lambda _name, after=0.0: woken.append(after))
+    monkeypatch.setattr(nextstore, "_pause", lambda: None)
+    sent = len(sent_frames(published))
+    readers.ask(org)
+    with desk.hub.pool.connection() as other, shown.held(other, [org]):
+        assert readers.run_job(context) == 0
+    assert (woken, len(sent_frames(published))) == ([0.0, readers.AGAIN_SECONDS], sent)
+    assert (readers.run_job(context), len(sent_frames(published))) == (1, sent + 1)
+    readers.ask(UUID(seed.id()))
+    assert (readers.run_job(context), len(sent_frames(published))) == (0, sent + 1)
+
+
+def test_a_count_that_fails_waits_longer_each_time(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An outage is not tried five times a second, and the first pass that counts ends the longer wait."""
+    bars_world(desk, seed, monkeypatch)
+    context, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    woken: list[float] = []
+    monkeypatch.setattr(readers, "ASKED", readers.Asked())
+    monkeypatch.setattr(readers, "_failed", [0])
+    monkeypatch.setattr(readers, "wake", lambda _name, after=0.0: woken.append(after))
+
+    def fail(*_args: Any) -> int:
+        raise ValueError("invented")
+
+    readers.ask(org)
+    with monkeypatch.context() as patch:
+        patch.setattr(shown, "refigure_persons", fail)
+        assert [readers.run_job(context) for _ in range(10)] == [0] * 10
+    first = readers.AGAIN_SECONDS
+    assert woken[:5] == [0.0, first, 2 * first, 4 * first, 8 * first]
+    assert woken[-1] == readers.INTERVAL_SECONDS
+    assert readers.ASKED.open(org)
+    assert readers.run_job(context) == 1
+    assert (readers._failed, readers.ASKED.open(org), len(woken)) == ([0], False, 11)
+
+
+def test_the_safety_net_logs_a_changed_access_whose_event_was_lost(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """KONZEPT E-105 point 6; not one whose event is noted and only not counted yet, and nothing without a change."""
+    world, org = bars_world(desk, seed, monkeypatch), UUID(str(desk.scene.org))
+    monkeypatch.setattr(readers, "ASKED", readers.Asked())
+    row = {"wg": world.wg, "user": str(desk.scene.reader.id)}
+
+    def revoked(seq: str) -> None:
+        seed.run(f"UPDATE hub.wg_access SET revoked_seq = {seq} WHERE wg_id = %(wg)s AND user_id = %(user)s", row)
+
+    def lost() -> int:
+        caplog.clear()
+        with desk.hub.pool.connection() as connection, shown.held(connection, [org]), connection.transaction():
+            shown.refigure(connection, org, desk.hub.clock())
+        return caplog.text.count("event lost")
+
+    assert lost() == 0
+    revoked("granted_seq + 1")
+    assert (lost(), lost()) == (1, 0)
+    revoked("NULL")
+    readers.ask(org)
+    assert lost() == 0
+
+
+def test_a_bar_goes_with_its_last_pull_request(desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its figures are removed with the next pass, and the bar is gone rather than one of nothing."""
+    world = bars_world(desk, seed, monkeypatch)
+    for closed in (
+        "UPDATE hub.core_pull SET state = 'closed', closed_at = %(now)s"
+        " WHERE org_id = %(org)s AND responsible_task IS NULL",
+        "UPDATE hub.covered_pull SET state = 'closed', closed_at = %(now)s"
+        " WHERE org_id = %(org)s AND responsible_task IS NULL",
+    ):
+        seed.run(closed, {"now": seed.now, "org": seed.org})
+    count(desk)
+    left = [pull for pull in world.pulls if pull.wg is not None]
+    check(desk, desk.scene.reader, left, (world.default, world.wg), (world.writer, world.admin))
+    assert persons.NOBODY not in people(bar(desk, "open-counts"))

@@ -1008,6 +1008,11 @@ EXCLUDED: Mapping[str, str] = {
         "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
         " coordinator.next_steps counts them again within seconds"
     ),
+    "core_pull_person_figure": (
+        "those figures per responsible person over the workgroups a member reads (migration"
+        " 20261231092500_pull_person_figures), derived: the restored hub's job coordinator.next_steps counts them"
+        " again within seconds"
+    ),
     "core_pull_open_slot": (
         "the slots of the chart of open pull requests (migration 20261229140500_pull_figures), derived: the restored"
         " hub's job pulls.open_history settles them again from the restored snapshots"
