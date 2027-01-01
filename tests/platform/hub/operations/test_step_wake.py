@@ -1194,6 +1194,22 @@ def test_an_end_the_working_session_never_saw_wakes_it_when_it_rests(ops: Ops) -
     assert listed(ops, session) == [operation]
 
 
+def test_no_attempt_counts_while_the_continuation_of_a_refused_turn_is_ahead(ops: Ops) -> None:
+    """ADR-4686: the device holds the wake back until the refused turn went on, so asking it would use the attempts
+    up."""
+    _task, session, operation = kept(ops)
+    rest(ops, session)
+    due = ops.hub.clock() + timedelta(minutes=30)
+    ops.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
+    for _look in range(2):
+        later(ops, steps.HELD.total_seconds())
+        assert steps.wake_due(context(ops)) == 0
+    assert pings(ops, session) == [("operation.finished", operation, 0, True, None)]
+    later(ops, steps.HELD.total_seconds() + 1)
+    assert steps.wake_due(context(ops)) == 1
+    assert wakes(ops) == [(operation, "ended", 1)]
+
+
 def test_an_end_the_lost_session_never_saw_goes_to_the_next_one(ops: Ops) -> None:
     task, first, operation = kept(ops)
     second = succeeded_by(ops, task, first)

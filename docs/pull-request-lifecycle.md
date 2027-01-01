@@ -416,6 +416,8 @@ While it is off, the rules above hold as written.
   A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.
   A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`, except a rules pull request an admin of the repository released.
   No rule releases a pull request that changes a rules document either.
+- **An admin may release one pull request, or one task with every pull request of it, from the wait for Review 2**: what this release does and where it is set is in the same section alone.
+  Like a rule it lets nothing merge that waits `not_admin`, `rules_release` or for another condition of this page.
 - **Where Review 2 follows the merge**, the hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).

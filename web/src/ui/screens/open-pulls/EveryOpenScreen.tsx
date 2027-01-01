@@ -5,9 +5,10 @@
 //
 // - The filters come with the link of a figure of the one page: the person (`person`) and the age (`age`), and the
 //   list's own (`OPEN_FILTER_KEYS`). This page has no defaults: a filter the address does not name is "All".
-// - With a person chosen the list holds the pull requests whose responsible task lies in one workgroup, the one the
-//   address names (`wg`, the default workgroup without it): the page names it and leads to the others
-//   (`PersonWorkgroup`). Without a person it holds every repository of the setting.
+// - With a person chosen the list holds that person's pull requests of every workgroup the reader reads, exactly those
+//   of their bar on the one page; "Without a responsible person" and "In a workgroup you cannot read" are choices as
+//   well (ADR-1516 section 16). No read names a workgroup, so none of the address goes out. Without a person it
+//   holds every counted repository.
 // - The list of the release pull requests holds the entry of the production release (`ReleaseCard`) for a person who may
 //   release: it acts on these pull requests.
 // - The hub filters, orders and counts. The one number of the page is the total the hub stored for exactly these
@@ -47,7 +48,6 @@ import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './f
 import { FormerLists } from './FormerLists';
 import { onePageAddress } from './onePage';
 import { useOrgRead, usePersonFilter, withPerson } from './OpenPullsScreen';
-import { PersonWorkgroup } from './PersonWorkgroup';
 
 /** The most pages the list loads (2,000 pull requests): beyond them the page says that it shows a part. */
 export const MAX_PAGES = 40;
@@ -83,8 +83,8 @@ export function EveryOpenScreen() {
   const [sortValue] = useQueryParam(SORT_KEY);
   const sort = SORTS.find((id) => id === sortValue) ?? SORTS[0];
   const query = useMemo(
-    () => queryOf(values, sort, person, kind, aged ? { age } : undefined, wg),
-    [values, sort, person, kind, aged, age, wg],
+    () => queryOf(values, sort, person, kind, aged ? { age } : undefined),
+    [values, sort, person, kind, aged, age],
   );
   const search = openAllQuery(query, null).toString();
   const [paging, setPaging] = useState({ search, pages: 1 });
@@ -142,7 +142,6 @@ export function EveryOpenScreen() {
       intro={
         <>
           {release && <Release org={org} wg={named.wg} />}
-          {person !== null && <PersonWorkgroup wg={named.wg} />}
           <AgeFilter />
           <FormerLists />
           {answer !== null && answer.total !== null && (

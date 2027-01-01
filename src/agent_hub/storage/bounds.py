@@ -809,6 +809,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "per organization with an overview setting at most one per scope (the setting, a workgroup, a person in"
             " it), age, kind and figure (ADR-1516 section 13)",
         ),
+        "core_pull_person_figure": (
+            "entity",
+            "per organization with an overview setting and set of workgroups its members read, of those with an open"
+            " pull request, at most one per person, age, kind and figure (ADR-1516 section 16)",
+        ),
         "core_pull_open_window": (
             "entity",
             "at most 12 per organization with an overview setting: three windows times four ages (ADR-1516 section 13)",
@@ -843,6 +848,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
+        "core_pull_merge_release": ("entity", "at most one per core pull request: released after Review 1 (ADR-1153)"),
+        "core_pull_merge_after": ("entity", "at most one per core pull request: what lets Review 2 follow (ADR-1153)"),
+        "task_merge_release": ("entity", "at most one per task: its pull requests released after Review 1 (ADR-1153)"),
         "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
         "core_head_write": ("record", "one per push, rebase or base merge of the hub in a core repository (ADR-695)"),
         "core_default_head": (
@@ -1104,6 +1112,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per step of a case of the early-stop check: a guest's report of an early stop of a main session,"
             " the hub's one decision and at most one delivery, kept by decision (E-66, #2194), append-only",
         ),
+        "model_wake": (
+            "record",
+            "one per step of the hub's continuation of a main session the model provider refused: the plan or the end"
+            " of a stop and at most one delivery, kept by decision (E-66, ADR-4686), append-only",
+        ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (
             "latest",
@@ -1337,6 +1350,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
+        ),
+        "hub_wait": (
+            "latest",
+            "a ring of 2,000 rows, one per minute, lock or queue waited for and holder; a new row takes the place of"
+            " the oldest (agent_hub.db.lockwatch, 20261231143000_hub_wait)",
         ),
         # the mirror of ADR-2032 S3a: one row per GitHub object and owner whose hook spoke for it (S3b), replaced by its
         # newer fact (the facts of every repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)

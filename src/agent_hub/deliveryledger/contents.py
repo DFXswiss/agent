@@ -10,9 +10,9 @@ and gives it to this module, which closes the gap:
   replay guard. The relay and the projector then hand it on like any other stored delivery. One the hub stored
   meanwhile (`held`) closes the gap the same way.
 - **Refused** (`settled`): a refusal the route would repeat (`store.SETTLED`), counted as the route counts it. One for
-  the owner of a delivery whose repository the mirror holds (`askstore.ours`) settles nothing, since the hub reads that
-  repository: the gap closes `expired` with the reason it had, is a loss for every reader (`ghmirror.losses` leaves the
-  reason `owner` out), and its repository is read once more as below.
+  the owner of a delivery whose repository the mirror holds, or that names none (`askstore.ours`), settles nothing,
+  since the hub reads that repository or may read it: the gap closes `expired` with the reason it had, is a loss for
+  every reader (`ghmirror.losses` leaves the reason `owner` out), and its repository is read once more as below.
 - **No content** (`expired`): GitHub does not know the attempt any more (`404`, `410`) or answers without a payload
   (`gone`), or the answer or its headers name another delivery or event than the gap's (`mismatch`). An answer that
   cannot be read never comes here: it is asked again (`redelivery`, step 7). What the delivery said is then read at
@@ -70,7 +70,7 @@ OUTCOMES = (TAKEN, HELD, REFUSED, GONE, MISMATCH, NO_HOOK)
 """What the content of a lost delivery came to (module docstring)."""
 _CLOSES = {TAKEN: "stored", HELD: "stored", REFUSED: "settled", GONE: "expired", MISMATCH: "expired"}
 READ: dict[tuple[str, str], datetime] = {}
-"""The gaps, by hook and delivery, whose repository this process had read once more, and when (`read_again`)."""
+"""The gaps, by hook and delivery, whose repository this process asked to be read once more, and when (`read_again`)."""
 READ_KEPT = timedelta(days=3)
 """How long `READ` keeps a gap: no gap stays open longer than GitHub's three days."""
 
@@ -233,17 +233,20 @@ def take_in(run: Any, gap: askstore.Due, content: listing.Content | None, hook_i
 
 def read_again(run: Any, gap: askstore.Due) -> None:
     """Let the pull reader read the repository of a delivery GitHub cannot give any more, or that nobody may judge, once
-    more as a whole (module docstring): once a gap and process (`READ`), however often the gap comes due. The reader's
-    queue lives in the process: what a restart loses the regular reconciliation reads."""
-    from agent_hub.pulls.queue import QUEUE, Key  # noqa: PLC0415 - the reader's module, which only this needs
+    more as a whole (module docstring): once a gap and process (`READ`), however often the gap comes due. The reader
+    runs in the hub, so the mirror process tells it (`queue.read_repository`, ADR-4716 section 4); a gap whose read
+    could not be asked for is not noted as read. What a restart or a lost message loses the regular reconciliation
+    reads."""
+    from agent_hub.pulls import queue  # noqa: PLC0415 - the reader's module, which only this needs
 
     key, now = (run.hook, gap.delivery_id), run.now_of()
     if gap.repository_id is None or key in READ:
         return
     with transaction(run.pool) as connection:
         found = askstore.repositories(connection, gap.repository_id)
-    for repo_id in found:
-        QUEUE.enqueue(Key.repo(repo_id), "reconcile")
+    asked = [queue.read_repository(repo_id) for repo_id in found]
+    if not all(asked):
+        return
     for old in [item for item, at in READ.items() if now - at > READ_KEPT]:
         del READ[old]
     READ[key] = now

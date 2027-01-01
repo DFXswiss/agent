@@ -38,6 +38,13 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   rotate it, set a new hash and a new token together.
   Without the settings the route answers `404`, without the
   token every request `401`.
+- **Keep the hub's clock right by slewing, and do not pause its host.**
+  The hub says how old an admin's start past the review rule is, and the CI controller tells by it whether the pull request closed after the start (ADR-4463).
+  A wall clock set back alone makes no start younger, nor does a suspended Linux host.
+  Two cases are not covered: a hypervisor that stops every clock of the guest while the wall clock afterwards is behind by less than the start's true age, and clocks of hub and device that run apart by more than 0.2 %.
+  On a system without `CLOCK_BOOTTIME` a suspended host counts like the first one.
+  Then a start given before a closure may run its check without the Review 1.
+  After such a pause restart the hub: every start no controller has read yet is then over (`pull_request_left`), and the admin gives it again.
 - `TEST`-variables (`AGENT_HUB_TEST_*`) are for the test suites only.
 - **Update the hub before the runners.**
   A release may relax a limit the runners rely on; the hub of a release
@@ -571,7 +578,7 @@ It is no second hub process: it answers no request of the Agent API and sends no
 - Image and environment: those of the hub of the same release, unchanged, with the hub's key socket and its textfile directory mounted at the same paths.
   It reads the same settings; two more are its own and optional: `AGENT_MIRROR_HOST` (default `127.0.0.1`) and `AGENT_MIRROR_PORT` (default 8791), the address of its health check alone.
 - Command: `python -m agent_hub.mirror.server`, with a processor limit and a memory limit of its own; no published port.
-- Health: `GET /health` answers 200 with `status` `active` (it runs the jobs), `standby` (another mirror process runs them) or `waiting` (the one App is not verified yet), and 503 when it no longer looks at its duties or a pass is stuck.
+- Health: `GET /health` answers 200 with `status` `active` (it runs the jobs), `standby` (another mirror process runs them) or `waiting` (the one App is not verified yet or was refused; it tries again after 5 minutes, and the hub runs the jobs meanwhile), and 503 when it no longer looks at its duties or a pass is stuck.
 - Stop: SIGTERM; it waits up to 20 s for the running passes, so the grace period of the container is 30 s.
 - Restart policy: always unless stopped, since it ends itself (exit code 4) when a pass runs beyond its bound.
 
@@ -581,10 +588,21 @@ It is no second hub process: it answers no request of the Agent API and sends no
   When the mirror process ends, however it ends, the hub takes them back by itself.
   So the service may be added, stopped, restarted or removed at any time, and nothing is set for it at the hub.
 - `agent_hub_mirror_duty{holder="hub"}` or `{holder="mirror"}` is 1 for the process that runs them now.
-  In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process and the keys 1 to 5 by the process that runs each job.
+  In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process, the keys 1 to 5 by the process that runs each job, and key 1000 by every process that is connected, the hub included.
+- A reader holds a shared lock of each repository it reconciles now, so a dropped reconciliation is repeated only when nobody does any more (ADR-4716 section 4).
+  Who reconciles a repository: `SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND mode = 'ShareLock' AND granted AND (classid::bigint << 32 | objid::bigint) = hashtextextended('core_repo_reconcile:' || '<id of hub.core_repo>', 0)`.
+  Ending such a session loses no work: the reader goes on and takes the lock again.
+  `repositories are read without their locks` or `is read without its lock` in the log means at worst one more list request.
 - Each takeover stands in the log of the process: `mirror duty: role=<hub or mirror> took <job>`, and `left` or `gave up` when it ends.
 - A second mirror process is a standby: it takes over the moment the first one ends.
   During a release, start the new one before the old one stops.
+  Only the one that runs `pulls.reconcile` writes `agent_hub_mirror.prom`, so the file shows the new one within a minute of its takeover.
+- `mirror link: <n> of <m> processes named no quota` in the log: another process is connected but did not answer within 2 seconds; this one goes on and learns its quota with the next message.
+- **A pass that never ends** ends the mirror process, which starts anew, but not the hub: the hub answers requests and does not end itself for one job.
+  While it runs the jobs itself, such a pass holds the duty of that one job, and no mirror process gets it; the other four jobs and all requests go on.
+  One of the three `late` or `unfolded` alarms below names the job, with `took <job>` in the hub's log and no `left <job>` since.
+  Restart the hub: the pass ends with its process, its transaction is rolled back, and the next holder does the work again.
+  This is the case for `ghmirror.compare` and `deliveryledger.compare` as well, whose standstill has no alarm of its own here: `gave up` or `left` missing for one job after a mirror process started is its sign.
 
 **Release order.**
 
@@ -690,6 +708,8 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
+| alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
+| alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 | alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
 
 The alert `agent-hub-coordinator-standstill` comes when the count of a cause stayed above 0 for 5 minutes, not always for the same pull request.
@@ -698,6 +718,16 @@ The attention list of the task shows only the late starts, so read the hub's log
 - `silent`: `coordinator task=… pull=… step=… waits without a reason`.
 - `review_late` and `light_late`: `coordinator task=… pull=…` with that word.
 - `step_failed`: `coordinator task=… pull=… failed` with the error; a failure of the whole task reads `coordinator.sweep task=… failed` or `coordinator.step task=… failed`.
+
+The line `access.pending_drained` names the held rows and the longest decision of each drain, its waits for locks included.
+`more` counts the rows whose second was up and that go on in the next drain: many lines in a row with `more=1` are one row with many sessions.
+Without the line no drain ends: look for the work that holds the lock it waits for.
+The table `hub.hub_wait` keeps it, also when the log no longer reaches back that far:
+`SELECT minute, kind, subject, holder, holder_state, place, waiting, waited_seconds, held_seconds FROM hub.hub_wait ORDER BY seen_at DESC LIMIT 50`.
+
+- `lock`: `holder` is the route, job or worker that held the lock `subject` (`advisory:742180101` is the lock of the audit chain), `held_seconds` how long its transaction had run.
+  `idle in transaction` means that it computed or waited elsewhere meanwhile; `place` names where, innermost first.
+- `queue`: nothing was closed for `waited_seconds`; `holder` and `place` name the thread that works on the queue, or what the worker did instead.
 
 ## 7. Durations of requests and statements (the 100 ms rule)
 
@@ -760,7 +790,8 @@ None of them holds a request's content, a path ID, a token, a client address or 
   The connections have two lanes and the worker threads four: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
   The outbox push (`POST /v1/device/outbox`), which reports the states of the sessions, has worker threads of its own, `report_threads_*`, and borrows its connections from `pool_*`: it waits for no thread behind the other device calls.
   The work starts (`POST /v1/device/work-start`) have worker threads of their own as well, `start_threads_*`, and borrow from `pool_*`: a long queue there means that many starts wait for a VM.
-  So a hub process opens at most 20 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 6 more with one for their duty (§3.1); a mirror process opens at most 7, two of them during a release 14.
+  So a hub process opens at most 20 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 8 more with one for their duty (§3.1), 30 in all; a mirror process opens at most 9, two of them during a release 18.
+  One connection of the lanes, and one general one while an event's read of a repository is under way, sits idle with the locks of the running reconciliations (§3.1): that is no leak.
   With the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.

@@ -43,15 +43,23 @@ def enabled(switches: Switches | None) -> bool:
     return switches is not None and switches.enabled(FEATURE)
 
 
+def misses_old_path(item: Mapping[str, Any]) -> bool:
+    """Whether an entry of GitHub's changed files is or may be a rename that does not name its old path: one of the
+    status `renamed`, or one without a status."""
+    status, old = item.get("status"), item.get("previous_filename")
+    may_be_one = status == "renamed" or not (isinstance(status, str) and status)
+    return may_be_one and not (isinstance(old, str) and old)
+
+
 def changed_paths(answer: object) -> frozenset[str] | None:
     """The paths of a comparison's files with the old path of a rename; None for a list GitHub may have cut or one out
-    of form."""
+    of form, an entry without the old path it has or may have included (`misses_old_path`)."""
     files = answer.get("files") if isinstance(answer, dict) else None
     if not isinstance(files, list) or len(files) >= COMPARE_FILES:
         return None
     found: set[str] = set()
     for item in files:
-        if not isinstance(item, dict) or not isinstance(item.get("filename"), str):
+        if not isinstance(item, dict) or not isinstance(item.get("filename"), str) or misses_old_path(item):
             return None
         found.update(name for name in (item["filename"], item.get("previous_filename")) if isinstance(name, str))
     return frozenset(found)

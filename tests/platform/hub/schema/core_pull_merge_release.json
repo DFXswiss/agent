@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["org_id", "uuid"],
+    ["released", "boolean"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "number"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "a core pull request an admin released to merge after a clean Review 1 (ADR-1153, amendment of 2026-12-30,",
+      "migration 20261230231200_merge_release); `released` false is taken back, the row is never deleted (E-66)"
+    ],
+    "plaintext_allowed": [
+      "an ID of a listed core repository, whose pull requests the hub reads in the clear (ADR-1137 section 8)"
+    ]
+  }
+}

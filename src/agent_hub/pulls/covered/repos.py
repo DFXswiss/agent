@@ -343,6 +343,7 @@ KEEP: LiteralString = (
     " private = EXCLUDED.private, archived = EXCLUDED.archived, default_branch = EXCLUDED.default_branch,"
     " state = EXCLUDED.state,"
     " archive_told_at = CASE WHEN c.github_id <> EXCLUDED.github_id THEN NULL ELSE c.archive_told_at END,"
+    " name_taken_at = CASE WHEN c.github_id <> EXCLUDED.github_id THEN %(now)s ELSE c.name_taken_at END,"
     " due_at = CASE WHEN " + _SAME + " THEN c.due_at ELSE EXCLUDED.due_at END,"
     " reconciled_at = CASE WHEN " + _SAME + " THEN c.reconciled_at END,"
     " incomplete_since = CASE WHEN " + _SAME + " THEN c.incomplete_since END,"
@@ -356,7 +357,8 @@ counted only after its next complete reconciliation. So does one whose name anot
 `repository` delivery wrote since the pass read it
 (`archive_told_at` is no longer what the pass saw, `v.told_at`) is left as that delivery wrote it and is not among the
 names: the next pass decides with its word. Where GitHub's ID of the name changes, another repository took it, and
-the word of a delivery of the one before is forgotten with it."""
+the word of a delivery of the one before is forgotten with it. The row keeps that time (`name_taken_at`): what other
+tables said of a pull request by this name before it was said of the repository before (`store.SINCE`)."""
 LOCK: LiteralString = (
     "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('covered_repo:' || %s::uuid, 0))"
 )
@@ -492,9 +494,11 @@ def _others_read(stored: Mapping[str, Row], found: Collection[Row]) -> dict[str,
 
 KEPT_IDS: LiteralString = (
     "SELECT c.full_name, c.github_id FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
-    " ORDER BY c.full_name FOR UPDATE"
+    " ORDER BY c.full_name FOR NO KEY UPDATE"
 )
-"""GitHub's IDs the rows of these names keep now, each row held until the pass's transaction ends."""
+"""GitHub's IDs the rows of these names keep now, each row held until the pass's transaction ends: against every
+other writer of the row, and not against the insert of a pull request, which only needs the row to stay (`store.HOLD`),
+so no delivery and no registration of a pull request waits for this pass."""
 
 
 def _others(connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]]) -> tuple[set[str], set[str]]:
@@ -517,7 +521,11 @@ def _others(connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]]) 
 
 
 def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetime) -> int:
-    """Bring the organization's rows to what GitHub reaches now; how many changed. Another hub at work: none."""
+    """Bring the organization's rows to what GitHub reaches now; how many changed. Another hub at work: none.
+
+    Every row of a repository is written before any row of a pull request (`store`, "The order of the rows"): the
+    rows of the set (`KEPT_IDS`, `KEEP`) and what follows the webhooks (`created.settle`), then the pull requests of
+    a name another repository took (`store.OTHER`) and those of a renamed one (`created.settle_moved`)."""
     reach = cover.reach
     if not connection.execute(LOCK, (reach.org_id,)).fetchone()[0]:
         return 0
@@ -538,8 +546,9 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
         kept.update(str(row[0]) for row in wrote)
     # after the write: a row a delivery wrote meanwhile was left to it, so its event was not lost
     _corrected(stored, [row for row in found if row.full_name in kept])
+    created.settle(connection, reach.org_id, cover.active, now)
     store.write_other(connection, reach.org_id, sorted(others & kept), now)
-    created.settle(connection, reach.org_id, cover.active, moved, now)
+    created.settle_moved(connection, reach.org_id, moved, now)
     return len(changed)
 
 

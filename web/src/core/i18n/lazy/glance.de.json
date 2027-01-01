@@ -9,6 +9,7 @@
   "state.waiting": "Wartet",
   "state.done": "Erledigt",
   "state.failed": "Fehlgeschlagen",
+  "state.unknown": "Unbekannt",
   "since": "seit {duration}",
   "since.exact": "In diesem Stand seit {time}",
   "step": "Letzter Schritt",

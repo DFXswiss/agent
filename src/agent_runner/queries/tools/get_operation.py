@@ -7,7 +7,8 @@ task, or one neither knows, is `not_found` - also of a task of another readable 
 parameters and results stay with the session's own task). Workgroup level. A guest before HOT-33 or ADR-390 gets the
 answer in the form its contracts allow (`guest_features.answer_for`). A `pending` answer to a main session about its
 own operation carries `wake` (`pings.note`, `_woken`): it gets a prompt when the operation is final, so it need not
-ask again.
+ask again. A `pending` `subagent.instruct` whose subagent stands still carries `waiting` with the cause
+`get_subagent_result` names (`_behind`, ADR-4686).
 """
 
 from __future__ import annotations
@@ -21,8 +22,12 @@ from agent_runner.pings import note
 from agent_runner.queries import common, elsewhere
 from agent_runner.queries.rights import ReadRefused
 from agent_runner.subagents import guest_features
+from agent_runner.subagents.controller import existing
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome
 
+INSTRUCT = "subagent.instruct"
+STANDS = frozenset({"idle", "requested"})
+"""The states of a subagent whose `cause` names a wait: a refused turn or a missing access, or no room for its start."""
 MAX_WAIT_S = 30
 POLL_S = 10.0
 """How often the hub is asked for an operation this device does not know (`_elsewhere`)."""
@@ -53,6 +58,23 @@ async def _elsewhere(
         await pipeline.sleep(min(POLL_S, remaining))
 
 
+async def _behind(call: QueryCall, answer: Mapping[str, Any], op: records.Operation) -> dict[str, Any]:
+    """The `pending` answer about an own instruction to a subagent that stands still, with `waiting`: what the subagent
+    waits for and since when, from the one answer about it (`controller.Subagents.view`). Unchanged when the subagent
+    works, and when it is not known what it does: `pending` claims neither."""
+    out = dict(answer)
+    controller = existing(call.context)
+    if controller is None or op.type != INSTRUCT or "waiting" in out or not _woken(answer, op, call.session.id):
+        return out
+    child_id = op.params.get("session_id")
+    if not isinstance(child_id, str):
+        return out
+    found = await controller.view(call.session, child_id)
+    if found is not None and found["state"] in STANDS and "cause" in found:
+        out["waiting"] = {"reason": guest_features.SUBAGENT_WAITING, "message": found["cause"]}
+    return out
+
+
 async def get_operation(call: QueryCall) -> QueryOutcome:
     async def read() -> QueryOutcome:
         found_args = common.arguments(call, frozenset({"operation_id", "wait_seconds"}), frozenset({"operation_id"}))
@@ -76,6 +98,7 @@ async def get_operation(call: QueryCall) -> QueryOutcome:
             answer = local
             if local["status"] == "pending" and not local.get("duplicate_of"):
                 answer = await elsewhere.ended(call, op) or local
+            answer = await _behind(call, answer, op)
         async with common.store(call.context) as (conn, _key):
             # before HOT-33 or ADR-390; `runner_outdated` by the operation's type
             answer = await guest_features.answer_for(conn, call.session.vm_id, answer, op_type)

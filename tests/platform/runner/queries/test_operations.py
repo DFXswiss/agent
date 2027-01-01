@@ -30,7 +30,9 @@ def test_the_error_codes_are_the_contract_ones() -> None:
     assert set(found["codes"]) == ERROR_CODES
 
 
-async def _received(k: RKit, sid: str, op_type: str, *, error_code: str | None = None) -> str:
+async def _received(
+    k: RKit, sid: str, op_type: str, *, error_code: str | None = None, params: dict[str, Any] | None = None
+) -> str:
     op_id = uuid7()
     vm = await k.skit.ops.vm()
     async with k.env.pool.connection() as conn, conn.transaction():
@@ -44,7 +46,7 @@ async def _received(k: RKit, sid: str, op_type: str, *, error_code: str | None =
             vm_id=vm.id,
             pending_id=uuid7(),
             op_type=op_type,
-            params={},
+            params=params or {},
             requested_at="2026-11-21T12:00:01.000Z",
             idempotency_key=None,
             local_error=None,
@@ -256,6 +258,57 @@ def test_a_pending_answer_tells_a_main_session_that_it_is_woken(rig: Rig) -> Non
             "operation_id": op_id,
             "status": "pending",
         }
+
+    run(rig, body)
+
+
+def test_a_pending_instruction_names_what_its_subagent_waits_for(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-4686, KONZEPT E-106: `pending` alone read as work while the subagent stood still. The answer about the
+    subagent itself (`controller.Subagents.view`) is scripted here; its own tests are in `runner/subagents`."""
+
+    async def body(k: RKit) -> None:
+        main = await k.session(1)
+        child = await k.session(2, depth=1, parent=main)
+        op_id = await _received(k, main, "subagent.instruct", params={"session_id": child, "prompt": "Go on."})
+        renamed = await _received(k, main, "task.set_title", params={"title": "Renamed"})
+        stands: dict[str, Any] = {}
+        asked: list[tuple[str, str]] = []
+
+        async def view(caller: Any, child_id: str) -> dict[str, Any] | None:
+            asked.append((caller.id, child_id))
+            return dict(stands) or None
+
+        monkeypatch.setattr(k.skit.controller, "view", view)
+
+        async def knows(*changes: str) -> None:
+            async with k.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.golden SET guest_changes = %s", (list(changes),))
+
+        bare = {"operation_id": op_id, "status": "pending"}
+        waits = {**bare, "waiting": {"reason": "subagent_waits", "message": "It waits."}}
+        waiting, reason = guest_features.WAITING.name, guest_features.SUBAGENT_WAITS.name
+        await knows(waiting, reason)
+        for state, cause, expected in (
+            ("idle", "It waits.", waits),
+            ("requested", "It waits.", waits),
+            ("idle", None, bare),  # it rests, or this guest reads no cause
+            ("working", None, bare),
+            ("unknown", "Nothing is known.", bare),  # claims neither work nor a wait
+        ):
+            stands.clear()
+            stands.update({"session_id": child, "state": state}, **({} if cause is None else {"cause": cause}))
+            assert await k.ok(main, "get_operation", {"operation_id": op_id}) == expected
+        assert set(asked) == {(main, child)}
+        stands.clear()  # no subagent of the caller
+        assert await k.ok(main, "get_operation", {"operation_id": op_id}) == bare
+        stands.update({"session_id": child, "state": "idle", "cause": "It waits."})
+        asked.clear()
+        assert await k.ok(main, "get_operation", {"operation_id": renamed}) == {**bare, "operation_id": renamed}
+        assert await k.ok(child, "get_operation", {"operation_id": op_id}) == bare  # another session's instruction
+        assert asked == []
+        for changes in ((waiting,), ()):  # a guest that does not know the reason, or no `waiting` at all
+            await knows(*changes)
+            assert await k.ok(main, "get_operation", {"operation_id": op_id}) == bare
 
     run(rig, body)
 
