@@ -619,6 +619,79 @@ def test_a_reconciliation_answered_before_a_delivered_push_never_sets_the_branch
     assert [("push" in item.reasons) for item in again] == [True], "the refused branch was not queued again"
 
 
+ANCESTOR = "6" * 40
+"""An earlier head of `develop`, which a push the hub never took forced the branch back to."""
+
+
+def _refused_and_read_again(scene: Scene, repo: store.Repo, marked: Any, kept: str) -> None:
+    """The row of `develop` keeps `kept`, no reconciliation is marked and the branch is queued again."""
+    found = scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id)
+    assert found == (kept,), "the older answer set the branch's head back"
+    assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    again = [item for item in scene.reader.queue.take(1000) if item.key == Key.branch_of(repo.id, "develop")]
+    assert [("push" in item.reasons) for item in again] == [True], "the refused branch was not queued again"
+
+
+def test_a_push_forward_to_the_kept_head_again_refuses_an_answer_that_names_the_ancestor(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up of #4838 (MEDIUM): the kept head and the head of the newest delivered push are `D_SHA`. A push forced
+    back to `ANCESTOR` is never delivered, a reconciliation reads `ANCESTOR`, and the plain push from it to `D_SHA`
+    again is handed over before the answer is written. That push leaves the kept head and the chain of the pushes as
+    they were; only the count of the delivered pushes (`delivered_pushes`) shows that the branch moved since GitHub
+    was asked, so the answer writes nothing and the branch is read again. Red without the count: the row took
+    `ANCESTOR`."""
+    scene.run()
+    repo, branches = scene.repo(), scene.github.repos[NAME].branches
+    with scene.writer.transaction():  # a delivered push left the kept head
+        scene.writer.execute(
+            "UPDATE hub.core_branch SET pushed_sha = head_sha WHERE repo_id = %s AND name = 'develop'", (repo.id,)
+        )
+    kept = "SELECT head_sha, pushed_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    assert tuple(scene.one(kept, repo.id)) == (D_SHA, D_SHA)
+    branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])  # forced back, not delivered
+    scene.clock.advance(60)
+    marked = _marks(scene)[1]
+
+    def forward_again() -> None:
+        branches["develop"] = FakeBranch(D_SHA, "SUCCESS", [check_run("lint", 1)])
+        hand(scene, push_to("develop", ANCESTOR, D_SHA))
+
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, forward_again)
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    _refused_and_read_again(scene, repo, marked, D_SHA)
+
+
+def test_a_branch_listed_again_and_pushed_while_github_was_asked_refuses_the_older_answer(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up of #4838 (MEDIUM): `develop` is unlisted after the reconciliation took the listed branches and before
+    it read what the hub knows of them (`store.tips`), then listed again and pushed while GitHub answers with the head
+    before the push. The missing entry of `tips` is no snapshot that agrees: the branch counts as moved, so the answer
+    writes nothing and the branch is read again. Red with a missing entry that disabled the comparison: the row took
+    `D_SHA` over the pushed head."""
+    scene.run()
+    repo = scene.repo()
+    assert "develop" in repo.branches
+    branch = "UPDATE hub.core_branch SET unlisted_at = %s WHERE repo_id = %s AND name = 'develop'"
+    with scene.writer.transaction():
+        scene.writer.execute(branch, (scene.clock(), repo.id))
+    scene.clock.advance(60)
+    marked = _marks(scene)[1]
+
+    def listed_again_and_pushed() -> None:
+        with scene.writer.transaction():
+            scene.writer.execute(branch, (None, repo.id))
+        hand(scene, push_to("develop", D_SHA, PUSHED))
+
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, listed_again_and_pushed)
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    _refused_and_read_again(scene, repo, marked, PUSHED)
+
+
 @pytest.mark.parametrize("head", [D_SHA, PUSHED], ids=["the-stored-head", "a-new-head-without-its-delivery"])
 def test_a_check_of_the_stored_head_during_a_reconciliation_refuses_nothing(
     scene: Scene, monkeypatch: pytest.MonkeyPatch, head: str

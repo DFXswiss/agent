@@ -102,14 +102,20 @@ Each part that lived in the memory of one process, and its form between two:
   Complete, it has read everything the dropped one would have, and GitHub is not asked again.
   When a read of the repository failed since or GitHub refused the repository, the lane reconciles it again at once.
   When the row says neither, the later one is slow or was given up, and no time tells the two apart: its mark comes only after every pull request it found is written.
-  So each reader holds a lock of every repository it reconciles (`agent_hub.pulls.underway`): a session advisory lock, shared, since two readers may reconcile one repository at once.
+  So each reader holds a lock of every reconciliation it has under way (`agent_hub.pulls.underway`): a session advisory lock, shared, named by the repository and the time the read began.
+  That time is the `read_at` its first page writes, so the row names the lock of the read that covers the dropped one.
   It takes the lock before it asks GitHub, and after each reconciliation and each pass it holds exactly those it still has to finish, so a hold, a failure or a full queue leaves none behind.
   The locks go when its lane halts, and with the session when its process ends.
-  From 30 seconds after the drop on the lane asks in each pass for the same lock exclusively.
-  Not granted, somebody still reconciles the repository, and the dropped one waits, however long that takes.
+  From 30 seconds after the drop on the lane asks in each pass for the lock of exactly that read, exclusively.
+  Not granted, somebody still works on it, and the dropped one waits, however long that takes.
+  A read that began before the dropped one covers nothing and has another lock, so a slow one of a third reader delays no repeat.
   Granted, nobody does: the lane looks at the row once more, since a mark is written before its lock is given back, and reconciles again at once if there is still none.
   The 30 seconds decide nothing by themselves; they give a reader that could not take its lock, or one of an older release, time to complete.
   A reader that gets no connection or no lock in time, or whose session broke, reads on without it and takes it again after that reconciliation or pass; until then it can look given up, which costs one request and never leaves a repository unread.
+  The row names only the newest first page: a later read that has not written its own yet is not seen, and neither is one whose row a still later read took and gave up, so a repeat may run beside it.
+  A process of a release before this rule (2027-01-01) names its lock by the repository alone and looks given up to a newer one while both run.
+  Each of these costs one request per dropped reconciliation and never leaves a repository unread.
+  A process that takes the job over knows of no dropped reconciliation, so it looks itself: where a repository is due at once and the read its row names is not ended and still held, it waits for that read in the same way, without the 30 seconds and at most until 60 seconds after that read began.
   A process that stands still without ending keeps its locks; the lane's own next reconciliation, due one period after the dropped one, asks for no lock and bounds that wait.
   A repeat that is dropped as well waits its period, so two readers never drive each other.
   The read errors and the recorded failures follow the same rule, each by the start of its own read: a failure after the first page of the same reconciliation is recorded.
@@ -136,7 +142,7 @@ Of two readers that want the same pull request one asks.
 An unchanged repository whose list has one page costs one list request per interval, as before.
 Where two reconciliations of it overlap, each has sent its own, two in that interval: as many as the one reader sent before when an event asked for the page beside the interval, or when a restarted hub read every repository anew.
 The dropped one is not repeated when the later one completed, nor while it is still under way, also when it completes after more than 30 seconds.
-Only where the later one failed, was refused or was given up is the list read one more time, and where its lock could not be held.
+Only where the later one failed, was refused or was given up is the list read one more time, and where its lock could not be held or was not seen (section 4).
 Apart from that, moving the reconciliation sends no other request than before.
 A second process adds these, stated so that nobody has to find them:
 

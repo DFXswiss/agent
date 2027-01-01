@@ -4,7 +4,9 @@
 //
 // The form starts from the newest verified settings event and follows newer ones while it is unchanged. Once the
 // user edited it, a newer event shows the concurrent-edit warning: show the newer settings, or save the own ones
-// anyway. Readers see the values without any control (06-web.md section 1). A workgroup the user cannot read is "not
+// anyway. A save counts as saved only once the hub also holds its merge rules; whether it holds those of the newest
+// settings is said when the page opens (`Constraints.tsx`). Readers see the values without any control (06-web.md
+// section 1). A workgroup the user cannot read is "not
 // found" (existence is not revealed). Below the form: the workgroup's default GitHub identity (`GithubDefault.tsx`,
 // ADR-078), editable by the organization's admins and the writers of the workgroup; while the hub has `multi_agent` on,
 // the workgroup's default agent (`AgentDefaultSection.tsx`, ADR-1027), edited by the admins and shown to every other
@@ -45,6 +47,7 @@ import { errorCode } from '../../shell/errors';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AgentDefaultSection } from './AgentDefaultSection';
 import { AutoMergeSection } from './AutoMergeSection';
+import { type Constraints, ConstraintsNotice, useConstraints } from './Constraints';
 import { GithubDefault } from './GithubDefault';
 import { HubLeadsSection } from './HubLeadsSection';
 import { MacBookingSection } from './MacBookingSection';
@@ -109,7 +112,15 @@ function ReadOnly({ settings }: { readonly settings: WorkgroupSettings }) {
   );
 }
 
-function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
+function Form({
+  org,
+  wg,
+  constraints,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  readonly constraints: Constraints;
+}) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const ids = { repos: useId(), patterns: useId(), draft: useId() };
@@ -141,9 +152,18 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
     }
     setStatus({ kind: 'saving' });
     try {
-      const saved = await saveSettings(app.tasks, { org, wg, settings: parsed.settings, base: from, overwrite });
-      setDraft({ input: toInput(parsed.settings), from: saved, edited: false });
-      setStatus({ kind: 'saved' });
+      const saved = await constraints.during(() =>
+        saveSettings(app.tasks, { org, wg, settings: parsed.settings, base: from, overwrite }),
+      );
+      // what was typed while the save ran stays, now on top of the saved settings
+      setDraft((last) =>
+        last === null || last === draft
+          ? { input: toInput(parsed.settings), from: saved.order, edited: false }
+          : { ...last, from: saved.order },
+      );
+      // stored without published merge rules is not saved: the notice below the form says what holds and what to do
+      setStatus({ kind: saved.publication.published ? 'saved' : 'idle' });
+      await constraints.settled(saved);
     } catch (caught) {
       if (caught instanceof SettingsError && caught.code === 'settings_conflict') setStatus({ kind: 'conflict' });
       else setStatus({ kind: 'failed', code: caught instanceof SettingsError ? caught.code : errorCode(caught) });
@@ -153,7 +173,9 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
     event.preventDefault();
     void save(false);
   };
-  const conflict = status.kind === 'conflict' || (draft?.edited === true && latest > draft.from);
+  // while a save runs, the newer event may be the own one: the hub streams it before its merge rules are published
+  const conflict =
+    status.kind === 'conflict' || (status.kind !== 'saving' && draft?.edited === true && latest > draft.from);
   return (
     <form className={CARD_FORM} onSubmit={submit} data-testid="wg-settings.form" noValidate>
       <div className={FORM_LABEL}>
@@ -249,6 +271,7 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
           {t('wg-settings.saved')}
         </p>
       )}
+      <ConstraintsNotice constraints={constraints} at="save" writer />
       <button
         type="submit"
         className={`${PRIMARY} self-start`}
@@ -279,6 +302,7 @@ function Settings({ org, wg, writer }: { readonly org: string; readonly wg: stri
       live = false;
     };
   }, [app, org, wg]);
+  const constraints = useConstraints(org, wg, pulled === 'ready' ? orderOf(current) : null);
   if (pulled === 'loading') return <p data-testid="wg-settings.loading">{t('wg-settings.loading')}</p>;
   if (pulled !== 'ready')
     return (
@@ -288,6 +312,7 @@ function Settings({ org, wg, writer }: { readonly org: string; readonly wg: stri
     );
   return (
     <>
+      <ConstraintsNotice constraints={constraints} at="top" writer={writer} />
       {current.status === 'none' && <p data-testid="wg-settings.defaults">{t('wg-settings.defaults')}</p>}
       {current.status === 'invalid' && (
         <p role="alert" data-testid="wg-settings.invalid">
@@ -295,7 +320,7 @@ function Settings({ org, wg, writer }: { readonly org: string; readonly wg: stri
         </p>
       )}
       {writer ? (
-        <Form org={org} wg={wg} />
+        <Form org={org} wg={wg} constraints={constraints} />
       ) : (
         <>
           <p data-testid="wg-settings.read-only">{t('wg-settings.read-only')}</p>

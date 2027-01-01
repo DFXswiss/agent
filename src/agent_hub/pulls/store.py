@@ -11,7 +11,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `reader_reset_at`, `not_configured`), written only when it changed.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
 - `superseded`: whether a reconciliation that began later has written the repository already; the first page of the
-  earlier one then writes nothing (ADR-4716 section 4). `covered`: how that later one ended.
+  earlier one then writes nothing (ADR-4716 section 4). `covered`: how that later one ended; `covering` and
+  `unfinished`: which read to ask for where the row does not say it.
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
@@ -227,6 +228,27 @@ def covered(connection: Any, repo_id: UUID, began: datetime) -> bool | None:
     if row is None or row[0]:
         return True
     return False if row[1] else None
+
+
+def covering(connection: Any, repo_id: UUID, began: datetime) -> datetime | None:
+    """When the read began whose first page the repository's row holds, if that was at `began` or later: the one that
+    covers a reconciliation begun then, and whose lock says whether it still works (`agent_hub.pulls.underway`)."""
+    row = connection.execute(
+        "SELECT read_at FROM hub.core_repo WHERE id = %s AND read_at >= %s", (repo_id, began)
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+def unfinished(connection: Any, repos: list[UUID]) -> dict[UUID, datetime]:
+    """When the read began whose first page the row of each of these repositories holds, for those where nothing says
+    how it ended (`covered` of that read): not marked complete, and no read error and no failure since."""
+    rows = connection.execute(
+        "SELECT id, read_at FROM hub.core_repo WHERE id = ANY(%s::uuid[]) AND read_at IS NOT NULL"
+        " AND (reconciled_at IS NULL OR reconciled_at < read_at) AND read_error IS NULL"
+        " AND (read_failure_at IS NULL OR read_failure_at < read_at)",
+        (repos,),
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
 
 
 _CLEARED = "".join(
@@ -600,21 +622,23 @@ def write_branch(
     time before the read): facts of a build begun until then may have read the older tip.
 
     `known` is what the hub knew of the branches before GitHub was asked (`tips`). When the row says under its lock
-    that the branch moved since - a delivered push, also a forced one back to an earlier head, or another read's head -
-    and the answer names another head than the row, or no branch, it may be the state before that move: it writes
-    nothing, so it never sets the head back (`BranchWritten.older`; the caller reads the branch again, follow-up of
-    #4731 and #4777). No time decides this: `hub.core_branch.read_at` also moves with every check of the stored head,
-    and after a push whose delivery was lost such checks would have refused each answer that names the new head. An
-    answer that names the stored head writes its checks under their own order (`_write_checks`), and the row's time
-    never goes back. Without `known` nothing is compared."""
+    that the branch moved since - a delivered push, also a forced one back to an earlier head or one that left the
+    kept head and chain as they were (`delivered_pushes`), or another read's head - and the answer names another head
+    than the row, or no branch, it may be the state before that move: it writes nothing, so it never sets the head back
+    (`BranchWritten.older`; the caller reads the branch again, follow-up of #4731, #4777 and #4838). A branch `known`
+    has no entry for was not listed then, and may have been listed again and pushed since: it counts as moved. No time
+    decides this: `hub.core_branch.read_at` also moves with every check of the stored head, and after a push whose
+    delivery was lost such checks would have refused each answer that names the new head. An answer that names the
+    stored head writes its checks under their own order (`_write_checks`), and the row's time never goes back. Without
+    `known` nothing is compared."""
     outdated: frozenset[int] = frozenset()
     row = connection.execute(
-        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, lists_sha FROM hub.core_branch"
+        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, delivered_pushes, lists_sha FROM hub.core_branch"
         " WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
     ).fetchone()
-    before_asking = None if known is None else known.get(branch.name)
-    moved_since = row is not None and before_asking is not None and before_asking != (row[0], row[3], row[4])
+    # a branch `known` lacks was not listed when GitHub was asked: it may have been listed again and pushed since
+    moved_since = row is not None and known is not None and known.get(branch.name) != (row[0], *row[3:6])
     if row is not None and moved_since and row[0] != branch.head_sha:
         return BranchWritten(False, outdated, older=True)
     if branch.head_sha is None:
@@ -630,7 +654,7 @@ def write_branch(
         " read_at = GREATEST(read_at, %s) WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
-    listed = row is not None and row[5] != branch.head_sha
+    listed = row is not None and row[6] != branch.head_sha
     return BranchWritten((before or ()) != (branch.head_sha, ci, counts) or checks, outdated, listed=listed)
 
 
@@ -821,8 +845,9 @@ class Seen:
     may be the one of that moment, so it is written as current only while the base did not move since (`moved`)."""
 
     branches: dict[str, tuple[Any, ...]]
-    """The listed branches: the kept head, the head the newest delivered push left and since when the chain of the
-    pushes is unbroken. Every move the hub learns of changes one of them, also a forced push back to an earlier head."""
+    """The listed branches: the kept head, the head the newest delivered push left, since when the chain of the pushes
+    is unbroken and how many pushes the hub took. Every move the hub learns of changes one of them, also a forced push
+    back to an earlier head and a push forward to the kept head again."""
     pull: tuple[Any, ...] | None
     """The stored pull request: its base, whether its merge state is current and `changed_at`, one of which every push
     to an unlisted base changes (`handoff._push`); None for one the hub did not know."""
@@ -838,10 +863,10 @@ class Seen:
 
 def tips(connection: Any, repo: Repo) -> dict[str, tuple[Any, ...]]:
     """What the hub knows of each listed branch now, before a read asks GitHub (`Seen.branches`): the kept head, the
-    head the newest delivered push left and since when the chain of the pushes is unbroken. A check changes none of
-    them (one statement by the unique key of `hub.core_branch`; no lock)."""
+    head the newest delivered push left, since when the chain of the pushes is unbroken and how many pushes the hub
+    took for it. A check changes none of them (one statement by the unique key of `hub.core_branch`; no lock)."""
     rows = connection.execute(
-        "SELECT name, head_sha, pushed_sha, linear_since FROM hub.core_branch"
+        "SELECT name, head_sha, pushed_sha, linear_since, delivered_pushes FROM hub.core_branch"
         " WHERE repo_id = %s AND unlisted_at IS NULL",
         (repo.id,),
     ).fetchall()
