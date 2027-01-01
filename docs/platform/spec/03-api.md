@@ -7864,7 +7864,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
       It brings the unfinished check run of the name, one it knows or the record names, up to the report in every phase, so that one ends with the result.
       It asks again, and may forget the creation as after `done`.
 
-    `refused` names the report GitHub just answered with `403` as a check run.
+    `refused` names the report GitHub answered with `403` as a check run.
     The answer is always `status` with `reason` `github_refused`; the next report tries the check run first.
 
     `report` of a decision is what a `create` or a `status` is for, null otherwise.
