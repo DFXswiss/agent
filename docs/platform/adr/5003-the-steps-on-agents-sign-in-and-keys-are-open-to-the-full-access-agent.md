@@ -6,15 +6,14 @@ Status: Accepted (implements group A of [ADR-4749](4749-a-full-access-agent-is-n
 - Deviates from DESIGN.md: no
 - Summary: A person's own agent with full access takes the steps on the person's agents, sign-in and keys through the same routes, with a proof of its own.
   Nobody else gains anything, and the person is told at once.
-  Four steps have a form made for the agent, so that nothing a stolen agent key does with them outlives its revocation.
+  Four steps have a form made for the agent, in which what the agent adds or confirms is its own and ends with it.
 
 (Numbered after its pull request, `adr/README.md`.)
 
-## The gap
+## The rule
 
 The person takes these steps with one signed request of the browser.
-Their own agent was refused, or had to wait until the person confirmed exactly that request with a passkey.
-Rule [E-107](../KONZEPT.md#e-107) calls each of them a defect.
+Rule [E-107](../KONZEPT.md#e-107) gives their own agent with full access each of them, with the same effect and without a step only the person can take.
 
 ## Decision
 
@@ -69,15 +68,14 @@ It signs the certificate with its own key instead, in a form of its own (`v: 4`)
 - **Everybody below ends with an agent.**
   Revoking an agent revokes each agent it confirmed, and those they confirmed, in the same transaction at the hub (`hub.agent.confirmed_by`) and at the same entry in the log.
   None of them comes back, and no other organization lets one in again.
-  A thief with a stolen key can connect agents, and loses all of them with the one revocation.
 - **The pairing is the challenge.**
   The hub issued its ID, it expires, and it is confirmed once; the certificate binds the new agent's keys, the person, the generation the hub counts, and the confirming agent.
   A confirmation for another pairing, another person, another kind of access or other keys does not verify.
 
 Rejected: a certificate the person signs in advance for later agents.
-Whoever holds it could connect agents after the revocation.
+It would not end with the revocation of an agent.
 Rejected: agents that outlive the one that connected them, with a notice to the person instead.
-The person would have to find each of them while the thief connects the next.
+One revocation ends everything an agent connected, and the person revokes nothing one by one.
 
 An agent connected before certificates named the kind of access proves no full access, so it connects nobody until the person connects it again once.
 An agent that holds a copy of the person's identity key (from before ADR-082) converts itself first.
@@ -93,7 +91,7 @@ Their agent takes both through the same routes, and the command is `session orch
   The agent has full access in the hosted orchestrator only; made from any other session it stays an agent of a session.
 - **The runner decides by itself.**
   It reads the confirming agent from its own verified log and never from the hub.
-  It accepts only an active agent with full access of the owner of the task, so the hub cannot hand a session an account of its choosing.
+  It accepts only an active agent with full access of the owner of the task, so a session gets the account of its task's owner and no other.
 - **A session still makes nothing an orchestrator**, neither itself nor another one.
 - **The device must be able to read a chain** (`log.agent_chain`), else the hub answers `409 peer_outdated`.
 - **The session's agent ends with the one that confirmed it** (section 4).
@@ -103,43 +101,37 @@ Its claim fails, the pairing expires, and the request is made again after the up
 
 ### 6. The recovery code lets in an agent
 
-The recovery code of an account with a passkey opened the account to a new passkey, but not to a new agent (A6).
-It now does both (`recover --hub`).
-Nobody gains anything: who has the code has the identity key and could register a passkey, which is more than an agent.
+The recovery code of an account with a passkey lets in a new passkey and a new agent (A6, `recover --hub`).
+The code opens the identity, and the identity's signature is the proof for both.
 
 - The proof is the identity's signature over the hub's single-use challenge, the person, and the keys of the new agent.
 - The passkeys, the other agents and the recovery code stay as they are, and the person is told at once.
 - The new agent converts itself to an identity of its own before its first command (ADR-082), and the person can revoke it like every other.
   The certificate of that conversion names no kind of access, so this agent connects no other one until the person connects it again once (section 4).
 
-### 7. What protects the person from a stolen agent key
+### 7. What stays with the person
 
-The key acts with full access until the person revokes the agent, which ADR-4880 names as its open point.
-For the steps opened here this means:
+An agent acts with full access until the person revokes it (ADR-4880).
+For the steps opened here these rules hold:
 
-- **Every agent of the person can be revoked.**
-  The person can connect new ones; an agent cannot undo its own revocation.
-- **Further agents can be connected and sessions made orchestrators, and all of them end with the stolen one (sections 4 and 5).**
-- **Passkeys can be removed, but never the last one.**
+- **The person revokes every agent alone.**
+  The person connects new ones; an agent never undoes its own revocation.
+- **An agent that was connected, and a session that was made an orchestrator, ends with the agent that confirmed it (sections 4 and 5).**
+- **The last passkey is never removed.**
   The hub refuses it (`last_passkey`), for the agent as for the person, and the recovery code goes on working.
-- **The credential key can be rotated with copies nobody can open.**
-  Stored logins and tokens would have to be entered again; the identity and the organizations are not touched.
-- **Another admin can be made, who then removes the person from the organization.**
-  A locally connected agent could do this before.
-  The person is told when the admin is made, and the entry stands in the log.
-- **Confirmations of messages, mails and sessions can be switched off or given.**
-  The person is told of each.
+- **A rotation of the credential key touches neither the identity nor the organizations.**
+- **The person is told when an admin is made, and the entry stands in the log.**
+- **The person is told of each confirmation of a message, a mail or a session that is given or switched off.**
 
 ### 8. Four steps with a form of their own
 
-Opened exactly as the person takes them, each of these would let a thief of the agent's key do something that stays after the person revoked the agent.
-Each therefore has a form in which the agent reaches what it may reach, and the attack does not.
+A passkey, a recovery code, a key bundle and a confirmation are the person's own proofs.
+An agent never holds one of the person and never gives one as the person (ADR-4749 section 1 point 7).
+Each of these steps therefore has a form in which the agent reaches the same aim with a proof of its own, and what it made ends with it.
 In each form the agent's signed request is the proof, the person is told at once, and nobody waits for the person.
 
 - **Adding a passkey (A4): a passkey of the agent itself.**
-  The attack: a thief with the agent's key adds a passkey of their own as a passkey of the person.
-  It signs in as the person, its gestures are recorded as the person's, and it stays when the agent is revoked.
-  The hub cannot prevent this by looking at the authenticator, because one in software answers like one in a hand.
+  A credential an agent registers is the agent's and never the person's.
   - `register/begin {add: true}` and `register/finish` of an agent store the credential with the agent (`hub.agent_passkey`), and nothing that checks a gesture of the person reads that table.
   - A sign-in with it opens a browser session of the agent, with the agent's rights, refusals and audit rows.
   - Every request asks for the agent's row, so the revocation ends the passkey and its sessions at once.
@@ -147,9 +139,6 @@ In each form the agent's signed request is the proof, the person is told at once
   - The command is `passkey add-own`; the person sees the passkey with the agent and can remove it alone.
 
 - **A new recovery code (A6): the agent orders it, the person's client makes it.**
-  The attack: a thief with the agent's key makes a code and so knows it.
-  A code opens the account for whoever knows it, also after the revocation.
-  One made over nothing valid voids the person's code, and they notice when they need it.
   - `POST /v1/me/recovery/begin` of an agent tells the person that a new code is asked for, and its ceremony accepts no assertion.
   - The person's own client draws the code, seals the identity, checks the code the person typed back and writes the slot, as it always does.
   - The code in force stays valid until then, so doing nothing is the way back.
@@ -157,21 +146,25 @@ In each form the agent's signed request is the proof, the person is told at once
     An account without one has no client but its agents, which make the code as before.
 
 - **Replacing the key bundle of a passkey (A7): staged beside the one in force.**
-  The attack: a replaced bundle that does not open locks the person out at the next sign-in with that passkey.
-  The hub sees only a ciphertext and cannot tell.
+  The hub sees only a ciphertext, so the client that holds the passkey decides which bundle holds.
   - `PUT /v1/me/bundles/{slot}` of an agent stores the bundle in `hub.bundle_stage`; the one in force stays.
   - The person's next sign-in with the passkey gets both.
     Their browser opens the staged one with the passkey, compares the identity in it with the person's, and writes the one that holds.
   - Writing the one in force again is the way back, and the revocation of the agent ends the staged one.
 
 - **The step confirmation (A10): a proof of the agent for its own request.**
-  The attack: a thief with the agent's key confirms the registration of a deploy target with keys of their own, and decides what reaches production after the agent is revoked.
   - `POST /v1/agent/step-confirmations/{confirmation_id}/proof` gives a challenge of ADR-4880 over exactly the stored request: its method, address and the hash of its body.
     The agent signs it, and its signature confirms that request once, within five minutes.
   - The row names the agent and its proof and never a passkey of the person.
   - It works for the steps of `agents.scope.AGENT_PROVEN_STEPS` alone, a closed list whose entries each say what is left after a revocation.
     Today this is the removal of an approval key, which gives no approval and which the person undoes by registering the key again.
-  - Every other step stays behind the person's confirmation until its group (B and C of ADR-4749) gives it a result that ends with the agent.
+  - Every other step behind the confirmation is a defect of ADR-4749 section 4, opened by the pull request of its group, which gives it a result that ends with the agent:
+    - `POST /v1/orgs/{org}/person-acts` (C1): pull request #4990, the group C.
+    - `POST /v1/me/approval-passkeys/register/begin` and `register/finish` (B2): the pull request of group B.
+    - `POST /v1/workgroups/{wg}/deploy-targets` (B3): the pull request of group B.
+    - `POST /v1/deploy-targets/{id}/signatures` (B4): the pull request of group B.
+  - Group B, the release and deploy approval, has no pull request yet.
+    The same pull request opens the release approval `POST /v1/workgroups/{wg}/release-approvals` (B1) and with it the merge of a production release (B5), which no confirmation stands before.
 
 What the agent does not have with these forms, because it would need the secret of the person's authenticator or of their identity:
 
@@ -184,7 +177,7 @@ Rejected: marking an agent's passkey in the table of the person's passkeys.
 Each check of a gesture would have to remember the exception, and one that forgets it turns the agent into the person.
 Rejected: an agent's passkey that becomes the person's once they saw the notice, because silence is no approval.
 Rejected: replacing the bundle at once and keeping the old one for a way back, because the person would need the way back at the very moment they cannot sign in.
-Rejected: a proof of the agent for every step that needs the confirmation, for the attack above.
+Rejected: a proof of the agent for every step that needs the confirmation, before each of them has a result that ends with the agent.
 
 ## Consequences
 

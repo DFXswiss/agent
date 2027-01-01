@@ -548,7 +548,7 @@ It is superseded by E-107: the groups of ADR-4749 open each of these steps to th
 The agent's signed request is its proof: the signature binds the act, its target and its body, and its nonce is used once.
 The route asks `agents.fullaccess.require_active_full` again in its own transaction with the agent's row locked, so an agent revoked since the request came in takes no step; the audit holds `agent.proof` with `proof: agent_key`, the person and the agent, and the person is told after the commit (`agents.steps.taken`).
 An agent that acts as a session is refused them (`403 forbidden`).
-**Four steps have a form of their own for the agent** (ADR-5003 section 8, each with the attack it closes):
+**Four steps have a form of their own for the agent** (ADR-5003 section 8):
 - adding a passkey (`passkey add-own`): a passkey of the agent itself, which signs in that agent and ends with it (`agents.passkeys`); the person's own passkey is still added in their browser (`passkey add` opens the page);
 - a new recovery code (`recovery new` on an account with a passkey): the agent orders it, and the person's client makes it; the code in force stays valid until then;
 - the key bundle of a passkey: staged beside the one in force, until the person's browser opened and compared it at the next sign-in with that passkey (`me.bundle_stage`);
@@ -557,6 +557,7 @@ An agent that acts as a session is refused them (`403 forbidden`).
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` only with the person's single-use confirmation of exactly that request.
 These steps are an approval key, a deploy target, the approval of a deploy, and an act of the person on GitHub (ADR-3819).
 The removal of an approval key it confirms itself with its own proof (above), and the tool does so within the same command.
+Each other one is opened by the pull request of its group of ADR-4749 section 4: the act of the person on GitHub by #4990 (group C); the approval key, the deploy target and the approval of a deploy by the pull request of group B, which does not exist yet.
 The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
 Before confirming, the person sees the step, its target and the decisive fields of its body (`fields`: the top-level booleans, integers, nulls and UUIDs, for example `allow` or `confirm`, and the defaults the handler fills in for a field the body leaves out), because for several steps the body is the decision itself.
 For an act on GitHub the person sees the act whole (`act`), and the confirmation carries the request their browser signed for it, which only the hub uses.

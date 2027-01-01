@@ -108,7 +108,7 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 #### Group A: agents, sign-in and keys
 
 [ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened the whole group, A1 to A12.
-Four of them have a form of their own for the agent, each with the attack it closes (its section 8): a passkey (A4), a recovery code (A6), the key bundle of a passkey (A7) and the step confirmation (A10).
+Four of them have a form of their own for the agent (its section 8): a passkey (A4), a recovery code (A6), the key bundle of a passkey (A7) and the step confirmation (A10).
 The steps still behind the confirmation are named in the groups B and C.
 
 #### Group B: production
