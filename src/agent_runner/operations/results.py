@@ -438,9 +438,9 @@ def _pushed_for(result: Mapping[str, Any]) -> str:
 
 async def branch_fork(
     context: Any, pool: Any, task_id: str, repo: str, branch: str, *, wg_id: str, storage_key: bytes
-) -> bool | None:
-    """The task's newest write of `branch` was made in a fork of `repo`: a fact for the hub, which decides where the
-    branch goes on (`github.branch_home`). The newest counts on whichever device it ran: a session that came back to a
+) -> tuple[bool, str] | None:
+    """Whether the task's newest write of `branch` was made in a fork of `repo`, with the ID of its `operation.result`
+    event: facts for the hub, which decides where the branch goes on (`github.branch_home`). The newest counts on whichever device it ran: a session that came back to a
     device finds its older rows here (`records.branch_fork`), so the pushes on another device that ended later are read
     first, newest first, each from its attested signed result (`_attested_results`), which names the repository the
     branch belongs to (`_pushed_for`): another repository's branch of that name decides nothing. None without any
@@ -462,5 +462,5 @@ async def branch_fork(
             raise Unread
         result = read[0][1]
         if result["branch"] == branch and _pushed_for(result) == repo.lower():
-            return "fork" in result
-    return None if found is None else found[0]
+            return "fork" in result, item.result_event_id
+    return found

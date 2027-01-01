@@ -1243,6 +1243,7 @@ async def get_core_writer(
     number: str | None = None,
     fork: str | None = None,
     here: str | None = None,
+    wrote: str | None = None,
     chosen: str | None = None,
     login: str | None = None,
     opened: str | None = None,
@@ -1251,7 +1252,7 @@ async def get_core_writer(
     `session`, which may only read it (`pulls.device_writer`, HOT-33 addendum of 2026-12-31): a malformed owner or name
     names nothing (`404 not_found`), as for the device's pull route. `act` is `branch`, `pull` or `change`; `pull` needs
     `branch` and `change` needs `number`. `fork`, `here` and `chosen` are absent or `1`, `login` is a GitHub login,
-    `opened` is the ID of a record. Anything else is `400 request_invalid` with its pointer."""
+    `wrote` the ID of an event and `opened` of a record. Anything else is `400 request_invalid` with its pointer."""
     if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
         raise HubError("not_found")
     named, numbered = act != device_writer.PULL, act != device_writer.CHANGE
@@ -1266,6 +1267,7 @@ async def get_core_writer(
         "/number": numbered,
         "/fork": fork in (None, "1"),
         "/here": here in (None, "1"),
+        "/wrote": wrote is None or UUID7_RE.fullmatch(wrote) is not None,
         "/chosen": chosen in (None, "1"),
         "/login": login is None or device_writer.LOGIN_RE.fullmatch(login) is not None,
         "/opened": opened is None or UUID7_RE.fullmatch(opened) is not None,
@@ -1280,6 +1282,7 @@ async def get_core_writer(
         number=None if number is None else int(number),
         fork=fork is not None,
         here=here is not None,
+        wrote=None if wrote is None else UUID(wrote),
         chosen=chosen is not None,
         login=login,
         opened=None if opened is None else UUID(opened),

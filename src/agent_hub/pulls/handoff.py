@@ -5,7 +5,8 @@ the request that stored the delivery has committed, outside that request, in the
 delivery's row of the feed (`hub.github_delivery`, whose `seq` it passes) and moves the relay's position - only for a
 delivery new in the feed (never a replay), with the payload it parsed from the stored body
 (`hub.github_delivery_raw`). A delivery of a repository that is no listed core repository (`hub.core_repo` with
-`unlisted_at` NULL, matched by its `full_name`) writes nothing of the core repositories' tables here. A `pull_request`
+`unlisted_at` NULL, matched by its `full_name`) writes nothing of the core repositories' tables here but the place of a
+pushed branch of one that was listed before (`PLACE`). A `pull_request`
 delivery of any repository the installation reaches also writes the state it carries on the named links of that pull
 request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2: open, merged or closed with GitHub's `updated_at`, never
 older than the stored one), after the listed repository's pull request, so the repository's claim lock comes before
@@ -56,9 +57,10 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   `changed_at` moves in every repository, since it alone tells a read under way that the base moved (`store.Seen`). A
   listed branch also keeps its chain of pushes (`LINEAR`): the head the newest delivered push left and since when each
   push was not forced and started where the one before it ended, which proves that the branch was not rewritten since.
-- `push` to any branch of a listed repository, its deletion included: whether the branch is there
-  (`hub.core_branch_place`, `PLACE`), the order GitHub's time of the push (`repository.pushed_at`) where both name
-  one, else the deliveries'; the account that writes the branch is chosen by it (`agent_hub.pulls.device_writer`).
+- `push` to any branch of a core repository, its deletion included, also while the repository is not listed: whether
+  the branch is there (`hub.core_branch_place`, `PLACE`), the order GitHub's time of the push (`repository.pushed_at`)
+  where both name one, else the deliveries'; the account that writes the branch is chosen by it
+  (`agent_hub.pulls.device_writer`). It is written with the signs below, so an error of the rest does not lose it.
 - `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
   switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
   the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
@@ -86,9 +88,9 @@ lock of the repository's heads before their first row, a check the one of its co
 
 `workflow_run` and `ping` hand nothing over. Before all of it, in a savepoint of its own that an error of the rest does
 not roll back, every delivery that names a listed core repository keeps its signs of the default branch's ancestry
-(`signs`, `heads.doubted`). Any error of the hand-off - of the database or of the code - rolls back the
-hand-off only (a savepoint), is logged and counted (`hub.github_delivery_count` outcome `handoff_failed` by event, the
-textfile's `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`): the delivery is stored
+(`signs`, `heads.doubted`), and a push the place of its branch. Any error of the hand-off - of the database or of the
+code - rolls back the hand-off only (a savepoint), is logged and counted (`hub.github_delivery_count` outcome
+`handoff_failed` by event, the textfile's `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`): the delivery is stored
 all the same, and the reconciliation corrects the state within 60 seconds. A text field that PostgreSQL cannot store (a
 lone surrogate or NUL) and a time without a UTC value count as missing.
 """
@@ -990,13 +992,15 @@ between must still see that the branch moved since it asked (`store.write_branch
 
 PLACE = (
     "INSERT INTO hub.core_branch_place AS b (repo_id, name, org_id, present, at, pushed_at)"
-    " VALUES (%(repo)s, %(name)s, %(org)s, %(present)s, %(now)s, %(pushed)s) ON CONFLICT (repo_id, name) DO UPDATE"
+    " SELECT r.id, %(name)s::text, r.org_id, %(present)s, %(now)s, %(pushed)s::timestamptz FROM hub.core_repo r"
+    " WHERE r.full_name = %(full_name)s ORDER BY r.id ON CONFLICT (repo_id, name) DO UPDATE"
     " SET present = EXCLUDED.present, at = EXCLUDED.at, pushed_at = EXCLUDED.pushed_at"
     " WHERE COALESCE(EXCLUDED.pushed_at >= b.pushed_at, true)"
 )
-"""The place of a branch after a delivered push (hub migration `20270101060000_core_branch_place`): `at` is the hub's
-time, the clock of `hub.core_head_write.at` it is compared with. A push GitHub made before the kept one changes
-nothing, whenever it is delivered."""
+"""The place of a branch after a delivered push (hub migration `20270101060000_core_branch_place`) in every row of the
+repository's name, listed now or not: a repository listed again knows what moved in between. `at` is the hub's time,
+the clock of `hub.core_head_write.at` it is compared with. A push GitHub made before the kept one changes nothing,
+whenever it is delivered."""
 
 
 def _pushed_at(payload: Mapping[str, Any]) -> datetime | None:
@@ -1011,7 +1015,8 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
     whatever its event: a delivery whose repository has another GitHub ID than the hub keeps (a push that names none
     too), and a push of a branch that is no plain forward push (forced, deleted, created), which counts where the branch
     is the default branch. A tag push or an event the reader does not take still compares the ID. A check's delivery
-    takes the lock of its head first (`lock_head`), as the reader does before it writes the repository's row. The
+    takes the lock of its head first (`lock_head`), as the reader does before it writes the repository's row. A push or
+    a deletion also keeps whether its branch is there (`PLACE`), here because no error of the hand-off may lose it. The
     repositories the delivery counts against, for `Reads.doubted`."""
     from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
@@ -1031,6 +1036,9 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
             lock_head(connection, repo.id, check.head_sha)
         if heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=now):
             found.append(repo.id)
+    if branch is not None:
+        place = {"full_name": full_name, "name": branch, "present": payload.get("deleted") is not True, "now": now}
+        connection.execute(PLACE, {**place, "pushed": _pushed_at(payload)})
     return tuple(found)
 
 
@@ -1065,9 +1073,6 @@ def _push(hand: Hand) -> list[Read]:
     before = _sha(hand.payload.get("before"))
     reads: list[Read] = []
     locks.lock_heads(connection, repo.id)
-    place = {"repo": repo.id, "name": branch, "org": repo.org_id, "now": hand.now}
-    gone = hand.payload.get("deleted") is True
-    connection.execute(PLACE, {**place, "present": not gone, "pushed": _pushed_at(hand.payload)})
     listed = branch in repo.branches
     if listed:
         plain = hand.payload.get("forced") is False and after is not None

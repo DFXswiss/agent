@@ -13,9 +13,9 @@ the one the pre-check has already; nothing else is read at GitHub for it (E-93).
   of a pull request and to accounts that write the repository.
 
 With the request go the device's facts: whether the task's own operations wrote the branch last, or made the commit to
-push, in a fork or in the repository (`_place`; the newest counts on whichever device of a moved session it ran, and one
-that cannot be read refuses the operation visibly where the hub names an account, `UNPLACED`),
-whether the acting identity was chosen (`identity.Resolved.chosen`), the login of the acting account, and the record the
+push, in a fork or in the repository, and the event of that write (`_place`; the newest counts on whichever device of a
+moved session it ran, and one that cannot be read refuses the operation visibly where the hub names an account,
+`UNPLACED`), whether the acting identity was chosen (`identity.Resolved.chosen`), the login of the acting account, and the record the
 task opened a pull request with here (`records.pull_opener`), which counts until the hub keeps that pull request.
 
 An answer with a writer raises `identity.WriterNeeded` with exactly that record: the pre-check runs once more with it,
@@ -51,8 +51,8 @@ UPDATE_TYPE = "github.update_pull_request"
 ISSUE_TYPE = "github.update_issue"
 CHANGE_TYPES = frozenset({UPDATE_TYPE, ISSUE_TYPE})
 """The types that change a pull request that exists (`changes_here`)."""
-FORK, HERE = "fork", "here"
-"""The facts where the task's own operations wrote a branch (`_place`)."""
+FORK, HERE, WROTE = "fork", "here", "wrote"
+"""The facts where the task's own operations wrote a branch, and by which event (`_place`)."""
 GOES_ON = frozenset({"fork", "chosen", "author", "no_writer"})
 """The reasons of an answer without a writer with which the acting account goes on (`device_writer.REASONS`)."""
 RECORD_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -110,8 +110,7 @@ async def writes_here(
         except results.Unread:
             unread = True
         else:
-            if place is not None:
-                facts[place] = "1"
+            facts.update(place)
         if client.login is not None and LOGIN_RE.fullmatch(client.login):
             facts["login"] = client.login
     writer = await _named(request, repo, facts)
@@ -148,10 +147,12 @@ def _changes(request: PrecheckRequest, answer: dict[str, Any]) -> bool:
     return "title" in params or "body" in params or params.get("draft") is True
 
 
-async def _place(request: PrecheckRequest, repo: str, branch: str, commit: str | None) -> str | None:
+async def _place(request: PrecheckRequest, repo: str, branch: str, commit: str | None) -> dict[str, str]:
     """Where the task's operations made the commit to push (`results.commit_result`), or, without such a commit, wrote
-    the branch last (`results.branch_fork`), on whichever device they ran: `FORK`, `HERE` for the repository, None for a
-    branch they did not write. `results.Unread` when the operations of another device could not be read."""
+    the branch last (`results.branch_fork`), on whichever device they ran, as the facts of the request: `FORK`, or
+    `HERE` for the repository, and for a write of the branch `WROTE`, the event whose time the hub compares with a
+    deletion; empty for a branch they did not write. `results.Unread` when the operations of another device could not be
+    read."""
     context, task = request.context, request.session.task_id
     kept: dict[str, Any] = {
         "wg_id": request.session.wg_id,
@@ -160,9 +161,9 @@ async def _place(request: PrecheckRequest, repo: str, branch: str, commit: str |
     if commit is not None:
         made = await results.commit_result(context, context.pool, task, commit, whole=True, **kept)
         if made is not None:
-            return HERE if made.get("fork") is None else FORK
-    forked = await results.branch_fork(context, context.pool, task, repo, branch, **kept)
-    return None if forked is None else FORK if forked else HERE
+            return {HERE if made.get("fork") is None else FORK: "1"}
+    found = await results.branch_fork(context, context.pool, task, repo, branch, **kept)
+    return {} if found is None else {FORK if found[0] else HERE: "1", WROTE: found[1]}
 
 
 async def _named(request: PrecheckRequest, repo: str, facts: Mapping[str, str]) -> identity.Writer | None:

@@ -9,6 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -319,6 +320,28 @@ def placed(ops: Ops, repo_id: str, *, present: bool, at: float, branch: str = "f
     )
 
 
+def written(ops: Ops, at: float) -> UUID:
+    """The event of a write the device saw end `at` seconds after the hub's time (a UUIDv7)."""
+    millis = int((ops.hub.clock() + timedelta(seconds=at)).timestamp() * 1000)
+    return UUID(int=millis << 80 | 7 << 76 | 2 << 62)
+
+
+def lost(ops: Ops, repository: int | None, event: str | None, *, at: float, closed_by: str | None = None) -> None:
+    """A delivery GitHub lists, `at` seconds after the hub's time, that the hub did not store (`hub.gh_delivery_gap`)."""
+    when = ops.hub.clock() + timedelta(seconds=at)
+    ops.desk.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+        " repository_id, closed_at, closed_by) VALUES ('app:agent', %s, %s, 502, 'failed', %s, %s, %s, %s, %s)",
+        new_id(),
+        event,
+        when,
+        when,
+        repository,
+        None if closed_by is None else when,
+        closed_by,
+    )
+
+
 def test_a_write_counts_until_the_branch_is_deleted(ops: Ops, core_org: CoreOrg) -> None:
     """Blocker 3 of Review 2 of #4889: a task wrote the branch once, it was deleted, and its name is used again in a
     fork alone. Its pull request comes from the fork; the next write in the repository counts again."""
@@ -334,13 +357,65 @@ def test_a_write_counts_until_the_branch_is_deleted(ops: Ops, core_org: CoreOrg)
     placed(ops, repo_id, present=False, at=20)
     assert error(client.get(ask)) == none("fork")
     assert error(client.get(path(session, branch="feature"))) == named(writer)  # a write makes the branch
-    assert error(client.get(f"{ask}&here=1")) == named(writer)  # the task's own newest write
+    # the task's own newest write counts by its time; without one it is the commit to push, made for the repository
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 19)}")) == none("fork")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 21)}")) == named(writer)
+    assert error(client.get(f"{ask}&here=1")) == named(writer)
     pulled(ops, repo_id, fork=True)  # the deleted branch does not hold the next step of this pull request here
+    again = path(session, branch="feature", login="someone", here=1)
     assert error(client.get(path(session, branch="feature", login="someone"))) == none("fork")
+    assert error(client.get(f"{again}&wrote={written(ops, 19)}")) == none("fork")
+    assert error(client.get(f"{again}&wrote={written(ops, 21)}")) == named(writer)
     wrote(ops, repo_id, task, at=30)
     assert error(client.get(ask)) == named(writer)
     placed(ops, repo_id, present=True, at=5, branch="person")  # pushed by nobody the hub knows a write of
     assert error(client.get(path(session, act="pull", branch="person"))) == named(writer)
+
+
+def test_githubs_own_time_of_a_deletion_orders_it_with_the_tasks_write(ops: Ops, core_org: CoreOrg) -> None:
+    """The deletion was made before the write and delivered after it: the write stands."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    placed(ops, repo_id, present=False, at=40)
+    ask = f"{path(session, act='pull', branch='feature')}&here=1&wrote={written(ops, 30)}"
+    assert error(client.get(ask)) == none("fork")
+    ops.desk.execute("UPDATE hub.core_branch_place SET pushed_at = %s", ops.hub.clock() + timedelta(seconds=25))
+    assert error(client.get(ask)) == named(writer)
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_a_push_the_hub_never_stored_makes_the_kept_place_unknown(ops: Ops, core_org: CoreOrg, present: bool) -> None:
+    """Review 1 of #4995: the lost push may have made or deleted the branch, so neither the repository nor the fork is
+    named for the head of a new pull request. What a task wrote since and a later push count again."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ops.desk.execute("UPDATE hub.core_repo SET github_id = 70 WHERE id = %s", repo_id)
+    placed(ops, repo_id, present=present, at=20)
+    ask = path(session, act="pull", branch="feature")
+    kept_place = named(writer) if present else none("fork")
+    for repository, event, at, closed in (
+        (70, "push", 10, None),  # before the kept one
+        (71, "push", 30, None),  # another repository's
+        (70, "issues", 30, None),
+        (70, "push", 30, "stored"),  # it came after all
+    ):
+        lost(ops, repository, event, at=at, closed_by=closed)
+        assert error(client.get(ask)) == kept_place
+    for repository, event in ((70, "push"), (None, "push"), (70, None)):
+        ops.desk.execute("DELETE FROM hub.gh_delivery_gap")
+        lost(ops, repository, event, at=30)
+        assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&chosen=1")) == none("chosen")  # the way out
+    older = named(writer) if present else none("unknown")  # a write from before the deletion proves nothing
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 19)}")) == older
+    wrote(ops, repo_id, task, at=25)
+    assert error(client.get(ask)) == named(writer)
+    placed(ops, repo_id, present=present, at=35)
+    assert error(client.get(ask)) == kept_place
 
 
 def test_a_request_reads_no_file_of_the_app(ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -474,6 +549,7 @@ def test_every_branch_name_an_operation_takes_can_be_asked_for(ops: Ops) -> None
         ({"fork": "0"}, ["/fork"]),
         ({"chosen": "yes", "session": ""}, ["/session", "/chosen"]),
         ({"here": "0"}, ["/here"]),
+        ({"here": "1", "wrote": "x"}, ["/wrote"]),
         ({"login": "octo-app[bot]"}, ["/login"]),
         ({"opened": "x"}, ["/opened"]),
     ],

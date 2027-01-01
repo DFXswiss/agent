@@ -60,6 +60,8 @@ class WriterHub:
     raw: dict[str, Any] | None = None
     """An answer sent without the contract check (a hub that breaks the contract)."""
     asked: list[dict[str, str]] = field(default_factory=list)
+    wrote: list[str] = field(default_factory=list)
+    """The events the device named as the task's last write of the branch."""
     known: bool | None = None
     """Whether a branch no fact of the device names is in the repository, None where the hub keeps nothing of it."""
     pulled: str | None = None
@@ -88,8 +90,11 @@ class WriterHub:
 
     def answer(self, query: dict[str, str]) -> tuple[int, dict[str, Any]]:
         self.hub.check("api/device-core-writer.request.json", query)
-        self.asked.append({name: value for name, value in query.items() if name not in ("session", "login")})
+        self.asked.append({name: value for name, value in query.items() if name not in ("session", "login", "wrote")})
         assert query.get("login") == (READER_LOGIN if "branch" in query else None)
+        if "wrote" in query:
+            assert {"here", "fork"} & query.keys()
+            self.wrote.append(query["wrote"])
         if self.refusal is not None:
             return self.refusal
         if self.raw is not None:
@@ -164,6 +169,8 @@ def test_every_step_goes_to_the_repository_with_the_app(
             {"act": "branch", "branch": "work", "here": "1"},
             {"act": "pull", "branch": "work", "here": "1"},
         ]
+        # the commit follows the new branch and the pull request the push; the push goes where its commit was made
+        assert hub.wrote == [str(made.result_event_id), str(push.result_event_id)]
         assert refs(github, FORK) == forks
         # where the branch goes costs no read of a fork (E-93)
         assert not [path for path in github.paths() if FORK in path or "forks" in path or "/user/repos" in path]

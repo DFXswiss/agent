@@ -48,6 +48,7 @@ COVERED_PULLS, COVERED_OPEN = 10_000, 500
 """The same of a repository outside the core ones."""
 WRITES, APPS, REPOS = 50_000, 20, 500
 """The writes of branches the hub keeps, the further Apps of the workgroup, and what the installation reaches."""
+GAPS = 20_000
 OUTSIDE = "someone-else/tool"
 SEEDED = (
     "hub.core_pull",
@@ -58,6 +59,7 @@ SEEDED = (
     "hub.gh_repo",
     "hub.gh_pull",
     "hub.installation_reach",
+    "hub.gh_delivery_gap",
 )
 _PULLS = """
 INSERT INTO hub.{table} SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'number', 100 + i,
@@ -85,6 +87,13 @@ _MIRROR = """
 INSERT INTO hub.gh_pull SELECT (jsonb_populate_record(p, jsonb_build_object('id', 10000 + i, 'number', 100 + i,
   'head_ref', 'branch-' || i))).* FROM hub.gh_pull p, generate_series(1, %s) i WHERE p.repository_id = 70
 """
+_GAPS = """
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id)
+SELECT 'app:agent', 'gap-' || i, 'push', 502, 'failed', now() - interval '1 year', now(),
+  CASE WHEN i %% 2 = 0 THEN 70 END
+FROM generate_series(1, %s) i
+"""
+"""The lost pushes of the core repository and of none (`GAPS`), all from before the kept places."""
 
 
 def _filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
@@ -99,6 +108,8 @@ def _filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
     ops.desk.execute(_PLACES, WRITES, repo_id)
     mirrored(ops, 70)
     ops.desk.execute(_MIRROR, COVERED_PULLS)
+    ops.desk.execute("UPDATE hub.core_repo SET github_id = 70 WHERE id = %s", repo_id)
+    ops.desk.execute(_GAPS, GAPS)
     for index in range(APPS):
         record(ops, app=OTHER_APP + index, slug=f"other-app-{index}")
     reach(ops, *(f"someone-else/repo-{index}" for index in range(REPOS)), OUTSIDE, REPO.lower())

@@ -101,6 +101,8 @@ The App was used only where a session named it as `github_identity`.
     Outside the core repositories the mirror of ADR-2032 names the repository of the head of an open pull request, so the branch goes on exactly there; while the mirror does not know it, the operation is refused.
     A branch of a listed core repository is there after its last delivered push and gone after its deletion (`hub.core_branch_place`).
     A write of a task counts only until such a deletion, so a name that is used again in a fork alone is not taken for the repository's.
+    The device names the event of the task's last write of the branch (`wrote`), so the hub compares its time with the deletion too.
+    After a push that GitHub lists and the hub never stored the place is unknown, because that push may have made or deleted the branch.
     Deletions delivered before migration `20270101060000_core_branch_place` are not known.
     Another account's pull request comes from another fork and decides nothing, also one the task took over.
     A fork copies the branches of its repository, so a branch of the same name alone says nothing.

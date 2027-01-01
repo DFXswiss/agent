@@ -15,9 +15,10 @@ database alone which account writes and whether the branch stays in a fork, and 
   draft, state).
 
 The rest are facts of the device, not decisions: `fork=1`, the task's own operations wrote the branch last, or made the
-commit to push, in a fork; `here=1`, the same in the repository itself; `chosen=1`, the identity was chosen for the
-operation, its session, its task or by a default; `login`, the acting GitHub account; `opened`, the record the task's
-own operation on the device opened the pull request with.
+commit to push, in a fork; `here=1`, the same in the repository itself; `wrote`, with either of them, the ID of the
+event that ended that write, a UUIDv7 that names its time (none for a commit to push); `chosen=1`, the identity was
+chosen for the operation, its session, its task or by a default; `login`, the acting GitHub account; `opened`, the
+record the task's own operation on the device opened the pull request with.
 
 **The answer** is `{writer: {identity, login, installed}}` or `{writer: null, reason}`, the first that applies:
 
@@ -42,11 +43,13 @@ own operation on the device opened the pull request with.
 With `unread` and `unknown` the device writes nothing and says so: missing data is a gap to close here, never a reason
 to ask GitHub from a device or to fall back to a fork (E-76, E-93).
 
-**Where a branch is** (`_row`): the hub's hand-off keeps the last delivered push or deletion of every branch of a listed
-core repository (`hub.core_branch_place`, `agent_hub.pulls.handoff`). A write of a task counts until a later deletion,
-so a name used again in a fork alone is not taken for the repository's (Review 2 of #4889). An open pull request from
-the repository proves its head too. Outside the core repositories the mirror names the repository of the head of an
-open pull request (`hub.gh_pull.head_repository_id`). A deletion delivered before the hub kept them is not known.
+**Where a branch is** (`_Row`): the hub's hand-off keeps the last delivered push or deletion of every branch of a core
+repository (`hub.core_branch_place`, `agent_hub.pulls.handoff`). A write of a task counts until a later deletion, so a
+name used again in a fork alone is not taken for the repository's (Review 2 of #4889); so does `here`, by the time
+`wrote` names (`_here`). After a push GitHub lists and the hub never stored (`ghmirror.losses`) the kept place is not
+known any more, since that push may have been of this branch. An open pull request from the repository proves its head
+too. Outside the core repositories the mirror names the repository of the head of an open pull request
+(`hub.gh_pull.head_repository_id`). A deletion delivered before the hub kept them is not known.
 
 **The account**: the platform's own App (`dfx_app.identity`), a company record of the task's organization (ADR-681)
 enabled for the session's workgroup (`hub.github_enablement`), where its installation reaches the repository as GitHub
@@ -60,16 +63,17 @@ merge or change protected paths follows from the task and the paths, never from 
 
 **Statement** (ADR-1191): one, after the device's view, of indexed reads - the session's primary key,
 `core_repo_listed_name`, the open pull requests of the repository (`core_pull_open_class`) with their facts by key,
-`core_head_write_branch`, the branch's row of `hub.core_branch_place` by its key, the pull request by its number there
-and in `hub.covered_pull` (`covered_repo_name`), the open pull requests there (`covered_pull_open`) with the mirror's
-row by its number, `github_enablement_wg` with the records by their keys and the organization's row of
-`hub.installation_reach`. Nothing is written. The App's identity is read once, when the hub starts (`APP_ID`).
+`core_head_write_branch`, the branch's row of `hub.core_branch_place` by its key and, where there is one, the newest
+lost push by four entries of `gh_delivery_gap_lost`, the pull request by its number there and in `hub.covered_pull`
+(`covered_repo_name`), the open pull requests there (`covered_pull_open`) with the mirror's row by its number,
+`github_enablement_wg` with the records by their keys and the organization's row of `hub.installation_reach`. Nothing is written. The App's identity is read once, when the hub starts (`APP_ID`).
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -77,6 +81,7 @@ import psycopg
 
 from agent_hub.device.access import DeviceView
 from agent_hub.dfx_app import identity
+from agent_hub.ghmirror import losses
 from agent_hub.pulls.covered.created import UNREAD
 
 Connection = psycopg.Connection[Any]
@@ -98,7 +103,11 @@ _ENABLED: LiteralString = (
 """The company records with a GitHub App the session's workgroup may use."""
 _LIVE: LiteralString = " AND (b.present IS NOT FALSE OR h.at > b.at)"
 """The write `h` of a branch counts: the branch was not deleted in the repository since (`b`, its place)."""
-READ: LiteralString = (
+_MOVED: LiteralString = "coalesce(b.pushed_at, b.at)"
+"""When GitHub took the push or the deletion of the place `b`, by its own time, else when it was delivered."""
+_LOST = f"coalesce({losses.newest('r.github_id', "'push'")} >= {_MOVED}, false)"
+"""GitHub lists a push since then that the hub never stored: it may have made or deleted the branch."""
+READ = (
     "SELECT s.wg_id,"
     " EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     "  WHERE p.repo_id = r.id AND p.state = 'open' AND p.head = %(branch)s AND f.facts ->> 'fork' = 'true'"
@@ -107,7 +116,8 @@ READ: LiteralString = (
     "   AND (p.responsible_task IS DISTINCT FROM s.task_id OR (h.task_id = s.task_id AND h.at > p.created_at)))),"
     " w.id, w.slug, coalesce(i.read_at IS NOT NULL AND %(name)s = ANY (i.repos), false),"
     f" (w.id IS NOT NULL AND i.read_at IS NULL) OR EXISTS (SELECT 1{_ENABLED} AND a.app_id <> %(app)s),"
-    " o.id, o.slug, b.present,"
+    f" o.id, o.slug, CASE WHEN b.present IS NOT NULL AND NOT {_LOST} THEN b.present END,"
+    f" CASE WHEN NOT b.present THEN {_MOVED} END,"
     f" EXISTS (SELECT 1 FROM hub.core_head_write h WHERE h.repo_id = r.id AND h.branch = %(branch)s{_LIVE})"
     " OR EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id"
     "  AND f.number = p.number WHERE p.repo_id = r.id AND p.state = 'open' AND p.head = %(branch)s"
@@ -151,7 +161,9 @@ class _Row:
     opener: UUID | None
     opener_slug: str | None
     present: bool | None
-    """The last delivered push or deletion of the branch in the repository, None without one."""
+    """The last delivered push or deletion of the branch in the repository, None without one or after a lost push."""
+    deleted: datetime | None
+    """When the branch was deleted, by the last delivery kept of it; None while that is a push."""
     written: bool
     """A task's write or an open pull request proves the branch in the repository."""
     outside: str | None
@@ -169,6 +181,7 @@ class Asked:
     number: int | None = None
     fork: bool = False
     here: bool = False
+    wrote: UUID | None = None
     chosen: bool = False
     login: str | None = None
     opened: UUID | None = None
@@ -178,11 +191,21 @@ def _named(identity_id: UUID | None, slug: str | None) -> dict[str, Any]:
     return {"writer": {"identity": str(identity_id), "login": f"{slug}[bot]", "installed": True}}
 
 
+def _here(row: _Row, asked: Asked) -> bool:
+    """The task's own write of the branch in the repository counts: the branch was not deleted there since, by the time
+    the UUIDv7 `wrote` names (its first 48 bits, milliseconds). Without `wrote` - the commit to push was made for the
+    repository, or a runner of before the field - it always does."""
+    if not asked.here or asked.wrote is None or row.deleted is None:
+        return asked.here
+    return asked.wrote.int >> 80 >= row.deleted.timestamp() * 1000
+
+
 def _reason(row: _Row, asked: Asked) -> str | None:
     """Why no account is named to write the branch asked for, None when one is (module docstring)."""
-    there = asked.here or row.written or bool(row.present) or row.outside == "repository"
+    here = _here(row, asked)
+    there = here or row.written or bool(row.present) or row.outside == "repository"
     gone = asked.act == PULL and row.present is False and not there
-    if asked.fork or (not asked.here and (row.stays or row.outside == "fork" or gone)):
+    if asked.fork or (not here and (row.stays or row.outside == "fork" or gone)):
         return "fork"
     if asked.act == PULL and asked.chosen:
         return "chosen"

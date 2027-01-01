@@ -9,7 +9,7 @@
       "properties": {
         "writer": {
           "type": "object",
-          "description": "identity: the record the device acts with; login: the account GitHub shows for it; installed: always true, the hub names only an App whose installation reaches the repository; kept for runners of before",
+          "description": "identity: the record the device acts with; login: the account GitHub shows for it; installed: always true, kept for runners of before; for branch and pull the hub names only an App whose installation is known to reach the repository, for change the App that opened the pull request, whose reach it does not check",
           "properties": {
             "identity": {
               "$ref": "../common.json#/$defs/uuid"

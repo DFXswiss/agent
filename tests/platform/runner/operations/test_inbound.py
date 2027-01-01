@@ -904,7 +904,7 @@ def test_where_a_branch_was_written_last_is_read_on_whichever_device_it_was(
 
         monkeypatch.setattr(device_api, "task_operations", hub)
 
-        async def found(branch: str) -> bool | None:
+        async def found(branch: str) -> tuple[bool, str] | None:
             key = env.sync.storage_key
             return await results.branch_fork(None, env.pool, TASK, repo, branch, wg_id=WG, storage_key=key)
 
@@ -914,23 +914,24 @@ def test_where_a_branch_was_written_last_is_read_on_whichever_device_it_was(
                 await records.update(conn, op, state="succeeded", result=result, result_event_id=ended(at))
             return records.Attested(op, "github.push", ended(at))
 
-        assert await found("work") is True
-        assert await found("back") is False  # its newest push went to the repository
+        # each with the event of the write that decided
+        assert await found("work") == (True, ended(1 * 16))
+        assert await found("back") == (False, ended(3 * 16))  # its newest push went to the repository
         assert await found("else") is None  # another repository
-        assert await found("twin") is False  # neither push for the other owner's repository decides
-        assert await found("mine") is True  # the fork has a name of its own
+        assert await found("twin") == (False, ended(5 * 16))  # neither push for the other owner's repository decides
+        assert await found("mine") == (True, ended(8 * 16))  # the fork has a name of its own
         with pytest.raises(results.Unread):  # a runner of before `fork_of`: a fork of which repository?
             await found("older")
         assert await found("none") is None
 
         assert every is not None
         every.append(await local(here, 1))
-        assert await found("work") is True  # pushed here first, then on the other device
+        assert await found("work") == (True, ended(1 * 16))  # pushed here first, then on the other device
         every.append(await local(here, 100))
-        assert await found("work") is False  # and here again, without an event of this device to open
+        assert await found("work") == (False, ended(100))  # and here again, without an event of this device to open
         unread = records.Attested(uuid7(), "github.push", ended(90))
         every.append(unread)
-        assert await found("work") is False  # older than this device's: it changes nothing
+        assert await found("work") == (False, ended(100))  # older than this device's: it changes nothing
         every[-1] = records.Attested(unread.operation_id, "github.push", ended(200))
         with pytest.raises(results.Unread):  # the newest, and nobody knows of which branch
             await found("work")

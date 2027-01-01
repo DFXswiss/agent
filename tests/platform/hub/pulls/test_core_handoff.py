@@ -2405,6 +2405,34 @@ def test_enqueue_puts_the_reads_into_the_queue(monkeypatch: pytest.MonkeyPatch) 
     ]
 
 
+def test_a_push_says_where_its_branch_is_whatever_else_fails(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4995: a hand-off that is rolled back, and a time in which the repository is not listed, lose no
+    deletion; the same row is listed again later."""
+    listed(writer)
+    gone = gh.push(double(), "refs/heads/work", HEAD, "0" * 40, 1000)
+    there = gh.push(double(), "refs/heads/work", HEAD, NEW_HEAD, 1000)
+
+    def broken(_hand: handoff.Hand) -> list[Read]:
+        raise OverflowError("x")
+
+    def place() -> tuple[Any, ...] | None:
+        return writer.execute("SELECT name, present FROM hub.core_branch_place").fetchone()
+
+    hand(writer, "push", there)
+    assert place() == ("work", True)
+    with monkeypatch.context() as patched:
+        patched.setitem(handoff.HANDLERS, "push", broken)
+        assert hand(writer, "push", gone, 2) == []
+    assert failures(writer) == [("push", 1)]
+    assert place() == ("work", False)
+    hand(writer, "push", there, 3)
+    writer.execute("UPDATE hub.core_repo SET unlisted_at = %s", (FIXED_NOW,))
+    assert hand(writer, "push", gone, 4) == []
+    assert place() == ("work", False)
+
+
 def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: Connection) -> None:
     """`hub.core_branch_place` (HOT-33 addendum of 2026-12-31): also of a branch that is not listed, in the order GitHub
     made the pushes in, whatever order they are delivered in."""

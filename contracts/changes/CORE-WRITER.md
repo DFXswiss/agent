@@ -9,7 +9,8 @@ Hub migration `20270101060000_core_branch_place` adds the table the answer reads
 ## Added
 
 - Contract: `api/device-core-writer.request.json` and `api/device-core-writer.response.json`, route `GET /v1/device/core-writer/{owner}/{name}` (`api/INDEX.json`).
-  - Query: `session`, `act` (`branch`, `pull` or `change`), `branch`, `number`, and the device's facts `fork=1`, `here=1`, `chosen=1`, `login` and `opened`.
+  - Query: `session`, `act` (`branch`, `pull` or `change`), `branch`, `number`, and the device's facts `fork=1`, `here=1`, `wrote`, `chosen=1`, `login` and `opened`.
+  - `wrote` is the ID of the event of the task's last write of the branch, whose time the hub compares with a deletion; without it `here=1` always counts.
   - Answer: `{writer: {identity, login, installed}}` or `{writer: null, reason}` with `session`, `fork`, `chosen`, `author`, `no_writer`, `unread` or `unknown`.
 - Contract: `ops/objects.json#/$defs/result_github_push` has the optional `fork_of`, the repository the fork of a push is of; a guest of before it gets the result without the field (`HOT-33-fork-of`).
 - Contract: `audit/read.device.core_writer.json` and the audit action `read.device.core_writer` (`enums/audit-actions.json`).
@@ -19,6 +20,7 @@ Hub migration `20270101060000_core_branch_place` adds the table the answer reads
 - `agent_hub.pulls.device_writer` answers from the database with one statement after the device's view; it writes nothing and asks GitHub nothing.
 - It names the platform's own App in every repository its installation is known to reach, coordinated or not; `installed` is always true and stays for older runners.
 - The hand-off of a delivered push keeps whether the branch is there or deleted (`hub.core_branch_place`), and a task's write counts only until a later deletion.
+- It keeps it also when the rest of the hand-off fails and while the repository is not listed; after a push GitHub lists and the hub never stored the kept place counts as unknown.
 
 ## Runner
 
