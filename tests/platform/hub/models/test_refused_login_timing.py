@@ -28,7 +28,7 @@ TRIES = """
 INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)
 SELECT s.id, o.seq + 5 * n + k.place, k.state, k.reason, x.at, x.at
 FROM unnest(%(sessions)s::uuid[]) s(id)
-CROSS JOIN LATERAL (SELECT max(seq) AS seq FROM hub.session_transition t WHERE t.session_id = s.id) o
+CROSS JOIN LATERAL (SELECT COALESCE(max(seq), 0) AS seq FROM hub.session_transition t WHERE t.session_id = s.id) o
 CROSS JOIN generate_series(0, %(tries)s - 1) n
 CROSS JOIN (VALUES (1, 0, 'working', 'platform_prompt'), (2, 1, 'idle', %(reason)s), (3, 2, 'suspended', NULL),
   (4, 1200, 'resuming', NULL), (5, 1201, 'idle', NULL)) k(place, seconds, state, reason)
