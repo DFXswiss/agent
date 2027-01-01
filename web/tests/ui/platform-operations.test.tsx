@@ -463,6 +463,67 @@ describe('the list of every item', () => {
     expect(note).toHaveTextContent('only the first 500 entries');
   });
 
+  const SEARCH = 'POST /v1/platform/operations/search';
+  const type = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+
+  it('searches every item of the hub, also one the list cuts, and says no number of its own', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'red', { state: 'offline' })], { truncated: true }));
+    w.client.on(SEARCH, () => answer([item('needle', 'green')], { truncated: true }));
+    await open(w, ALL);
+    expect(document.body.textContent).not.toContain('device-needle');
+    type('nee');
+    type('offline');
+    expect(w.client.of(SEARCH)).toHaveLength(0);
+    await pass(300); // once the typing rests
+    expect(w.client.of(SEARCH).map((call) => call.body)).toEqual([
+      { q: 'offline', order: 'kind', limit: 500, kinds: [], states: ['offline'], rules: [] },
+    ]);
+    expect(text(rows()[0]!, 'link')).toBe('device-needle');
+    expect(screen.queryByTestId('platform-operations.all.count')).toBeNull();
+    expect(screen.getByTestId('platform-operations.truncated')).toHaveTextContent('only the first 500 entries');
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+    await pass();
+    expect(w.client.of(SEARCH)).toHaveLength(2); // the live frame reads the search again
+    expect(reads(w)).toHaveLength(1);
+    w.client.on(SEARCH, () => answer([]));
+    type('nothing like it');
+    await pass(300);
+    expect(screen.getByTestId('platform-operations.all.none')).toBeVisible();
+    expect(screen.queryByTestId('platform-operations.empty')).toBeNull();
+    type('');
+    await pass(300);
+    expect(rows()).toHaveLength(1);
+    expect(reads(w)).toHaveLength(2);
+  });
+
+  it('reads the whole list and offers no search where the hub does not know it', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'green')]));
+    w.client.on(SEARCH, () => {
+      throw new HubError('not_found', 404);
+    });
+    await open(w, `${ALL}#q=needle`);
+    await pass();
+    expect(rows()).toHaveLength(1);
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByTestId('platform-operations.failed')).toBeNull();
+    expect(w.client.of(SEARCH)).toHaveLength(1);
+  });
+
+  it('never shows what was read for another search', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'green')]));
+    w.client.on(SEARCH, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await open(w, ALL);
+    type('needle');
+    await pass(300);
+    expect(rows()).toHaveLength(0);
+    expect(screen.getByTestId('platform-operations.failed')).toHaveAttribute('data-code', 'unavailable');
+  });
+
   it('speaks German', async () => {
     const w = await world();
     const quiet = item('alerts', 'green', { kind: 'alerts', ref: null, name: null, state: 'ok' });

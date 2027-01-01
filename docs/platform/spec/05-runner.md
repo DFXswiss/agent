@@ -4833,11 +4833,16 @@ what the runner does: it carries the order out and reports facts.
   Towards a hub with `model_fallback.api` ≥ 6 the hub's schedule `model_fallback.retry` holds instead of these waits and counts (ADR-4686).
   Each attempt waits `after_s` and the session's own part of `spread_s`, added after the provider's `Retry-After` and the end the order names; the last wait repeats until `attempts` of the error class.
   A class counts its own continuations since another class refused the turn (`runner.turn_retry.attempts_before`), and the largest of the numbers bounds all of them together.
-  A continued turn that ran `worked_s` starts the count anew.
+  The same rows of refusals are bounded by time (`within_s`): their ends are stored with the refusal that begins them (`chain_until`, `class_until`, `login_until`), so a restart moves none.
+  Neither a wait nor the provider's `Retry-After` puts a try behind such an end: the last one starts there, and its refusal ends the continuations.
+  The end the order names is followed past it.
+  Towards a hub without `within_s` the numbers alone bound them.
+  A continued turn that ran `worked_s` starts the count and the times anew.
   After a rate limit the sessions of the device on one access share one answer (`pace`): while one continuation is younger than `answer_s` the others stay due, a refusal holds them for `refused_s`, and one that goes on frees them, each at its own place in the first spread.
   A session is held for a refusal at most the longest `after_s` past its own time, and never when a person's prompt waits.
   The same holds for the main sessions whose wait of the access order ended.
   The runner reports the end of a hold once as the new time of the continuation (`retry.report_hold`), so the task goes on showing that it waits.
+  `get_subagent_result` names the same time to a parent on the device (`runner.turn_retry.held_until`), and none once it passed 60 seconds ago, as the hub does for a parent on another device.
   It continues on the same access and ranks nothing (ADR-818 §6).
   A **subagent** whose turn ended with `authentication_failed` is continued the same way: a renewal revokes the former access token at once, and the turn goes on once the gateway holds the new token or the hub's order names another access.
   The hub orders how often and after which waits (KONZEPT E-76): by its one schedule `model_fallback.retry` (ADR-4686), and a hub that sends none by `model_fallback.child_login.backoff_s` of the device state (10, 180 and 600 s; contracts/changes/CHILD-LOGIN-RETRY.md).
@@ -5803,6 +5808,7 @@ Pipeline for every `request_operation`:
    repository allows forks; the result names it as `fork`), `github.create_pull_request` comes from that fork, and
    without a usable fork the pre-check fails `repo_read_only` at once with the account, its rights and the next step.
    Before it looks for a fork, the pre-check asks the hub which company account writes the repository itself and acts with that one (`github.branch_home`, `GET /v1/device/core-writer/{owner}/{name}`, HOT-33 addendum of 2026-12-31); the hub names none for a branch that stays in a fork.
+   Without a decision of the hub the operation is `upstream_error`, never a write to a fork, and the device reads nothing at GitHub to decide itself.
    The hold is for what a person can change and the runner then sees by itself (a connection, an installation, an
    approval, an authorisation); a missing right to push is not such a state.
    While the task owner's credential is

@@ -397,6 +397,32 @@ def test_a_check_run_again_after_the_merge_counts_as_it_stood_at_the_merge(
 
 
 @pytest.mark.parametrize(
+    ("kind", "between", "judged"),
+    [
+        ("check_run", 112, "not_stored"),  # it may have been running at the merge, whatever the run before it was
+        ("check_run", 100, []),  # it ended before the merge, so it counts
+        ("status", 112, []),  # a status is of one moment: this one came after the merge
+    ],
+)
+def test_a_run_between_that_ended_after_the_merge_leaves_the_check_unknown(
+    ops: Ops, kind: str, between: int, judged: Any
+) -> None:
+    """Three runs of one name: the first is green before the merge of 110, the hub's row keeps only the third."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
+
+    def at(minutes: int) -> datetime:
+        return since + timedelta(minutes=minutes)
+
+    _check(ops, repo, SECOND, at(113), at(115), kept=at(81), kind=kind, id=9)
+    for number, seen in ((7, 95), (8, between), (9, 115)):
+        _mirrored(ops, kind, number, "success", at(seen))
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize(
     ("kind", "detail", "outcomes", "found"),
     [
         ("ci_recover", {}, ("claimed", "done"), True),

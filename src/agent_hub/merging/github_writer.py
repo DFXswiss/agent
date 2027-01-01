@@ -104,6 +104,8 @@ import httpx
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.policy import (
     ANSWER_SECONDS,
+    GONE,
+    REMOVED,
     WORKFLOWS_REFUSED,
     Pinned,
     TokenSource,
@@ -484,28 +486,29 @@ class AppWriter:
         pull = self._pull(request)
         return pull is not None and pull[1] is not None
 
-    def dequeue(self, request: Pinned) -> bool:
-        """Take the pull request out of its base's merge queue; True when it no longer waits there (also when it never
-        did), False when that is not known (the executor then keeps the request alive) - also while the scope is not
-        known. A request outside a known scope raises `WriterError` `not_found`: the hub cannot take it out, and the
-        executor settles it (`executor._out_of_queue`)."""
+    def dequeue(self, request: Pinned) -> str | None:
+        """Take the pull request out of its base's merge queue: `REMOVED` when this call took it out, `GONE` when it no
+        longer waits there without that (its queue may have merged it, or dropped it before; also when GitHub erred on
+        the removal and it is out), None when it is not known to be out (the executor then keeps the request alive) -
+        also while the scope is not known. A request outside a known scope raises `WriterError` `not_found`: the hub
+        cannot take it out, and the executor settles it (`executor._out_of_queue`)."""
         try:
             self._scoped(request)
         except WriterError as refused:
             if refused.code == SCOPE_REFUSED:
                 raise
-            return False
+            return None
         try:
             pull = self._pull(request)
             if pull is None or pull[1] is None:
-                return True
+                return GONE
             done = self._graphql(_DEQUEUE, {"id": pull[0]}, request, WRITE)  # it changes no file: no `workflows`
             if not done.get("errors"):
-                return True
+                return REMOVED
             again = self._pull(request)
         except WriterError:
-            return False
-        return again is None or again[1] is None
+            return None
+        return GONE if again is None or again[1] is None else None
 
     # --- the write -------------------------------------------------------------------------------------------------
 
