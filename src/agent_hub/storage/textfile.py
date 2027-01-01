@@ -75,6 +75,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
+| `agent_hub_git_mirror_signals_total` | counter | `outcome` (`sent`, `failed`; `agent_hub.gitmirror.signal`) |
 | `agent_hub_github_reconciled_age_seconds` | gauge | `repository` (`agent_hub.mirror.figures`, ADR-4716) |
 | `agent_hub_github_budget_report_age_seconds` | gauge | - (the oldest executor report no fold took) |
 | `agent_hub_mirror_duty` | gauge | `holder` (`hub`, `mirror`: who runs the jobs of the webhook mirror) |
@@ -556,6 +557,7 @@ def write(
     from agent_hub.coordinator import standstill  # noqa: PLC0415 - the coordinator area imports the areas above
     from agent_hub.db import lockwatch  # noqa: PLC0415 - as above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
+    from agent_hub.gitmirror import signal  # noqa: PLC0415 - the signals to the Git mirror of ADR-4717, as above
     from agent_hub.mirror import figures as lane_figures  # noqa: PLC0415 - as above
     from agent_hub.models import pending_figures  # noqa: PLC0415 - as above
     from agent_hub.operations import waiting  # noqa: PLC0415 - the operations reach the storage area's readers
@@ -596,6 +598,7 @@ def write(
                 *etag_figures.lines(github_app.kept_by_client()),
                 *sizes.SIZES.lines(),
                 *github_echo.ECHO.lines(),
+                *signal.SENDER.lines(),
                 *ledger.lines(connection, now, hooks, expected),
             ],
             starts=restarts.prom_lines(restarts.STATE, now),

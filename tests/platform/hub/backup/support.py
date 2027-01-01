@@ -608,8 +608,8 @@ class Estate:
             ),
             (
                 # a head of that branch, a red phase that ended and its cause (ADR-4679)
-                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds, unsure)"
-                " VALUES (%s, %s, %s, %s, %s, '{code}', '{rows}')",
+                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds, unsure,"
+                " green_kinds) VALUES (%s, %s, %s, %s, %s, '{code}', '{rows}', '{unclear}')",
                 (core_branch, org, "a" * 40, "b" * 40, now),
             ),
             (

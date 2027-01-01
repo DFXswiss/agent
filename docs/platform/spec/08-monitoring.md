@@ -474,6 +474,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a line per reason of `agent_hub.webhooks.store.SKIP_REASONS`, a closed set, 0 without a skip; `hub.github_delivery_count` outcome `handoff_skipped`, hub migration `20261222181539_github_hook_kind`; hub textfile; no alert, it is the expected count of the stored `app` deliveries)
   - Type: counter
   - Labels: `reason`
+- Metric: `agent_hub_git_mirror_signals_total` (signals to the Git mirror that a covered repository changed, since the start of the hub process that runs the relay; `failed` is no alert, the mirror compares itself with GitHub; hub textfile, ADR-4717, `agent_hub.gitmirror.signal`)
+  - Type: counter
+  - Labels: `outcome` (`sent`, `failed`)
 - Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, or than 780 s without one, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter

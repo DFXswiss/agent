@@ -643,6 +643,12 @@
         },
         "bytes": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "source": {
+          "$ref": "#/$defs/commit_source"
+        },
+        "mirror_fallback": {
+          "$ref": "#/$defs/mirror_fallback"
         }
       },
       "required": [
@@ -676,6 +682,12 @@
         },
         "bytes": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "source": {
+          "$ref": "#/$defs/commit_source"
+        },
+        "mirror_fallback": {
+          "$ref": "#/$defs/mirror_fallback"
         }
       },
       "required": [
@@ -686,6 +698,26 @@
         "bytes"
       ],
       "additionalProperties": false
+    },
+    "commit_source": {
+      "type": "string",
+      "enum": [
+        "mirror",
+        "github"
+      ],
+      "description": "where the operation read whole commits (ADR-4717): mirror when the Git mirror of the local network gave all of them, else github; absent when it read none and in results of older runners"
+    },
+    "mirror_fallback": {
+      "type": "string",
+      "enum": [
+        "unreachable",
+        "slow",
+        "refused",
+        "miss",
+        "busy",
+        "invalid"
+      ],
+      "description": "why the Git mirror did not give a commit GitHub then gave (ADR-4717); absent when the mirror was not asked or gave every commit"
     },
     "result_github_get_pull_request": {
       "type": "object",
@@ -4840,6 +4872,12 @@
         },
         "bytes": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "source": {
+          "$ref": "#/$defs/commit_source"
+        },
+        "mirror_fallback": {
+          "$ref": "#/$defs/mirror_fallback"
         }
       },
       "required": [

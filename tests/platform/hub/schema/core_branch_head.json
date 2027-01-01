@@ -7,7 +7,8 @@
     ["seen_at", "timestamp with time zone"],
     ["kinds", "ARRAY"],
     ["green_at", "timestamp with time zone"],
-    ["unsure", "ARRAY"]
+    ["unsure", "ARRAY"],
+    ["green_kinds", "ARRAY"]
   ],
   "primary_key": ["branch_id", "head_sha"],
   "plaintext_allowed": [
@@ -17,7 +18,7 @@
   "notes": {
     "columns": [
       "one head of a listed branch with the one a plain push named before it and the kinds of cause its last verdict named",
-      "(ADR-4679, migration 20261231070500_core_branch_red)"
+      "(ADR-4679, migration 20261231070500_core_branch_red); `green_kinds` from 20270101043000_core_branch_green_kinds"
     ],
     "plaintext_allowed": [
       "the ID of the row of `hub.core_branch`, no text"

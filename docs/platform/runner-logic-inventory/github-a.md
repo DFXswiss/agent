@@ -27,8 +27,11 @@
 - `src/agent_runner/github/fork.py` | GA-29
 - `src/agent_runner/github/gitdata.py` | GA-13
 - `src/agent_runner/github/gitfiles.py` | none - reads files and directories by path and names the paths two trees differ in; who asks decides
+- `src/agent_runner/github/gitmirror.py` | none - reads commits from the Git mirror with the hub's ticket and falls back to GitHub; the hub decides whether an operation gets a ticket (ADR-4717)
+- `src/agent_runner/github/gitmirror_facts.py` | none - names the operation's repository to the hub and reads the form of the hub's answer (ADR-4717)
 - `src/agent_runner/github/gitobj.py` | none - hashing and parsing
 - `src/agent_runner/github/gitsend.py` | GA-21
+- `src/agent_runner/github/gitwhole.py` | none - checks that a pack holds everything its commits reach (ADR-4717)
 - `src/agent_runner/github/gitwire.py` | none - wire parsing only
 - `src/agent_runner/github/heavy.py` | none - docstring only, removed
 - `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
