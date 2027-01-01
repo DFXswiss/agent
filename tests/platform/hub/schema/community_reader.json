@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["reader_id", "uuid"],
+    ["joined", "boolean"],
+    ["posted", "boolean"],
+    ["last_read_seq", "bigint"],
+    ["unread", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the community figures of each reader (KONZEPT E-101, ADR-4749, migration 20270101140428_community_reader)"
+    ],
+    "writer": [
+      "the triggers of community_member and community_message write with the rights of the hub's own transaction"
+    ]
+  }
+}

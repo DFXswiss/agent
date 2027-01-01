@@ -99,9 +99,9 @@ PAGE_MAX = 10
 """The most entries of a page of `across`, so the work of one answer is that of ten organizations."""
 
 _FACTS = (
-    "p.repo_id, r.full_name, p.number, p.state = 'open', p.head_sha,"
-    " coalesce(b.head_sha, CASE WHEN p.mergeable_current THEN p.mergeable_base_sha END),"
-    " coalesce(f.facts ->> 'fork' = 'false', false) OR coalesce(o.head_sha = p.head_sha, false)"
+    "p.repo_id, r.full_name, p.number, p.state = 'open' AS is_open, p.head_sha,"
+    " coalesce(b.head_sha, CASE WHEN p.mergeable_current THEN p.mergeable_base_sha END) AS base_sha,"
+    " coalesce(f.facts ->> 'fork' = 'false', false) OR coalesce(o.head_sha = p.head_sha, false) AS is_own"
 )
 _RELEASE = (
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s AND p.org_id = r.org_id"
@@ -121,9 +121,11 @@ _MEMBER = " AND m.principal_id = %(person)s AND m.removed_seq IS NULL AND m.role
 _KEPT = (
     f"WITH kept AS MATERIALIZED (SELECT (p.state <> 'open')::int AS rank, r.org_id, {_FACTS}"
     f" FROM hub.org_member m JOIN hub.core_repo r ON r.org_id = m.org_id{_RELEASE}{_MEMBER}),"
-    " page AS (SELECT * FROM kept WHERE (rank, org_id) > (%(rank)s, %(id)s) ORDER BY rank, org_id LIMIT %(limit)s)"
-    " SELECT counted.total, page.* FROM (SELECT count(*) AS total FROM kept) counted LEFT JOIN page ON true"
-    " ORDER BY page.rank, page.org_id"
+    " page AS (SELECT rank, org_id, repo_id, full_name, number, is_open, head_sha, base_sha, is_own FROM kept"
+    " WHERE (rank, org_id) > (%(rank)s, %(id)s) ORDER BY rank, org_id LIMIT %(limit)s)"
+    " SELECT counted.total, page.rank, page.org_id, page.repo_id, page.full_name, page.number, page.is_open,"
+    " page.head_sha, page.base_sha, page.is_own"
+    " FROM (SELECT count(*) AS total FROM kept) counted LEFT JOIN page ON true ORDER BY page.rank, page.org_id"
 )
 """`_PULL` in every organization of the person that keeps the release (`org_member_principal`, then the indexes of
 `_PULL` per organization): their number and a page behind the cursor, those where it is open first."""

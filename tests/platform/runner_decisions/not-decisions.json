@@ -204,6 +204,7 @@
       "RETRY_S": "transport"
     },
     "agent_runner.ci.measuring_program": {
+      "READY_LIMIT_S": "transport",
       "RESERVE_S": "transport"
     },
     "agent_runner.ci.placed": {

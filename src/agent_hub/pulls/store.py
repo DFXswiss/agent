@@ -702,19 +702,23 @@ def write_branch(
     kept head and chain as they were (`delivered_pushes`), or another read's head - and the answer names another head
     than the row, or no branch, it may be the state before that move: it writes nothing, so it never sets the head back
     (`BranchWritten.older`; the caller reads the branch again, follow-up of #4731, #4777 and #4838). A branch `known`
-    has no entry for was not listed then, and may have been listed again and pushed since: it counts as moved. No time
+    has no entry for was not listed then, and may have been listed again and pushed since: it counts as moved, and so
+    does one unlisted and listed again since (`listed_at`), whose pushes in between left no trace in its row (follow-up
+    of #5195). Beside a hub of the version before the count, which neither counts nor compares it, a push that leaves
+    the head and the chain as they were is missed until a read of the branch that began after that hub's last write
+    (ADR-695; follow-up of #5025). No time
     decides this: `hub.core_branch.read_at` also moves with every check of the stored head, and after a push whose
     delivery was lost such checks would have refused each answer that names the new head. An answer that names the
     stored head writes its checks under their own order (`_write_checks`), and the row's time never goes back. Without
     `known` nothing is compared."""
     outdated: frozenset[int] = frozenset()
     row = connection.execute(
-        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, delivered_pushes, lists_sha FROM hub.core_branch"
-        " WHERE repo_id = %s AND name = %s FOR UPDATE",
+        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, delivered_pushes, listed_at, lists_sha"
+        " FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
     ).fetchone()
     # a branch `known` lacks was not listed when GitHub was asked: it may have been listed again and pushed since
-    moved_since = row is not None and known is not None and known.get(branch.name) != (row[0], *row[3:6])
+    moved_since = row is not None and known is not None and known.get(branch.name) != (row[0], *row[3:7])
     if row is not None and moved_since and row[0] != branch.head_sha:
         return BranchWritten(False, outdated, older=True)
     if branch.head_sha is None:
@@ -730,7 +734,7 @@ def write_branch(
         " read_at = GREATEST(read_at, %s) WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
-    listed = row is not None and row[6] != branch.head_sha
+    listed = row is not None and row[7] != branch.head_sha
     changed = (before or ()) != (branch.head_sha, ci, counts) or checks
     return BranchWritten(changed, outdated, listed=listed, waits=waits)
 
@@ -873,7 +877,9 @@ def _stored(records: bool) -> str:
         + _BEHIND
         + " LIMIT 1) IS NULL ELSE false END,"
         " CASE WHEN p.state = 'open' AND s.stopped AND p.ci IN ('failure', 'pending') THEN (SELECT"
-        " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion))" + _COUNTED + ") END"
+        " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion, c.completed_at))"
+        + _COUNTED
+        + ") END"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT ARRAY(SELECT e.name FROM hub.core_pull_facts f"
         f" CROSS JOIN LATERAL jsonb_array_elements_text(f.facts -> '{leftovers.KEY}') e (name)"
         " WHERE p.state = 'open' AND f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
@@ -910,7 +916,10 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
         values[-2] = tuple(values[-2])  # own
         stored = Stored(*values)
         if checks is not None:
-            judged = frozenset(derive.CheckRow(*check) for check in checks)
+            judged = frozenset(
+                derive.CheckRow(kind, workflow, name, run, result, ended and datetime.fromisoformat(ended))
+                for kind, workflow, name, run, result, ended in checks
+            )
             stored = replace(stored, superseded_by=derive.superseding(stored.ci, judged), judged=judged)
         found[pull] = stored
     return found
@@ -922,9 +931,11 @@ class Seen:
     may be the one of that moment, so it is written as current only while the base did not move since (`moved`)."""
 
     branches: dict[str, tuple[Any, ...]]
-    """The listed branches: the kept head, the head the newest delivered push left, since when the chain of the pushes
-    is unbroken and how many pushes the hub took. Every move the hub learns of changes one of them, also a forced push
-    back to an earlier head and a push forward to the kept head again."""
+    """Every branch the hub listed once: the kept head, the head the newest delivered push left, since when the chain
+    of the pushes is unbroken, how many pushes the hub took, since when it is listed and since when no more (None while
+    it is listed). Every move of a listed branch the hub learns of changes one of the first four, also a forced push
+    back to an earlier head and a push forward to the kept head again; the last two change whenever it is listed or
+    unlisted, so a whole cycle of both shows as well (follow-up of #5195)."""
     pull: tuple[Any, ...] | None
     """The stored pull request: its base, whether its merge state is current and `changed_at`, one of which every push
     to an unlisted base changes (`handoff._push`); None for one the hub did not know."""
@@ -932,28 +943,38 @@ class Seen:
     def moved(self, now: Seen, base: str) -> bool:
         """Whether the base may have moved between this and `now`, read under the locks of the write. Of an unlisted
         base any change of the pull request counts, and so does one the hub did not know, whose pushes left no trace:
-        the read is repeated, never trusted."""
-        if base in self.branches and base in now.branches:
-            return self.branches[base] != now.branches[base]
+        the read is repeated, never trusted. So is the read of a base listed or unlisted in between, also of one that
+        is by now as it was: a push meanwhile may have changed only what this did not see (follow-ups of #5025 and
+        #5195)."""
+        branch = self.branches.get(base)
+        if branch != now.branches.get(base):
+            return True
+        if branch is not None and branch[-1] is None:
+            return False  # listed all the time
         return self.pull is None or self.pull != now.pull
 
 
 def tips(connection: Any, repo: Repo) -> dict[str, tuple[Any, ...]]:
-    """What the hub knows of each listed branch now, before a read asks GitHub (`Seen.branches`): the kept head, the
-    head the newest delivered push left, since when the chain of the pushes is unbroken and how many pushes the hub
-    took for it. A check changes none of them (one statement by the unique key of `hub.core_branch`; no lock)."""
+    """What the hub knows of each listed branch now, before a read of the branches asks GitHub (`write_branch`): the
+    kept head, the head the newest delivered push left, since when the chain of the pushes is unbroken, how many pushes
+    the hub took for it and since when it is listed. A check changes none of them (`_branches`)."""
+    return {name: values[:-1] for name, values in _branches(connection, repo).items() if values[-1] is None}
+
+
+def _branches(connection: Any, repo: Repo) -> dict[str, tuple[Any, ...]]:
+    """`Seen.branches` of the repository now (one statement by the unique key of `hub.core_branch`; no lock)."""
     rows = connection.execute(
-        "SELECT name, head_sha, pushed_sha, linear_since, delivered_pushes FROM hub.core_branch"
-        " WHERE repo_id = %s AND unlisted_at IS NULL",
+        "SELECT name, head_sha, pushed_sha, linear_since, delivered_pushes, listed_at, unlisted_at"
+        " FROM hub.core_branch WHERE repo_id = %s",
         (repo.id,),
     ).fetchall()
     return {row[0]: tuple(row[1:]) for row in rows}
 
 
 def seen(connection: Any, repo: Repo, number: int) -> Seen:
-    """The bases of the repository as the hub knows them now (`tips`), for the read of the pull request `number` (one
-    statement more by the unique key of `hub.core_pull`; no lock)."""
-    branches = tips(connection, repo)
+    """The bases of the repository as the hub knows them now (`_branches`), for the read of the pull request `number`
+    (one statement more by the unique key of `hub.core_pull`; no lock)."""
+    branches = _branches(connection, repo)
     pull = connection.execute(
         "SELECT base, mergeable_current, changed_at FROM hub.core_pull WHERE repo_id = %s AND number = %s",
         (repo.id, number),
@@ -1055,9 +1076,9 @@ def runs(
 @dataclass(frozen=True)
 class Written:
     """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, whether the
-    pull request is new, ended or open again (`moved`), and the CI it stored (None when it wrote nothing); and whether a
-    delivery wrote the row after the read began, so the read wrote nothing and must be read again (`refused`), or a
-    check waits for the next read (`waits`, `_write_checks`)."""
+    pull request is new, ended or open again or has a new title that names a task (`moved`), and the CI it stored (None
+    when it wrote nothing); and whether a delivery wrote the row after the read began, so the read wrote nothing and
+    must be read again (`refused`), or a check waits for the next read (`waits`, `_write_checks`)."""
 
     changed: bool
     pending: bool
@@ -1463,7 +1484,9 @@ def write_pull(
     # an answer the base moved under is asked again like one GitHub still computes
     unanswered = mergeable_unanswered(pull) or (moved and pull.state == "open")
     another_state = before is None or before["state"] != pull.state
-    return Written(answered or checks or reviews, unanswered, moved=another_state, ci=ci, waits=waits)
+    # a title that names a task may tie a link of it to the pull request (`held.TIE`)
+    moved_links = another_state or linked is not None
+    return Written(answered or checks or reviews, unanswered, moved=moved_links, ci=ci, waits=waits)
 
 
 _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})

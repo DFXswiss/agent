@@ -186,6 +186,9 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   After `not_core` the review stays a comment, as in every repository that is no listed, coordinated core repository.
   After `not_kept` it stays a comment only while `records_decide` is off; while it is on the hub counts no review comment there, so once the hub has read the pull request a new review subagent gives the verdict with its record again, since a second verdict of the same session at the same head is the `duplicate` of its first.
 - A refusal is about the facts the session named: `rejected` with `params_invalid` and its reason, besides the reasons of the section "Shapes", `review_facts`, `finding`, `stale_head`, `not_reviewer` and `no_change_yet`, so the session corrects them.
+  `not_reviewer` stands until the hub knows the task's link, which it learns only when the device has reported the end of the operation that made it, such as `github.get_pull_request` (`POST /v1/device/pr-involvement`).
+  While that report is on its way the runner words the reason so: do not read the pull request again, give the same verdict again in a few minutes.
+  The check is the same, and a verdict without a link still counts for nothing.
   `no_change_yet` refuses the record of either run for a head that changes no file against its base, by the reader's count for exactly that head or by the kept facts of auto-merge for its head and base, which stand against a count only when they are newer (`agent_hub.pulls.unchanged`): there is nothing a review could pass.
   The form allows 100 findings, so the hub refuses more than 50 with its own reason instead of a malformed registration.
 - The same verdict given again under a new operation ID (the runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first: the hub decides the record after the dedupe slot, so it never answers `review_recorded` for it.
@@ -945,6 +948,7 @@ Every switch stays off until the one activation turns them on together; no step 
   An admin's local agent and hosted orchestrator may give that start on the admin's order, and a session never does.
   An admin of the organization starts checks in every workgroup of it that is not archived.
   The action serves a pull request outside the core repositories from its row as well, in the workgroup whose session created it, else in that of the row's task (`other_workgroup` in another one).
+  While the hub knows no creating session, an admin of the organization starts them in the workgroup they name, and the CI controller compares it with the one that bears the run.
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.
   On a draft without `ci` a release head starts no check by itself, and there the action still starts the light checks it names.
   The comment command keeps working until the activation.
@@ -1097,6 +1101,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head in no class therefore waits for a person until #2550 lifts the class.
   Unlike a core pull request, an auto-merge class a pull request declares is never confirmed by its records outside the core repositories, so the assessment is that of a core pull request without a confirmed class, not exactly the same.
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
+  Only green checks start a build, so for such a head the hub's read itself keeps `held:no_checks` on the row, without a build and without a further call to GitHub, once the head is open, no draft, mergeable and reviewed without a merge blocker (`outside_merge.unchecked`, #5207).
+  The page names that reason right after the read, and the read that finds a check takes it back.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).

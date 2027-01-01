@@ -3308,6 +3308,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "files_unread",
                         "heavy_rows",
                         "summary_missing",
                         "ready_writer_unavailable",
@@ -4956,6 +4957,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "workspace": [{"type": "string", "enum": ["git", "git_unsaved", "unknown"]}],
             "terminal": [{"type": "boolean"}],
+            "attaches": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
         },
         "required": ["workspace", "terminal"],
     },

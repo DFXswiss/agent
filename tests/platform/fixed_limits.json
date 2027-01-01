@@ -1457,9 +1457,13 @@
   "src/agent_hub/notifications/routes.py": {
    "LIST_MAX": "page"
   },
+  "src/agent_hub/notifications/signals.py": {
+   "LAPS_MAX": "retry"
+  },
   "src/agent_hub/notifications/steps.py": {
    "MAX_ATTEMPTS": "retry",
-   "OFFLINE_LIMIT": "time"
+   "OFFLINE_LIMIT": "time",
+   "READ_ROWS_MAX": "page"
   },
   "src/agent_hub/notifications/view.py": {
    "SEQ_MAX": "integer"
@@ -1662,6 +1666,7 @@
   },
   "src/agent_hub/prflow/plan.py": {
    "LIMITED_TRIES": "retry",
+   "RERUNS_LIMIT": "answer",
    "STATUS_LIMIT": "external",
    "UNSENT_WAIT_MAX": "time"
   },
@@ -2002,7 +2007,6 @@
    "TASKS_MAX": "page"
   },
   "src/agent_hub/sessions/work.py": {
-   "OPERATIONS_MAX": "page",
    "WAITS_MAX": "answer"
   },
   "src/agent_hub/sessions/work_cap.py": {
@@ -2413,7 +2417,8 @@
    "MAX_ROWS": "answer"
   },
   "src/agent_runner/ci/measuring_program.py": {
-   "LINE_MAX": "size"
+   "LINE_MAX": "size",
+   "READY_LIMIT_S": "time"
   },
   "src/agent_runner/ci/placed.py": {
    "RESULT_MAX": "size",
@@ -6731,6 +6736,9 @@
   "contracts/audit/session.pr_resealed.json": {
    "/properties/epoch/maximum": "integer"
   },
+  "contracts/audit/session.rest.json": {
+   "/properties/attaches/maximum": "integer"
+  },
   "contracts/audit/session.stopped_early.json": {
    "/properties/rule/maximum": "integer",
    "/properties/turn/maximum": "integer"
@@ -7031,6 +7039,7 @@
    "/oneOf/0/properties/status/maximum": "external"
   },
   "contracts/guest/session-context-export.request.json": {
+   "/properties/trees/items/properties/executable/maxItems": "answer",
    "/properties/trees/items/properties/files/maxProperties": "answer",
    "/properties/trees/maxItems": "answer"
   },
@@ -7429,6 +7438,7 @@
    "/$defs/body_audit/oneOf/39/properties/detail/properties/rule/maximum": "integer",
    "/$defs/body_audit/oneOf/39/properties/detail/properties/turn/maximum": "integer",
    "/$defs/body_audit/oneOf/40/properties/detail/properties/rule/maximum": "integer",
+   "/$defs/body_audit/oneOf/41/properties/detail/properties/attaches/maximum": "integer",
    "/$defs/body_audit/oneOf/42/properties/detail/properties/hosts/maximum": "answer",
    "/$defs/body_audit/oneOf/43/properties/detail/properties/count/maximum": "answer",
    "/$defs/body_audit/oneOf/44/properties/detail/properties/recipients/maximum": "answer",

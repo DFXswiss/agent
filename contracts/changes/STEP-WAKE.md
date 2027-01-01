@@ -19,4 +19,6 @@ All changes are additive (ADR-027 section 3).
 - The outbox item `operation_transition` with `succeeded` or `failed` is accepted for an operation the hub itself ended `expired` with `timeout`, and replaces that state; before, it was refused.
   Not for `mac.request`, and not for an operation a device reported `expired`.
 - The ping of a subagent's turn end the hub found itself has an ID the runner does not derive; a current runner keeps one ping for that end and sends `ping.delivered` for both IDs, an older one keeps two pings.
+- Before the hub gives up a wake it also reads what every runner reports already: a `session_transition` `working` with the reason `platform_prompt` and the audit `read.session.get_operation` or `read.session.get_subagent_result` of that step.
+  After such a turn without that read it lists one more ping of the same end under another ID.
 - No runner needs a new version.
