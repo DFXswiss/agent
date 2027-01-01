@@ -46,6 +46,7 @@ SPEC_SSE_FRAMES = (
     " pr_links"  # contracts/changes/PULLS-LINKS-FRAME.md: the stored lists or figures of a workgroup's links changed
     " direct_message"  # ADR-1050 C6: a new direct message of a conversation
     " ci_waits"  # contracts/changes/CI-WAITS.md: the checks of a task that wait for a device changed
+    " platform_operations"  # ADR-4753: an item of the operations page changed or was measured again
     " org"  # ADR-2813: the unique name of an organization changed
     " platform_alerts"  # ADR-4754: the hub evaluated the platform's alert rules
     " platform_ops_sources"  # ADR-4755: the operations sources or the news of their results changed

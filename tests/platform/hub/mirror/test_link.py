@@ -18,6 +18,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.automerge import asked as merge_asked
 from agent_hub.automerge import heads, hubdecide
 from agent_hub.config import HubConfig
 from agent_hub.dfx_app import shared
@@ -47,11 +48,14 @@ NOW = dfx_app.NOW
 def clean() -> Iterator[None]:
     """What the tests set in the memory of this process is gone after each."""
     told.TOLD.clear()
+    merge_asked.ASKED.clear()
     yield
     told.relay(None)
     heads.relay(None)
+    merge_asked.relay(None)
     queue.relay(None)
     told.TOLD.clear()
+    merge_asked.ASKED.clear()
     shared.before_use(None)
     shared.configure(None)
     reconciler.reset()
@@ -73,6 +77,7 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     names: list[str] = []
     monkeypatch.setattr(told, "wake", lambda name, after=0.0: names.append(name))
     monkeypatch.setattr(hubdecide, "wake", lambda name, after=0.0: names.append(name))
+    monkeypatch.setattr(merge_asked, "wake", names.append)
     return names
 
 
@@ -126,6 +131,53 @@ def test_the_hub_decides_again_what_the_mirror_process_found_changed(
     for text in texts:
         hub.take(text)
     assert asked == [{"repo": REPO}, {"repo": ORG}]
+
+
+def kept() -> list[tuple[merge_asked.Key, frozenset[UUID]]]:
+    """What the job `automerge.merge_after` is asked for now, the oldest first; the queue is empty after it."""
+    found = []
+    while (item := merge_asked.ASKED.take()) is not None:
+        found.append(item)
+    return found
+
+
+def test_the_hub_stores_the_merge_level_of_what_the_mirror_process_found_changed(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], woken: list[str]
+) -> None:
+    """The events of the reconciliation, the projector and the ledger ask in the mirror process, which has no job for
+    it: nothing is kept there, and the hub gets every key as the event named it and wakes the job at once (KONZEPT
+    E-105)."""
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    pulls = [(REPO, number) for number in range(1, KEYS_PER_MESSAGE + 2)]
+    mirror.attach()
+    merge_asked.repos([REPO])
+    merge_asked.repos([])  # nothing to ask for: no message
+    merge_asked.pulls(pulls)
+    merge_asked.mirrored([(70, 7)])
+    merge_asked.linked("DFXswiss/API", 8)
+    merge_asked.task(REPO, ORG)
+    merge_asked.org(ORG, tell=True)
+    merge_asked.every()
+    mirror.detach()
+    texts = heard(writer, 8)
+    assert max(len(text) for text in texts) < bus.NOTIFY_LIMIT
+    for text in texts:
+        Link(context, MIRROR).take(text)  # a second mirror process stores nothing either
+    assert (kept(), woken) == ([], [])
+    for text in texts:
+        hub.take(text)
+    nobody: frozenset[UUID] = frozenset()
+    assert kept() == [
+        ((merge_asked.REPO, REPO), nobody),
+        *(((merge_asked.PULL, repo, number), nobody) for repo, number in pulls),
+        ((merge_asked.MIRRORED, 70, 7), nobody),
+        ((merge_asked.LINKED, "dfxswiss/api", 8), nobody),
+        ((merge_asked.TASK, REPO), frozenset({ORG})),
+        ((merge_asked.ORG, ORG), frozenset({ORG})),
+        ((merge_asked.EVERY,), nobody),
+    ]
+    assert woken == [merge_asked.JOB] * 8
 
 
 def test_the_hub_reads_a_repository_the_mirror_process_asks_for(
@@ -215,7 +267,8 @@ def test_a_process_that_connects_asks_for_the_quota_and_the_hub_looks_at_everyth
         mirror.connected(own)
         assert woken == []
         hub.connected(own)
-        assert set(woken) >= {told.JOB, hubdecide.JOB}
+        assert set(woken) >= {told.JOB, hubdecide.JOB, merge_asked.JOB}
+        assert kept() == [((merge_asked.EVERY,), frozenset())]
         texts = heard(writer, 2)
         assert [json.loads(text)["k"] for text in texts] == ["hello", "hello"]
         hub.tick(own)

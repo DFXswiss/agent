@@ -520,6 +520,17 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   with three or more waiting at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
+- Metric: `agent_hub_start_undecided_seconds` (the longest time a start of a session was without a decision of the hub, the worst of the last 4 minutes, measured every 5 seconds: `order` for a child on a device without its access order, `placement` for a main session the scheduler's worker has not judged yet;
+  a session that waits for a named reason counts in neither; both lines always, 0 without such a start; hub textfile, `agent_hub.sessions.start_figures`)
+  - Type: gauge
+  - Labels: `kind`
+- Metric: `agent_hub_access_pending_due` (the rows of `hub.access_pending` a drain would take now) / `agent_hub_access_pending_oldest_seconds` (the time since the newest request of the oldest of them) / `agent_hub_access_pending_still_seconds` (how long rows have been due while the hub process closed none; hub textfile, `agent_hub.models.pending_figures`, ADR-818 section 6)
+  - Type: gauge / gauge / gauge
+  - Labels: none
+- Metric: `agent_hub_wait_seconds` (the longest wait of the hub's own work in the database that its watch kept in the last 2 minutes: `lock` for a lock of which a wait or the holder's transaction took longer than 3 seconds, `queue` for the queue of the access decisions while it closed nothing for 30 seconds; both lines always, 0 without a wait; hub textfile, `agent_hub.db.lockwatch`);
+  the watch looks every 2 seconds in a thread and on a connection of its own and keeps in `hub.hub_wait` which work held the lock, how long, in which state and at which place of the code, a ring of 2,000 rows
+  - Type: gauge
+  - Labels: `kind`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
   - Type: gauge / counter
   - Labels: `urgency` (`low`, `normal`, `high`; a line for each, 0 without a hold)
@@ -1064,6 +1075,12 @@ The rules:
 - Rule: `agent-hub-device-prompts-late` (warning)
   - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready got its prompt late or not yet; the operator looks at the runner process of the device, not at the load of the machine
   - For: 2m
+- Rule: `agent-hub-start-undecided` (critical, ADR-818 section 6)
+  - Expression (sketch): `max by (server, kind) (agent_hub_start_undecided_seconds) > 10` - the start of a session was without a decision of the hub for more than 10 seconds; the log lines `first_start.*` (`kind="order"`) and `reschedule.held` / `reschedule.failed` (`kind="placement"`) name the session and what stopped it
+  - For: 0m
+- Rule: `agent-hub-access-queue-still` (warning, ADR-818 section 6)
+  - Expression (sketch): `max by (server) (agent_hub_access_pending_still_seconds) > 180` - access decisions have been due for more than 3 minutes while none was closed; the log line `access.pending_drained` names the rows, those left behind a held lock and the longest decision of each drain
+  - For: 0m
 - Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
   - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
   - For: 0m
@@ -1566,11 +1583,11 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   A counter that is lower than before restarted with its process, so its new value counts as growth, as in `increase()`.
 - The hub samples once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
-**The rules the hub evaluates (33).**
+**The rules the hub evaluates (35).**
 
 | Rules | Input in the hub |
 |---|---|
-| the 30 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
+| the 32 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
 | `agent-runner-hub-disconnected` | the connection of each active platform device |
 | `agent-runner-vm-broken` | the VMs set aside in the newest samples of a device |
 | `agent-runner-vm-memory` | the memory alarms of a VM's newest sample |
@@ -1612,3 +1629,140 @@ An audit row `runner.alert` marks only the beginning of a condition and never it
   errors (Grafana HTTP API), queries return series for device, VM and session of a running E2E task; the web
   shows the same values as the hub API (the device on its card on the page Devices with its VMs and sessions below it,
   ADR-760).
+
+## 8. The operations page
+
+The page `/platform/operations` shows a platform admin the state of every item the hub knows at a glance (ADR-4753).
+It adds no measurement of its own: each state is the one this document or an existing rule defines already.
+
+### 8.1 The row contract
+
+Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), written only through `agent_hub.ops.store.write`.
+
+- `key`: `<kind>` where the kind has exactly one item, otherwise `<kind>:<ref>`
+- `kind`: what the item is; each writer owns its kinds and no two writers share one
+- `ref`: the ID of the item within its kind; null where the kind has one item
+- `name`: the item's own name; null where the kind names it
+- `state`: a code of the kind
+- `colour`: `green` only for fresh good data, `yellow` for a state that limits, `red` for a bad one, `grey` for missing or old data
+- `value`: the few figures shown beside the state; they stay the same while nothing changed, so they hold no duration and no time of the measurement
+- `measured_at` and `stale_at`: when the state was measured and until when it holds; both are required for every colour but grey
+- `changed_at`: since when the item has this state and colour; `write` keeps it
+
+A writer hands over all items of its kinds in every pass: an owned row that is not among them is removed.
+Which items exist lives only in the database.
+A migration, a configuration file or a test of the repository never names a real one.
+
+### 8.2 The kinds the hub writes itself
+
+| Kind | State and colour | `value` | Holds |
+|---|---|---|---|
+| `device` | `online` green; `paused`, `restricted` yellow; `offline` red (§1.2) | `reasons`, `number` for one of several equal names, `last_seen_at` while offline | 60 s |
+| `hub` | `ok` green | `version`, `commit` | 60 s |
+| `database` | `ok` green | - | 60 s |
+| `volume` | `ok` green; `warning` above 0.8 yellow; `critical` above 0.9 red; `unknown`, `not_measured` grey | `used_percent` | 60 s |
+| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s after the read of its status file |
+| `subscriptions` | `ok` green; `waiting` yellow; `unknown`, `not_measured` grey | `waiting`, the number alone | 300 s after the count |
+| `log_access` | `ok` green; `failed` red; `not_measured` grey | - | 660 s |
+| `hub_env` | state and colour of the worst stored result of a registered hub environment (§6.4) | `result`, which one decided, unless all are green | as long as that result; all green: until the first of them ends |
+| `live_tests` | state and colour of the stored result of registered live tests (§6.4) | - | as long as that result |
+| `alert` | `firing`, one item per firing series of an alert rule (§6.5): critical red, warning yellow | `since`, `labels`, `device_name`, `more` where more series fire than the hub lists | 150 s after the evaluation |
+| `alerts` | evaluation: `ok` green while every rule the hub measures was judged and nothing fires; `not_judged`, `unknown` grey | `elsewhere`; `not_judged` and `rules` in the state `not_judged` | 150 s after the evaluation |
+
+`not_measured` is a source the hub is not configured for.
+A database that does not answer stores nothing, so every item turns grey when its time ends.
+The job `ops.collect` writes all of them but `log_access`, `hub_env`, `live_tests`, `alert` and `alerts` every 15 seconds; the job `ops.log_access` asks the log store every 300 seconds with one query that reads no log line.
+The row `summary` holds the number of items, in total and per colour; `write` renews it in the same transaction.
+
+The job `ops.sources` writes one item per live source of `hub.ops_source` from the stored rows of `hub.ops_report` (`agent_hub.ops.sources`); it asks no source.
+
+- The worst result decides the line, in the order red, yellow, grey, green, and of equal ones the first in the order of the sources page.
+  So a source with a missing or an old result is grey, or worse, and never green.
+- The line is as old as the result that decided it; a green line is as old as the oldest of its results.
+- A result a reporter dated ahead of the hub's clock counts from its arrival, here too.
+- A retired source loses its row with the next pass.
+- The line leads to `/platform/operations/sources`, which shows every result of the source with its values.
+
+The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows of `hub.alert_state` (`agent_hub.ops.alerts`); it judges no rule.
+
+- `ref` is the rule and `name` its title in the hub's catalogue; the page puts both into the reader's language.
+- The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
+- `alerts` is green only while the last evaluation holds, judged every rule the hub measures and found nothing that fires.
+  It is `unknown` when the hub never evaluated and when the last evaluation has ended.
+  It is `not_judged` while the evaluation holds and a rule the hub measures has a listed row that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
+  Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many measured rules that are (`not_judged`, `rules`).
+  A rule whose missing series means that all is well by its expression is stored as in order by the evaluation and is none of them.
+  While an alert fires and every measured rule was judged, the row is absent: the alerts speak for themselves.
+- A rule without a measure in the hub is measured by a device or by the monitoring of the CI and is `no_data` in the hub for good (§6.5).
+  It decides nothing about the line, whatever its reason says; the catalogue decides which rules these are.
+  The line does not hide them: `value.elsewhere` is their number in every state of the line, and the page shows it as a note, also at a green line.
+- An alert whose evaluation has ended stays in grey, as the last known one.
+- Which rules were not judged, and the pending ones, stand only on `/platform/alerts`, to which both kinds lead.
+
+A further writer adds its own kind and states.
+The page shows a kind or a state it has no word for with a neutral word, never the code.
+
+### 8.3 Old data is never green
+
+- Every pass turns each expired row of any writer grey and counts it as grey, and a pass is due at the moment the next row expires.
+- Every reader of the table applies `stale_at`.
+  The route serves a row whose `stale_at` has passed grey, orders it among the grey ones, and leaves the summary out once it is old, so also a stopped job leaves no green behind.
+- The page turns a row it shows grey at its `stale_at` on the hub's clock; the agent tool prints the answer of the moment.
+
+Comparing a stored time with the clock is no computation of a state at request time (KONZEPT E-101): the state, its end, the order and the numbers are stored.
+
+### 8.4 The event
+
+A pass that wrote anything sends the frame `platform_operations` without content to every person with a live platform role, after the commit, once per pass and person.
+It wrote something when an item appeared, left or changed its name, state, colour or figures, and when it renewed a measurement, which moves its `stale_at`.
+So new times reach an open page by the event as well, and the page never asks at an interval.
+A row that says the same as before and would hold less than ten seconds longer stays as it is, so passes that follow each other quickly send nothing.
+
+A change the hub learns of wakes the collection after its own commit, so it reaches an open page in under a second (KONZEPT E-105):
+
+- a device that connects, closes its connection or reports another capacity (the signals `device.presence` and `device.capacity`)
+- a device whose newest sample says for the first time that it is not reachable, or that it is again (the signal `device.reachable`)
+- an operator's change of a device and an enrolment
+- a device that a production release closes or opens again: the command runs outside the hub's process and tells every hub process by a notification of its own transaction on the channel `hub_job_wake` (`agent_hub.stream.bus.wake_job`)
+- another number of waiting subscriptions: each of these wakes the count `health.subscription_state` (`agent_hub.health.signals`), and a new number wakes the collection
+  - a stored report of what the organization's subscription needs, of its reading or of a failed measurement, and the failure the hub names when no device reported in time
+  - a block by the provider and its end
+  - a written record or use, an entry of a log and a decision about the access of sessions
+
+The job `ops.sources` has wakes of its own: every stored report, every pass of `ops.probe` that stored or ended a result, and a source that is registered or retired (`agent_hub.opssources.store.announce`).
+It also runs at the moment the first of its items ends, and every 60 seconds as the safety net.
+How fast a source itself is noticed is the matter of its probe and its reports ([ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md)).
+
+Every stored evaluation of the alert rules wakes the job `ops.alerts`, which also runs at the moment the last evaluation ends, and every 60 seconds as the safety net.
+How fast an alert itself is noticed is the matter of the evaluation, once a minute (§6.5).
+
+Wakes that follow each other closely are one pass: two passes of the count, two of the collection, two of the sources and two of the alerts begin at least 0.4 seconds apart.
+So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
+
+How many frames a person gets follows from that:
+
+- while nothing changes, about five a minute: the pass every 15 seconds renews the measurements, and every evaluation of the alert rules, once a minute, renews its lines
+- with wakes in between, renewals add up to six a minute for the collection, four for the read of the backup's status file and six for the count of the subscriptions, since each source renews its rows at most every ten seconds: at most sixteen a minute, beside the one of the alert rules
+- one more for every pass that found a change, and one for every query at the log store (every 300 seconds)
+- with registered sources, at most one more for every pass of the probe (every 60 seconds) and for every report, and one at the end of a result
+
+The interval of 15 seconds only renews the measurements and samples the data volume.
+Four things reach the page no faster than the hub can notice them:
+
+- Silence of a device: a device that stops without closing its connection, such as one without power or network.
+  - Delay: up to 35 seconds: a device counts as online for 30 seconds after its last heartbeat (`AGENT_HUB_DEVICE_ONLINE_SECONDS`), and the job `stream.presence_expire` looks every 5 seconds; what it finds is an event and arrives in under a second
+  - Why no event: nothing happens at the hub; only its own clock says that a heartbeat is missing
+  - Fastest way that remains: a shorter window or a shorter interval of that job; a shorter window would show a device as offline after one late heartbeat
+- Log access: the log store outside the hub.
+  - Delay: up to 300 seconds, plus at most 20 seconds of the query itself
+  - Why no event: a store that is down, or refuses the login, sends nothing, and its interface answers queries only; the hub learns of the failure by asking
+  - Fastest way that remains: a shorter interval, at the price of more queries at the store
+  - Kept: each change is the audit row `ops.log_access` with the new and the replaced state
+- Data volume: the file system of the hub's host.
+  - Delay: up to 15 seconds
+  - Why no event: a file system reports its fill level only when it is asked
+  - Fastest way that remains: a shorter interval; the fill level moves slowly, so 15 seconds lose nothing
+- Backup: the status file that the backup script writes on the host.
+  - Delay: up to 15 seconds, the interval of `health.backup_state`; a new state then wakes the collection
+  - Why no event: the script runs outside the hub without a connection to it, and the directory is a read-only mount, across which a change of a file is not reliably announced
+  - Fastest way that remains: a shorter interval of that read, or a script that reports its end to the hub itself, which would need a way in and a credential on the host of the backup

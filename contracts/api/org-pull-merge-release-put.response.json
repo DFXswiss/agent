@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-merge-release-put.response.json",
+  "title": "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release response",
+  "description": "Body of a successful response to PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release: the answer of GET after the change.",
+  "$ref": "objects.json#/$defs/merge_release_pull"
+}

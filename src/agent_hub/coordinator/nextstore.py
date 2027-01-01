@@ -6,10 +6,13 @@ Every `INTERVAL_SECONDS` it works out what happens next on each open pull reques
 (`agent_hub.pulls.every`), in one row with the facts the list and the figures of the page take
 (`agent_hub.pulls.shown`). `hub.core_pull_next`, where the release before stored it, is no longer written or read: a
 hub of that release still writes it during a deployment, and its answer must never stand beside newer facts. At its
-end it settles the figures of each organization with an overview setting. The request reads those rows and works out
-nothing. The answer changes with the coordinator's state, the sessions, the operations, the checks and the merge
-requests of a pull request, and with the time alone (a wait whose bound passed), so a pass looks at all of them instead
-of following each write.
+end it settles the figures of each organization with an overview setting. Beside them it stores by which level Review 2
+follows the merge of each (`hub.core_pull_merge_after`, ADR-1153, `agent_hub.automerge.mergereleases.store`), only as a
+safety net: the job `automerge.merge_after` stores that at once after each event that changes it
+(`agent_hub.automerge.asked`), and a change this pass finds that no event asked for is logged as a defect of that path
+(KONZEPT E-105). The request reads those rows and works out nothing. The answer changes with the
+coordinator's state, the sessions, the operations, the checks and the merge requests of a pull request, and with the
+time alone (a wait whose bound passed), so a pass looks at all of them instead of following each write.
 
 A pass goes through the pull requests in pages of `PAGE`, each in a transaction of its own, so it holds nothing a
 request needs for longer than one page (ADR-1191 section 3). The transaction is `REPEATABLE READ`, so the facts and the
@@ -35,23 +38,29 @@ After the core repositories a pass takes the open pull requests of the other rep
 time changes such an answer, so it takes only those that changed or were last worked out `shown.AGE_SECONDS` ago
 (`shown.DUE`), at most `COVERED_MAX` of them a pass. The pull requests the platform created in any other repository are
 among them (ADR-4675), and one GitHub did not answer for has that as its step.
+
+A save of an organization's setting does not wait for the next pass: it wakes `SAVED_JOB` after its commit (`saved`),
+which settles that organization alone by what the last pass worked out (`settle_saved`, `LAST`) and sends the frame
+`pulls`, so the page reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105).
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any, LiteralString
+from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
 import psycopg
 
 from agent_hub import features
+from agent_hub.automerge import asked, mergereleases
 from agent_hub.db.pool import transaction
-from agent_hub.jobs import Job
+from agent_hub.jobs import Job, wake
 from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, overview, shown
 from agent_hub.pulls.covered import created as covered_created
@@ -87,9 +96,10 @@ request that was worked out, changed or not (`shown.settle`)."""
 
 
 def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, records: bool) -> Kept:
-    """Work out and store the answers and the facts of `pulls` as they stand at `now`; one that is no longer open is not
-    worked out. `records` is the switch `records_decide` (`review_source.params`). The caller holds the lock of their
-    organizations and gives one snapshot (`_written`)."""
+    """Work out and store the answers and the facts of `pulls` as they stand at `now`, and by which level Review 2
+    follows the merge of each (`mergereleases.store`); one that is no longer open is not worked out. `records` is the
+    switch `records_decide` (`review_source.params`). The caller holds the lock of their organizations and gives one
+    snapshot (`_written`)."""
     facts = shown.facts(connection, pulls, records=records, now=now)
     found = nextstep.read(connection, facts, now)
     steps = {
@@ -107,7 +117,16 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
         )
         for ident, item in facts.items()
     }
-    return shown.store(connection, facts, steps, now), set(facts)
+    changed = shown.store(connection, facts, steps, now)
+    lost = mergereleases.store(connection, sorted(facts), now)
+    if lost and asked.ASKED.idle():
+        LOG.warning(
+            "the merge level of %d pull requests changed and no event asked for it, a defect of the event path"
+            " (agent_hub.automerge.asked): first %s",
+            len(lost),
+            min(lost),
+        )
+    return {**changed, **lost}, set(facts)
 
 
 def keep_covered(connection: Connection, pulls: Sequence[UUID], now: datetime) -> Kept:
@@ -277,7 +296,106 @@ def run_job(context: Any) -> int:
                 worked[page[pull]].add(pull)
     for org in orgs:
         _settle(context, org, worked[org])
+    first = LAST[0] is None
+    LAST[0] = Pass(context.clock(), frozenset(pull for done in worked.values() for pull in done))
+    if first:
+        wake(SAVED_JOB)  # the saves before the first pass ended wait for it (`settle_saved`)
     return len(changed)
 
 
+class Pass(NamedTuple):
+    """What the last pass of `JOB` in this process that ended worked out: the core pull requests (`Kept`), and when it
+    ended."""
+
+    ended: datetime
+    worked: frozenset[UUID]
+
+
+LAST: list[Pass | None] = [None]
+"""The last pass of `JOB` in this process that ended, None before the first one; a pass that raised leaves the one
+before. Only `settle_saved` reads it (`shown.settle` with `after_save`)."""
+
+
 JOB = Job("coordinator.next_steps", INTERVAL_SECONDS, run_job)
+
+
+SAVED_JOB = "coordinator.saved_settings"
+"""The job that settles an organization right after its setting was saved (`saved`, `settle_saved`)."""
+
+
+class Saved:
+    """The organizations whose setting was saved since the last pass of `SAVED_JOB`, in the hub process only: one lost
+    with a restart costs the time until the next pass of `JOB`, which settles every organization."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._orgs: dict[UUID, None] = {}
+
+    def put(self, orgs: Iterable[UUID]) -> None:
+        """Note the organizations."""
+        with self._lock:
+            self._orgs.update(dict.fromkeys(orgs))
+
+    def take(self) -> list[UUID]:
+        """Every noted organization, which are forgotten."""
+        with self._lock:
+            found = list(self._orgs)
+            self._orgs.clear()
+        return found
+
+
+SAVED = Saved()
+"""The saved settings of the hub process."""
+
+
+def saved(org_id: UUID) -> None:
+    """The organization's setting was saved and committed: settle its figures now, not at the next pass of `JOB`
+    (CONTRIBUTING E-105). Called on any thread after the commit; it reads and writes nothing itself."""
+    SAVED.put([org_id])
+    wake(SAVED_JOB)
+
+
+def settle_saved(context: Any) -> int:
+    """One pass of `SAVED_JOB`: settle each noted organization by what the last pass of `JOB` worked out (`LAST`,
+    `shown.settle` with `after_save`) and tell its browsers (the frame `pulls`), so the page reads the saved setting
+    with its counts right after the save. A repository counts only when that pass worked out every open pull request of
+    it and none changed since; any other keeps what it had until a pass of `JOB` worked it out, and no time moves past
+    that pass's end (Review 1 of #4932). Before the first pass of this process ended it settles nothing: that pass
+    settles every organization, and the ones noted stay for the wake at its end. Where another hub holds the
+    organization through every attempt (`shown.Contended`), the organization is noted again and the job woken after
+    `PAUSE_SECONDS`, since the holder may have read its snapshot before the save; this ends when the holder's
+    transaction does. A lost connection notes every organization not
+    settled yet again for the next pass; any other failure is logged and leaves the organization to the next pass of
+    `JOB`. The number of organizations whose figures changed."""
+    changed, again = 0, []
+    last = LAST[0]
+    if last is None:
+        return 0  # they stay noted: the end of the first pass wakes the job again (`run_job`)
+    orgs = SAVED.take()
+    for index, org in enumerate(orgs):
+
+        def work(connection: Connection, org: UUID = org, last: Pass = last) -> bool:
+            return shown.settle(connection, org, last.ended, worked=last.worked, after_save=True)
+
+        try:
+            moved = _written(context, [org], work)
+        except shown.Contended:
+            again.append(org)
+            continue
+        except Exception as error:
+            if _lost(error):
+                SAVED.put([*again, *orgs[index:]])
+                raise  # the database, not the organization: the next pass tries again
+            LOG.exception("coordinator.saved_settings could not settle the figures of organization %s", org)
+            continue  # the next pass of `JOB` settles it
+        if moved:
+            changed += 1
+            frames.send([org])
+    if again:
+        SAVED.put(again)
+        wake(SAVED_JOB, after=PAUSE_SECONDS)
+    return changed
+
+
+SAVED_SETTINGS = Job(SAVED_JOB, INTERVAL_SECONDS, settle_saved, wakeable=True)
+"""Its interval only takes what a wake left behind; every save wakes it (`saved`)."""

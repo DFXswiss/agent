@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_doubles.ci.github import CiGitHub, Installation
 from agent_hub.ghmirror import cireports
 from agent_runner.ci import aggregate
-from agent_runner.ci.check_runs import FILE, Book, Creation, Place, Word, place_of
+from agent_runner.ci.check_runs import FILE, OLDER_END, Book, Creation, Place, Word, place_of
 from agent_runner.ci.controller import RUN_ENDED, Controller
 from agent_runner.ci.definition import STAMP, stamped
 from agent_runner.ci.github import (
@@ -93,9 +93,9 @@ class Scene:
             raise httpx.ReadError("the connection broke")
         return httpx.Response(status, headers=headers, content=body)
 
-    def start(self, reports: str = "check_runs") -> None:
-        """A new process of the controller."""
-        entry = {**config_data()["repositories"][0], "reports": reports}
+    def start(self, reports: str = "check_runs", **changes: Any) -> None:
+        """A new process of the controller; `changes` of the repository's entry in its configuration."""
+        entry = {**config_data()["repositories"][0], "reports": reports, **changes}
         control, _link, _github, clock, logs = _controller(self.tmp_path, repositories=[entry])
 
         async def sleep(_seconds: float) -> None:
@@ -153,6 +153,10 @@ class Scene:
     def created(self) -> int:
         """How often the controller asked GitHub for a check run, whatever became of it."""
         return len([path for method, path in self.double.journal if method == "POST" and path.endswith("/check-runs")])
+
+    def ends(self) -> int:
+        """How often the controller asked GitHub to change a check run, whatever became of it."""
+        return len([path for method, path in self.double.journal if method == "PATCH" and "/check-runs/" in path])
 
     def ticks(self, seconds: float) -> None:
         until = self.time + seconds
@@ -1087,6 +1091,322 @@ def test_a_right_taken_away_while_a_check_runs_loses_no_result_and_leaves_no_run
     scene.tick()
     assert scene.unfinished() == []
     assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+@pytest.mark.parametrize("why", ["down", "old"])
+@pytest.mark.parametrize("reports", ["check_runs", "both"])
+def test_a_refused_creation_is_not_repeated_before_the_hub_answers(tmp_path: Path, reports: str, why: str) -> None:
+    """GitHub answered `403` once for each name and the hub says nothing: over new phases and a restart the hub is asked
+    and GitHub is not. Red on the old state: every tick sent the refused creation again."""
+    scene = Scene(tmp_path, reports, pull_requests="write", contents="read", statuses="write")
+    setattr(scene.record, why, True)
+    scene.tick()
+    asked = len(scene.record.asked)
+    scene.ticks(60)
+    assert scene.created() == 3
+    if reports == "check_runs":
+        assert len(scene.record.asked) >= asked + 6
+    scene.start(reports)
+    scene.ticks(60)
+    scene.finish()
+    scene.ticks(60)
+    assert (scene.created(), scene.double.check_runs) == (3, {})
+    setattr(scene.record, why, False)
+    scene.double.installations[11].permissions["checks"] = "write"
+    scene.ticks(20)
+    for name in (UNIT, LINT, ALL):  # the right is back as well: a check run again, and in both forms a status already
+        assert scene.runs(name)[-1][0] == "success"
+        assert reports == "check_runs" or scene.statuses(name)[-1] == "success"
+    assert scene.unfinished() == []
+
+
+@pytest.mark.parametrize("reports", ["both", "statuses"])
+def test_a_last_report_the_hub_held_back_becomes_a_check_run_beside_its_status(tmp_path: Path, reports: str) -> None:
+    """GitHub refused one creation, the right is back, and the hub is silent for the last report alone. Red on the old
+    state: the red run of the start before stayed the newest one beside the green status."""
+    scene = Scene(tmp_path)
+    _reports(scene, "failure", "failed")
+    scene.start(reports)
+    repository = scene.control.config.repositories[0]
+    scene.double.faults["check_runs"] = [(403, {})]
+    _reports(scene, "pending", "queued")
+    scene.record.down = True
+    _reports(scene, "success", "passed")
+    for _ in range(3):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert (scene.runs(UNIT), scene.statuses(UNIT)[-1]) == ([("failure", "failed")], "success")
+    scene.start(reports)
+    scene.record.down = False
+    for _ in range(3):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.runs(UNIT) == [("failure", "failed"), ("success", "passed")]
+    assert scene.created() == 3
+    assert scene.record.without == [{"name": UNIT, "report": "queued"}]
+
+
+def test_the_same_conclusion_with_a_new_text_becomes_a_check_run_beside_its_status(tmp_path: Path) -> None:
+    """Red on the old state: the hub's answer about the refused `success` was taken for the next one, which then never
+    became a check run."""
+    scene = Scene(tmp_path, "both")
+    scene.double.faults["check_runs"] = [(403, {})]
+    _reports(scene, "success", "passed")
+    scene.time += 10
+    _reports(scene, "success", "passed again")
+    assert scene.runs(UNIT) == [("success", "passed again")]
+    assert scene.statuses(UNIT) == ["success", "success"]
+
+
+def test_an_owed_check_run_github_refuses_is_not_sent_with_every_poll(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, "both", pull_requests="write", contents="read", statuses="write")
+    _reports(scene, "pending", "queued")
+    scene.record.down = True
+    _reports(scene, "success", "passed")
+    scene.record.down = False
+    for _ in range(6):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.created() == 2
+
+
+def test_an_owed_check_run_of_a_commit_nobody_follows_is_forgotten(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, "both")
+    scene.double.faults["check_runs"] = [(403, {})]
+    _reports(scene, "pending", "queued")
+    scene.record.down = True
+    _reports(scene, "success", "passed")
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], set()))
+    assert (scene.app.runs.places, scene.created()) == ({}, 1)
+
+
+def test_a_full_book_keeps_a_place_that_owes_a_check_run() -> None:
+    book = Book(kept=1)
+    book.place((REPO, SHA, UNIT)).owed = True
+    book.place((REPO, SHA, LINT))
+    book.place((REPO, SHA, ALL))
+    assert list(book.places) == [(REPO, SHA, UNIT), (REPO, SHA, ALL)]
+
+
+def test_a_refused_end_is_not_repeated_before_the_hub_answers(tmp_path: Path) -> None:
+    """The right is taken away while the checks run, and the hub is away as well: one refused end for each name, and the
+    result arrives in both forms once the hub answers."""
+    scene = Scene(tmp_path)
+    scene.tick()
+    del scene.double.installations[11].permissions["checks"]
+    scene.record.down = True
+    before = scene.ends()
+    scene.finish()
+    scene.ticks(60)
+    scene.start()
+    scene.ticks(60)
+    scene.finish()  # a result nobody heard of is gone with the restart: the checks ran again
+    scene.ticks(60)
+    assert scene.ends() == before + 3
+    assert [scene.statuses(name) for name in (UNIT, LINT, ALL)] == [[]] * 3
+    scene.double.installations[11].permissions["checks"] = "write"
+    scene.record.down = False
+    scene.ticks(20)
+    assert scene.unfinished() == []
+    assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+def test_the_refused_end_of_an_earlier_run_waits_for_the_hub_as_well(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    repository = scene.control.config.repositories[0]
+    _reports(scene, "pending", "queued")
+    scene.double.faults["check_run"] = [(403, {})]
+    _reports(scene, "pending", "running")
+    scene.record.down = True
+    for _ in range(4):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.runs(UNIT) == [("queued", "queued"), ("in_progress", "running")]
+    scene.record.down = False
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("in_progress", "running")]
+    assert scene.record.without == [{"name": UNIT, "report": "cancelled"}]
+
+
+def test_the_answer_about_a_refused_end_is_none_about_the_next_report(tmp_path: Path) -> None:
+    """The end of the first run was refused, and the check ends in an error, `cancelled` as well. Red on the old state:
+    a red status was posted and the run stayed unfinished for a poll."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.double.faults["check_run"] = [(403, {})]
+    _reports(scene, "pending", "running")
+    scene.time += 10
+    _reports(scene, "error", "the machine is gone")
+    assert scene.runs(UNIT) == [("queued", "queued"), ("cancelled", "the machine is gone")]
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("cancelled", "the machine is gone")]
+    assert scene.statuses(UNIT) == []
+    assert scene.record.without == [{"name": UNIT, "report": "cancelled"}]
+
+
+def test_a_refused_run_beside_a_status_waits_for_the_hub_as_well(tmp_path: Path) -> None:
+    """The hub answers `status` about the lost creation, and GitHub refuses the unfinished run its result: the hub hears
+    of each refusal before the next write. Red on the old state: every poll wrote again and named none."""
+    scene = Scene(tmp_path)
+    repository = scene.control.config.repositories[0]
+    _reports(scene, "pending", "queued")
+    scene.record.foreign = True
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "pending", "running", "server_error")
+    scene.double.faults["check_run"] = [(403, {})] * 2
+    scene.time += 10
+    _reports(scene, "success", "passed")
+    assert (scene.ends(), scene.statuses(UNIT), scene.record.without) == (1, ["success"], [])
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert (scene.ends(), scene.record.without) == (2, [{"name": UNIT, "report": "success"}])
+    scene.record.down = True
+    for _ in range(4):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.ends() == 2
+    scene.record.down = False
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.record.without == [{"name": UNIT, "report": "success"}] * 2
+    assert scene.runs(UNIT) == [("success", "passed")]
+
+
+def test_after_an_adopted_run_a_refused_end_holds_the_report_for_the_hub(tmp_path: Path) -> None:
+    """Red on the old state: the result was written right after the refused end of the earlier run."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "running", "unreachable")
+    scene.double.faults["check_run"] = [(403, {})]
+    scene.time += 10
+    _reports(scene, "success", "passed", AWAITED)
+    assert scene.record.decided[-1][0] == "adopt"
+    scene.record.down = True
+    scene.time += 10
+    _reports(scene, "success", "passed", AWAITED)
+    assert (scene.ends(), scene.runs(UNIT)) == (1, [("queued", "queued"), ("in_progress", "running")])
+    scene.record.down = False
+    scene.time += 10
+    _reports(scene, "success", "passed")
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.record.without == [{"name": UNIT, "report": "cancelled"}]
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("success", "passed")]
+
+
+def test_ends_github_keeps_refusing_hold_no_granted_creation_back(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.double.faults["check_run"] = [(403, {})] * 100
+    _reports(scene, "pending", "running")  # the end of the first run is refused from now on
+    scene.double.faults["check_runs"] = [(502, {})]
+    scene.time += 10
+    _reports(scene, "pending", "queued", "server_error")
+    scene.time += 20
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += SETTLED_S
+    _reports(scene, "pending", "queued")
+    assert scene.created() == 4
+    assert scene.runs(UNIT)[-1] == ("queued", "queued")
+
+
+def test_every_refused_write_is_followed_by_a_question_of_its_own(tmp_path: Path) -> None:
+    """A report every 2 s where the right is missing: an answer from before a refusal never clears it. Red on the old
+    state: five creations went out on one answer."""
+    scene = Scene(tmp_path, pull_requests="write", contents="read", statuses="write")
+    for count in range(1, 7):
+        scene.time += 2
+        _reports(scene, "pending", "queued")
+        assert (scene.created(), len(scene.record.without)) == (count, count)
+
+
+@pytest.mark.parametrize("reports", ["check_runs", "both"])
+def test_a_silent_hub_is_asked_once_in_ten_seconds_for_each_refused_name(tmp_path: Path, reports: str) -> None:
+    """Three refused ends, a tick every 5 s. Red on the old state: one answer was kept for the whole commit, so the
+    names drove each other's out and each was asked about several times a tick."""
+    scene = Scene(tmp_path, reports)
+    scene.tick()
+    del scene.double.installations[11].permissions["checks"]
+    scene.record.down = True
+    scene.finish()
+    scene.tick()
+    scene.tick()
+    asked = len(scene.record.asked)
+    for _ in range(6):
+        scene.tick(after=5.0)
+    assert len(scene.record.asked) == asked + 3 * 3
+
+
+def test_the_refused_report_outlives_a_restart_and_an_unknown_one_does_not() -> None:
+    key = (REPO, SHA, UNIT)
+    for refused in (OLDER_END, "success"):
+        place = Place(word=Word("success", "passed"), refused=refused, owed=True)
+        entry = json.loads(json.dumps(place.entry(key)))
+        assert place_of(entry) == (key, place)
+    others: tuple[object, ...] = ("passed", 1, [], None)
+    for other in others:
+        found = place_of({**entry, "refused": other})
+        assert found is not None
+        assert found[1].refused is None
+
+
+def test_the_newest_run_of_the_name_takes_the_report_beside_a_status(tmp_path: Path) -> None:
+    """The file is lost, so the hub's record names a run older than the one this start made. Red on the old state: the
+    older one took the report, and the newest run of the name was ended without it."""
+    scene = Scene(tmp_path)
+    repository = scene.control.config.repositories[0]
+    _reports(scene, "pending", "queued")
+    scene.book.unlink()
+    scene.start()
+    _reports(scene, "pending", "running")
+    scene.record.foreign = True
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "pending", "queued", "server_error")
+    _reports(scene, "pending", "queued")
+    assert scene.runs(UNIT) == [("queued", "queued"), ("queued", "queued")]
+    scene.time += 10
+    _reports(scene, "success", "passed")
+    asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("success", "passed")]
+
+
+def test_a_newer_run_of_a_lost_creation_takes_the_report_beside_a_status(tmp_path: Path) -> None:
+    """GitHub made the run whose answer was lost, and the hub answers `status`: that one, newer than the run the
+    controller knows, gets the result, and the known one is ended."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "running", "unreachable")
+    scene.record.foreign = True
+    scene.time += 10
+    _reports(scene, "success", "passed")
+    assert scene.runs(UNIT) == [("queued", "queued"), ("success", "passed")]
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("success", "passed")]
+    assert (scene.created(), scene.statuses(UNIT)) == (2, ["success"])
+
+
+def test_a_run_github_lost_is_not_taken_up_again_from_the_record(tmp_path: Path) -> None:
+    """GitHub does not know the run any more, and the hub's record still names it unfinished. Red on the old state: each
+    report took it up again and sent GitHub another write."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.record.foreign = True
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "pending", "running", "server_error")
+    scene.double.faults["check_run"] = [(404, {})] * 10
+    for state, text in (("pending", "running"), ("success", "passed")):
+        scene.time += 10
+        _reports(scene, state, text)
+    assert len(scene.double.faults["check_run"]) == 9
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert len(scene.double.faults["check_run"]) == 8  # its end, once
+    [place] = scene.app.runs.places.values()
+    assert (place.run, place.older) == (None, [])
 
 
 def test_the_change_to_check_runs_leaves_no_pending_status_on_a_living_head(tmp_path: Path) -> None:

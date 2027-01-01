@@ -18,7 +18,8 @@ written only if all of this holds; whatever does not read leaves the head unprov
    the head and the tip), a signature GitHub verified, and the platform's own App as the author. Whether GitHub names
    the App as the author of an `update-branch` commit is not in its documentation; another author leaves it unproven;
 2. a base merge the hub sent for exactly the first parent (`hub.base_take`, `sent`), whose call proved no other head
-   yet: one call makes one commit, so its ID is the row's key (`_CANDIDATE`);
+   yet: one call makes one commit, so its ID is the row's key (`_CANDIDATE`). A row without `sent_at` is an order whose
+   call was never released for the send (`basetake.stopped`), so no head can come from it;
 3. the newest row with boundaries of the first parent is a merge owner's task's; nobody else's pull request needs one;
 4. the content is GitHub's automatic merge of the two parents and nothing else (`review_carry.automatic`). The parents,
    the signature and the author alone never prove it: a session's commit and a conflict resolved in GitHub's editor are
@@ -45,6 +46,7 @@ NOT_OURS: OrderedDict[tuple[UUID, str], None] = OrderedDict()
 _CANDIDATE = (
     "SELECT t.id, w.task_id, p.head FROM hub.core_pull p"
     " JOIN hub.base_take t ON t.pull_id = p.id AND t.head_sha = %(parent)s AND t.state = 'sent'"
+    " AND t.sent_at IS NOT NULL"
     " CROSS JOIN LATERAL (SELECT x.task_id FROM hub.core_head_write x WHERE x.repo_id = p.repo_id"
     " AND x.head_sha = %(parent)s AND x.boundaries IS NOT NULL ORDER BY x.at DESC, x.operation_id DESC LIMIT 1) w"
     " WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.head_sha = %(head)s"

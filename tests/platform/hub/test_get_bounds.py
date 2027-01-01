@@ -121,6 +121,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/merge-rules": "capped:110",
     # ADR-695, addendum of 2026-12-28: at most `automerge.owners.OWNERS_MAX` persons
     "/v1/orgs/{org}/merge-owners": "capped:100",
+    # ADR-1153, amendment of 2026-12-30: the release of one pull request and of one task to merge after Review 1
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release": ONE,
+    "/v1/tasks/{task}/merge-release": ONE,
     # ADR-3800, amendment of 2026-12-29: at most `workflowruns.releasebranches.NAMES_MAX` names
     "/v1/orgs/{org}/release-branches": "capped:10",
     # ADR-4518: one count per repository of the page, those of the setting and the others the hub reads (the contract)
@@ -455,7 +458,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/log": "paged",
     "/v1/support/releases": "paged",
     "/v1/platform/ui-health": "capped:10000",
-    "/v1/platform/alerts": "capped:1407",  # ADR-4754: 67 rules, each with at most 20 series beside its own row
+    "/v1/platform/alerts": "capped:1449",  # ADR-4754: 69 rules, each with at most 20 series beside its own row
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     # ADR-3035: one point per step of the range, at most 360 (the contracts' maxItems)
     "/v1/platform/fleet/series": "capped:360",
@@ -474,6 +477,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/github-quota": "structural: a page of at most 16 GitHub identities with 360 steps each",
     # ADR-1914: 100 kept rows a page (quota.ROWS), the next one after `after`
     "/v1/platform/github-quota/identities": "structural: a page of at most 100 GitHub identities",
+    "/v1/platform/operations": "capped:500",  # ADR-4753: ops.store.LISTED_MAX, `truncated` beyond
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",

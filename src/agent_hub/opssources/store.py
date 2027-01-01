@@ -30,6 +30,8 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.jobs import wake
+from agent_hub.ops import SOURCES_JOB
 from agent_hub.stream.publish import Audience, publish
 
 HUB_ENV, LIVE_TESTS = "hub_env", "live_tests"
@@ -247,6 +249,11 @@ def readers(connection: Any) -> list[UUID]:
 
 
 def announce(users: Iterable[UUID]) -> None:
-    """Tell the open pages of these people to read the list again (after the commit); the frame names nothing."""
-    for user in users:
+    """Tell the open pages of these people to read the list again (after the commit); the frame names nothing. The line
+    of a source on the operations page follows from the same rows, so its job is woken with them (ADR-4753); without
+    anybody to tell its own interval is enough."""
+    told = list(users)
+    for user in told:
         publish(Audience("user", user), FRAME, {})
+    if told:
+        wake(SOURCES_JOB)

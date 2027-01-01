@@ -19,6 +19,10 @@ with the next build. A waiting request whose pull request changes one of the fil
 `PLACE`; every other one goes on. The older row goes first, so two pull requests never wait for each other. The waiting
 ones cost no statement: the row they wait for (`waits_for`) leaves them out of the executor's pass (`left_out`).
 
+**During a freeze or without a writer** the executor claims no request, yet a wait ends all the same: `OVERDUE` finds
+those that lasted `HELD_SECONDS` and still go on, and they end with the reason `judge` would end them with
+(`executor._settle_overdue`), asked only while a request waits (`basewait.asks`).
+
 **Once** (`_order`). The row is written, and the request put back to wait for it, in a transaction that commits before
 the call; no lock and no claim is held during the call. So a crash, a restart or a lost answer leaves a row that says
 the call may have been made: it is never made again for that head and base tip. The new head the reader sees ends the
@@ -28,10 +32,13 @@ provably wrote nothing (`unsent`) is made again.
 
 **Checked again right before the send** (`stopped`). The provider mints a token first, and meanwhile the pull request
 may be retargeted, the request cancelled or another one take its place. So once the token is there the executor judges
-the request again (`executor._take_lost`, the mechanism of the merge write: `policy.ProofLost`) and marks the row used
-(`sent_at`) in the same transaction: one row allows one send. Whatever no longer holds sends nothing: the row is
+the request again (`executor._take_lost`, the mechanism of the merge write: `policy.ProofLost`), also whether the facts
+kept by now still name a common file, and marks the row used (`sent_at`) in the same transaction: one row allows one
+send. Whatever no longer holds sends nothing: the row is
 `unsent` with its reason and the request is judged from the start (`withdraw`). Between that commit and GitHub taking
-the call the hub can stop nothing more; `expected_head_sha` still refuses a head that moved.
+the call the hub can stop nothing more; `expected_head_sha` still refuses a head that moved, and the request then ends
+`MOVED`, as every one whose head is another one by now: also where that head is the hub's own merge of a call whose
+answer was lost and whose push event is late.
 
 **Bounds**. At most `ROUNDS` in a row until somebody pushes: a head that is the hub's own base merge carries the count
 of the one before (`_own`). After the last one the pull request is not merged on the old result: it ends `ROUNDS_DONE`.
@@ -39,7 +46,8 @@ A base merge whose commit GitHub did not verify is never merged (`UNVERIFIED`). 
 the call, which may be newer than the judged one, so the hub's merge is known by its first parent, never by the tip.
 A request waits `HELD_SECONDS` at most (`base_since`) for a state that does not read (`UNKNOWN`), for somebody else's
 work (`OCCUPIED`) or for a call GitHub takes (`NOT_SENT`); then it ends with that reason, and the guard of open pull
-requests may tell a session.
+requests may tell a session. A state that is only older than the base counts as unread once it was itself read that
+long ago.
 
 **Never beside somebody else's work** (`_busy`): not while a push or a rebase stands for a task that works on the pull
 request, nor while an order to fix its conflict does (`autofix.store.repairing`, under the same lock). The parameters of
@@ -82,6 +90,8 @@ LOST = "base_lost"
 ENDS = requests.BASE_ENDS
 """The reasons a request ends `refused` with here: each refuses exactly the head (`automerge.store.HEAD_REFUSALS`)."""
 assert frozenset({ROUNDS_DONE, UNWRITABLE, UNVERIFIED, REFUSED, UNKNOWN, OCCUPIED, NOT_SENT, LOST}) == ENDS
+UNSENT = "writer_unavailable"
+"""The reason of a request whose base merge provably wrote nothing and is sent again (`executor.UNWRITTEN` alike)."""
 ROUNDS = 3
 HELD_SECONDS = 1800
 """How long a base merge holds its place at most, and how long a request waits for one that cannot be ordered: as long
@@ -113,23 +123,26 @@ def holds(now: LiteralString) -> LiteralString:
     )
 
 
+_TIP_NOW: LiteralString = (
+    "COALESCE((SELECT b.head_sha FROM hub.core_branch b WHERE b.repo_id = p.repo_id AND b.name = t.base"
+    " AND b.unlisted_at IS NULL), (SELECT f.facts -> '" + basestate.KEY + "' ->> 'tip' FROM hub.core_pull_facts f"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha), t.base_tip)"
+)
+"""Where the base of the row `t` of the pull request `p` is now: where the hub's row of the branch has it, without a
+listed row where the kept facts of the head saw it, and unmoved where neither says."""
+
+
 def left_out(now: LiteralString) -> LiteralString:
     """Whether the queued request `q` still waits for the row it names: `PLACE` while that row holds, `TAKING` until the
-    new head is there or `CONFIRM_SECONDS` passed, `UNCONFIRMED` until the head or the base moves or `HELD_SECONDS`
-    passed since the order. The base is where the hub's row of the branch has it, without a listed row where the kept
-    facts of the head saw it, and unmoved where neither says. By the primary keys of `hub.base_take` and
+    new head is there or `CONFIRM_SECONDS` passed, `UNCONFIRMED` until the head or the base moves (`_TIP_NOW`) or
+    `HELD_SECONDS` passed since the order. By the primary keys of `hub.base_take` and
     `hub.core_pull`, the unique name of the branch and the key of the facts, and only for a request that names a row."""
-    tip: LiteralString = (
-        "COALESCE((SELECT b.head_sha FROM hub.core_branch b WHERE b.repo_id = p.repo_id AND b.name = t.base"
-        " AND b.unlisted_at IS NULL), (SELECT f.facts -> '" + basestate.KEY + "' ->> 'tip' FROM hub.core_pull_facts f"
-        " WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha), t.base_tip)"
-    )
     return (
         "q.waits_for IS NOT NULL AND EXISTS (SELECT 1 FROM hub.base_take t JOIN hub.core_pull p ON p.id = t.pull_id"
         " WHERE t.id = q.waits_for AND CASE q.reason WHEN '" + PLACE + "' THEN " + holds(now) + " WHEN '" + TAKING + "'"
         " THEN t.state = 'sent' AND p.state = 'open' AND p.head_sha = t.head_sha AND t.taken_at > " + now + ""
         " - interval '10 minutes' WHEN '" + UNCONFIRMED + "' THEN p.state = 'open' AND p.head_sha = t.head_sha"
-        " AND t.taken_at > " + now + " - interval '30 minutes' AND t.base_tip = " + tip + " ELSE false END)"
+        " AND t.taken_at > " + now + " - interval '30 minutes' AND t.base_tip = " + _TIP_NOW + " ELSE false END)"
     )
 
 
@@ -152,21 +165,105 @@ def session_over() -> LiteralString:
     )
 
 
+UNCLEAR_ENDS: LiteralString = (
+    "'unclear', 'read_failed', 'lease_expired', 'merge_unconfirmed', 'merge_unconfirmed_workflows'"
+)
+"""The reasons a request waits with whose merge GitHub may have made without an answer (`executor.UNCLEAR` and the
+others of the executor)."""
+
+
+def _merged_into(request: LiteralString) -> LiteralString:
+    """The hub's newest merge into the base of the pull request `p` of the repository `r` (`merge_request_merged_base`)
+    or, where it is newer, the last change of another request than `request` whose write into it may have merged
+    without an answer (`merge_request_queued`): GitHub's push may come late. Such a request still counts once its retry
+    went back without a writer (`UNSENT`), which may come before any read of GitHub (`executor._retried`), and where a
+    person's request took its place (an attempt without a reason, `requests._TRIED`). Every other wait follows a read
+    of GitHub that found no merge, and counting its looks would make the facts of the others old without end."""
+    return (
+        "GREATEST((SELECT m.ended_at FROM hub.merge_request m WHERE m.org_id = r.org_id"
+        " AND m.repo = r.full_name AND m.base = p.base AND m.state = 'merged' ORDER BY m.ended_at DESC LIMIT 1),"
+        " (SELECT max(m.updated_at) FROM hub.merge_request m WHERE m.org_id = r.org_id AND m.repo = r.full_name"
+        " AND m.base = p.base AND m.state = 'queued' AND m.attempts > 0"
+        " AND (m.reason IS NULL OR m.reason IN (" + UNCLEAR_ENDS + ", '" + UNSENT + "'))"
+        " AND m.id <> " + request + "))"
+    )
+
+
+ANY_WAIT = (
+    "SELECT EXISTS (SELECT 1 FROM hub.merge_request WHERE state = 'queued'"
+    " AND (waits_for IS NOT NULL OR base_since IS NOT NULL))"
+)
+"""Whether a request waits for the base, also one another process put back (`basewait.asks`, `basewait.learn`)."""
+_UNREAD_NOW: LiteralString = "q.reason IN ('" + UNREAD + "', '" + policy.FACTS_PENDING + "')"
+_NO_TIP: LiteralString = "k.facts -> '" + basestate.KEY + "' ->> 'tip' IS NULL"
+_CALLED: LiteralString = "q.reason IN ('" + TAKING + "', '" + UNCONFIRMED + "')"
+_OLD: LiteralString = (
+    "(SELECT CASE WHEN q.base_since <= %(since)s AND NOT " + _CALLED + " AND NOT " + _NO_TIP + ""
+    " THEN COALESCE(k.source_read_at < " + _merged_into("q.id") + ""
+    " OR (b.head_sha <> k.facts -> '" + basestate.KEY + "' ->> 'tip'"
+    " AND (b.read_at IS NULL OR k.source_read_at <= b.read_at)), false) ELSE false END AS old OFFSET 0) o"
+)
+"""Whether the kept state `k` is older than the base the hub knows (`_stale`), read once per request whose wait ran out
+(`OFFSET 0` keeps the planner from repeating it)."""
+_UNUSABLE: LiteralString = "(" + _NO_TIP + " OR (o.old AND k.source_read_at <= %(since)s))"
+"""The kept state `k` does not read, or it is old and was read `HELD_SECONDS` ago or earlier: a base that moved just now
+makes a good state old only until the reader's next build (`judge` alike)."""
+_HOLDS_BACK: LiteralString = (
+    "(" + _UNUSABLE + " OR (NOT o.old AND k.facts -> '" + basestate.KEY + "' -> 'common' <> '[]'::jsonb))"
+)
+"""The kept state `k` still holds the request back: it cannot be used, or it is the newest word and names a common
+file."""
+OVERDUE = (
+    "SELECT q.id, q.org_id, q.repo, q.base, q.reason, p.id, CASE WHEN " + _CALLED + " THEN '" + LOST + "'"
+    " WHEN " + _UNUSABLE + " THEN '" + UNKNOWN + "' WHEN q.reason = '" + BUSY + "' THEN '" + OCCUPIED + "'"
+    " ELSE '" + NOT_SENT + "' END FROM hub.merge_request q"
+    " JOIN hub.core_repo r ON r.org_id = q.org_id AND r.full_name = q.repo AND r.unlisted_at IS NULL AND r.coordinated"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = q.number AND p.state = 'open' AND p.head_sha = q.head_sha"
+    " LEFT JOIN hub.core_pull_facts k ON k.repo_id = p.repo_id AND k.number = p.number AND k.head_sha = p.head_sha"
+    " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = p.base AND b.unlisted_at IS NULL"
+    " LEFT JOIN hub.base_take t ON t.id = q.waits_for CROSS JOIN LATERAL " + _OLD + ""
+    " WHERE q.state = 'queued' AND q.enqueued_at IS NULL AND q.person_act IS NULL"
+    " AND ((%(orgs)s::uuid[] IS NOT NULL AND NOT q.org_id = ANY(%(orgs)s::uuid[])) OR EXISTS (SELECT 1"
+    " FROM hub.merge_freeze z WHERE z.org_id = q.org_id AND z.frozen))"
+    " AND CASE WHEN " + _CALLED + " THEN t.state = 'sent' AND t.taken_at <= %(since)s"
+    " WHEN " + _UNREAD_NOW + " THEN q.base_since <= %(since)s AND " + _UNUSABLE + ""
+    " WHEN q.reason = '" + BUSY + "' THEN q.base_since <= %(since)s AND " + _HOLDS_BACK + ""
+    " AND NOT " + session_over() + ""
+    " WHEN q.reason = '" + UNSENT + "' THEN q.base_since <= %(since)s AND " + _HOLDS_BACK + ""
+    " ELSE false END"
+    " ORDER BY q.created_at, q.id LIMIT %(limit)s"
+)
+"""The requests whose wait for the base lasted `HELD_SECONDS` and still goes on, of an organization no pass claims them
+for: one that is frozen, or one the writer cannot write for now (`orgs` names those it can, None for every one). With
+the pull request and the reason `judge` would end them with. What a request waited for and no longer does leaves it
+queued as every other one: work that ended, a state that reads, one without a common file, a head that moved. A call
+whose answer was lost ends also where the base moved meanwhile: no pass can order the next one, so nothing more comes
+of it here. A request whose merge write, not its base merge, waits for a writer (`UNSENT` without `base_since`,
+`_SAID`) is none of them. Asked only while a request waits (`executor._settle_overdue`); the queued requests
+(`merge_request_queued`) and unique keys."""
+_SAID = "UPDATE hub.merge_request SET base_since = NULL WHERE id = %s AND base_since IS NOT NULL"
+"""The base holds the claimed request no more (`_unheld`): its wait is over, and a later one begins anew."""
+STILL = (
+    f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = %s AND state = 'queued' AND reason = %s"
+    " FOR UPDATE SKIP LOCKED"
+)
+"""One of them as it still waits, locked for its end."""
 _STATE = (
     "SELECT p.id, " + basestate.COVERED + ", b.head_sha, b.read_at, f.facts -> '" + basestate.KEY + "',"
-    " f.source_read_at, f.facts -> 'fork' = 'true'::jsonb,"
-    " (SELECT m.ended_at FROM hub.merge_request m WHERE m.org_id = r.org_id"
-    " AND m.repo = r.full_name AND m.base = p.base AND m.state = 'merged' ORDER BY m.ended_at DESC LIMIT 1), p.repo_id,"
-    " (SELECT q.base_since FROM hub.merge_request q WHERE q.id = %(request)s)"
+    " f.source_read_at, f.facts -> 'fork' = 'true'::jsonb, " + _merged_into("%(request)s") + ", p.repo_id,"
+    " (SELECT q.base_since FROM hub.merge_request q WHERE q.id = %(request)s), p.draft"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = p.base AND b.unlisted_at IS NULL"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number AND f.head_sha = p.head_sha"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
 """Whether the rule reaches the pull request (`basestate.COVERED`), the tip of the base the hub knows, the kept
-state of the head, the hub's newest merge into the base (`merge_request_merged_base`) and since when the request
-waits (`HELD_SECONDS`): unique keys, at most one row."""
-_TAKES = "SELECT id, base_tip, round, state, reason, taken_at FROM hub.base_take WHERE pull_id = %s AND head_sha = %s"
+state of the head and the hub's newest merge into the base (`_merged_into`). Then since when the request waits
+(`HELD_SECONDS`) and whether the pull request is a draft: unique keys, at most one row."""
+_TAKES = (
+    "SELECT id, base_tip, round, state, reason, taken_at, sent_at FROM hub.base_take"
+    " WHERE pull_id = %s AND head_sha = %s"
+)
 """The base merges ordered for one head: a prefix of `base_take_once`, at most `ROUNDS` rows and those of the calls
 that wrote nothing, one per base tip within `HELD_SECONDS`."""
 _PLACES = (
@@ -184,15 +281,16 @@ _SESSION = (
 operation that may write its head."""
 _REREAD = "UPDATE hub.core_pull SET changed_at = %s WHERE id = %s AND (changed_at IS NULL OR changed_at < %s)"
 """The kept facts of the pull request are older than its newest change now, so the reader builds them again before
-anything is decided on them (`hubfacts.fresh`, as `executor._BASE_MOVED`)."""
+anything is decided on them (`hubfacts.fresh`, as `executor._BASE_MOVED`). Always in a transaction of its own
+(`reread`)."""
 _INSERT = (
     "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip, merge_base,"
     " common, own, round, state, taken_at, held_until) VALUES (%(id)s, %(org)s, %(pull)s, %(request)s, %(repo)s,"
     " %(number)s, %(base)s, %(head)s, %(tip)s, %(merge_base)s, %(common)s, %(own)s, %(round)s, 'sent', %(now)s,"
     " %(until)s) ON CONFLICT (pull_id, head_sha, base_tip) DO UPDATE SET state = 'sent', reason = NULL,"
     " request_id = EXCLUDED.request_id, base = EXCLUDED.base, merge_base = EXCLUDED.merge_base,"
-    " common = EXCLUDED.common, own = EXCLUDED.own, taken_at = EXCLUDED.taken_at, held_until = EXCLUDED.held_until,"
-    " sent_at = NULL WHERE hub.base_take.state = 'unsent' RETURNING id"
+    " common = EXCLUDED.common, own = EXCLUDED.own, round = EXCLUDED.round, taken_at = EXCLUDED.taken_at,"
+    " held_until = EXCLUDED.held_until, sent_at = NULL WHERE hub.base_take.state = 'unsent' RETURNING id"
 )
 """Order the call: a new row, or the one whose call provably wrote nothing, with what was judged now."""
 _WAITING = (
@@ -200,11 +298,6 @@ _WAITING = (
     " AND waits_for = %s FOR UPDATE"
 )
 """The request that still waits for its own call (`waiting`): neither cancelled nor ended nor replaced."""
-_PULL = (
-    "SELECT p.id, p.repo_id, p.draft, " + basestate.COVERED + " FROM hub.core_repo r JOIN hub.core_pull p"
-    " ON p.repo_id = r.id AND p.number = %(number)s WHERE r.org_id = %(org)s AND r.full_name = %(repo)s"
-    " AND r.unlisted_at IS NULL AND r.coordinated"
-)
 _USED = (
     "UPDATE hub.base_take t SET sent_at = %(now)s FROM hub.core_pull p WHERE t.id = %(id)s AND t.state = 'sent'"
     " AND t.sent_at IS NULL AND t.taken_at = %(at)s AND p.id = t.pull_id AND " + OPEN_PULL + ""
@@ -241,8 +334,8 @@ _AGAIN = (
 two above only while the request waits for its own call: a cancel after an attempt gave it another reason."""
 SUPERSEDED = "superseded"
 """Why a call was not sent whose request or row is no longer the one ordered (`stopped`, `executor._take_lost`)."""
-UNSENT = "writer_unavailable"
-"""The reason of a request whose base merge provably wrote nothing and is sent again (`executor.UNWRITTEN` alike)."""
+MOVED = "stale_head"
+"""GitHub took no call because the head is another one by now: the reason of every request whose head moved."""
 
 
 @dataclass(frozen=True)
@@ -257,24 +350,27 @@ class Call:
     base_tip: str
     round: int
     at: datetime
+    pull: UUID
 
 
 @dataclass(frozen=True)
 class Found:
     """What `judge` makes of a request that would merge now: it ends `refused` with `reason` (`ENDS`), or it waits with
     it (`waits_for` the row it waits for, `since` the begin of a wait that ends after `HELD_SECONDS`), and `call`, where
-    there is one, is sent once that is committed."""
+    there is one, is sent once that is committed. `again` is the pull request whose facts are read again then
+    (`reread`)."""
 
     reason: str
     waits_for: UUID | None = None
     call: Call | None = None
     since: datetime | None = None
+    again: UUID | None = None
 
 
 Sender = Callable[[Call, Callable[[], None]], str | None]
 """Send one call, after the check that raises `policy.ProofLost` once everything is ready for the send: None when
 GitHub took it or may have taken it, `UNSENT` when it provably wrote nothing and may be sent again,
-else the reason of GitHub's refusal (`REFUSED`, `UNWRITABLE`)."""
+else the reason of GitHub's refusal (`REFUSED`, `UNWRITABLE`, `MOVED`)."""
 SENDER: list[Sender | None] = [None]
 """The hub's sender (`merging.jobs.wire`); None: this hub cannot write a head."""
 
@@ -298,18 +394,21 @@ def _stale(state: basestate.Known, tip: str | None, tip_at: datetime | None, rea
     return tip is not None and tip != state.tip and (tip_at is None or read <= tip_at)
 
 
-def _reread(connection: Connection, pull: UUID, now: datetime) -> None:
+def reread(connection: Connection, pull: UUID, now: datetime) -> None:
+    """The reader builds the facts of the pull request again. In a transaction of its own (`executor._reread`): it locks
+    the row of the pull request, which others lock after the audit lock, so never in one that audits."""
     connection.execute(_REREAD, (now, pull, now))
 
 
 def _own(connection: Connection, pull: UUID, state: basestate.Known) -> int:
     """The count of the base merge the head is, 0 for a head somebody pushed: a merge of a commit of the base (its
     second parent is the merge base) into a head the hub sent a call for. The judged tip says nothing, since GitHub
-    merges the tip of the moment of the call; somebody else's merge of the base into that same head counts alike."""
+    merges the tip of the moment of the call; somebody else's merge of the base into that same head counts alike. An
+    order that was never released for the send (no `sent_at`) is no call, so no head is the hub's by it."""
     if len(state.parents) != 2 or state.parents[1] != state.merge_base:
         return 0
     found = connection.execute(_TAKES, (pull, state.parents[0])).fetchall()
-    return max((int(each[2]) for each in found if each[3] == "sent"), default=0)
+    return max((int(each[2]) for each in found if each[3] == "sent" and each[6] is not None), default=0)
 
 
 def _busy(connection: Connection, repo_id: UUID, number: int, pull: UUID, head: str) -> bool:
@@ -335,10 +434,15 @@ def _before(connection: Connection, row: tuple[Any, ...], pull: UUID, own: froze
     return None
 
 
+def free(connection: Connection, pull: UUID, now: datetime) -> None:
+    """Give the place of the pull request free."""
+    connection.execute(_FREED, (now, pull, now, now))
+
+
 def _end(connection: Connection, pull: UUID, reason: str, now: datetime) -> Found:
     """The request ends with `reason` (`ENDS`): the hub does nothing more for the head, so its place is free at once and
     the guard of open pull requests may tell a session (`leads`)."""
-    connection.execute(_FREED, (now, pull, now, now))
+    free(connection, pull, now)
     return Found(reason)
 
 
@@ -346,36 +450,53 @@ def _over(since: datetime, now: datetime) -> bool:
     return now - since >= timedelta(seconds=HELD_SECONDS)
 
 
-def _unread(connection: Connection, pull: UUID, reason: str, since: datetime, now: datetime) -> Found:
-    """The state of the head does not say what the base changed: it is read again, for `HELD_SECONDS` at most."""
-    if _over(since, now):
+def _unread(
+    connection: Connection, pull: UUID, reason: str, since: datetime, now: datetime, *, read: datetime | None
+) -> Found:
+    """The state of the head does not say what the base changed: it is read again, for `HELD_SECONDS` at most. An old
+    one (`read`, when it was read; None for one that does not read) ends the request only once it was itself read that
+    long ago, as in `OVERDUE`: after a long wait the base may have moved just now."""
+    if _over(since if read is None else max(since, read), now):
         return _end(connection, pull, UNKNOWN, now)
-    _reread(connection, pull, now)
-    return Found(reason, since=since)
+    return Found(reason, since=since, again=pull)
+
+
+def _unheld(connection: Connection, row: tuple[Any, ...], found: tuple[Any, ...] | None) -> None:
+    """The base does not hold the claimed request, or not any more (`found` is its `_STATE`): no wait is left that
+    `OVERDUE` could end while its merge write waits for a writer. No statement where the request never waited."""
+    if found is None or found[9] is not None:
+        connection.execute(_SAID, (row[0],))
+
+
+def _state_of(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | None:
+    """What the hub keeps of the base of the request's pull request now (`_STATE`)."""
+    keys = {"request": row[0], "org": row[1], "repo": row[3], "number": row[4], "app": list(basestate.APP)}
+    return cast(tuple[Any, ...] | None, connection.execute(_STATE, keys).fetchone())
 
 
 def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found | None:
     """What holds the claimed request back before its merge write (module docstring), None when the merge follows. An
     ordered base merge is written here, in the caller's transaction (`_order`)."""
-    keys = {"request": row[0], "org": row[1], "repo": row[3], "number": row[4], "app": list(basestate.APP)}
-    found = connection.execute(_STATE, keys).fetchone()
+    found = _state_of(connection, row)
     if found is None or found[1] is not True:
+        _unheld(connection, row, found)
         return None
-    pull, _covered, tip, tip_at, kept, read, fork, merged, repo_id, begun = found
+    pull, _covered, tip, tip_at, kept, read, fork, merged, repo_id, begun, _draft = found
     state, since = basestate.known(kept), begun or now
     if state is None or _stale(state, tip, tip_at, read, merged):
         # none kept: facts of a build from before this rule, or none of this head; they are built once more
         reason = UNREAD if state is None and kept is not None else policy.FACTS_PENDING
-        return _unread(connection, pull, reason, since, now)
+        return _unread(connection, pull, reason, since, now, read=None if state is None else read)
     count = _own(connection, pull, state)
     if count and not state.verified:
         return _end(connection, pull, UNVERIFIED, now)
     before = _before(connection, row, pull, state.paths, now)
-    if before is not None or not state.common:
-        return None if before is None else Found(PLACE, waits_for=before)
-    if fork or SENDER[0] is None:
-        return _end(connection, pull, UNWRITABLE, now)
-    return _order(connection, row, state, now, pull=pull, repo_id=repo_id, count=count, since=since)
+    if before is not None:
+        return Found(PLACE, waits_for=before)
+    if not state.common:
+        _unheld(connection, row, found)
+        return None
+    return _order(connection, row, state, now, pull=pull, repo_id=repo_id, count=count, since=since, fork=bool(fork))
 
 
 def _order(
@@ -388,9 +509,13 @@ def _order(
     repo_id: UUID,
     count: int,
     since: datetime,
+    fork: bool,
 ) -> Found:
-    """Order the base merge of the head, or say why not: one call per head and base tip, `ROUNDS` in a row, and nobody
-    else at work on it. The wait for a call GitHub takes begins with the first one of the head."""
+    """Order the base merge of the head, or say why not: a head the hub can write, one call per head and base tip,
+    `ROUNDS` in a row, and nobody else at work on it. The wait for a call GitHub takes begins with the first one of the
+    head."""
+    if fork or SENDER[0] is None:
+        return _end(connection, pull, UNWRITABLE, now)
     head = str(row[6])
     takes = connection.execute(_TAKES, (pull, head)).fetchall()
     same = next((each for each in takes if each[1] == state.tip), None)
@@ -404,7 +529,7 @@ def _order(
         return _end(connection, pull, ROUNDS_DONE if before >= ROUNDS else NOT_SENT, now)
     if _busy(connection, repo_id, int(row[4]), pull, head):
         return _end(connection, pull, OCCUPIED, now) if _over(since, now) else Found(BUSY, since=since)
-    made = int(same[2]) if same is not None else before + 1
+    made = before + 1  # also on a row used again: calls for other tips may have been sent since its order
     values = {
         "id": UUID(uuid7(int(now.timestamp() * 1000))),
         "org": row[1],
@@ -424,7 +549,7 @@ def _order(
     }
     ordered = connection.execute(_INSERT, values).fetchone()
     ident = cast(tuple[UUID], ordered)[0]  # one request of a base runs at a time: nobody else ordered meanwhile
-    call = Call(ident, str(row[1]), str(row[3]), int(row[4]), head, state.tip, made, now)
+    call = Call(ident, str(row[1]), str(row[3]), int(row[4]), head, state.tip, made, now, pull)
     return Found(TAKING, waits_for=ident, call=call, since=since if unsent else now)
 
 
@@ -435,13 +560,15 @@ def waiting(connection: Connection, request: UUID, call: Call) -> tuple[Any, ...
 
 def stopped(connection: Connection, row: tuple[Any, ...], call: Call, now: datetime) -> str | None:
     """Why the ordered call may not be sent now, None once its row is marked used for it (`sent_at`): the last step of
-    the check right before the send (module docstring), after the executor's own ones (`executor._take_lost`)."""
-    keys = {"org": row[1], "repo": row[3], "number": row[4], "app": list(basestate.APP)}
-    found = connection.execute(_PULL, keys).fetchone()
+    the check right before the send (module docstring), after the executor's own ones (`executor._take_lost`). The facts
+    may have been built anew since the order, so whether the base merge is still needed is judged on them once more."""
+    found = _state_of(connection, row)
     if found is None:
         return "pull_unknown"
-    pull, repo_id, draft, covered = found
-    if draft or covered is not True:
+    pull, covered, tip, tip_at, kept, read, _fork, merged, repo_id, _begun, draft = found
+    state = basestate.known(kept)
+    needed = state is not None and bool(state.common) and not _stale(state, tip, tip_at, read, merged)
+    if draft or covered is not True or not needed:
         return policy.FACTS_PENDING  # judged again on the next facts, never sent on these
     if _busy(connection, repo_id, int(row[4]), pull, call.head_sha):
         return BUSY
@@ -466,7 +593,7 @@ def withdraw(
 def settle(connection: Connection, request: UUID, call: Call, refused: str | None, now: datetime) -> str:
     """Record the answer to a sent base merge; the reason the request has now. An answer that says nothing leaves both
     rows as they are: the new head ends the request, or the wait does. A refusal of GitHub ends the request `refused`
-    with its reason, and the facts are read again, so a conflict GitHub found reaches the order that fixes it."""
+    with its reason; the caller had the facts read again before (`reread`)."""
     if refused is None:
         return TAKING
     state = "unsent" if refused == UNSENT else "refused"
@@ -477,10 +604,6 @@ def settle(connection: Connection, request: UUID, call: Call, refused: str | Non
         if done is not None:
             requests.audit(connection, done, "requeued", now=now, actor=None, said=said(call))
         return UNSENT
-    connection.execute(
-        "UPDATE hub.core_pull SET changed_at = %s WHERE id = (SELECT pull_id FROM hub.base_take WHERE id = %s)",
-        (now, call.id),
-    )
     done = connection.execute(_ENDED, (refused, refused, now, now, request, call.id)).fetchone()
     if done is not None:
         requests.audit(connection, done, "refused", now=now, actor=None, result="denied", said=said(call))
