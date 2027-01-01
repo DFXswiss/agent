@@ -891,9 +891,16 @@ def test_a_refusal_read_while_the_retry_is_answered_releases_the_jobs(
 
         async def store(locked: asyncio.Event) -> None:
             async with pool.connection() as conn, conn.transaction():
-                await acting.prompt_refused(conn, MAIN, PROMPT, env.attempts[0])
-                locked.set()
-                await asyncio.sleep(0.2 if storing else 0)  # the answer waits for this transaction
+
+                async def execute(query: Any, values: Any) -> Any:
+                    found = await conn.execute(query, values)
+                    if query.startswith("UPDATE"):  # it marked no row, and the runner does not know that yet
+                        locked.set()
+                        await asyncio.sleep(0.2 if storing else 0)  # the answer waits for this transaction
+                    return found
+
+                slow = cast(Any, SimpleNamespace(execute=execute))
+                await acting.prompt_refused(slow, MAIN, PROMPT, env.attempts[0])
 
         monkeypatch.setattr(env, "client", client)
         assert await delivery.run_once(ctx) == 1
