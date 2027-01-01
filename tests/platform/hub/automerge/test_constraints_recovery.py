@@ -41,7 +41,15 @@ from tests.platform.hub.automerge.test_merge_owners import PROTECTED, creator, n
 from tests.platform.hub.automerge.test_selfmerge import switched
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, grant, grants_path, pull, set_pull
-from tests.platform.hub.merging.test_merge_constraints import MISMATCH, STALE, body, connected_agent, publish, state
+from tests.platform.hub.merging.test_merge_constraints import (
+    MISMATCH,
+    STALE,
+    body,
+    connected_agent,
+    publish,
+    ref_of,
+    state,
+)
 from tests.platform.hub.tasks.support import audit_rows
 
 NOT_AUTHOR = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
@@ -68,9 +76,10 @@ def bound(checkpoints: Checkpoints) -> Iterator[None]:
 
 
 def saved(checkpoints: Checkpoints, actor: Any) -> tuple[int, str]:
-    """The settings saved by `actor` through the route of the events, not published yet; `(scope_seq, ID)`."""
+    """The settings saved by `actor` through the route of the events, not published yet; `(scope_seq, ID)`. The event
+    names the digest of the default constraints (`body()`), as a client writes it."""
     scene = checkpoints.scene
-    stored = scene.post(actor, scene.wg_event(actor))
+    stored = scene.post(actor, scene.wg_event(actor, ref=ref_of(body())))
     assert stored.status_code == 200, stored.text
     [(seq, ident)] = checkpoints.outbox.desk.rows(
         "SELECT scope_seq, id::text FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'"
@@ -147,6 +156,47 @@ def test_a_save_by_the_agent_ends_in_the_same_merge_as_one_by_the_person(
     assert len(writer.calls) == 1
     assert decided(checkpoints, merge_item(facts())) == [{"state": "merged", "reason": None, "attempt": None}]
     assert alarms(checkpoints) == []  # a normal save tells nobody
+
+
+@pytest.mark.parametrize("ref", ["", "mc1:abc", "mc1:" + "A" * 64, "content-free:1"])
+def test_an_agents_save_that_names_no_digest_is_not_taken_and_the_merge_goes_on(
+    checkpoints: Checkpoints, ref: str
+) -> None:
+    """A connected agent saves the settings with a tool that writes no digest of the merge constraints into the event,
+    or none of its form: `POST /v1/events` refuses the event (`409 client_outdated`) and stores nothing, so the
+    workgroup stays as it was - the same settings selected, its kept constraints `current`, nobody told - and the
+    finished pull request that waits is merged. A person's own save without the digest is taken and published as
+    before. Red without the refusal: the event is stored and selected, no publication sets its constraints, and the
+    hub merges nothing for the workgroup until the settings are saved again."""
+    engine, writer = Engine(), Writer()
+    merging_policy_configure(engine)
+    hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
+    person = scene.admin
+    ready(checkpoints)
+    core_repo(checkpoints, keep=False)
+    assert publish(checkpoints, body(), person)[0] == 200  # kept with `scope_seq` 0
+    agent = connected_agent(checkpoints)
+    count = "SELECT count(*) FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'"
+    # the contract of the request names the form of the digest, so the test client sends the other ones unchecked
+    refused = scene.post(agent, scene.wg_event(agent, ref=ref), extensions={"contract": False})
+    assert (refused.status_code, refused.json()["error"]) == (409, "client_outdated"), refused.text
+    assert desk.rows(count, scene.wg) == [(0,)]
+    assert state(checkpoints) == "current"
+    finished(checkpoints, facts())
+    assert hub_pass(checkpoints) == 1
+    assert executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer) == 1
+    assert len(writer.calls) == 1
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "merged", "reason": None, "attempt": None}]
+    assert alarms(checkpoints) == []
+    # the person's own save without the digest, as a web client or tool from before writes it
+    stored = scene.post(person, scene.wg_event(person))
+    assert stored.status_code == 200, stored.text
+    [(seq, ident)] = desk.rows(
+        "SELECT scope_seq, id::text FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'", scene.wg
+    )
+    assert state(checkpoints) == "stale"
+    assert publish(checkpoints, body(int(seq), ident), person)[0] == 200
+    assert state(checkpoints) == "current"
 
 
 def test_a_lost_publication_is_named_told_and_repaired_later_and_the_merge_resumes_itself(
@@ -486,7 +536,7 @@ def test_a_merge_taken_up_again_passes_every_gate_anew(checkpoints: Checkpoints)
     request = ordered(checkpoints, 76, scene.writer)
     executed(checkpoints, engine, writer)
     assert ends(checkpoints) == {request: REFUSED}
-    assert scene.admin.browser.post(f"{grants_path(checkpoints)}/{covers['id']}/revoke").status_code == 200
+    assert scene.admin.browser.post(f"{grants_path(checkpoints)}/{covers['id']}/revoke", json={}).status_code == 200
     assert publish(checkpoints, body(seq, event))[0] == 200
     sweep(checkpoints)
     assert ends(checkpoints) == {request: ("queued", None)}

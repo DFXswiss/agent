@@ -302,7 +302,7 @@ function Settings({ org, wg, writer }: { readonly org: string; readonly wg: stri
       live = false;
     };
   }, [app, org, wg]);
-  const constraints = useConstraints(org, wg, pulled === 'ready' ? orderOf(current) : null);
+  const constraints = useConstraints(org, wg, pulled === 'ready' ? orderOf(current) : null, writer);
   if (pulled === 'loading') return <p data-testid="wg-settings.loading">{t('wg-settings.loading')}</p>;
   if (pulled !== 'ready')
     return (
