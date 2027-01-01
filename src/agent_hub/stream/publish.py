@@ -52,6 +52,7 @@ BROWSER_FRAMES = frozenset(
         "pulls",
         "pr_watch",
         "direct_message",
+        "ci_waits",
         "platform_alerts",
         "platform_operations",
         "platform_ops_sources",

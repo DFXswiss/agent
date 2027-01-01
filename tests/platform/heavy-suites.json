@@ -2836,6 +2836,10 @@
     "src/agent_hub/cicontrol/checkruns.py": [
       "tests/platform/hub/cicontrol/test_checkruns.py"
     ],
+    "src/agent_hub/cicontrol/waits.py": [
+      "tests/platform/hub/cicontrol/test_waits.py",
+      "tests/platform/hub/contexts/test_lists_timing.py"
+    ],
     "src/agent_hub/ghmirror/cireports.py": [
       "tests/platform/hub/contexts/test_mirror_ci_reports.py"
     ],
