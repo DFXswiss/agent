@@ -2289,9 +2289,12 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     assert due()[(repo, NUMBER)] is False
     _set(ops, repo, mergeable_head_sha=HEAD)
 
+    def changed(*names: str) -> dict[str, Any]:
+        return {"files": [{"filename": name, "status": "modified"} for name in names]}
+
     answers = {
-        f"/repos/{REPO}/compare/develop...{HEAD}": {"files": [{"filename": "src/a.py"}, {"filename": "b.md"}]},
-        f"/repos/{REPO}/compare/{HEAD}...develop": {"files": [{"filename": "src/a.py"}, {"filename": "c.py"}]},
+        f"/repos/{REPO}/compare/develop...{HEAD}": changed("src/a.py", "b.md"),
+        f"/repos/{REPO}/compare/{HEAD}...develop": changed("src/a.py", "c.py"),
     }
     asked: list[str] = []
 

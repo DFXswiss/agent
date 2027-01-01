@@ -162,8 +162,9 @@ REASON_TEXTS: dict[str, str] = {
         " run again before the merge."
     ),
     "base_place": (
-        "Another pull request that changes one of the same files goes first: the hub merged the base into it, and its"
-        " light checks run. This one follows by itself; each such place is held for 30 minutes at most."
+        "Another pull request that changes one of the same files goes first: the hub ordered the merge of the base into"
+        " it, and its light checks have to pass again. This one follows by itself; each such place is held for 30"
+        " minutes at most."
     ),
     "base_session": (
         "The base changed files this pull request changes too; the hub merges the base into it once the session or the"

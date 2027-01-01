@@ -1962,12 +1962,14 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
     organization is frozen or the writer cannot write for it now (`orgs`, `basetake.OVERDUE`): such a wait is bounded
     whatever holds the merges. Each is claimed under its base's lock while it still waits the same way, gives its place
     free and ends as a claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no
-    read or write at GitHub. Without a statement while no request waits (`basewait.overdue`); only the first pass of a
-    process asks the database whether one does. How many ended."""
-    if not basewait.known():
-        with pool.connection() as connection:
-            basewait.learn(bool(cast(tuple[bool], connection.execute(basetake.ANY_WAIT).fetchone())[0]))
-    if not basewait.overdue():
+    read or write at GitHub. Without a statement while no request waits, but for a few passes of a new process
+    (`basewait.asks`). How many ended."""
+    if not basewait.asks():
+        return 0
+    with pool.connection() as connection:
+        waiting = bool(cast(tuple[bool], connection.execute(basetake.ANY_WAIT).fetchone())[0])
+    basewait.learn(waiting)
+    if not waiting:
         return 0
     keys = {
         "orgs": None if orgs is None else sorted(orgs),

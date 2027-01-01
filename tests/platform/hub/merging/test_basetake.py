@@ -1326,7 +1326,7 @@ def test_a_base_merge_the_newest_facts_do_not_ask_for_is_not_sent(
     assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
     world_.minting = lambda: None
     world_.step()
-    ends = {
+    ends: dict[Callable[[World], None], tuple[str, str | None]] = {
         _taken_back: ("merged", None),
         _unreadable: ("queued", basetake.UNREAD),
         _moved_on: ("queued", basetake.TAKING),
@@ -1377,10 +1377,7 @@ def test_a_wait_for_the_base_ends_while_nothing_may_merge(
 ) -> None:
     """A freeze or a missing writer lets no pass claim the request, and its wait is bounded all the same."""
     ident = _waiting(world_, wait)
-    if held == "frozen":
-        _freeze(world_)
-    else:
-        world_.writer.on = False
+    _hold(world_, held)
     if restarted:
         basewait.forget()
     calls = len(world_.calls)
@@ -1391,6 +1388,157 @@ def test_a_wait_for_the_base_ends_while_nothing_may_merge(
     assert not world_.leads(1)
     assert len(world_.calls) == calls
     assert world_.writer.calls == []
+
+
+def _hold(world: World, held: str) -> None:
+    """From now on no pass claims a request."""
+    if held == "frozen":
+        _freeze(world)
+    else:
+        world.writer.on = False
+
+
+def _outdated(world: World) -> str:
+    """A request that waits for a new build: the base moved after the kept one, whose state still names a tip."""
+    world.open(1, "a.py")
+    ident = world.request(1)
+    world.build(1)
+    world.push("a.py")
+    world.step(build=False)
+    assert _ended(world, ident) == ("queued", policy.FACTS_PENDING)
+    return ident
+
+
+@pytest.mark.parametrize("held", ["frozen", "no writer"])
+def test_a_wait_on_a_state_that_stays_old_ends(world_: World, held: str) -> None:
+    ident = _outdated(world_)
+    _hold(world_, held)
+    world_.step(basetake.HELD_SECONDS / 2, build=False)
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    world_.step(basetake.HELD_SECONDS / 2, build=False)
+    assert _ended(world_, ident) == ("refused", basetake.UNKNOWN)
+    assert (world_.calls, world_.writer.calls) == ([], [])
+
+
+def test_a_state_that_was_built_anew_or_is_old_only_just_now_ends_nothing(world_: World) -> None:
+    ident = _outdated(world_)
+    _freeze(world_)
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    world_.push("other.py")  # old again, until the next build
+    world_.step(build=False)
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    _freeze(world_, frozen=False)
+    world_.step()
+    assert _ended(world_, ident) == ("queued", basetake.TAKING)
+
+
+@pytest.mark.parametrize("held", ["frozen", "no writer"])
+def test_an_unsent_call_whose_state_no_longer_reads_ends(world_: World, held: str) -> None:
+    ident = _waiting(world_, basetake.UNSENT)
+    _hold(world_, held)
+    world_.pulls[1].readable = False
+    calls = len(world_.calls)
+    world_.step(basetake.HELD_SECONDS / 2)
+    assert _ended(world_, ident) == ("queued", basetake.UNSENT)
+    world_.step(basetake.HELD_SECONDS / 2)
+    assert _ended(world_, ident) == ("refused", basetake.UNKNOWN)
+    assert len(world_.calls) == calls
+    assert world_.writer.calls == []
+
+
+@pytest.mark.parametrize("held", ["frozen", "no writer"])
+def test_a_lost_call_ends_also_where_the_base_moved_meanwhile(world_: World, held: str) -> None:
+    """Nothing is sent and nothing merges while its outcome is unknown, and the guard may tell a session after it."""
+    ident = _waiting(world_, basetake.TAKING)
+    _hold(world_, held)
+    world_.push("other.py")
+    world_.step(basetake.HELD_SECONDS / 2)
+    assert _ended(world_, ident) == ("queued", basetake.TAKING)
+    assert world_.leads(1)
+    world_.step(basetake.HELD_SECONDS / 2)
+    assert _ended(world_, ident) == ("refused", basetake.LOST)
+    assert not world_.leads(1)
+    _freeze(world_, frozen=False)
+    world_.writer.on = True
+    world_.step()
+    assert len(world_.calls) == 1
+    assert world_.writer.calls == []
+
+
+def test_a_merge_that_waits_for_its_writer_is_no_wait_for_the_base(world_: World) -> None:
+    """The request waited for the base before; that wait ended once the base held it no more."""
+    ident = _behind(world_, "other.py")
+    world_.pulls[1].readable = False
+    world_.step()
+    assert _ended(world_, ident) == ("queued", basetake.UNREAD)
+    world_.pulls[1].readable = True
+    world_.writer.answer, world_.writer.during = executor.UNWRITTEN, None
+    world_.step(executor.RECHECK_SECONDS + 1)
+    assert _ended(world_, ident) == ("queued", basetake.UNSENT)
+    assert world_.desk.rows("SELECT base_since FROM hub.merge_request WHERE id = %s", ident) == [(None,)]
+    _freeze(world_)
+    world_.pulls[1].readable = False
+    basewait.waits()
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert _ended(world_, ident) == ("queued", basetake.UNSENT)
+
+
+def test_a_wait_that_ran_out_ends_only_once_no_request_of_its_base_runs(world_: World) -> None:
+    ident = _waiting(world_, basetake.BUSY)
+    world_.open(2, "elsewhere.py")
+    other = world_.request(2)
+    _freeze(world_)
+    running(world_.checkpoints, other, timedelta(seconds=2 * basetake.HELD_SECONDS))
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert _ended(world_, ident) == ("queued", basetake.BUSY)
+    running(world_.checkpoints, other, timedelta(seconds=-1))
+    world_.step()
+    assert _ended(world_, ident) == ("refused", basetake.OCCUPIED)
+
+
+def test_a_request_that_waits_for_something_else_by_now_is_not_ended(
+    world_: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another worker put it back between the read of the overdue ones and the lock of its base."""
+    ident = _waiting(world_, basetake.BUSY)
+    _freeze(world_)
+    lock = executor._lock_base
+    bases: list[str] = []
+
+    def changed(connection: Any, org: Any, repo: str, base: str) -> bool:
+        bases.append(base)
+        world_.desk.execute("UPDATE hub.merge_request SET reason = %s WHERE id = %s", executor.REQUEUED, ident)
+        return lock(connection, org, repo, base)
+
+    monkeypatch.setattr(executor, "_lock_base", changed)
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert bases == ["develop"]
+    assert _ended(world_, ident) == ("queued", executor.REQUEUED)
+
+
+def test_one_wait_that_cannot_be_ended_stops_no_other(world_: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world_.open(1, "a.py", readable=False)
+    world_.open(2, "b.py", readable=False)
+    first, second = world_.request(1), world_.request(2)
+    world_.step()
+    assert [_ended(world_, each) for each in (first, second)] == [("queued", basetake.UNREAD)] * 2
+    _freeze(world_)
+    free = basetake.free
+    failed: list[UUID] = []
+
+    def broken(connection: Any, pull_: UUID, now: Any) -> None:
+        if not failed:
+            failed.append(pull_)
+            raise RuntimeError("the first one fails")
+        free(connection, pull_, now)
+
+    monkeypatch.setattr(basetake, "free", broken)
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert _ended(world_, first) == ("queued", basetake.UNREAD)
+    assert _ended(world_, second) == ("refused", basetake.UNKNOWN)
+    world_.step()
+    assert _ended(world_, first) == ("refused", basetake.UNKNOWN)
 
 
 def test_a_wait_that_is_over_goes_on_after_the_freeze(world_: World) -> None:
@@ -1405,9 +1553,69 @@ def test_a_wait_that_is_over_goes_on_after_the_freeze(world_: World) -> None:
     assert _ended(world_, ident) == ("queued", basetake.TAKING)
 
 
-def test_no_statement_looks_for_a_wait_while_nothing_waits(world_: World, monkeypatch: pytest.MonkeyPatch) -> None:
+def _unasked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """From now on a pass that looks for a wait fails."""
     for name in ("ANY_WAIT", "OVERDUE"):
         monkeypatch.setattr(basetake, name, "SELECT 1 FROM hub.no_such_table")
+
+
+def test_the_last_wait_that_ends_stops_the_statements_and_the_wake(
+    world_: World, monkeypatch: pytest.MonkeyPatch, woken: list[str]
+) -> None:
+    ident = _behind(world_, "other.py")
+    world_.pulls[1].readable = False
+    world_.step()
+    assert _ended(world_, ident) == ("queued", basetake.UNREAD)
+    world_.pulls[1].readable = True
+    world_.step(executor.RECHECK_SECONDS + 1)
+    assert _ended(world_, ident) == ("merged", None)
+    world_.step()  # finds that no request waits any more
+    _unasked(monkeypatch)
+    woken.clear()
+    world_.step()
+    assert not basewait.moved()
+    assert woken == []
+
+
+def test_a_request_the_process_before_puts_back_during_a_deploy_is_found(
+    world_: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new process asked when nothing waited yet; the old one then puts a request back, which it cannot tell."""
+    now = [1000.0]
+    monkeypatch.setattr(basewait, "_monotonic", lambda: now[0])
+    basewait.forget()
+    world_.step()
+    with monkeypatch.context() as older:
+        older.setattr(basewait, "waits", lambda: None)
+        ident = _waiting(world_, basetake.UNREAD)
+    _freeze(world_)
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert _ended(world_, ident) == ("queued", basetake.UNREAD)  # this pass does not ask: not one statement per pass
+    now[0] += basewait.REPEAT_SECONDS
+    world_.step()
+    assert _ended(world_, ident) == ("refused", basetake.UNKNOWN)
+    world_.step()
+    now[0] += basewait.OVERLAP_SECONDS
+    _unasked(monkeypatch)
+    world_.step()
+
+
+def test_a_new_process_asks_for_the_waits_of_the_one_before_it_a_few_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, asked = [1000.0], 0
+    monkeypatch.setattr(basewait, "_monotonic", lambda: now[0])
+    basewait.forget()
+    for _ in range(1000):  # a pass every 10 seconds
+        if basewait.asks():
+            basewait.learn(False)
+            asked += 1
+        now[0] += 10
+    assert asked == basewait.OVERLAP_SECONDS / basewait.REPEAT_SECONDS + 1
+    basewait.waits()
+    assert basewait.asks()
+
+
+def test_no_statement_looks_for_a_wait_while_nothing_waits(world_: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    _unasked(monkeypatch)
     world_.open(1, "a.py")
     ident = world_.request(1)
     world_.step()

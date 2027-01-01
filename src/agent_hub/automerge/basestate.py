@@ -10,8 +10,8 @@
   object IDs of the directories of the pull request's own paths at both commits decide instead (`_changed`), which
   GitHub gives whole. A directory a commit does not have is an answer (null); a field that is missing, a part GitHub
   reported an error for and an entry out of form are none, nor is a directory without a file the pull request changed,
-  removed or renamed there, nor a rename that does not name its old path. Whatever does not read makes the state
-  `unread`, on which nothing is merged or written.
+  removed or renamed there, nor a rename that does not name its old path, nor an entry that names neither its status nor
+  an old path. Whatever does not read makes the state `unread`, on which nothing is merged or written.
 - **The head commit**: its parents, whether GitHub verified its signature, and whether the platform's own App is its
   author (`BOT`). The hub merges no base merge of its own whose commit GitHub did not verify, and
   `agent_hub.automerge.takenin` proves one to be the hub's. GitHub's answer is fixed by the commit's SHA, so a build
@@ -33,7 +33,7 @@ from uuid import UUID
 
 from agent_hub.automerge import admins, owners
 from agent_hub.automerge.rules.read import is_holding
-from agent_hub.coordinator.basemerge import COMPARE_FILES, changed_paths
+from agent_hub.coordinator.basemerge import COMPARE_FILES, changed_paths, misses_old_path
 from agent_hub.dfx_app import identity
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -165,12 +165,9 @@ def _entries(answer: Mapping[str, Any], alias: str) -> dict[str, tuple[int, str]
 
 
 def _named(files: Iterable[Mapping[str, Any]]) -> bool:
-    """Whether every entry of a list of changed files names its file, and a rename its old path as well."""
-    for item in files:
-        keys = ("filename", "previous_filename") if item.get("status") == "renamed" else ("filename",)
-        if not all(isinstance(name := item.get(key), str) and name for key in keys):
-            return False
-    return True
+    """Whether every entry of a list of changed files names its file, and a rename its old path as well: an entry that
+    does not say what happened to its file may be one (`misses_old_path`)."""
+    return all(isinstance(name := item.get("filename"), str) and name and not misses_old_path(item) for item in files)
 
 
 def _held_before(files: Iterable[Mapping[str, Any]]) -> set[str]:

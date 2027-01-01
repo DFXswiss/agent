@@ -38,7 +38,7 @@ THEIRS = f"/repos/{REPO}/compare/{HEAD}...release/next"
 
 
 def files(*names: Any) -> dict[str, Any]:
-    return {"files": [name if isinstance(name, dict) else {"filename": name} for name in names]}
+    return {"files": [name if isinstance(name, dict) else {"filename": name, "status": "modified"} for name in names]}
 
 
 def run(read: Read) -> dict[str, Any] | None:
@@ -70,8 +70,13 @@ def test_at_most_kept_paths_and_the_count_of_all() -> None:
         files({"filename": 7}),
         files("ok", "bad-entry-below", {"status": "added"}),
         files("ok", {"filename": "new.py", "status": "renamed"}),
+        files("ok", {"filename": "new.py"}),
+        files("ok", {"filename": "new.py", "status": None, "previous_filename": ""}),
     ],
-    ids=["cut", "not-a-list", "not-an-object", "name-not-text", "entry-without-name", "rename-without-old-name"],
+    ids=[
+        *("cut", "not-a-list", "not-an-object", "name-not-text", "entry-without-name", "rename-without-old-name"),
+        *("no-status-and-no-old-name", "no-status-and-an-empty-old-name"),
+    ],
 )
 def test_a_list_that_may_be_cut_or_is_out_of_form_is_unknown(answer: Any) -> None:
     assert run(Read({OURS: files("a.py"), THEIRS: answer})) is None

@@ -81,7 +81,7 @@ def _tree(**names: str) -> dict[str, Any]:
 
 
 def _files(*names: Any) -> list[dict[str, Any]]:
-    return [name if isinstance(name, dict) else {"filename": name} for name in names]
+    return [name if isinstance(name, dict) else {"filename": name, "status": "added"} for name in names]
 
 
 CUT = {"files": _files(*map(str, range(300)))}
@@ -241,6 +241,17 @@ def test_directories_out_of_form_are_unread(commits: dict[str, Any]) -> None:
 
 
 RENAMED = {"filename": "new.py", "status": "renamed"}
+
+
+@pytest.mark.parametrize("status", [{}, {"status": None}, {"status": ""}])
+def test_an_entry_without_a_status_may_be_a_rename(status: dict[str, Any]) -> None:
+    """In the list of either side: without its old path it is unread, and with it the path counts."""
+    entry = {"filename": "new.py", **status}
+    assert _state(Read([entry], {"files": _files("other.py")})) == {"unread": True}
+    assert _state(Read(_files("old.py"), {"files": [entry]})) == {"unread": True}
+    named = {**entry, "previous_filename": "old.py"}
+    assert _state(Read([named], {"files": _files("old.py")}))["common"] == ["old.py"]
+    assert _state(Read(_files("old.py"), {"files": [named]}))["common"] == ["old.py"]
 
 
 @pytest.mark.parametrize("old", [{}, {"previous_filename": None}, {"previous_filename": ""}])
