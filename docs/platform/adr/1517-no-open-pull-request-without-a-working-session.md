@@ -208,7 +208,8 @@ Nobody saw that these wakes changed nothing.
   While a pull request is closed, its notice is not on offer, so that time says nothing about the device.
   That first notice may be one of an earlier head, so a head somebody else moves does not start the silence anew; the record shows only an order of the present head.
   The notice of the present head is on offer for ten minutes (`GUARD_AFTER`) before the silence is recorded, so a device that is back takes it first.
-  After a wait that kept the notice back it is on offer for ten minutes once more: the row of the wait keeps when the wait ended (`wakes.FREE`).
+  The time a wait kept the notice back does not count towards these ten minutes, and the times between such waits count together, so a busy base does not start them anew with every push.
+  The row of the wait keeps when the last wait ended (`wakes.FREE`) and how long the notice was on offer before (`offered_seconds`); a new notice starts both anew.
   The guard records it once per silence and head as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
   The hub derives the state word `unknown` for it, never `failed`, so page, CLI and API say the same, and `diagnose` names it as a finding instead of a running task.
   It wakes no hosted orchestrator, since none of its events says unknown; the next pass by its schedule reads the state.
@@ -223,7 +224,7 @@ Nobody saw that these wakes changed nothing.
   The open step and the time of the order stay on the order (`hub.core_pull_order.next_step`, `ordered_at`) and in its audit row; the record does not name them.
   The guard asks for the open pull request and for what runs, never for the task state `idle`, so it still fires once a waiting task has a state of its own.
 - The decision needs neither the working mode `coordinator` nor the switch `pull_supervision`; rule 5 (section 5) holds unchanged.
-- The pass of every minute stays (since section 12 as the safety net), with one read by keys more per own pull request, a write of one row when its wait changed, one indexed read more for a task that may be woken, one of its orders on offer and one more when a wake is due.
+- The pass of every minute stays (since section 12 as the safety net), with one read by keys more per own pull request, a write of one row when its wait changed or a notice was ordered, one indexed read more for a task that may be woken, one of its orders on offer and one more when a wake is due.
   The listing of a device's notices asks two statements more for all of its orders together.
 - **Locks**: `hub.core_pull_wait` names its pull request without a foreign key, because the check of one locked the row of `hub.core_pull` while the guard waited for the audit lock, and the registration of a review record takes those two the other way round.
   Before it reads anything, a decision takes the turn of its pull request, an advisory lock that is tried and never waited for, so of two hubs that pass at once the older view never overwrites the newer one.

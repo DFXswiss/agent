@@ -104,9 +104,9 @@ silence begins with the latest of the first notice (of any head) the device did 
 of the session's own wait and the end of its last turn, so a turn of the session ends it, and a device that is silent
 again after it is recorded again. A notice of a closed pull request is not on offer, so the silence begins at the
 earliest when the pull request was opened again (`wakes.reopened`). A notice of a new head is on offer for `GUARD_AFTER`
-first, since its device may take it at once, and so is one a wait kept back, once that wait ended. The notice stays
-listed while it holds, and once it was handed the next wake follows as before. A retired
-one counts for the silence only when it was on offer for `GUARD_AFTER`.
+first, since its device may take it at once. The time a wait kept it back does not count, and the times before, between
+and after such waits count together (`wakes.Known.free`). The notice stays listed while it holds, and once it was handed
+the next wake follows as before. A retired one counts for the silence only when it was on offer for `GUARD_AFTER`.
 
 **Counted** (the same order: a real blocker is commented and counted, never kept silent). A pull request rule 1 leaves
 alone (a person-wait) gets the order `waits`, and
@@ -171,15 +171,16 @@ notices follow "Again".
 **Locks.** First comes the turn of the pull request (`_turn`), before anything is read: an advisory lock of the
 transaction, tried and never waited for. Two hubs of a deployment can decide one pull request at once; without it the
 pass that read first could write its older wait over the newer one. The other one answers `busy` and decides on its next
-pass. The row `hub.core_pull_wait` of an own pull request, which only the guard writes (`wakes.seen`), comes before
-every lock below and is held until the transaction ends. It names the pull request without a foreign key, so writing it
-takes no lock on `hub.core_pull`: the registration of a review record takes the audit lock first and then that row
-(`agent_hub.pulls.records.PULL`). The global audit lock follows and is waited for, since the order is audited. That
-wait, and every other one of a step, is bounded, and a refused one comes first in a pass that follows soon
-(`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock comes after it, so that no writer of a prompt waits
-behind that wait, and is only tried (`tasks.service.PROMPT_LOCK`), then the task row without waiting
-(`watch._task_free`): a pull request whose task another writer holds is decided by the next pass
-(ADR-1191 section 3). While the switch `pull_supervision` is on, the lock of
+pass. The row `hub.core_pull_wait` of an own pull request, which only the guard writes (`wakes.seen`),
+comes before every lock below and is held until the transaction ends. A notice or start writes it once more at the end
+(`wakes.ordered`), under the turn as well, so no other transaction holds it then. It names
+the pull request without a foreign key, so writing it takes no lock on `hub.core_pull`: the registration of a
+review record takes the audit lock first and then that row (`agent_hub.pulls.records.PULL`). The global audit lock
+follows and is waited for, since the order is audited. That wait, and every other one of a step, is bounded,
+and a refused one comes first in a pass that follows soon (`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock
+comes after it, so that no writer of a prompt waits behind that wait, and is only tried (`tasks.service.PROMPT_LOCK`),
+then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds is decided by
+the next pass (ADR-1191 section 3). While the switch `pull_supervision` is on, the lock of
 the pull request follows, tried as well (`agent_hub.supervision.facts.pull_lock`, keyed by its row), and rule 5 reads
 the supervision's rows only under it. The supervision takes the same lock of every pull request of the task it decides
 before it reads the guard's orders (`agent_hub.supervision.store.step`): of two sweeps that decide one pull request at
@@ -607,6 +608,8 @@ def _order(
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (uuid7(), *place, kind, session, now, review2_model, refused, kept, silent_since),
     )
+    if pull.own and kind in (NOTICE, START):
+        wakes.ordered(connection, pull.pull_id, now)
     _notice_record(connection, pull, kind, now, review2_model=review2_model)
     detail: dict[str, Any] = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     if next_step is not None:
@@ -950,6 +953,16 @@ def _show(connection: Connection, task: TaskRow, now: datetime, effects: Effects
     attention.refresh(connection, task.id, now, effects)
 
 
+def _kept_back(pull: Pull, now: datetime, found: wakes.Known | None) -> Step | None:
+    """Why a notice no device took says nothing of its device yet: it is kept back now (`_holds`, `wakes.offer`), so
+    nobody can take it, or what was kept back was not on offer for `GUARD_AFTER` in all (`wakes.Known.free`)."""
+    holds = _holds(pull, now, found)
+    if holds is not None:
+        return holds
+    free = None if found is None else found.free
+    return Step("told", due=free + GUARD_AFTER) if free is not None and free > now - GUARD_AFTER else None
+
+
 def _unheard(
     connection: Connection,
     pull: Pull,
@@ -965,8 +978,8 @@ def _unheard(
     notice the device did not take within `REPEAT_AFTER` - of the first order it did not take, of the end of the
     session's own wait, of the end of its last turn and of the last time the pull request was opened again, the latest
     of them - the order `unheard`, once per silence and head (module docstring, "A silent device"), and never before the
-    present notice was on offer for `GUARD_AFTER`, also since the end of a wait that kept it back (`wakes.Known.free`).
-    A session already silent keeps the beginning of that silence."""
+    present notice was on offer for `GUARD_AFTER`, without the waits that kept it back (`_kept_back`). A session
+    already silent keeps the beginning of that silence."""
     ordered_at, delivered = order
     if not pull.own or delivered:
         return Step("told", due=ordered_at + REPEAT_AFTER if delivered else None)
@@ -987,12 +1000,9 @@ def _unheard(
     if recorded is not None and recorded[0] > since:
         return Step("left", why=wakes.UNHEARD)
     found = _known(pull, review2_model)
-    holds = _holds(pull, now, found)
-    if holds is not None:  # the notice is kept back meanwhile (`wakes.offer`), so nobody can take it
-        return holds
-    free = None if found is None else found.free
-    if free is not None and free > now - GUARD_AFTER:
-        return Step("told", due=free + GUARD_AFTER)
+    kept_back = _kept_back(pull, now, found)
+    if kept_back is not None:
+        return kept_back
     began = wakes.silent_since(connection, task.id, newest[0]) or offered
     _order(
         connection,

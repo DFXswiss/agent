@@ -232,6 +232,7 @@ def _failed_limit(ops: Ops, scene: Scene) -> datetime:
     at = scene.ended + LATER
     assert _sweep(ops, at) == {"start": 1}
     _fails(ops, scene)
+    assert _sweep(ops, at + LATER) == {"gave_up": 1}  # once per head, before the next start
     at += AGAIN
     assert _sweep(ops, at) == {"start": 1}
     _fails(ops, scene)
@@ -555,7 +556,11 @@ def test_a_status_whose_look_fails_stops_no_other(
     at = max(scene.ended for scene in scenes) + LATER
     for _ in range(2):
         assert _sweep(ops, at) == {"notice": len(scenes)}
-        ops.desk.execute("UPDATE hub.core_pull_order SET delivered_at = %s WHERE delivered_at IS NULL", at)
+        ops.desk.execute(
+            "UPDATE hub.core_pull_order SET delivered_at = %s, delivered_by = %s WHERE delivered_at IS NULL",
+            at,
+            ops.device.id,
+        )
         at += AGAIN
     assert _sweep(ops, at) == {"limit": len(scenes)}
     for scene in scenes:

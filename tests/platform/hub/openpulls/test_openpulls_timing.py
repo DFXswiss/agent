@@ -244,9 +244,11 @@ def test_the_open_pull_notices_stay_below_the_maximum(
 USED_UP = (
     "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, ordered_at)"
     " SELECT gen_random_uuid(), o.org_id, o.repo_id, o.number, o.head_sha, o.task_id, 'limit',"
-    " o.ordered_at + interval '1 second' FROM hub.core_pull_order o WHERE o.repo_id = %s AND o.kind = 'notice'"
+    " GREATEST(o.ordered_at, now()) + interval '1 second' FROM hub.core_pull_order o"
+    " WHERE o.repo_id = %s AND o.kind = 'notice'"
 )
-"""After every order its `limit`: of the `ORDERS` measured tasks and of the `ENDED_ORDERS` others."""
+"""After every order its `limit`: of the `ORDERS` measured tasks and of the `ENDED_ORDERS` others. Also after the push
+of each task, which has the database's own time: work the task brought after its `limit` ends it (`wakes.limited`)."""
 REFRESHED = 50
 """The tasks one call of the reports closes and derives at most."""
 

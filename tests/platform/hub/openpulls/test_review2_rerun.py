@@ -224,7 +224,7 @@ def _own_with_another_model(ops: Ops) -> Scene:
     order again with them, so both must count the same Review 2."""
     now = _now(ops)
     task, session = ops.session()
-    repo = _opened_by(ops, _pull(ops, task, role=None, name=SERVED), APP)
+    repo = _opened_by(ops, _pull(ops, task, role=None, name=SERVED, changed=now), APP)
     _session(ops, session, "idle", now)
     _review2(ops, repo, now, model=OTHER, author=APP, record=True)
     return Scene(task, session, repo, now)

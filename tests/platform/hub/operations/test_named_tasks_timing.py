@@ -75,11 +75,12 @@ def test_the_statements_that_name_resting_tasks_stay_below_the_maximum(
     ]
     numbers = list(range(1, KEYS + 1))
     tags = [f"{number:042d}A" for number in numbers]
-    for name, statement, columns in (
+    cases: tuple[tuple[str, str, list[list[Any]]], ...] = (
         ("DEVICE_TASKS", signals.DEVICE_TASKS, [devices]),
         ("PULL_TASKS", signals.PULL_TASKS, [[repo] * KEYS, numbers]),
         ("LINK_TASKS", signals.LINK_TASKS, [[wg] * KEYS, [1] * KEYS, tags]),
-    ):
+    )
+    for name, statement, columns in cases:
         for keys in (1, KEYS):
             named = {f"key{index}": column[:keys] for index, column in enumerate(columns)}
             spent: list[float] = []
