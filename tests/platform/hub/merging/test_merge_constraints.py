@@ -14,6 +14,8 @@ Red on the old state: the hub kept no constraint at all and refused every merge 
 from __future__ import annotations
 
 import shutil
+import threading
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1086,6 +1088,68 @@ def test_the_existing_workgroups_follow_the_selected_event_after_the_migration(
         assert whole(run, wgs["replaced"]) == ("current", 1, events["replaced"], 9, 8, None)
         assert kept_by_number(run, wgs["numbered"], 10) == 1
         assert whole(run, wgs["numbered"]) == after["numbered"]
+
+
+WAITING = (
+    "SELECT count(*) FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation"
+    " WHERE c.relname = 'wg_merge_constraints' AND NOT l.granted"
+    " AND l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = current_database())"
+)
+"""The transactions of this database that wait for a lock on the kept rows."""
+
+
+@pytest.mark.parametrize("rule", ["pending as well", "applied before"])
+def test_the_repair_of_the_existing_workgroups_waits_for_running_writers(
+    hub_db: HubDatabase, tmp_path: Path, rule: str
+) -> None:
+    """MIG-01 for migration `20270101170400_merge_constraints_repair_waits`: the run waits for a transaction that
+    writes a kept row and is still open when it starts, whether migration
+    `20270101170500_merge_constraints_kept_follow_selected` is pending with it or applied already. After it every
+    existing row says what its kept row is worth, also the one of that writer, and a row that is right is untouched."""
+    name = "20270101170400_merge_constraints_repair_waits"
+    follows = "20270101170500_merge_constraints_kept_follow_selected"
+    source = Path(migrate.__file__).with_name("migrations")
+
+    def directory(label: str, wanted: Callable[[str], bool]) -> Path:
+        made = tmp_path / label
+        made.mkdir()
+        for path in sorted(source.glob("*.sql")):
+            if wanted(path.stem):
+                shutil.copy(path, made / path.name)
+        return made
+
+    before = directory("before", lambda stem: stem < name or (rule == "applied before" and stem == follows))
+    assert run_migrate(hub_db.migrate_env(), directory=before)[1] == 0
+    wgs = {kind: UUID(str(uuid7())) for kind in ("written", "left", "right")}
+    events: dict[str, UUID] = {}
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        run = owner.execute
+        for kind, wg in wgs.items():
+            events[kind] = took(run, wg, 1, 5)
+            took(run, wg, 2, 6, signed=3)  # the higher number, signed first: not the selected one
+            kept_for(run, wg, 1, 7)
+        assert kept_by_number(run, wgs["left"], 8) == 2
+        # a stored state that does not fit its kept row, whichever function stored it
+        run("UPDATE hub.wg_merge_constraints_state SET state = 'current' WHERE wg_id = %s", (wgs["left"],))
+        right = whole(run, wgs["right"])
+        results: list[int] = []
+        both = directory("both", lambda stem: stem <= follows)
+        worker = threading.Thread(target=lambda: results.append(run_migrate(hub_db.migrate_env(), directory=both)[1]))
+        with hub_db.connect(hub_db.writer_role) as writer:
+            assert kept_by_number(writer.execute, wgs["written"], 9) == 2  # written, and its transaction still open
+            worker.start()
+            deadline = time.monotonic() + 30
+            while worker.is_alive() and run(WAITING).fetchall() == [(0,)] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert worker.is_alive()
+            assert run(WAITING).fetchall() == [(1,)]
+            writer.commit()
+        worker.join(60)
+        assert results == [0]
+        assert whole(run, wgs["written"])[:4] == ("stale", 1, events["written"], 9)
+        assert whole(run, wgs["left"])[:4] == ("stale", 1, events["left"], 8)
+        assert whole(run, wgs["right"]) == right
+        assert right[:3] == ("current", 1, events["right"])
 
 
 # ---------------------------------------------------------------------------------------------- the check
