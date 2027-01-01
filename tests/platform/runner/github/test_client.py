@@ -318,6 +318,29 @@ def test_a_redirect_names_a_renamed_repository_only_where_nothing_else_moved(
     run(body)
 
 
+@pytest.mark.parametrize(
+    ("method", "status", "path", "missing"),
+    [
+        ("GET", 404, "", REPO),
+        ("GET", 404, "/pulls", REPO),
+        ("GET", 404, "/pulls/1", None),  # a missing part of the repository
+        ("GET", 404, "/installation", None),
+        ("POST", 404, "/pulls", None),
+        ("GET", 403, "", None),
+    ],
+)
+def test_a_not_found_names_the_repository_only_for_a_read_of_the_repository_itself(
+    method: str, status: int, path: str, missing: str | None
+) -> None:
+    async def body() -> None:
+        async with mock_client(answering(httpx.Response(status, json={}))) as client:
+            with pytest.raises(GitHubError) as failed:
+                await client.request(method, f"/repos/{REPO}{path}")
+        assert (failed.value.status, failed.value.missing) == (status, missing)
+
+    run(body)
+
+
 def test_web_forms_post_without_token_and_classify_refusals(github: GitHub) -> None:
     github.faults({"route": "POST /login/device/code", "kind": "error", "status": 503, "times": 1})
 
