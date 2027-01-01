@@ -6,6 +6,7 @@
   transaction wrote (with `notify` 0) and the `ping` hint to the device of the session that captured the task with
   `person.request` (ADR-351);
 - `task.state` (sessions): `task.idle` / `task.failed` to the owner; `closed`: `task.reply` (ADR-351);
+- `attention.rested` (attention, ADR-4783): `task.idle` to the owner of a task whose wait ended without a turn;
 - `task.attention` (attention, KOR-39): `task.attention` to the owner; `operator.request` to the operators and
   `device.needed` to the admins (ADR-079);
 - `invite.accepted` (invites): `invite.accepted` to the inviting admin;
@@ -212,6 +213,12 @@ def on_task_state(_name: str, ids: Mapping[str, Any]) -> None:
     _queue(_rows(lambda connection, _now: rules.task_rule(connection, task, state)))
 
 
+def on_rested(_name: str, ids: Mapping[str, Any]) -> None:
+    """`attention.rested` (`task_id`): what the end of its last turn did not tell while the task waited."""
+    task = ids["task_id"]
+    _queue(_rows(lambda connection, _now: rules.task_rule(connection, task, "idle")))
+
+
 def on_task_attention(_name: str, ids: Mapping[str, Any]) -> None:
     """`task.attention` (`task_id`, `category`, `reason`, `seq`, `task_state`, ...)."""
     occasion = rules.Occasion(
@@ -261,6 +268,7 @@ SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     rules.WRITTEN: [on_written],
     "event.appended": [on_event],
     "task.state": [on_task_state],
+    "attention.rested": [on_rested],
     "task.attention": [on_task_attention],
     "invite.accepted": [on_invite_accepted],
     "device.presence": [on_presence],

@@ -12,7 +12,10 @@ branch. Rules:
   whiteboard rebuild reads the entry's `notify` flag from it).
 - `task.idle` (`task_rule`): to the task owner when the task became `idle` because its main session went
   `working` -> `idle` after at least `IDLE_AFTER` of `working` (device times of the two session transitions);
-  `created_at` = the hub receive time of the `idle` transition.
+  `created_at` = the hub receive time of the `idle` transition. A turn that long whose end told nobody, because the
+  task then waited for something that ends by itself (ADR-4783) or its work went on, is not lost: the rule runs again
+  when such a wait ends without a turn (`attention.rested`), and the end of a shorter turn tells it as well while no
+  input of a person came after the long one (`_untold`).
 - `task.failed` (`task_rule`): to the task owner when the task became `failed`; `created_at` = the task transition.
   Both task rules notify an owner only while the owner still reads the task's workgroup. No `task.idle` is written
   while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5),
@@ -141,6 +144,8 @@ from agent_hub.attention.derive import (
     NEEDS_DECISION,
     OCCASIONS,
     QUESTION_TYPES,
+    RESULT_UNREAD,
+    UNPROVEN,
     WG_WIDE,
 )
 from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
@@ -396,6 +401,22 @@ _IDLE_AT = (
     " AND i.seq = (SELECT max(seq) FROM hub.session_transition WHERE session_id = i.session_id AND state = 'idle')"
     " AND w.state = 'working' AND i.at - w.at >= %(after)s"
 )
+_UNTOLD_AT = (
+    "SELECT n.received_at FROM hub.session_transition n"
+    " JOIN hub.session_transition b ON b.session_id = n.session_id AND b.seq = n.seq - 1"
+    " CROSS JOIN LATERAL (SELECT i.received_at FROM hub.session_transition i"
+    " JOIN hub.session_transition w ON w.session_id = i.session_id AND w.seq = i.seq - 1"
+    " WHERE i.session_id = n.session_id AND i.seq < n.seq AND i.state = 'idle' AND w.state = 'working'"
+    " AND i.at - w.at >= %(after)s ORDER BY i.seq DESC LIMIT 1) e"
+    " WHERE n.session_id = (SELECT id FROM hub.session WHERE task_id = %(task)s AND depth = 0"
+    " ORDER BY created_at DESC, id DESC LIMIT 1)"
+    " AND n.seq = (SELECT max(seq) FROM hub.session_transition WHERE session_id = n.session_id AND state = 'idle')"
+    " AND b.state = 'working' AND e.received_at > COALESCE({person}, '-infinity'::timestamptz)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.notification o WHERE o.recipient_id = %(owner)s"
+    f" AND o.created_at >= e.received_at AND o.kind = '{TASK_IDLE}' AND o.task_id = %(task)s)"
+)
+"""`_untold`: the end of the newest turn, where the newest earlier turn of at least `IDLE_AFTER` ended after the last
+input of a person (`{person}`) and no `task.idle` told the owner since."""
 ASKED_REASONS = frozenset(reason for _category, reason in QUESTION_TYPES.values())
 """The reasons of an open question or approval: a failed task whose record shows one still gets `task.failed`."""
 _FAILED_AT = (
@@ -412,15 +433,28 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
         return []
     # a failure with an open question is no decision the record notifies: the question was notified when it opened,
     # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`). A wait
-    # that ends by itself (`attention.derive.QUIET_WAITS`) holds `task.idle` back: the task is not done
-    passed = {ASSIGNED[1]} if state == "idle" else {ASSIGNED[1], *ASKED_REASONS}
+    # that ends by itself (`attention.derive.QUIET_WAITS`) holds `task.idle` back: the task is not done. An end the hub
+    # cannot prove (`UNPROVEN`) starts no notice of its own, so it holds back none of a turn nobody was told of; the
+    # wake for an unread result may still come
+    unproven = set(UNPROVEN) - {RESULT_UNREAD[1]}
+    passed = {ASSIGNED[1], *(unproven if state == "idle" else ASKED_REASONS)}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []
     kind, query = (TASK_IDLE, _IDLE_AT) if state == "idle" else (TASK_FAILED, _FAILED_AT)
     at = connection.execute(query, {"task": task_id, "after": IDLE_AFTER}).fetchone()
+    if at is None and state == "idle":
+        at = _untold(connection, task_id, task[2])
     if at is None:
         return []
     return _write(connection, task[2], kind, at[0], org_id=task[0], wg_id=task[1], task_id=task_id, once=True)
+
+
+def _untold(connection: Connection, task_id: UUID, owner: UUID) -> tuple[Any, ...] | None:
+    """When the newest, short turn ended, if a long one before it told nobody of its end (`_UNTOLD_AT`)."""
+    from agent_hub.attention.store import person_input  # noqa: PLC0415 - its areas notify through this module
+
+    query = _UNTOLD_AT.format(person=person_input("%(task)s"))
+    return connection.execute(query, {"task": task_id, "after": IDLE_AFTER, "owner": owner}).fetchone()
 
 
 def _needs_attention(

@@ -46,7 +46,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state, and
    not for a wait that ends by itself within minutes (`derive.QUIET_WAITS`): nobody has to act on it.
-   A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`).
+   A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`), and one of an idle task that
+   leaves such a quiet wait, or an unread result after it, for a rest sends `attention.rested` (`RESTED`).
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one. A reason of `derive.UNPROVEN` sends none: the turn that ended was told
    already, and time alone or a device that reports nothing makes it (ADR-4681 section 8);
@@ -78,6 +79,7 @@ from agent_hub.attention.derive import (
     CLOSED,
     CONFIRMATION_ASKED,
     DONE,
+    ENDED_EARLY,
     HUB_UNKNOWN,
     IDLE,
     MODEL_REFUSED,
@@ -92,6 +94,7 @@ from agent_hub.attention.derive import (
     QUOTA_WAIT,
     REFUSED_STATES,
     RESTING,
+    RESULT_UNREAD,
     RUNNING_OPERATION_STATES,
     SUCCEEDED,
     UNKNOWN,
@@ -139,6 +142,14 @@ TIMED = "attention.timed"
 """The signal of a record that waits until a time from now on and that no write of its task ends (`model_retry`),
 without identifiers: the record is derived again when that time has passed
 (`agent_hub.attention.signals.follow_times`)."""
+RESTED = "attention.rested"
+"""The signal (`task_id`) of an idle task whose wait ended without a turn: `task.idle` was held back while it waited
+(`derive.QUIET_WAITS`), its state does not change, and so no `task.state` says that it rests now
+(`agent_hub.notifications.rules.task_rule`)."""
+_HELD_BACK = QUIET_WAITS | {RESULT_UNREAD}
+"""The records `RESTED` starts from: an unread result may follow the wait for its wake."""
+_RESTS_NOW = RESTING - {ENDED_EARLY, RESULT_UNREAD}
+"""The records `RESTED` names: the agent has no next step. `blocked/ended_early` tells its own occasion."""
 ROW_FIELDS = (
     "task_id",
     "category",
@@ -1048,6 +1059,9 @@ def refresh_all(
         timed = (stored.category, stored.reason) == (BLOCKED, MODEL_RETRY)
         if timed and stored.wait_until is not None and stored.wait_until != current.wait_until:
             effects.signal(TIMED)
+        held_back = not new and (current.category, current.reason) in _HELD_BACK
+        if held_back and read.inputs.task_state == "idle" and (stored.category, stored.reason) in _RESTS_NOW:
+            effects.signal(RESTED, task_id=task_id)
         # A row created late for an older task (before the backfill reached it) describes a known state: no signal.
         fresh = not new or stored.since >= now
         event = events.kind_of(stored.category, stored.reason)
