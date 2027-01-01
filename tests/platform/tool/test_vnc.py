@@ -18,6 +18,7 @@ import struct
 import subprocess
 import time
 from collections.abc import AsyncIterator, Mapping
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -520,10 +521,14 @@ def test_the_answer_to_a_challenge_is_des_under_the_bit_reversed_password() -> N
 
 
 def _bridge(connect: Any, opener: vnc.Opener, **options: Any) -> str:
+    return _bridged(connect, opener, **options)[0]
+
+
+def _bridged(connect: Any, opener: vnc.Opener, **options: Any) -> tuple[str, vnc.Failed | None]:
     request = uuid7()
     url = "ws://hub.test/v1/vnc/" + request
 
-    async def main() -> str:
+    async def main() -> tuple[str, vnc.Failed | None]:
         VIEWS.clear()
         result = await vnc.bridge(url, {}, KEY, request, PASSWORD, opener=opener, connect=connect, **options)
         await asyncio.gather(*VIEWS)  # the viewers saw the end too
@@ -597,34 +602,277 @@ def test_of_two_viewers_with_the_password_at_once_one_is_joined() -> None:
     assert seen == [b"", OK + b"hello"]  # the other one was closed without a security result
 
 
-def test_a_connection_without_the_rfb_handshake_of_the_tool_is_closed() -> None:
-    got: dict[str, bytes] = {}
+def _reason(text: bytes) -> bytes:
+    return struct.pack(">I", len(text)) + text
 
-    def bad(port: int) -> None:
-        async def version() -> None:
+
+async def _handshake(port: int, version: bytes, password: str = PASSWORD, chosen: int = vnc.VNC_AUTH) -> bytes:
+    """A viewer of `version` with the handshake of that version (RFC 6143 section 7.1 and appendix A), 3.8 for every
+    higher one; the security result and everything after it, or what came instead of the handshake's next step."""
+    reader, writer = await asyncio.open_connection(vnc.HOST, port)
+    try:
+        assert await reader.readexactly(12) == vnc.RFB_VERSION
+        writer.write(version)
+        if version == b"RFB 003.003\n":
+            assert await reader.readexactly(4) == struct.pack(">I", vnc.VNC_AUTH)  # told, not chosen
+        else:
+            offered = await reader.readexactly(1)
+            if offered == b"\0":
+                return offered + await reader.read()
+            assert offered + await reader.readexactly(1) == bytes([1, vnc.VNC_AUTH])
+            writer.write(bytes([chosen]))
+            if chosen != vnc.VNC_AUTH:
+                return await reader.read()
+        writer.write(vnc_response(password, await reader.readexactly(vnc.CHALLENGE_BYTES)))
+        result = await reader.readexactly(4)
+        if result == OK:
+            writer.write(b"\x01")
+        return result + await reader.read()
+    finally:
+        writer.close()
+
+
+def _speaks(got: list[bytes], *handshake: Any) -> vnc.Opener:
+    def opener(port: int) -> str:
+        async def view() -> None:
+            got.append(await _handshake(port, *handshake))
+
+        VIEWS.append(asyncio.ensure_future(view()))
+        return "viewer-double"
+
+    return opener
+
+
+def _both_ends(connect: Any, opener: vnc.Opener, button: bool, **options: Any) -> tuple[str, vnc.Failed | None]:
+    """`bridge`, or with `button` `hand_over`, with a short time for another try."""
+    return (_handed_over if button else _bridged)(connect, opener, **{"retry_seconds": 0.05, **options})
+
+
+WAYS = pytest.mark.parametrize("button", [False, True], ids=["bridge", "hand_over"])
+
+
+@WAYS
+@pytest.mark.parametrize("version", [b"RFB 003.889\n", b"RFB 003.008\n", b"RFB 003.007\n", b"RFB 003.003\n"])
+def test_a_viewer_is_joined_with_the_handshake_of_its_own_version(version: bytes, button: bool) -> None:
+    """macOS Screen Sharing says 3.889, which the tool closed without a word."""
+    device, got = Device(), list[bytes]()
+    assert _both_ends(device.connect, _speaks(got, version), button) == ("peer_closed", None)
+    assert got == [OK + b"hello"]
+    assert device.authenticated
+    assert device.received[0] == vnc.RFB_VERSION  # the device's server always gets the tool's own version
+    assert device.received[3:] == [b"\x01"]
+
+
+@WAYS
+@pytest.mark.parametrize(
+    ("version", "told"),
+    [
+        (b"RFB 003.889\n", FAILED),
+        (b"RFB 003.008\n", FAILED),
+        (b"RFB 003.007\n", FAILED[:4]),  # no reason before 3.8
+        (b"RFB 003.003\n", FAILED[:4]),
+    ],
+)
+def test_a_wrong_password_is_refused_in_every_version(
+    version: bytes, told: bytes, button: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    device, got = Device(), list[bytes]()
+    local, failure = _both_ends(device.connect, _speaks(got, version, "Wr0ngPw1"), button)
+    assert local == ("password" if button else "handshake_failed")
+    assert failure is not None
+    assert failure.result() == {"step": "password", "reason": "refused"}  # nothing of the answer
+    assert got == [told]
+    assert not device.authenticated
+    assert "its handshake failed (step password, refused)\n" in capsys.readouterr().err
+
+
+@WAYS
+@pytest.mark.parametrize(
+    ("handshake", "told", "result"),
+    [
+        (
+            (b"RFB 004.001\n",),
+            b"\0" + _reason(vnc.VERSION_REFUSED),
+            {"step": "version", "reason": "refused", "received": "RFB 004.001"},
+        ),
+        (
+            (b"GET / HTTP/1",),
+            b"\0" + _reason(vnc.VERSION_REFUSED),
+            {"step": "version", "reason": "refused", "received": "GET / HTTP/1"},
+        ),
+        (
+            (b"RFB 3.8\n",),  # too short: refused at once, not waited for
+            b"\0" + _reason(vnc.VERSION_REFUSED),
+            {"step": "version", "reason": "refused", "received": "RFB 3.8"},
+        ),
+        (
+            (b"RFB 003.889\n", PASSWORD, 30),
+            struct.pack(">I", 1) + _reason(vnc.TYPE_REFUSED),
+            {"step": "security_type", "reason": "refused", "received": "30"},
+        ),
+        (
+            (b"RFB 003.007\n", PASSWORD, 1),
+            struct.pack(">I", 1),
+            {"step": "security_type", "reason": "refused", "received": "1"},
+        ),
+    ],
+)
+def test_a_handshake_the_tool_refuses_is_said_to_the_viewer_on_stderr_and_in_the_result(
+    handshake: tuple[Any, ...], told: bytes, result: dict[str, str], button: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    device, got = Device(), list[bytes]()
+    begun = time.monotonic()
+    local, failure = _both_ends(device.connect, _speaks(got, *handshake), button, accept_seconds=60)
+    assert time.monotonic() - begun < 30  # not the whole time a viewer may take
+    assert local == "handshake_failed"
+    assert failure is not None
+    assert failure.result() == result
+    assert got == [told]
+    assert not device.authenticated
+    err = capsys.readouterr().err
+    assert f"(step {result['step']}, refused, received {result['received']})\n" in err
+    assert PASSWORD not in err
+
+
+@WAYS
+def test_connections_that_only_look_use_neither_the_listener_nor_its_time_up(
+    button: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A viewer may probe first: connections closed before the version, after it and after the types, longer ago than
+    the time for another try, then the real one."""
+    device, got = Device(), list[bytes]()
+
+    def opener(port: int) -> str:
+        async def view() -> None:
+            for said, then in ((b"", 0), (b"RFB 003.889\n", 2), (b"RFB 003.889\n\x02", 2 + vnc.CHALLENGE_BYTES)):
+                reader, writer = await asyncio.open_connection(vnc.HOST, port)
+                await reader.readexactly(12)
+                writer.write(said)
+                await reader.readexactly(then)
+                writer.close()
+                await asyncio.sleep(0.2)
+            got.append(await _handshake(port, b"RFB 003.889\n"))
+
+        VIEWS.append(asyncio.ensure_future(view()))
+        return "viewer-double"
+
+    assert _both_ends(device.connect, opener, button) == ("peer_closed", None)
+    assert got == [OK + b"hello"]
+    err = capsys.readouterr().err
+    for step in ("version", "security_type", "password"):
+        assert f"(step {step}, closed)\n" in err
+
+
+@WAYS
+def test_a_viewer_that_connects_again_after_a_refusal_is_joined(button: bool) -> None:
+    device, got = Device(), list[bytes]()
+
+    def opener(port: int) -> str:
+        async def view() -> None:
+            got.append(await _handshake(port, b"RFB 004.001\n"))
             reader, writer = await asyncio.open_connection(vnc.HOST, port)
-            await reader.readexactly(12)
-            writer.write(b"RFB 003.003\n")
-            got["version"] = await _until_closed(reader)
+            try:
+                await reader.readexactly(12)
+                await asyncio.sleep(0.3)  # an open handshake is waited for, longer than the time for another try
+                got.append(await rfb_rest(reader, writer))
+            finally:
+                writer.close()
+
+        VIEWS.append(asyncio.ensure_future(view()))
+        return "viewer-double"
+
+    async def rfb_rest(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bytes:
+        writer.write(b"RFB 003.889\n")
+        await reader.readexactly(2)
+        writer.write(bytes([vnc.VNC_AUTH]))
+        writer.write(vnc_response(PASSWORD, await reader.readexactly(vnc.CHALLENGE_BYTES)))
+        result = await reader.readexactly(4)
+        writer.write(b"\x01")
+        return result + await reader.read()
+
+    assert _both_ends(device.connect, opener, button) == ("peer_closed", None)
+    assert got[1] == OK + b"hello"
+
+
+@WAYS
+@pytest.mark.parametrize("sent", [b"", b"RFB 003"])
+def test_a_connection_that_never_says_its_version_is_named(
+    sent: bytes, button: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(vnc, "VERSION_SECONDS", 0.05)
+    local, failure = _both_ends(Device().connect, _stays(sent), button, accept_seconds=60)
+    assert local == "handshake_failed"
+    assert failure is not None
+    received = {"received": sent.decode()} if sent else {}
+    assert failure.result() == {"step": "version", "reason": "timeout", **received}
+
+
+@WAYS
+def test_a_handshake_still_open_at_the_end_is_named(button: bool) -> None:
+    opener = _stays(b"RFB 003.889\n\x02")
+    local, failure = _both_ends(Device().connect, opener, button, accept_seconds=0.3)
+    assert local == "handshake_failed"  # a viewer waits for its person's password: not "nothing connected"
+    assert failure is not None
+    assert failure.result() == {"step": "password", "reason": "timeout"}
+
+
+def _stays(sent: bytes) -> vnc.Opener:
+    """A viewer that sends `sent` and then nothing until it is closed."""
+
+    def opener(port: int) -> str:
+        async def view() -> None:
+            reader, writer = await asyncio.open_connection(vnc.HOST, port)
+            writer.write(sent)
+            await _until_closed(reader)
             writer.close()
 
-        async def security_type() -> None:
-            reader, writer = await asyncio.open_connection(vnc.HOST, port)
-            writer.write(await reader.readexactly(12))
-            await reader.readexactly(2)
-            writer.write(b"\x01")  # no authentication
-            got["security_type"] = await _until_closed(reader)
-            writer.close()
+        VIEWS.append(asyncio.ensure_future(view()))
+        return "viewer-double"
 
-        async def gone() -> None:
-            reader, writer = await asyncio.open_connection(vnc.HOST, port)
-            await reader.readexactly(12)
-            writer.close()
+    return opener
 
-        VIEWS.extend(asyncio.ensure_future(view()) for view in (version, security_type, gone))
 
-    assert _bridge(_silent_after_paired, bad, accept_seconds=0.5) == "not_opened"
-    assert got == {"version": b"", "security_type": b""}
+def test_without_a_viewer_of_the_tool_the_person_keeps_the_whole_time_after_a_refusal() -> None:
+    got: list[bytes] = []
+
+    def opener(port: int) -> None:  # the person starts the viewer and types the password, first a wrong one
+        async def view() -> None:
+            got.append(await _handshake(port, b"RFB 003.008\n", "Wr0ngPw1"))
+            await asyncio.sleep(0.3)
+            got.append(await _handshake(port, b"RFB 003.008\n"))
+
+        VIEWS.append(asyncio.ensure_future(view()))
+
+    assert _bridged(Device().connect, opener, retry_seconds=0.05) == ("peer_closed", None)
+    assert got == [FAILED, OK + b"hello"]
+
+
+def test_the_result_names_the_refusal_not_a_later_look() -> None:
+    async def main() -> vnc.Failed | None:
+        viewers = vnc.Viewers(lambda viewer: vnc.admit(viewer, PASSWORD))
+        for failure in (("version", "closed"), ("version", "refused", "RFB 004.001"), ("security_type", "closed")):
+            viewers.note(vnc.Failed(*failure))
+        return viewers.failure
+
+    failure = asyncio.run(main())
+    assert failure is not None
+    assert failure.result() == {"step": "version", "reason": "refused", "received": "RFB 004.001"}
+
+
+def test_the_command_names_the_failed_handshake_in_its_result(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(vnc, "bridge", partial(vnc.bridge, retry_seconds=0.05))
+    _answers(monkeypatch, OFFER, {"step": "done", "reason": "closed"})
+    got: list[bytes] = []
+    speaks = _speaks(got, b"RFB 004.001\n")
+    monkeypatch.setattr(vnc, "open_viewer", lambda port, password: speaks(port))
+    monkeypatch.setattr(vnc, "websocket_connect", Device().connect)
+    taken = vnc.command(cast(Any, PAIRED_AGENT), _args(session=uuid7()), cast(Any, None))
+    assert taken["local"] == "handshake_failed"
+    assert taken["handshake"] == {"step": "version", "reason": "refused", "received": "RFB 004.001"}
+    _no_secret(taken)
+    assert PASSWORD not in capsys.readouterr().err
 
 
 def test_the_bridge_listens_on_the_loopback_and_ends_without_a_viewer_or_a_partner() -> None:
@@ -773,9 +1021,13 @@ def test_a_device_server_that_refuses_the_tools_handshake_is_refused_to_the_view
 
 
 def _hand_over(connect: Any, opener: vnc.Opener, **options: Any) -> str:
+    return _handed_over(connect, opener, **options)[0]
+
+
+def _handed_over(connect: Any, opener: vnc.Opener, **options: Any) -> tuple[str, vnc.Failed | None]:
     request = uuid7()
 
-    async def main() -> str:
+    async def main() -> tuple[str, vnc.Failed | None]:
         VIEWS.clear()
         url = "ws://hub.test/v1/vnc/" + request
         result = await vnc.hand_over(url, {}, KEY, request, opener=opener, connect=connect, **options)
@@ -932,7 +1184,7 @@ def test_the_tunnel_is_read_while_the_person_types_so_the_hubs_pings_are_answere
         async with serve(hub, vnc.HOST, 0, ping_interval=None) as server:
             port = next(iter(server.sockets)).getsockname()[1]
             url = f"ws://{vnc.HOST}:{port}/v1/vnc/{request}"
-            result = await vnc.bridge(
+            result, _failure = await vnc.bridge(
                 url, {}, KEY, request, PASSWORD, opener=typing, connect=websocket_connect, accept_seconds=30.0
             )
             await asyncio.gather(*VIEWS)

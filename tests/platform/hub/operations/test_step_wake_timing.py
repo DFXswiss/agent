@@ -1,5 +1,5 @@
 """E-87 / ADR-1191 for the wakes of a task (ADR-4685): the two calls that write them under the global audit lock answer
-within 100 ms, each single request and each of its statements, at a volume beyond production's.
+within the maximum (`BOUND_MS`), each single request and each of its statements, at a volume beyond production's.
 
 - `POST /v1/tasks/{task}/prompts` of a task whose main session ended with `CARRIED` open wakes: the hub creates the next
   main session, which takes all of them over (`agent_hub.notifications.steps.carry`).
@@ -96,7 +96,7 @@ def _open(ops: Ops, session: str) -> int:
 
 
 @pytest.mark.timing
-def test_the_wakes_of_a_task_are_written_within_100_ms_at_volume(
+def test_the_wakes_of_a_task_are_written_within_the_maximum_at_volume(
     ops: Ops,
     seeded: tuple[str, str],
     migrated_db: HubDatabase,

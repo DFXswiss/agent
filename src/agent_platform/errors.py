@@ -367,6 +367,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "nothing for this workgroup while they are not. Do not save again: run `agent-platform wg settings publish "
         "--wg <wg_id>`, which publishes them and changes nothing when they are published already."
     ),
+    ("constraints_unpublished", "constraints_differ"): (
+        "The hub keeps other merge constraints for the stored workgroup settings (event `seq`) than these settings "
+        "hold, and this command could not have them contested (`cause`; with `changed` false it left the settings as "
+        "they were). Save the settings again, which needs write access to the workgroup, makes a new event and "
+        "publishes its constraints: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with "
+        "the present value changes nothing else."
+    ),
+    ("hub_refused", "settings_tool_outdated"): (
+        "The hub did not take this save of the workgroup settings (`hub_error` `client_outdated`): it takes the "
+        "settings event of a connected agent only in the form a newer `agent-platform` writes. Nothing was stored: "
+        "the settings, their merge constraints and the workgroup's merges are as they were. Update `agent-platform` "
+        "on this machine, then run the same command again."
+    ),
     ("constraints_unpublished", "settings_invalid"): (
         "The newest workgroup settings (event `seq`) do not fit their contract, so no merge constraints are published "
         "from them, and the hub merges nothing for this workgroup. Save the settings again with every value they are "
@@ -1234,7 +1247,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "ci_start_not_the_head"): (
         "This commit is not the head the hub keeps: the head moved, or the hub has not read the newest one yet; "
         "nothing was started. Run the command again with the pull request's current head (`agent-platform pr show "
-        "<pull>`); when that is the one you named, run it again in a few minutes."
+        "<pull>`); when that is the one you named, run it again in a few minutes. Outside the core repositories the "
+        "hub may read a quiet pull request only every half an hour, and one its GitHub App cannot read never: there a "
+        "session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of "
+        "that head (`review.verdict`), which makes it the head the hub keeps, and the command then starts the checks."
     ),
     ("hub_refused", "ci_start_review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "

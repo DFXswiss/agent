@@ -51,7 +51,8 @@ SYNCED = "gitmirror-synced"
 MAINTAINED = "gitmirror-maintained"
 ABSENT_SECONDS = 60.0
 READ_SECONDS = 30.0
-"""The time limit of a look at single objects."""
+"""The time limit of a look at single objects, and of creating a repository; a look for a request has no more than what
+is left of `MISS_FETCH_SECONDS`."""
 FETCH_SECONDS = 3600.0
 """The time limit of a full fetch, the first one of a large repository included; a stalled transfer ends far earlier
 (`http.lowSpeedTime`)."""
@@ -110,9 +111,10 @@ class Store:
 
     def ensure(self, repo: str, wants: Sequence[str]) -> str:
         """Whether every SHA of `wants` is a commit of `repo` here: `hit`, `fetched` when one had to be fetched first,
-        `miss` when one is still missing or is no commit."""
+        `miss` when one is still missing or is no commit. Everything it does shares the one bound
+        `MISS_FETCH_SECONDS`: the look at the objects, the fetch and the look after the fetch each get what is left."""
         deadline = time.monotonic() + self.settings.miss_fetch_seconds
-        kinds = self._kinds(repo, wants)
+        kinds = self._kinds(repo, wants, deadline)
         if any(kind not in (None, COMMIT) for kind in kinds.values()):
             return "miss"
         missing = [sha for sha, kind in kinds.items() if kind is None]
@@ -120,12 +122,16 @@ class Store:
             return "miss"
         return "fetched" if missing else "hit"
 
-    def _kinds(self, repo: str, shas: Iterable[str]) -> dict[str, str | None]:
-        """The type of each object of `shas`, None for one that is not here."""
+    def _kinds(self, repo: str, shas: Iterable[str], deadline: float) -> dict[str, str | None]:
+        """The type of each object of `shas`, None for one that is not here; `OSError` when they cannot be read before
+        `deadline` (`time.monotonic`)."""
         names = list(shas)
         stdin = "".join(f"{sha}\n" for sha in names).encode("ascii")
         args = [f"--git-dir={self.path(repo)}", "cat-file", "--batch-check=%(objecttype)"]
-        done = self.git.run(args, timeout=READ_SECONDS, stdin=stdin)
+        left = min(READ_SECONDS, deadline - time.monotonic())
+        if left <= 0:
+            raise OSError("objects cannot be read: time limit")
+        done = self.git.run(args, timeout=left, stdin=stdin)
         lines = done.out.decode("ascii", "replace").splitlines()
         if not done.ok or len(lines) != len(names):
             raise OSError(f"objects cannot be read: {done.reason()}")
@@ -171,7 +177,11 @@ class Store:
         if not done.ok:
             LOG.info("miss repo=%s sha=%s failed: %s", repo, sha, done.reason())
             return False
-        return self._kinds(repo, [sha])[sha] == COMMIT
+        try:
+            return self._kinds(repo, [sha], deadline)[sha] == COMMIT
+        except OSError as error:  # the look after the fetch ran out of the bound too: not here in time
+            LOG.info("miss repo=%s sha=%s failed: %s", repo, sha, error)
+            return False
 
     # keeping in step
 

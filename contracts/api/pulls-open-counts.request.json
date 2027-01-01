@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-counts.request.json",
   "title": "GET /v1/orgs/{org}/pulls/open-counts request",
-  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-counts (03-api.md section 4.20, ADR-1516 section 3): per repository of the organization's open pull request overview setting, in its order, the pull requests GitHub lists as open; wg (optional, the ID of a workgroup the caller reads, any other is 404 not_found) counts only the open pull requests whose responsible task lies in it, person (optional, a user ID) only those whose responsible task in that workgroup, without wg in the organization's default workgroup, is that person's (ADR-1516 sections 6 and 13); age (optional, only while the feature pulls_age_filter is on, off: no parameter of the route, 400 request_invalid) counts only the open pull requests GitHub opened more than 24 hours, 3 days or 7 days before the hub's time, alone or with person (ADR-1516 section 11, contracts/changes/PULLS-AGE-FILTER.md); limit (optional, 1 to 50) answers only the first repositories of the setting beside repos_total, total and uncounted still over the whole setting (contracts/changes/LISTS-OPEN-PULLS.md); form 2 or 3 (required with person: a client from before contracts/changes/PULLS-OVERVIEW-FIGURES.md gets 409 client_outdated); with form 3 a person without wg means that person over every workgroup the caller reads, none the open pull requests without a responsible person and hidden those whose responsible task lies in a workgroup the caller does not read, neither with wg: 400 request_invalid at /person (ADR-1516 section 16, contracts/changes/PULLS-PERSON-BARS.md)",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-counts (03-api.md section 4.20, ADR-1516 section 3): per repository of the organization's open pull request overview setting, in its order, the pull requests GitHub lists as open; wg (optional, the ID of a workgroup the caller reads, any other is 404 not_found) counts only the open pull requests whose responsible task lies in it, person (optional, a user ID) only those whose responsible task in that workgroup, without wg in the organization's default workgroup, is that person's (ADR-1516 sections 6 and 13); age (optional, only while the feature pulls_age_filter is on, off: no parameter of the route, 400 request_invalid) counts only the open pull requests GitHub opened more than 24 hours, 3 days or 7 days before the hub's time, alone or with person (ADR-1516 section 11, contracts/changes/PULLS-AGE-FILTER.md); limit (optional, 1 to 50) answers only the first repositories of the setting beside repos_total, total and uncounted still over the whole setting (contracts/changes/LISTS-OPEN-PULLS.md); form 2 or 3 (required with person: a client from before contracts/changes/PULLS-OVERVIEW-FIGURES.md gets 409 client_outdated); with form 3 a person without wg means that person over every workgroup the caller reads, none the open pull requests without a responsible person and hidden those whose responsible task lies in a workgroup the caller does not read, neither with wg: 400 request_invalid at /person (ADR-1516 section 16, contracts/changes/PULLS-PERSON-BARS.md); show (optional) uncounted answers in repos only the repositories uncounted counts, every figure still over the whole setting, any other value 400 request_invalid at /show (contracts/changes/PULLS-UNCOUNTED-REPOS.md)",
   "type": "object",
   "properties": {
     "wg": {
@@ -24,6 +24,10 @@
     "form": {
       "type": "string",
       "enum": ["2", "3"]
+    },
+    "show": {
+      "type": "string",
+      "enum": ["uncounted"]
     }
   },
   "required": [],

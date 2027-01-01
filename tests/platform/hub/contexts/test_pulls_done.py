@@ -96,6 +96,53 @@ def test_the_last_pull_request_merged_while_the_agent_worked_closes_once_it_is_i
     assert candidates(checkpoints) == []
 
 
+def next_step(checkpoints: Checkpoints, task: str) -> str | None:
+    """The stored next step of the hub (ADR-4783)."""
+    [(found,)] = checkpoints.outbox.desk.rows("SELECT hub_next FROM hub.task_attention WHERE task_id = %s", task)
+    return None if found is None else str(found)
+
+
+def test_a_resting_task_the_hub_is_about_to_book_never_says_that_nothing_happens(checkpoints: Checkpoints) -> None:
+    """ADR-4783: between the end of the agent's turn and the pass of the job the record says that the task goes on by
+    itself; with a pull request that is still open it does not."""
+    context = context_of(checkpoints)
+    task, session = checkpoints.outbox.session()
+    settle(checkpoints, task, session)
+    assert next_step(checkpoints, task) == "nothing"  # no pull request: the hub books nothing
+    working(checkpoints, task, session)
+    assert device_link(checkpoints, session)[0] == 200
+    settle(checkpoints, task, session)
+    assert next_step(checkpoints, task) == "watches_pull"
+    working(checkpoints, task, session)
+    assert outcomes(checkpoints, outcome(session))[0] == 200
+    settle(checkpoints, task, session)
+    assert (next_step(checkpoints, task), candidates(checkpoints)) == ("continues", [UUID(task)])
+    assert jobs.pulls_done(context) == 1
+    assert next_step(checkpoints, task) is None
+
+
+def test_a_task_that_only_waits_for_a_continuation_is_not_finished(checkpoints: Checkpoints) -> None:
+    """ADR-4783: a wait that ends by itself stands in `blocked`, and the turn after it still belongs to the task, so
+    the rule books the task only once the wait is over."""
+    context = context_of(checkpoints)
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    until = hub.clock() + timedelta(minutes=5)
+    desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", until, session)
+    settle(checkpoints, task, session)
+    found = desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
+    assert [tuple(row) for row in found] == [("blocked", "model_retry")]
+    assert candidates(checkpoints) == []
+    assert jobs.pulls_done(context) == 0
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    desk.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE id = %s", session)
+    settle(checkpoints, task, session)
+    assert jobs.pulls_done(context) == 1
+    assert closed_by_system(checkpoints, task)
+
+
 def test_a_task_whose_first_pull_request_merged_early_closes_after_the_second(checkpoints: Checkpoints) -> None:
     """Case 1 of 2026-12-16: the first pull request merged while the second was open (the task waits for it, idle for
     a day), then the second merged while the agent worked. The job books the task once the agent is idle, naming both

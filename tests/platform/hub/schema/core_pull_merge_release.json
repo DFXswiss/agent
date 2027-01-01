@@ -18,7 +18,7 @@
       "a core pull request an admin released to merge after a clean Review 1 (ADR-1153, amendment of 2026-12-30,",
       "migration 20261230231200_merge_release); `released` false is taken back, the row is never deleted (E-66);",
       "`pull_node_id`: GitHub's node ID of the pull request it was given to, so another one of the same number never",
-      "inherits it (migration 20270101120000_merge_release_identity)"
+      "inherits it (migration 20270101181500_merge_release_identity)"
     ],
     "plaintext_allowed": [
       "an ID of a listed core repository, whose pull requests the hub reads in the clear (ADR-1137 section 8)"

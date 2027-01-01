@@ -22,7 +22,7 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
-from agent_hub.sessions.work import RETRY_STARTS, STOP_REPORT_WAIT
+from agent_hub.sessions.work import RETRY_STARTS, STOP_REPORT_WAIT, WAITS_MAX
 from agent_hub.stream import presence
 from agent_hub.tasks import completion
 from tests.platform.hub.attention.support import Situation
@@ -286,6 +286,25 @@ def test_the_task_follows_its_device_by_the_signal_of_the_change(situation: Situ
     assert operation_jobs.settle_lagging(context) == 0
 
 
+def test_a_resting_task_whose_operation_runs_on_a_silent_device_says_unknown(situation: Situation, bound: None) -> None:
+    """ADR-4783: nobody hears the end of the operation, so the hub promises neither that nothing follows nor that it
+    does; the signal of the device alone says so and takes it back."""
+    task, _operation = _resting_with_operation(situation)
+    device, silent = situation.scene.device.id, situation.hub.clock()
+    stored = "SELECT hub_next, stands_since FROM hub.task_attention WHERE task_id = %s"
+    assert situation.desk.rows(stored, task) == [("works", None)]
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", silent, device)
+    situation.hub.clock.advance(5)
+    presence.announce_presence(device, False)
+    notification_signals.wait()
+    assert situation.kind(task) == ("unknown", "device_silent")
+    assert situation.desk.rows(stored, task) == [("unknown", silent)]
+    situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
+    presence.announce_presence(device, True)
+    notification_signals.wait()
+    assert situation.desk.rows(stored, task) == [("works", None)]
+
+
 def test_the_comparison_logs_and_corrects_a_task_the_event_path_lost(
     situation: Situation, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -330,6 +349,146 @@ def test_the_comparison_logs_a_lost_change_also_beside_a_passed_end(
     assert (operation_jobs.LAGGING_METRIC in caplog.text) is lost
     assert _state(situation, task) == (("unknown", "device_silent") if lost else ("working", None))
     assert [cause for cause, _since in _waits(situation, task)] == (["device_silent"] if lost else [])
+
+
+def _many_waits(situation: Situation, session: str, count: int) -> None:
+    """`count` waits for a mail of the session, requested one second after another from now on."""
+    situation.desk.execute(
+        "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state,"
+        " created_at, decided_at, started_at) SELECT gen_random_uuid(), s.task_id, s.id, s.org_id, s.wg_id,"
+        " s.device_id, s.owner_id, 'mail.find', 'executing', k.at, k.at, k.at FROM hub.session s"
+        " CROSS JOIN LATERAL (SELECT %s::timestamptz + make_interval(secs => n) AS at"
+        " FROM generate_series(1, %s) n) k WHERE s.id = %s",
+        *(situation.hub.clock(), count, session),
+    )
+
+
+def test_a_running_test_behind_many_newer_waits_still_works(situation: Situation) -> None:
+    """The state is decided from every open operation; only the list of waits is bounded (ADR-4759)."""
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, _answer = situation.ops.decide(session, "test.run")
+    situation.ops.step(operation, "executing")
+    situation.desk.execute("UPDATE hub.operation SET test_vm = 'running' WHERE id = %s", operation)
+    situation.step(session, "idle")
+    _many_waits(situation, session, 120)
+    situation.hub.clock.advance(200)
+    _derive(situation, task)
+    assert _state(situation, task) == ("working", None)
+    assert [cause for cause, _since in _waits(situation, task)] == ["mail"] * WAITS_MAX
+    # the runner takes the word back: the test is unknown, and stays named behind older waits as well
+    situation.desk.execute(
+        "UPDATE hub.operation SET test_vm = NULL, created_at = %s WHERE id = %s", situation.hub.clock(), operation
+    )
+    _derive(situation, task)
+    assert _state(situation, task) == ("unknown", "test_unreported")
+    causes = [cause for cause, _since in _waits(situation, task)]
+    assert causes == ["mail"] * (WAITS_MAX - 1) + ["test_unreported"]
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, format_time(record.since)) == (
+        ("unknown", "test_unreported"),
+        _requested(situation, operation),
+    )
+
+
+def test_the_record_names_the_wait_that_decides_with_its_time(situation: Situation) -> None:
+    """An older wait for GitHub stands beside a device that fell silent later: the record names the silence, its
+    beginning and no end, never the beginning or the end of the older wait."""
+    task, operation = _resting_with_operation(situation)
+    began = situation.hub.clock()
+    situation.desk.execute(
+        "UPDATE hub.session SET github_wait_until = %s, github_wait_at = %s WHERE task_id = %s",
+        *(began + timedelta(hours=1), began, task),
+    )
+    situation.hub.clock.advance(300)
+    silent = situation.hub.clock()
+    device = situation.scene.device.id
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", silent, device)
+    # the quota holds only calls to GitHub: the operation of the silent device is another one
+    situation.desk.execute("UPDATE hub.operation SET type = 'loki.query' WHERE id = %s", operation)
+    _derive(situation, task)
+    assert [cause for cause, _since in _waits(situation, task)] == ["github_wait", "device_silent"]
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.since) == (("unknown", "device_silent"), silent)
+    assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [(None,)]
+
+
+def test_a_held_subagent_behind_many_waits_is_not_counted_as_active(situation: Situation) -> None:
+    """The counter reads what the derivation stored of each session, not the bounded list of waits."""
+    task, _session, child = _helped(situation)
+    situation.step(child, "idle")
+    record = situation.record(task)
+    assert record is not None
+    assert record.subagents_active == 0
+    situation.step(child, "working")
+    record = situation.record(task)
+    assert record is not None
+    assert record.subagents_active == 1
+    second = _second_helper(situation, task)
+    _many_waits(situation, second, 30)
+    situation.hub.clock.advance(60)
+    now = situation.hub.clock()
+    situation.desk.execute(
+        "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s", now + timedelta(hours=1), now, second
+    )
+    # a cause no other wait has is always listed: an older wait of the same cause takes the place of the newer one
+    _derive(situation, task)
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "subagents"), 2, 1)
+    ((meaning,),) = situation.desk.rows("SELECT meaning ->> 'cause' FROM hub.session WHERE id = %s", second)
+    assert meaning == "quota_wait"
+
+
+def _second_helper(situation: Situation, task: str) -> str:
+    """Another subagent of the task's main session, whose turn runs."""
+    ((session,),) = situation.desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0", task)
+    situation.hub.clock.advance(1)
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="second")
+    child: str = answer["child_session_id"]
+    situation.scene.sessions[child] = (task, situation.desk.wg)
+    situation.ops.finish(operation)
+    situation.step(child, "working")
+    return child
+
+
+def test_the_comparison_finds_the_wait_of_a_resting_task_no_hub_derived(situation: Situation) -> None:
+    """The first comparison after the release: the task rests, nothing of it runs and no refusal holds it, but its
+    subagent waits for the model quota."""
+    task, _session, child = _helped(situation)
+    situation.step(child, "idle")
+    situation.step(child, "suspended", "model_quota_exhausted")
+    now = situation.hub.clock()
+    _order(situation, child, "model_quota_exhausted", now, now + timedelta(hours=2))
+    # as the hub before stored it
+    situation.desk.execute("UPDATE hub.session SET meaning = NULL WHERE task_id = %s", task)
+    assert _state(situation, task) == ("idle", None)
+    context = situation.hub.app.state.hub
+    assert operation_jobs.settle_lagging(context) == 1
+    assert _state(situation, task) == ("pending", "quota_wait")
+    assert situation.kind(task) == ("pending", "quota_wait")
+    assert operation_jobs.settle_lagging(context) == 0
+
+
+def test_a_meaning_skipped_for_a_held_session_is_written_by_the_comparison(situation: Situation) -> None:
+    """Another transaction holds the session's row while its task is derived: the task is committed as resting, and the
+    outdated meaning itself brings the task back to the comparison until it is written."""
+    task, _session, child = _helped(situation)
+    meaning = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    assert situation.desk.rows(meaning, child) == [("work",)]
+    with situation.hub.pool.connection() as holder, holder.transaction():
+        # the end of the turn is stored, and the row is held again by another writer before the task is derived
+        situation.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", child)
+        holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (child,))
+        _derive(situation, task)
+    assert _state(situation, task) == ("idle", None)
+    assert situation.desk.rows(meaning, child) == [("work",)]
+    context = situation.hub.app.state.hub
+    assert operation_jobs.settle_lagging(context) == 1
+    assert situation.desk.rows(meaning, child) == [("rest",)]
+    assert operation_jobs.settle_lagging(context) == 0
 
 
 def test_the_stop_that_still_holds_gives_the_task_its_time(situation: Situation) -> None:
@@ -403,8 +562,8 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     situation.hub.clock.advance(60)
     situation.step(session, "idle", "model_rate_limit")
     stopped = situation.hub.clock()
-    # the task keeps the reason of its stop, which the hub's continuation finds it by (ADR-4686); the wait is listed
-    assert _state(situation, task) == ("idle", "model_rate_limit")
+    # the task waits for its continuation (ADR-4759); the class of the stop stands with the session that had it
+    assert _state(situation, task) == ("pending", "model_retry")
     assert [cause for cause, _since in _waits(situation, task)] == ["model_retry"]
     assert situation.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session) == [
         ("idle", "model_rate_limit")
@@ -502,7 +661,7 @@ def test_an_instruction_behind_a_refused_login_is_no_work(situation: Situation) 
     stopped = situation.hub.clock()
     operation = _instructed(situation, session)
     assert situation.ops.state(operation) == "executing"
-    assert _state(situation, task) == ("idle", "model_authentication_failed")
+    assert _state(situation, task) == ("pending", "model_retry")
     assert situation.kind(task) == ("blocked", "model_retry")  # the runner's report is still expected
     assert _busy(situation, task)
     situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
@@ -622,7 +781,7 @@ def test_a_refused_login_is_expected_to_continue_in_a_subagent_only(situation: S
     situation.step(session, "idle")
     situation.step(child, "idle", "model_authentication_failed")
     stopped = situation.hub.clock()
-    assert _state(situation, task) == ("idle", "model_authentication_failed")
+    assert _state(situation, task) == ("pending", "model_retry")
     assert situation.kind(task) == ("blocked", "model_retry")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
         (stopped + STOP_REPORT_WAIT,)

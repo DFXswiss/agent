@@ -877,7 +877,7 @@ def test_a_task_releases_a_pull_request_only_by_an_operation_that_named_it_by_it
 
 
 def test_a_release_that_names_no_pull_request_releases_nothing(checkpoints: Checkpoints) -> None:
-    """A row from before migration `20270101120000_merge_release_identity`, or of the previous hub code: none of the
+    """A row from before migration `20270101181500_merge_release_identity`, or of the previous hub code: none of the
     present pull request, whether the hub holds its node ID or not. An admin's new release overwrites it."""
     waiting_for_review_2(checkpoints)
     desk = checkpoints.outbox.desk

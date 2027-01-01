@@ -172,7 +172,11 @@ def options(wire: Wire, **changes: Any) -> terminal.TerminalOptions:
         assert (vm, list(argv), seconds) == ("agent-vm-1", ["hostkey"], terminal.HOST_KEY_SECONDS)
         return 0, f"{HOST}\n".encode()
 
+    async def hold(_context: Any, _session: str) -> int | None:
+        return 1
+
     values: dict[str, Any] = {
+        "hold": hold,
         "pair_wait": 5.0,
         "connect": wire.connector(),
         "readable": may_read,
@@ -245,6 +249,43 @@ def test_the_access_the_hub_names_is_the_access_of_the_sshd() -> None:
 
     asyncio.run(main())
     assert SPAWNED[-1].argv == ["sshd", SESSION, "read", KEY]
+
+
+@pytest.mark.parametrize(("number", "named"), [(7, f"{SESSION}:7"), (None, None)])
+def test_a_terminal_is_counted_before_it_is_granted_and_named_to_the_hub(number: int | None, named: str | None) -> None:
+    """ADR-4681 section 8: nobody gets the key of a tunnel before the device's store counts the terminal, and the hub
+    learns its number with the join, before it pairs anybody; a session without reports of its rest names none."""
+    flow = Flow(dict(BODY))
+    joined: list[Mapping[str, str]] = []
+
+    async def hold(_context: Any, session: str) -> int | None:
+        assert (session, flow.responses) == (SESSION, [])
+        assert SESSION in attached.sessions()
+        return number
+
+    @contextlib.asynccontextmanager
+    async def closing(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
+        joined.append(headers)
+        program: asyncio.Queue[Any] = asyncio.Queue()
+        program.put_nowait(CLOSED)
+        yield ProgramSocket(program, asyncio.Queue())
+
+    flow.context.terminal_options = options(Wire(), hold=hold, connect=closing)
+    asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
+    assert [headers.get(terminal.ATTACH_HEADER) for headers in joined] == [named]
+    assert [body["step"] for body, _final in flow.responses] == ["terminal", "done"]
+
+
+def test_no_terminal_is_granted_when_it_cannot_be_counted() -> None:
+    async def hold(_context: Any, _session: str) -> int | None:
+        raise OSError("the database went away")
+
+    flow = Flow(dict(BODY))
+    flow.context.terminal_options = options(Wire(), hold=hold)
+    with pytest.raises(OSError, match="went away"):  # the request service answers it
+        asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
+    assert flow.responses == []
+    assert attached.sessions() == frozenset()
 
 
 @pytest.mark.parametrize(

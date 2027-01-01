@@ -1,0 +1,6 @@
+{
+  "summary": "The trees of a context export may name their executable files (ADR-4681 section 8): a tracked file whose execute bit differs, or that is no regular file any more, counts as changed in unsaved and in the cause workspace_unsaved of a refusal.",
+  "parts": [
+    "contracts/guest/session-context-export.request.json"
+  ]
+}

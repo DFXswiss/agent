@@ -5,8 +5,8 @@
 // checks of one run, `/o/:org/t/:task/ci/checks?run=<run>`: every check (at most 20) with the same cells as in the tab
 // and its memory and CPU timeline across the row (ADR-3757), in the order they were first reported or by name
 // (`useCiRun`). The checks that wait for a device, `/o/:org/t/:task/ci/waiting`, of one run alone with `?run=<run>`
-// (CI-WAITS): each with what the tab says of it, in the order of the queue, ten a page while scrolling (`useCiWaits`),
-// or by name.
+// (CI-WAITS): each with what the tab says of it, ten a page while scrolling (`useCiWaits`), always in the order of the
+// queue: another one would have the browser read and sort the whole list (E-101).
 import { useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import '../../../core/i18n/lazy/ci';
@@ -153,7 +153,6 @@ function ChecksPage({ row }: { readonly row: TaskRow }) {
 }
 
 const waitItemKey = ({ group }: WaitItem): string => waitKey(group.first);
-const waitName = ({ group }: WaitItem): string => group.first.check;
 const waitText = ({ group: { first } }: WaitItem): string =>
   `${first.repo}#${first.number} ${first.head_sha} ${first.check}`;
 
@@ -167,8 +166,6 @@ function WaitingPage({ row }: { readonly row: TaskRow }) {
     () => (rows ?? []).map((wait): WaitItem => ({ group: { id: waitKey(wait), first: wait, checks: [wait] }, org })),
     [rows, org],
   );
-  const orders = { given: { label: t('ci.waits.all.sort.given') }, name: waitName };
-  const sorts = useListSorts(items, waitItemKey, orders, paging);
   const tab = `${taskPath(row)}?tab=ci`;
   const failed = code !== null && !paging.failed;
   return (
@@ -178,7 +175,6 @@ function WaitingPage({ row }: { readonly row: TaskRow }) {
       searchLabel={t('ci.runs.all.search')}
       searchPlaceholder={t('ci.runs.all.search')}
       text={waitText}
-      sorts={sorts}
       listId="task.ci.waiting"
       items={items}
       getKey={waitItemKey}

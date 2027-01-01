@@ -941,7 +941,9 @@ def _settle_sql() -> str:
         " INSERT INTO hub.pr_link_watch AS w (wg_id, epoch, tag, state, checked_at, polled_at)"
         ' SELECT wg_id, epoch, tag, state, %(now)s, %(now)s FROM free ORDER BY wg_id, epoch, tag COLLATE "C"'
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, conflict_key = NULL,"
-        " conflict_since = NULL, conflict_at = NULL, reason = NULL, checked_at = EXCLUDED.checked_at,"
+        " conflict_since = NULL, conflict_at = NULL, reason = NULL,"
+        # never back: a report that locked the row first may have stored a later time (`watch`, module docstring)
+        " checked_at = GREATEST(EXCLUDED.checked_at, w.checked_at),"
         " polled_at = EXCLUDED.polled_at WHERE w.state NOT IN ('merged', EXCLUDED.state) RETURNING w.epoch, w.tag"
     )
 
@@ -1616,8 +1618,6 @@ def settle(connection: Connection, wg: UUID, ends: dict[Key, str], now: datetime
 def _still_marked(connection: Connection, wg: UUID, keys: Sequence[Key]) -> list[Key]:
     """Those of `keys` (`MARKED`) whose stored row says `fork`. The request that stored it may not have ended yet: it
     has `hold` until then, so this waits for it, and a mark it took back with its transaction is none."""
-    if not keys:
-        return []
     with connection.transaction():
         hold(connection, wg)
         found = connection.execute(_KEPT, _params(wg, keys), prepare=False).fetchall()
@@ -1710,16 +1710,18 @@ class LinkStates:
 
     def _frames(self, context: Any, links: Mapping[UUID, Sequence[Key]], now: datetime, *, fork: bool = False) -> None:
         """The frames of `links`, once the lists hold what they say (as those of `pulls.linked.named_by_member`): of
-        those whose end `_retake` took back, and with `fork` of those whose row says since this pass that the pull
-        request is from a fork, so an open page shows it without reading the list again."""
+        those whose end `_retake` took back, and with `fork` of those whose row says that the pull request is from a
+        fork, so an open page shows it without reading the list again. The marks are read under `hold`, which lasts
+        until the frames are sent: a request that takes a mark off its row comes before the read or after the frame."""
         frames = Effects()
         with transaction(context.pool) as reading:
             orgs = dict(reading.execute("SELECT id, org_id FROM hub.wg WHERE id = ANY(%s)", (list(links),)).fetchall())
             for wg, org in orgs.items():
-                shown = watch.untold(
-                    reading, wg, list(links[wg]), now=now, online_seconds=context.config.device_online_seconds
-                )
-                watch.link_frames(reading, frames, org, wg, links[wg], now=now, shown=shown, fork=fork)
+                keys = _still_marked(reading, wg, links[wg]) if fork else list(links[wg])
+                shown = watch.untold(reading, wg, keys, now=now, online_seconds=context.config.device_online_seconds)
+                watch.link_frames(reading, frames, org, wg, keys, now=now, shown=shown, fork=fork)
+            if fork:
+                frames.flush()  # nothing was written here, so the frames need no commit before them
         frames.flush()
 
     def _workgroup(
@@ -1768,8 +1770,7 @@ class LinkStates:
         online = context.config.device_online_seconds
         looked = list(dict.fromkeys(live + besides))
         changed, ends = refresh(connection, wg, looked, now, online, news=news, marked=marks)
-        marks[:] = _still_marked(connection, wg, marks)  # after the refresh, which may have taken a mark off its row
-        if marks:
+        if marks:  # after the refresh, which may have taken a mark off its row
             self._frames(context, {wg: list(dict.fromkeys(marks))}, now, fork=True)
             marks.clear()
         settled = settle(connection, wg, ends, now) if ends else []

@@ -72,7 +72,7 @@ def context(world: World, pool: Any) -> Any:
 def shown(world: World) -> dict[str, Any] | None:
     """`light` of the branch as `GET /v1/orgs/{org}/pulls/summary` answers it."""
     with world.writer.transaction():
-        answer = read.summary(world.writer, world.org, UUID(int=1), now=world.clock())
+        answer = read.summary(world.writer, world.org, UUID(int=1))
     (found,) = [branch for branch in answer["repos"][0]["branches"] if branch["name"] == world.branch]
     light: dict[str, Any] | None = found["light"]
     return light
@@ -167,7 +167,9 @@ def test_the_end_of_a_run_brings_the_verdict_to_the_page_without_the_sweep(
     light = shown(world)
     assert light is not None
     assert light["state"] == {"success": "green", "failure": "red"}[result]
-    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
+    # a failed check blocks the repository before there is a verdict, which the page is told as well
+    told_pages = {"success": 1, "failure": 2}[result]
+    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})] * told_pages
 
 
 def test_a_run_that_ended_in_the_mirror_process_reaches_the_judge_in_the_hub(
@@ -327,6 +329,127 @@ def test_what_time_alone_brings_is_no_missed_event(
         passes.run(context)
     assert set(world.causes()) == {"rows", "infrastructure"}
     assert missed(caplog) == []
+
+
+def test_a_run_open_too_long_beside_a_stopped_one_is_no_missed_event(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The stopped run names the cause, but time alone brought the verdict. Red on the old state: logged as missed."""
+    world.rule(stuck=60)
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")
+    world.check("a", types="timed_out")
+    told.announce([world.repo])
+    for _ in range(64):
+        world.clock.advance(60)
+        passes.run(context)
+    assert [(cause.kind, cause.reason) for cause in world.causes().values()] == [("infrastructure", "stopped_run")]
+    assert missed(caplog) == []
+
+
+@pytest.mark.parametrize("judged", [False, True])
+def test_a_run_first_seen_after_its_time_is_a_missed_event(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture, judged: bool
+) -> None:
+    """Its time passed many sweeps ago, so no clock brought it since the last one. Red on the old state: any run open
+    too long read as brought by time."""
+    world.rule(stuck=60)
+    if judged:
+        world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    if not judged:
+        world.push("a")
+    world.running("a", "in_progress")  # nobody announces it
+    world.writer.execute("UPDATE hub.gh_workflow_run SET as_of = as_of - interval '2 hours'")
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert [cause.reason for cause in world.causes().values()] == ["unfinished_run"]
+    (line,) = missed(caplog)
+    assert f"head={sha('a')} " in line
+
+
+@pytest.mark.parametrize("told_of", [False, True])
+def test_a_merge_missed_beside_a_run_that_timed_out_is_a_missed_event(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture, told_of: bool
+) -> None:
+    """A red head gets a new run that never ends, and the merge behind its commit is named only in the minute the run
+    times out. Red on the old state: the timeout explained both. An announced merge is named at once, although the run
+    holds the verdict back."""
+    world.rule(stuck=60)
+    world.green("a")
+    world.push("b", "a")
+    world.check("b", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.running("b", "in_progress")
+    for _ in range(59):
+        world.clock.advance(60)
+        passes.run(context)
+    assert set(world.causes()) == {"code"}
+    world.merged(12, "b")
+    if told_of:
+        told.announce([world.repo])
+        passes.run(context)
+        assert world.causes()["code"].came.pulls == (12,)
+    world.clock.advance(60)
+    passes.run(context)
+    assert set(world.causes()) == {"code", "infrastructure"}
+    assert world.causes()["code"].came.pulls == (12,)
+    world.clock.advance(60)
+    passes.run(context)
+    assert len(missed(caplog)) == (0 if told_of else 1)
+
+
+def test_a_wait_that_ends_with_the_sweep_is_no_missed_event(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="success")
+    told.announce([world.repo])
+    passes.run(context)  # green a minute after its checks, which is when the sweep comes
+    for _ in range(3):
+        world.clock.advance(60)
+        passes.run(context)
+    assert (state(world), missed(caplog)) == ("green", [])
+
+
+def test_a_reminder_is_no_announcement(world: World, context: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """A time that comes while a find waits for its announcement. Red on the old state: it cleared the find."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")  # nobody announces it
+    world.clock.advance(60)
+    told.TOLD.remind(world.repo, world.clock() + timedelta(seconds=3), world.clock())
+    passes.run(context)
+    assert set(passes.finds) == {world.id()}
+    world.clock.advance(3)
+    assert passes.run(context) == 1  # the reminder; within `QUEUED`
+    assert set(passes.finds) == {world.id()}
+    world.clock.advance(60)
+    passes.run(context)
+    assert len(missed(caplog)) == 1
+
+
+def test_a_reminder_hides_no_event_missed_beside_it(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red on the old state: the sweep took the repository of a time that came as announced."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")  # nobody announces it
+    told.TOLD.remind(world.repo, world.clock() + timedelta(seconds=60), world.clock())
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert len(missed(caplog)) == 1
 
 
 def test_a_merge_named_late_without_its_announcement_is_a_missed_event(
@@ -499,7 +622,108 @@ def test_a_branch_or_a_repository_taken_off_the_list_ends_its_red_phase_at_once(
     assert world.rows("SELECT ended_at FROM hub.core_branch_red") == [(world.clock(),)]
     assert world.rows("SELECT light_state FROM hub.core_branch WHERE light_state IS NOT NULL") == []
     assert world.audit()[-1] == ("closed", "unlisted", "code:failed_check", "none")
+    # one for the changed list, one for the end of the red phase
+    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})] * 2
+
+
+@pytest.mark.parametrize("judged", [True, False])
+@pytest.mark.parametrize("entries", [(CoreRepo("invented-org/core", None, ("staging", "main")),), ()])
+def test_a_branch_that_was_not_red_leaves_the_pages_with_the_list(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    judged: bool,
+    entries: tuple[CoreRepo, ...],
+) -> None:
+    """Red on the old state: without a red phase to end nothing told an open page of the changed list."""
+    if judged:
+        world.green("a")
+    else:
+        world.push("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    told.TOLD.take()
+    frames.clear()
+    monkeypatch.setattr(core_repos, "load", lambda: entries)
+    context.config.core_repos_org, context.config.core_repo_aliases = ORG, {}
+    assert sync.sync_repos(context) is not None
     assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
+    passes.run(context)  # at the same time: no sweep is due
+    assert sync.sync_repos(context) is not None  # the same list again
+    assert len(frames.items()) == 1
+    assert store.lights(world.writer, world.org) == []
+
+
+def unlist(world: World) -> None:
+    """Take the branch `develop` off the list and announce it, as the synchronization does."""
+    with world.writer.transaction():
+        sync.write_list(world.writer, ORG, (CoreRepo("Invented-Org/Core", None, ("staging",)),), {}, world.clock())
+    told.announce([world.repo])
+
+
+def test_a_held_branch_off_the_list_ends_its_red_phase_once_its_lock_is_gone(
+    world: World, context: Any, owner: psycopg.Connection[Any], timed: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another transaction holds the branch and ends without a change, so it announces nothing. Red on the old state:
+    the red phase stayed open until the next sweep."""
+    world.push("a")
+    world.check("a", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    unlist(world)
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        passes.run(context)
+    ended = "SELECT ended_at FROM hub.core_branch_red"
+    assert (world.rows(ended), timed) == ([(None,)], [1 + told.MARGIN])
+    world.clock.advance(1)
+    passes.run(context)  # the reminder; no sweep is due
+    assert (world.rows(ended), passes.busy) == ([(world.clock(),)], {})
+    for _ in range(3):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
+
+
+def test_a_held_branch_is_asked_for_only_so_often(
+    world: World, context: Any, owner: psycopg.Connection[Any], timed: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    world.push("a")
+    world.check("a", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    unlist(world)
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        for _ in range(130):
+            passes.run(context)
+            world.clock.advance(1)
+    assert timed == [seconds + told.MARGIN for seconds in (1, 2, 4, 8, 16)]
+    world.clock.advance(60)
+    passes.run(context)  # the sweep
+    assert world.audit()[-1][:2] == ("closed", "unlisted")
+    world.clock.advance(60)
+    passes.run(context)
+    assert missed(caplog) == []  # it was announced
+
+
+def test_an_announced_branch_that_is_held_is_judged_once_its_lock_is_gone(
+    world: World, context: Any, owner: psycopg.Connection[Any], timed: list[float]
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    told.announce([world.repo])
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        passes.run(context)
+    assert (state(world), timed) == (None, [1 + told.MARGIN])
+    world.clock.advance(1)
+    passes.run(context)  # the reminder; no sweep is due
+    assert (state(world), passes.busy) == ("red", {})
 
 
 def test_the_sweep_names_an_unlisted_branch_that_nobody_announced(
@@ -517,6 +741,256 @@ def test_the_sweep_names_an_unlisted_branch_that_nobody_announced(
     assert world.audit()[-1][:2] == ("closed", "unlisted")
     (line,) = missed(caplog)
     assert f"branch={world.id()} head={sha('a')} " in line
+
+
+def blocked(world: World) -> bool:
+    """`blocked` of the repository as it is stored."""
+    return bool(world.rows("SELECT blocked FROM hub.core_repo WHERE id = %s", world.repo)[0][0])
+
+
+def announced(world: World, context: Any, passes: red_jobs.Passes, seconds: float = 1) -> None:
+    """A pass an event of the repository woke; no sweep is due."""
+    world.clock.advance(seconds)
+    passes.swept_at = world.clock()
+    told.announce([world.repo])
+    passes.run(context)
+
+
+@pytest.mark.parametrize(("branch", "blocks"), [("develop", True), ("staging", True), ("main", False)])
+def test_the_job_stores_whether_a_repository_is_blocked(
+    world: World, context: Any, frames: MemoryPublisher, branch: str, blocks: bool
+) -> None:
+    """KONZEPT E-101: the verdict of a red `develop` or `staging` is stored on the repository with the pass that brought
+    it, and taken back with the one that finds the branch green. Red on the old state: each request worked it out."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.branch = branch
+    world.push("a")
+    world.check("a", types="failure")
+    announced(world, context, passes)
+    assert (state(world), blocked(world)) == ("red", blocks)
+    assert len(frames.items()) == 1  # the verdict and the figure go to the page in one frame
+    world.push("b", "a")
+    world.check("b", types="success")
+    announced(world, context, passes, 61)
+    assert (state(world), blocked(world)) == ("green", False)
+    assert len(frames.items()) == 2
+
+
+def test_the_ci_blocks_a_repository_only_while_there_is_no_verdict(world: World, context: Any) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")  # more may come, so there is no verdict yet
+    world.check("a", types="failure")
+    announced(world, context, passes)
+    assert (state(world), blocked(world)) == (None, True)
+    world.writer.execute("UPDATE hub.core_branch SET light_state = 'green', light_since = now()")
+    announced(world, context, passes)
+    assert blocked(world) is False
+
+
+@pytest.mark.parametrize("entries", [(CoreRepo("invented-org/core", None, ("main",)),), ()])
+def test_a_branch_taken_off_the_list_blocks_no_longer(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, entries: tuple[CoreRepo, ...]
+) -> None:
+    """E-105: the synchronization announces the repository after its commit, and the pass it wakes frees it. Red on the
+    old state: it stayed blocked until the sweep."""
+    world.push("a")
+    world.check("a", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    assert blocked(world) is True
+    told.TOLD.take()
+    frames.clear()
+    monkeypatch.setattr(core_repos, "load", lambda: entries)
+    context.config.core_repos_org, context.config.core_repo_aliases = ORG, {}
+    assert sync.sync_repos(context) is not None
+    passes.run(context)  # at the same time: no sweep is due
+    assert blocked(world) is False
+    # one for the changed list, one for the end of the red phase
+    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})] * 2
+
+
+def test_the_sweep_names_a_blocked_repository_that_nobody_announced(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")  # no verdict yet, so no branch is named either
+    world.check("a", types="failure")  # nobody announces it
+    world.clock.advance(60)
+    passes.run(context)
+    assert (state(world), blocked(world), missed(caplog)) == (None, True, [])  # its announcement may be on its way
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == [
+        f"pulls.red_branches repo={world.repo} stored as blocked or free by the sweep, no event announced it"
+    ]
+
+
+def test_an_announced_or_failed_figure_is_no_missed_event(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    passes, block = red_jobs.Passes(), store.block
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")
+    world.check("a", types="failure")
+    world.clock.advance(60)
+    passes.run(context)  # the sweep comes between the commit and the announcement
+    announced(world, context, passes)
+    world.writer.execute("UPDATE hub.core_repo SET blocked = false")
+
+    def fails(_connection: Any, _repo: UUID) -> Any:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(store, "block", fails)
+    announced(world, context, passes)
+    monkeypatch.setattr(store, "block", block)
+    for _ in range(3):
+        world.clock.advance(60)
+        passes.run(context)
+    assert (blocked(world), missed(caplog)) == (True, [])
+
+
+def test_a_verdict_goes_to_the_page_although_the_figure_cannot_be_read(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red on the old state: the verdict was committed and no page was told."""
+    passes, unsettled = red_jobs.Passes(), store.unsettled
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+
+    def fails(_connection: Any, _repos: Any) -> Any:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(store, "unsettled", fails)
+    with pytest.raises(RuntimeError, match="invented"):
+        announced(world, context, passes)
+    assert (state(world), blocked(world)) == ("red", False)
+    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
+    monkeypatch.setattr(store, "unsettled", unsettled)
+    world.clock.advance(1)
+    passes.run(context)  # the next pass, whatever woke it
+    assert blocked(world) is True
+    assert len(frames.items()) == 2
+
+
+def test_a_lost_connection_to_the_mirror_process_brings_a_sweep_at_once(
+    world: World, context: Any, woken: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")  # announced on a connection that was lost
+    world.clock.advance(1)
+    told.again()
+    assert woken == [red_jobs.JOB.name]
+    assert passes.run(context) == 1
+    assert state(world) == "red"
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
+
+
+def test_a_lost_connection_names_nothing_the_sweep_before_found(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red on the old state: a find of the last seconds of the connection was logged as a missed event."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")  # its announcement is lost with the connection
+    world.clock.advance(60)
+    passes.run(context)
+    assert set(passes.finds) == {world.id()}
+    told.again()
+    world.clock.advance(11)  # longer than an announcement may take
+    passes.run(context)
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert (state(world), missed(caplog)) == ("red", [])
+
+
+@pytest.mark.parametrize("read", ["close_unlisted", "standings", "unsettled"])
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_sweep_that_fails_forgets_no_announced_repository(
+    world: World,
+    context: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    read: str,
+    lost: bool,
+) -> None:
+    """Red on the old state: `blocked` waited for the next sweep, which logged it as a missed event. The same holds for
+    a sweep after a lost connection, to which nothing was announced."""
+
+    def fails(*_args: Any) -> Any:
+        raise RuntimeError("invented")
+
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")  # no verdict yet: only the figure changes
+    world.check("a", types="failure")
+    told.TOLD.take()
+    if lost:
+        told.again()
+    else:
+        told.announce([world.repo])
+    world.clock.advance(60)
+    with monkeypatch.context() as failing:
+        failing.setattr(store, read, fails)
+        with pytest.raises(RuntimeError, match="invented"):
+            passes.run(context)
+    assert blocked(world) is False
+    world.clock.advance(1)
+    passes.run(context)  # the next pass, whatever woke it
+    assert (blocked(world), passes.owed) == (True, set())
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
+
+
+def test_a_pass_without_a_change_waits_for_no_repository_either(
+    world: World, context: Any, owner: psycopg.Connection[Any]
+) -> None:
+    world.push("a")
+    world.check("a", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    query = "SELECT ctid::text, xmin::text FROM hub.core_repo"
+    before = world.rows(query)
+    with owner.transaction():
+        owner.execute("LOCK TABLE hub.core_repo IN SHARE ROW EXCLUSIVE MODE")
+        announced(world, context, passes)
+    assert (blocked(world), world.rows(query)) == (True, before)
+
+
+def test_a_repository_that_cannot_be_written_ends_no_pass(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fails(_connection: Any, _repo: UUID) -> Any:
+        raise RuntimeError("invented")
+
+    world.push("a")
+    world.check("a", types="failure")
+    passes, block = red_jobs.Passes(), store.block
+    monkeypatch.setattr(store, "block", fails)
+    assert passes.run(context) == 1
+    assert f"repo={world.repo} not stored as blocked or free" in caplog.text
+    assert (state(world), blocked(world)) == ("red", False)
+    monkeypatch.setattr(store, "block", block)
+    announced(world, context, passes)
+    assert blocked(world) is True
 
 
 def test_the_job_belongs_to_the_pulls_area(world: World, context: Any, monkeypatch: pytest.MonkeyPatch) -> None:

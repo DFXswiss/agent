@@ -412,9 +412,13 @@ KINDS = tuple(product(("", "CI", "Nightly"), ("failure", "success", None), (True
 
 
 @cache
-def run_of(github_id: int, workflow: str, conclusion: str | None, name: str = "test") -> Check:
+def run_of(
+    github_id: int, workflow: str, conclusion: str | None, name: str = "test", *, ended: int | None = None
+) -> Check:
+    """A run; `ended` names the minute after `AT` it ended in, where the time matters."""
     status = "in_progress" if conclusion is None else "completed"
-    return Check("check_run", name, workflow, status, conclusion, github_id, AT, None)
+    completed = None if ended is None else AT + timedelta(minutes=ended)
+    return Check("check_run", name, workflow, status, conclusion, github_id, AT, completed)
 
 
 class Model:
@@ -498,7 +502,9 @@ class Model:
 
 
 def row_of(check: Check) -> derive.CheckRow:
-    return derive.CheckRow(check.kind, check.workflow, check.name, check.github_id, check.conclusion)
+    return derive.CheckRow(
+        check.kind, check.workflow, check.name, check.github_id, check.conclusion, check.completed_at
+    )
 
 
 OPEN = graphql.parse_pull(full_node())
@@ -710,9 +716,11 @@ def test_every_one_of_two_re_runs_is_awaited(says: tuple[str, str], pages: tuple
 
 @pytest.mark.parametrize("pages", list(product((True, False), repeat=2)), ids=str)
 @pytest.mark.parametrize("first", [0, 1])
-def test_two_answers_that_cross_settle_no_re_run(first: int, pages: tuple[bool, bool]) -> None:
+@pytest.mark.parametrize("ended", [True, False])
+def test_two_answers_that_cross_settle_no_re_run(ended: bool, first: int, pages: tuple[bool, bool]) -> None:
     """Review 2 of #5018: an answer lists one re-run as passed and the other as unfinished, and the next one the other
-    way round. Each settled one run, none was awaited any more, and the CI stayed `pending` for good."""
+    way round. Each settled one run, none was awaited any more, and the CI stayed `pending` for good. Review 1 of
+    #5061: also where the run the first answer lists as passed had not `ended` when the waiting began."""
     names = ("test", "lint")
     failed = [run_of(21 + 2 * at, "CI", "failure", name) for at, name in enumerate(names)]
     passed = [run_of(22 + 2 * at, "CI", "success", name) for at, name in enumerate(names)]
@@ -720,7 +728,10 @@ def test_two_answers_that_cross_settle_no_re_run(first: int, pages: tuple[bool, 
     try:
         model = Model(list(zip(failed, pages, strict=True)))
         model.remember(found)
-        model.write([run_of(run.github_id, "", "success", run.name) for run in passed])
+        told: list[str | None] = ["success", "success"]
+        if not ended:
+            told[first] = None
+        model.write([run_of(run.github_id, "", told[at], run.name) for at, run in enumerate(passed)])
         for right in (first, 1 - first):
             said = [run_of(run.github_id, "CI", None, run.name) for run in passed]
             said[right] = passed[right]
@@ -736,13 +747,81 @@ def test_two_answers_that_cross_settle_no_re_run(first: int, pages: tuple[bool, 
         found.loop.close()
 
 
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_run_opened_again_settles_with_the_result_it_ends_with(listed: bool) -> None:
+    """Review 1 of #5061: a re-run was awaited as passed, opened again under its ID and then failed. No answer settled
+    it, so the red head was read every ten minutes. The first answer lists it as unfinished, or not at all."""
+    found = reader.Reader(None)
+    failed = run_of(21, "CI", "failure")
+    try:
+        model = Model([(failed, False)])
+        model.remember(found)
+        model.write([run_of(22, "", "success", ended=1)])
+        model.answer([(run_of(22, "CI", None) if listed else failed, False)])
+        assert model.reconcile(found)
+        assert [run.conclusion for run in found.answers[KEY].awaited] == ["success"]
+        model.write([run_of(22, "CI" if listed else "", None)])
+        model.answer([(run_of(22, "CI", "failure", ended=2), False)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("failure", 2), "one that names the new result and one that confirms it"
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_the_result_of_an_earlier_end_replaces_no_later_one(first: bool) -> None:
+    """Review 1 of #5078: re-run 22 failed, was opened again and passed. Two outdated answers still list its failure:
+    the first one replaced the awaited result, the second one settled it, and the CI stayed red for good."""
+    found = reader.Reader(None)
+    earlier, last = run_of(22, "CI", "failure", ended=1), run_of(22, "CI", "success", ended=2)
+    try:
+        model = Model([(run_of(21, "CI", "failure"), first)])
+        model.remember(found)
+        model.write([run_of(22, "", "success", ended=2)])
+        model.answer([(earlier, first)])
+        for _ in range(2):
+            assert model.reconcile(found)
+            assert model.ci == "failure"
+            assert found.answers[KEY].awaited == {row_of(last)}
+        model.answer([(last, first)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+    awaited = frozenset({row_of(last)})
+    assert reader._awaiting(awaited, [row_of(earlier)]) == awaited, "nor does an outdated row"
+    again = row_of(run_of(22, "CI", "failure", ended=3))
+    assert reader._awaiting(awaited, [again]) == {again}
+
+
 def test_a_kept_run_is_awaited_under_the_workflow_the_answer_names() -> None:
     awaited = frozenset(map(row_of, (run_of(22, "", "success"), run_of(24, "", "success", "lint"))))
     unfinished = run_of(24, "CI", None, "lint")
     kept = reader._left(awaited, [run_of(22, "CI", "success"), unfinished])
     assert kept == frozenset(map(row_of, (run_of(22, "CI", "success"), run_of(24, "CI", "success", "lint"))))
-    assert reader._left(kept, [run_of(26, "CI", "failure"), unfinished]) == kept
     assert not reader._left(kept, [run_of(26, "CI", "failure"), run_of(24, "CI", "success", "lint")])
+
+
+@pytest.mark.parametrize("workflow", ["", "CI"])
+def test_a_newer_run_an_answer_lists_is_awaited_in_place_of_the_one_it_replaced(workflow: str) -> None:
+    """Review 2 of #5061: 26 replaced the awaited 22, and two answers that cross settled 22 by the ID of 26 and so left
+    26 unfinished. Also where the delivery of 26 came and is awaited beside 22 without its workflow's name."""
+    test, lint = run_of(26, "CI", "success"), run_of(24, "CI", "success", "lint")
+    running = run_of(24, "CI", None, "lint")
+    awaited = frozenset(map(row_of, (run_of(22, "CI", "success"), run_of(26, workflow, "success"), lint)))
+    both = frozenset(map(row_of, (test, lint)))
+    alone = awaited - {row_of(run_of(26, workflow, "success"))}
+    for before in (awaited, alone):
+        kept = reader._left(before, [test, running])
+        assert kept == both
+        assert reader._left(kept, [run_of(26, "CI", None), lint]) == both, "the other way round"
+        assert not reader._left(kept, [test, lint])
+    unfinished = reader._left(alone, [run_of(26, "CI", None), running])
+    assert unfinished == frozenset(map(row_of, (run_of(26, "CI", None), lint)))
+    assert reader._left(unfinished, [test, running]) == both
+    assert reader._left(awaited, [run_of(26, "CI", None), running]) == both, "its known result stays"
 
 
 def test_the_runs_to_wait_for_are_the_newest_of_each_workflow_and_name_as_stored_last() -> None:

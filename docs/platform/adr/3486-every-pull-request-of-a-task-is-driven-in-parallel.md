@@ -92,9 +92,14 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     A subagent that a review starts for itself is a part of that review and no review of its own (`store.Subagent.lane`).
     The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._of_run`), also when it read the pull request and its subagent still runs.
     A review job says that a review of the same run and head that still works is its answer, and that the job replaces only one that failed, stalled or began more than three and a half hours before the job (`texts.OWN_REVIEW`, `texts.REVIEW_HANGS`).
-    Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its creation.
+    Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its first turn (`store.Subagent.unread_until`).
+    It cannot read one while it waits for a device, so it holds them then too and keeps its place in the queue, for at most four hours (`REVIEW_WAIT`) after its creation.
+    Between the device and its first turn it holds them for 15 minutes after its newest change of state, never past those four hours.
+    After that the hub orders its own review, whose text says that it replaces the one that waits.
     A review that works from a bundle and records no read of the pull request is not replaced for that: the job that comes after the 15 minutes is answered by it.
     One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own, whose text says that it replaces the review that hangs.
+    These four hours count from the start of that review and not from the start of the head's step (`machine._held_from`): from its creation, or from its first turn when it waited for a device.
+    A Review 1 that runs on after its result also keeps no delivered Review 2 job waiting: when the subagent of Review 2 ended without a result, the job comes again after 15 minutes (`machine._run_ended`).
 
 ## Amendment of 2026-12-31: three waits instead of three useless jobs
 
@@ -135,16 +140,36 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
 - A review may start on a head its author pushes over later in the same turn; the machine then starts the head's steps again as for every new head.
 - The audit and the merge conditions keep the values `quick_checks` and `quick_running` for older rows.
 - A runner hands no prompt with a job of an earlier prompt whose delivery the hub has not taken yet; it waits for that report and the listing after it (`agent_runner.notices.delivery._overlaps`).
-- No guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over exactly the jobs the prompt held, so a job that came later is listed again.
+- The guest changes in one point only (the attempt of a registration, below): a runner reports `covers` as it was listed, and after a repeated hand-over exactly the jobs the prompt held, so a job that came later is listed again.
   Since #4699 the runner keeps that list with the prompt before the guest gets it (`agent_runner.notices.delivery.taken`), so a restart between the hand-over and its report hands no job a second time.
   While such a prompt is registered and neither accepted nor refused, a prompt with another ID that holds one of its jobs waits (`agent_runner.notices.delivery.pending`).
   The acceptance or refusal wakes the fetch as soon as the runner stored it (`agent_runner.notices.session_state`), so the job waits for no tick.
   The guest can lose a registered prompt without a word, as at a suspension, so that wait ends after 15 minutes of rest of the session (`PENDING_S`), added up over its turns, and the job is handed again.
   The runner cannot tell a lost prompt from an acceptance it could not read for that long because the link to the guest was down, so the session can then get the job twice.
   An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
-- Limit: when the answer to a registration is lost and the same prompt is registered again with another list, the guest holds one of the two texts, and the runner cannot tell which.
-  Only the jobs both lists name are then held back and reported; a job only one of them names is handed again, so the session can do it twice.
-  Holding it as well would only delay that, because the acceptance does not name the text either; to report it could lose a job the session never got.
+  The wait ends to the second: the fetch sleeps no longer than to the end of the first such wait (`agent_runner.notices.delivery._pause`).
+  The wait starts anew once the prompt goes to the guest again, also when storing the guest's answer fails afterwards.
+  A session that begins to rest while a job waits wakes the fetch, so a rest shorter than the tick is not missed.
+  The rest counted so far changes only with a committed transaction of the journal (`agent_runner.sessions.consume.VmJournal.after_commit`).
+  The jobs are found by the job and not by the session (index `platform_prompt_jobs`), so a session with a long history costs no more.
+- A refusal belongs to one registration (guest change `COORDINATOR-ATTEMPT`, added on 2027-01-01).
+  The runner can read the refusal of an earlier registration after it registered the same prompt again; counted for the prompt, it released jobs the guest holds, and a second prompt brought them twice.
+  Each registration therefore carries an attempt that the guest names in its refusal, and only the refusal of the newest one releases the jobs.
+  While a repeated registration waits for its answer, the refusal of the one before it is kept; when the guest does not take the repeated one, that refusal counts again and the jobs are handed at once.
+  It is kept in the runner's memory (`agent_runner.credentials.acting.RETRIES`): after a restart in that moment, or when two answers in a row were lost, the 15 minutes of rest hand the jobs.
+  A guest without the change names none: after a second registration no refusal releases the jobs, so they wait for the acceptance or for the 15 minutes of rest.
+  The place in the guest's journal is no substitute for the attempt, because the guest can refuse the earlier registration between the runner's look at the journal and the new registration.
+- The same prompt can be registered again with another list, when the answer to its first registration was lost.
+  The guest never replaces a registered text, so its answer tells which one it holds, and the runner keeps the jobs of that text (`agent_runner.notices.delivery._keeping`).
+  With `2xx` it holds the new text; with `id_conflict` it still holds the earlier one.
+  Of a prompt an older runner stored without a list only the job that names it was surely in it, so only that one is kept until the guest takes the new text.
+- When the session took only some jobs of a listed prompt before, the runner reports those and fetches again at once for the others (`agent_runner.notices.delivery._follow`), once per report.
+  Such a report is sent at most once per fetch, and never before the hub's `Retry-After` has passed, however often something else wakes the fetch.
+- Limit: while no such answer tells it - the one to the repeated registration is lost as well, or is `state_conflict` - the runner keeps only the jobs both lists name.
+  A job only one of them names is then handed again, so the session can do it twice; to report it could lose a job the session never got.
+- A new job in one prompt with a job that waits for an earlier prompt waits with it, without a limit of its own while the session works.
+  The hub writes one text for all jobs of a session and the device writes none ([KONZEPT E-88](../KONZEPT.md#e-88)), so the device cannot hand the new job alone, and the whole text would bring the held job twice.
+  A prompt per job is rejected below; the earlier prompt already waits at the guest for the end of the same turn, so the new job loses the time until that prompt is accepted, refused or lost.
 
 - No job ends the instruction of a person: when the session then stops early and no job runs, the early-stop check continues it (`earlystop.store.handed_job`).
 - Jobs that do not fit one prompt (`texts.TEXT_MAX`) are several, and the later one says that the work before it goes on.

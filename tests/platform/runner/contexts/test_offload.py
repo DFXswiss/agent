@@ -79,9 +79,16 @@ def test_the_export_body_is_built_once_in_the_worker_or_not_above_the_limits() -
     packed = [("repos/o/a", gittree.encode(files), "sha1"), ("repos/o/b", gittree.encode({"c.py": "3" * 40}), "sha1")]
     limits: dict[str, Any] = {"workspace_max_bytes": 5, "transcript_max_bytes": 7}
 
-    async def build(dirs_max: int, files_max: int) -> bytes | None:
-        return await offload.export_body(packed, **limits, dirs_max=dirs_max, files_max=files_max)
+    async def build(dirs_max: int, files_max: int, executable: dict[str, bytes] | None = None) -> bytes | None:
+        return await offload.export_body(
+            packed, **limits, dirs_max=dirs_max, files_max=files_max, executable=executable
+        )
 
+    modes = gittree.encode_executable({"b.py"})
+    assert modes is not None
+    named = asyncio.run(build(2, 3, {"repos/o/a": modes}))  # the other directory's modes are not known
+    assert named is not None
+    assert [tree.get("executable") for tree in json.loads(named)["trees"]] == [["b.py"], None]
     body = asyncio.run(build(2, 3))
     assert body is not None
     assert json.loads(body) == {
