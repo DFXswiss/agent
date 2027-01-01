@@ -195,12 +195,13 @@ def load(directory: Path = DIRECTORY) -> Inventory:
         ident, text = read_entry(path)
         entries[ident] = text
     for former in sorted(entries):
-        home = TAKEN_BY.match(entries[former])
-        if home is None:
+        named = TAKEN_BY.match(entries[former])
+        if named is None:
             continue
-        if former not in TAKEN_OVER.findall(entries.get(home[1], "")) or TAKEN_BY.match(entries[home[1]]):
-            raise InventoryError(f"{former}.md: taken over by {home[1]}, which does not list it")
-        entries[home[1]] += f"\n{entries.pop(former)}"
+        taker = named[1]
+        if former not in TAKEN_OVER.findall(entries.get(taker, "")) or TAKEN_BY.match(entries[taker]):
+            raise InventoryError(f"{former}.md: taken over by {taker}, which does not list it")
+        entries[taker] += f"\n{entries.pop(former)}"
     taken = {
         former: ident for ident, text in entries.items() for former in TAKEN_OVER.findall(text) if former not in entries
     }

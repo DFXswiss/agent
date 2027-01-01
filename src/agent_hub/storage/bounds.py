@@ -1346,6 +1346,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
         ),
+        "hub_wait": (
+            "latest",
+            "a ring of 2,000 rows, one per minute, lock or queue waited for and holder; a new row takes the place of"
+            " the oldest (agent_hub.db.lockwatch, 20261231143000_hub_wait)",
+        ),
         # the mirror of ADR-2032 S3a: one row per GitHub object and owner whose hook spoke for it (S3b), replaced by its
         # newer fact (the facts of every repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
         "gh_repo": ("latest", "one row per GitHub repository and bound owner, replaced by its newer fact (ADR-2032)"),

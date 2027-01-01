@@ -39,7 +39,7 @@ WARM = 5
 BOUND_MS = maximum.of_ms("POST /v1/github/webhooks")
 """The maximum of the route in the list of the response times (ADR-4525), held for each of its statements and for
 those of the relay's pass as well."""
-ROUTE =("POST", "/v1/github/webhooks")
+ROUTE = ("POST", "/v1/github/webhooks")
 RELAY = "job webhooks.relay"
 LISTED = "SELECT r.id, r.org_id, r.default_branch, COALESCE(array_agg(b.name)"
 """The start of the read of `handoff.listed_repos` as the shape of a statement keeps it."""

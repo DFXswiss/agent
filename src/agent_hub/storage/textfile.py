@@ -80,6 +80,11 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_mirror_duty` | gauge | `holder` (`hub`, `mirror`: who runs the jobs of the webhook mirror) |
 | `agent_hub_outbox_push_parts` | histogram | - (parts a push of the device outbox stored, `agent_hub.outbox.parts`) |
 | `agent_hub_outbox_pushes_limited_total` | counter | - (those that ended at the limit of parts with items left) |
+| `agent_hub_start_undecided_seconds` | gauge | `kind` (`order`, `placement`: longest start without a decision, 4 min) |
+| `agent_hub_access_pending_due` | gauge | - (access decisions a drain would take now) |
+| `agent_hub_access_pending_oldest_seconds` | gauge | - (time since the newest request of the oldest of them) |
+| `agent_hub_access_pending_still_seconds` | gauge | - (how long decisions were due while none was closed) |
+| `agent_hub_wait_seconds` | gauge | `kind` (`queue`, `lock`: longest wait the watch kept in 2 min, `db.lockwatch`) |
 | `agent_hub_coordinator_standstill` | gauge | `cause` (led pull requests that stand still, `coordinator.standstill`) |
 | `agent_hub_coordinator_pass_seconds` | histogram | `job` (the time of a pass, `agent_hub.coordinator.passes`) |
 | `agent_hub_coordinator_pass_tasks_total`, `_pulls_total` | counter | `job` (what these passes decided and read) |
@@ -164,6 +169,11 @@ The alert rule `agent-hub-device-prompts-late` fires after a prompt waited longe
 device: the runner there is delayed, whatever the load of the machine. The two lines come from the memory of the
 process (`agent_hub.scheduler.delivery.STATE`, no statement) and name the worst of the last 4 minutes, so a delay
 between two writes of this file still reaches the rule, which needs two minutes.
+
+The alert rule `agent-hub-start-undecided` (critical) fires when the start of a session was without a decision of the
+hub for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured by the job `sessions.first_start`, the
+worst of the last 4 minutes, no statement here); `agent-hub-access-queue-still` while access decisions have been due for
+more than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
 
 The alert rule `agent-hub-device-operations-waiting` fires while a device has operations the hub accepted more than two
 minutes ago whose start it has not reported, for five minutes (`agent_hub.operations.waiting`): its outbox fell behind,
@@ -449,6 +459,7 @@ def render(
     pushes: Sequence[str] = (),
     standstill: Sequence[str] = (),
     passes: Sequence[str] = (),
+    decisions: Sequence[str] = (),
     lanes: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
@@ -457,8 +468,9 @@ def render(
     hub's own starts and memory events (`starts`, `agent_hub.health.restarts`), the figures of the mirror of
     ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`), the parts of the outbox pushes (`pushes`,
     `agent_hub.outbox.parts`), the led pull requests that stand still (`standstill`,
-    `agent_hub.coordinator.standstill`), the passes of the coordinator (`passes`, `agent_hub.coordinator.passes`) and
-    the ages of the lane jobs' work (`lanes`, `agent_hub.mirror.figures`) at Unix time `wall`."""
+    `agent_hub.coordinator.standstill`), the passes of the coordinator (`passes`, `agent_hub.coordinator.passes`), the
+    ages of the lane jobs' work (`lanes`, `agent_hub.mirror.figures`) and the late decisions of starts and accesses
+    (`decisions`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -491,6 +503,7 @@ def render(
         *pushes,
         *standstill,
         *passes,
+        *decisions,
         *_holds(holds),
         *starts,
     ]
@@ -541,11 +554,14 @@ def write(
     from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
     from agent_hub.coordinator import passes as coordinator_passes  # noqa: PLC0415 - as above
     from agent_hub.coordinator import standstill  # noqa: PLC0415 - the coordinator area imports the areas above
+    from agent_hub.db import lockwatch  # noqa: PLC0415 - as above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
     from agent_hub.mirror import figures as lane_figures  # noqa: PLC0415 - as above
+    from agent_hub.models import pending_figures  # noqa: PLC0415 - as above
     from agent_hub.operations import waiting  # noqa: PLC0415 - the operations reach the storage area's readers
     from agent_hub.outbox import parts  # noqa: PLC0415 - as above
     from agent_hub.pulls import etag_figures, github_app  # noqa: PLC0415 - as above
+    from agent_hub.sessions import start_figures  # noqa: PLC0415 - as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
 
     now = datetime.fromtimestamp(wall, UTC)
@@ -588,6 +604,11 @@ def write(
             standstill=standstill.lines(standstill.measured(connection)),
             passes=coordinator_passes.PASSES.lines(),
             lanes=lane_figures.lines(lane_figures.measure(connection, now)),
+            decisions=[
+                *start_figures.lines(start_figures.STATE, now),
+                *pending_figures.lines(connection, pending_figures.PROGRESS, now),
+                *lockwatch.lines(connection, now),
+            ],
         ),
     )
     timing.TIMINGS.written()

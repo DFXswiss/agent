@@ -1771,7 +1771,11 @@ WORK coordinator.base_checks,0,0,,500,
 
 WORK coordinator.carried_reviews,0,0,,500,
 
+WORK coordinator.carry_due,0,0,,500,
+
 WORK coordinator.next_steps,0,0,,500,
+
+WORK coordinator.scope_due,0,0,,500,
 
 WORK coordinator.standstill,0,0,,500,
 

@@ -95,6 +95,8 @@
   "rule.agent-runner-hub-unreachable": "Agent-Runner erreicht den Hub nicht",
   "rule.agent-hub-device-start-failing": "Starts auf einem Gerät schlagen wiederholt fehl",
   "rule.agent-hub-device-prompts-late": "Aufträge warten auf einem Gerät auf ihre Zustellung",
+  "rule.agent-hub-start-undecided": "Start einer Session wartet auf eine Entscheidung des Hubs",
+  "rule.agent-hub-access-queue-still": "Warteschlange der Zugangsentscheidungen steht still",
   "rule.agent-hub-device-operations-waiting": "Operationen eines Geräts warten auf ihren Start",
   "rule.agent-hub-restarts-unclean": "Hub-Prozess endet wiederholt ungeordnet",
   "rule.agent-hub-github-budget-low": "GitHub-Kontingent früh im Zeitfenster unter 30 %",
