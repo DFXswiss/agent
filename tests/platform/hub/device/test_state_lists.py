@@ -21,6 +21,7 @@ from agent_hub.device.features import RUN_PLACED, WORK_PLACED
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
 from agent_runner.sync import ws
+from tests.platform.hub import driver_waits
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.test_platform_join import join_entry, offered, post
@@ -28,9 +29,8 @@ from tests.platform.hub.device.varied_state import Varied
 from tests.platform.hub.orgs.support import World
 
 Connection = psycopg.Connection[Any]
-MOST_WAITS = 20
-"""The most waits for the database a request of a device with work may take, a pipeline counted once; 37 on develop
-d25a3a67."""
+MOST_WAITS = 1
+"""The most waits for the database a request of a device with work may take (`driver_waits.counted`)."""
 
 
 @pytest.fixture
@@ -185,41 +185,22 @@ def test_readers_in_rounds_share_the_pipeline_of_each_round(
         assert sent == [one]
 
 
-def test_a_device_with_work_waits_for_the_database_a_few_times(
-    world: World, sent: list[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_device_with_work_waits_for_the_database_a_few_times(world: World, sent: list[str]) -> None:
     """The reads of the device's sessions go out together round by round: the waits of a request stay within
     `MOST_WAITS`, whatever the number of its organizations and sessions, and the sections beside the sessions are in
     that number. Red on develop d25a3a67, which sent the reads of the sessions one after another."""
-    alone: list[str] = []
-    pipelines: list[int] = []
-    begin, noted = timing.TimedConnection.pipeline, timing.TimedCursor.execute
-    own = threading.get_ident()
-
-    def counted(self: Any) -> Any:
-        if threading.get_ident() == own:
-            pipelines.append(len(sent))
-        return begin(self)
-
-    def single(self: Any, query: Any, params: Any = None, **options: Any) -> Any:
-        if threading.get_ident() == own and not self.connection.pipeline_on():
-            alone.append(timing.query_text(query))
-        return noted(self, query, params, **options)
-
-    monkeypatch.setattr(timing.TimedConnection, "pipeline", counted)
-    monkeypatch.setattr(timing.TimedCursor, "execute", single)
     varied = Varied(world)
     hub = varied.world.hub
     for more in (1, 4):
         varied.grow(more)
         with hub.pool.connection() as connection:
-            answer(connection, hub, varied.runner.id, "platform", hub.clock())
-            alone.clear()
-            pipelines.clear()
-            found = answer(connection, hub, varied.runner.id, "platform", hub.clock())
+            for _ in range(8):  # the statements are prepared on the connection, as on one of the running hub
+                answer(connection, hub, varied.runner.id, "platform", hub.clock())
+            sent.clear()
+            with driver_waits.counted() as waits:
+                found = answer(connection, hub, varied.runner.id, "platform", hub.clock())
         assert found["sessions"]
-        waits = len(alone) + len(pipelines)
-        assert waits <= MOST_WAITS, "\n".join([f"{waits}, {len(pipelines)} in pipelines", *(t[:90] for t in alone)])
+        assert len(waits) <= MOST_WAITS, f"{len(waits)} waits for {len(sent)} statements"
 
 
 def test_the_state_is_the_one_every_read_would_give(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
