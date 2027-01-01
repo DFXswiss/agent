@@ -20,6 +20,11 @@
     "repo"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["merge_grant_release_total", "A", ["row", "update"], "release_total_mark"],
+    ["merge_grant_release_total_gone", "A", ["row", "delete"], "release_total_mark"],
+    ["merge_grant_release_total_new", "A", ["row", "insert"], "release_total_mark"]
+  ],
   "notes": {
     "columns": [
       "merge grants, merge requests and the merge freeze (ADR-1660, migration 20261218170000_merge_requests)"
@@ -33,6 +38,9 @@
     ],
     "writer": [
       "revoked, never deleted (E-66, migration 20261218170000_merge_requests)"
+    ],
+    "triggers": [
+      "the totals of the releases a change moves wait for the job release.totals (migration 20270101203000_release_total)"
     ]
   }
 }

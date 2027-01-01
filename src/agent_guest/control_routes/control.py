@@ -12,7 +12,9 @@ other actions are this module's ``CONTROL_ACTIONS``:
   ``409 state_conflict``; ``prompt_delivering`` is a session that waits in its terminal for a first turn, KONZEPT
   E-56, and the runner asks only when no prompt waits for it):
   stop the unit and close the window, keep directories and transcript (``sessions.stop_session(..., "suspended")``).
-  Resume is a new ``POST /v1/sessions`` with ``resume_claude_session_id`` (GST-02, ``--resume``).
+  Resume is a new ``POST /v1/sessions`` with ``resume_claude_session_id`` (GST-02, ``--resume``). The second program is
+  suspended from the same states by its manager (``sessions.SessionManager.suspend_piped``), ``409 state_conflict``
+  also while a prompt waits with its worker unless an ``interrupt`` just ended the turn; the third is never suspended.
 * ``end_turn`` - a ``working`` session whose Stop hook never came: ``idle`` without a key, only when it waits for input
   (``end_turn``); otherwise ``409 state_conflict``.
 
@@ -116,7 +118,8 @@ def suspend(context: ControlContext, session_id: str) -> None:
     if state not in SUSPENDABLE:
         raise StateError("state_conflict")
     if sessions.manager(context).agent_kind(session_id) != "claude":
-        raise StateError("state_conflict")
+        sessions.manager(context).suspend_piped(session_id)
+        return
     # Under the pane lock: a delivery never types into a session that is being suspended.
     with delivery.manager(context).pane_lock(session_id):
         if _live(context, session_id) not in SUSPENDABLE:

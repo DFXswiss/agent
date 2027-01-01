@@ -71,8 +71,9 @@ which of the two times `opened_at` is: GitHub's opening, or the time of a link.
 closed whose pull request the hub holds as open again while none of its links goes on (`_REOPENED`), every link it was
 asked for (`ASKED`, "What is left to the pass") and `WALK` links of a walk over all others, which brings what an ended
 link shows up to date. It reads in batches of whole pull requests, at most about `BATCH` links a statement, each batch
-from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait. A failure of one workgroup is
-logged and leaves the others.
+from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait, and while a change of its own
+waits for its pass it asks again soon (`MISSED`), since the process that passes knows nothing of it. A failure of one
+workgroup is logged and leaves the others.
 
 **Whole pull requests.** The batches are planned before the snapshots of their facts are taken, and links can be marked
 the same in between. So each snapshot reads the links of its pull requests again and works out only those that have
@@ -116,7 +117,7 @@ only shows a newer time of the same facts sends none, so no check of a watch sen
 person of it and an obligation that opened or moved on (`agent_hub.contexts.signals`, `tasks.obligations.sweep_job`), a
 person who asks a task to work on a pull request, the workgroups a company account of GitHub is enabled for, an
 outcome the hub books, a merge order, the webhook hand-off and the readers when a pull request opened or ended, a
-decision of the auto-merge, and the jobs that write a watch row.
+decision of the auto-merge, a delivery whose title ties a pull request to a task, and the jobs that write a watch row.
 Every other input of a stored row follows at the next pass of the interval, such as what is due by time alone (an age
 class, the bound of `untold`), a repository that is listed or not any more or whose reader fails or works again, what a
 failed pass left, and the main session and the device presence behind the reason of `untold`, which change too often to
@@ -141,7 +142,7 @@ organization and the workgroup of the link (`wake_to_tell`), and the pass that b
 of the organization once, after the rows of the workgroup are stored. A pass that fails or gets no lock leaves all of
 them to the next, and a workgroup that fails, or of which a link is left to the next pass, leaves its own: they wait
 for the next pass without waking one, so a lasting error sends no frame, and the first pass that stores the rows sends
-one.
+one. After a run without the lock that pass comes soon (`MISSED`).
 That list is memory of the process, so the stored row is the lasting mark beside it: a pass that writes a row with
 another auto-merge state or reason than the row had (`_reason_shown`) tells the pages of its organization in the same
 frame, whoever changed it. So a restart loses no reason, and of two processes the one that stores the rows tells its
@@ -235,6 +236,7 @@ from agent_hub.contexts import same, store, watch
 from agent_hub.contexts.store import NOBODY, PEOPLE, UNREAD
 from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
+from agent_hub.jobs import next_pass
 from agent_hub.jobs import wake as wake_job
 from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import age
@@ -285,6 +287,10 @@ WALK = 1000
 Held = tuple[str, datetime | None]
 """A state of a pull request the hub read, and since when it knows it."""
 LOCK_KEY = 1516_0101
+MISSED = (0.1, 0.2, 0.4, 0.8)
+"""The seconds to the next run after one that got no lock while a change of this process waits for a pass
+(`LinkStates._again`), the last one for every further run: within the second of KONZEPT E-105 once the lock is free, and
+each such run is one statement."""
 OPEN, ENDED, UNKNOWN = "open", "ended", "unknown"
 CLOSED = "closed"
 """The reason of an end that is not final."""
@@ -1398,6 +1404,11 @@ class Tell:
             found, self._told = self._told, set()
         return found
 
+    def waiting(self) -> bool:
+        """Whether the next pass tells anybody."""
+        with self._lock:
+            return bool(self._told)
+
 
 TELL = Tell()
 
@@ -1678,6 +1689,15 @@ class LinkStates:
 
     def __init__(self) -> None:
         self._after: tuple[UUID, int, str] | None = None
+        self._missed = 0
+        """The runs in a row another process kept the lock from, with work of this process waiting."""
+
+    def _again(self) -> None:
+        """The run got no lock: no other process knows what a change of this one left to it (`SETTINGS`, `ASKED`,
+        `MARKED`, `TELL`), and no event comes when the lock is free, so the next run comes soon (`MISSED`)."""
+        if any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL)):
+            next_pass(JOB, MISSED[min(self._missed, len(MISSED) - 1)])
+            self._missed += 1
 
     def __call__(self, context: Any) -> int:
         """One pass; the number of changed rows."""
@@ -1687,7 +1707,9 @@ class LinkStates:
             connection.commit()
             if not locked[0]:
                 _log_lost({}, None)  # what an earlier pass found does not wait for the lock
+                self._again()
                 return 0
+            self._missed = 0
             UNANNOUNCED.begin(context.clock)
             tell = TELL.take()  # before the reads: a reason stored after them is the next pass's to tell
             decided: dict[UUID, int] = {}

@@ -125,6 +125,7 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 | a device goes away, returns or is retired | `device.presence`, `device.retired` |
 | the devices of a workgroup change while a task waits for a place | `log.appended`, `device.retired` |
 | the time of a continued turn passes | `attention.timed`, which wakes the job `attention.waits` |
+| a person's terminal holds the task open | `terminal.held` (ADR-4681 section 8) |
 
 - A test and a device move the state of their task, and the record with it (`agent_hub.sessions.signals`).
   After a device the records follow that depend on it while no part of the task does: a waiting prompt or a due continuation of a resting session.

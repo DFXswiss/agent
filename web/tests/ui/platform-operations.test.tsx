@@ -477,7 +477,20 @@ describe('the list of every item', () => {
     expect(label.startsWith(words[locale])).toBe(true);
     type(label);
     await pass(300);
-    expect(w.client.of(SEARCH).at(-1)!.body).toMatchObject({ q: '1501' });
+    expect(w.client.of(SEARCH).at(-1)!.body).toMatchObject({ q: label, numbered: '1501' });
+  });
+
+  it.each([
+    ['en', 'Rack · no. 7'],
+    ['de', 'Rack · Nr. 7'],
+  ] as const)('asks for a label as it stands and as a name with its number (%s)', async (locale, label) => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'green', { name: label })]));
+    w.client.on(SEARCH, () => answer([item('a', 'green', { name: label })]));
+    await open(w, ALL, locale);
+    type(text(rows()[0]!, 'link')!); // the device's own name, which reads like the label of the seventh "Rack"
+    await pass(300);
+    expect(w.client.of(SEARCH).at(-1)!.body).toMatchObject({ q: label, numbered: 'Rack 7' });
   });
 
   it('searches every item of the hub, also one the list cuts, and says no number of its own', async () => {
@@ -502,7 +515,8 @@ describe('the list of every item', () => {
     expect(reads(w)).toHaveLength(1);
     type('device-a · no. 1,501'); // as the page shows the number of one of several equal names
     await pass(300);
-    expect(w.client.of(SEARCH).at(-1)!.body).toMatchObject({ q: 'device-a 1501' });
+    const label = { q: 'device-a · no. 1,501', numbered: 'device-a 1501' };
+    expect(w.client.of(SEARCH).at(-1)!.body).toMatchObject(label);
     w.client.on(SEARCH, () => answer([]));
     type('nothing like it');
     await pass(300);

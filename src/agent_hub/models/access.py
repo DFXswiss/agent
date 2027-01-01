@@ -254,6 +254,7 @@ from agent_hub.credentials.eligibility import eligible_owners_sent, is_eligible
 from agent_hub.credentials.records import LOGGED_IN, with_login
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept as kept_reads
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, OFF, OPEN_PULL_GUARD
@@ -3679,6 +3680,11 @@ ORDERS = (
 )
 
 
+def orders_read(sessions: Iterable[UUID | str]) -> kept_reads.Read:
+    """The read of `orders`."""
+    return kept_reads.Read(ORDERS, (uuid_array(sorted({str(session) for session in sessions})),))
+
+
 def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, dict[str, Any]]:
     """The current access order of each of `sessions` that has one, as the runner gets it (`sessions[].access` of
     `GET /v1/device/state`, `child_access` of a registration answer; ADR-818 section 5): `{seq, kind, wait, cause}`
@@ -3687,8 +3693,7 @@ def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, 
     `kind` is null for a session that gets no access; `cause` then names the reason. The runner decides nothing by the
     organization that serves a hosted orchestrator, so its order does not name it (`POOL`)."""
     found: dict[str, dict[str, Any]] = {}
-    wanted = sorted({str(session) for session in sessions})
-    for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (uuid_array(wanted),)).fetchall():
+    for session, seq, kind, source, key, wait, cause in kept_reads.rows(connection, orders_read(sessions)):
         told = {name: value for name, value in cause.items() if name != POOL}
         order: dict[str, Any] = {"seq": seq, "kind": kind, "wait": wait, "cause": told}
         if source is not None:

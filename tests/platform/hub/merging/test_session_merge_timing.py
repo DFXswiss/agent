@@ -5,7 +5,8 @@ task, 50,000 rows of `hub.merge_request` of other workgroups and 20,000 pinned a
 
 Measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI stack
 (`Timer`): every call of each path below the maximum (section 1) - a new merge request (each call another pull request),
-a refused one (a repository the hub keeps for no organization), and the repetition of a registration (the pinned
+one in place of a queued request of the hub, whose end is noted after the commit (`merge_requests.note_ended`), a
+refused one (a repository the hub keeps for no organization), and the repetition of a registration (the pinned
 answer). The median and the 99th percentile are printed only as an aid."""
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
@@ -88,13 +90,23 @@ def test_the_registration_of_a_session_s_merge_stays_below_the_maximum(
     )
     assert ops.register(repeated).status_code == 200
 
-    def new() -> Any:
+    def new(number: int | None = None) -> Any:
         hub.clock.advance(1)
-        return ops.register(
-            ops.request(
-                session, "github.merge", merge_release=RELEASE, merge_target=target(number=next(numbers), head=HEAD)
-            )
+        named = target(number=number or next(numbers), head=HEAD)
+        return ops.register(ops.request(session, "github.merge", merge_release=RELEASE, merge_target=named))
+
+    def in_place() -> Any:
+        ident, number = uuid7(), next(numbers)
+        owner.execute(
+            "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+            " idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, 'develop', %s,"
+            " 'hub', 'auto_merge', %s, 'queued', %s, %s)",
+            (ident, scene_.org, scene_.wg, number, HEAD, f"hubs-{ident}", hub.clock(), hub.clock()),
         )
+        response = new(number)
+        left = owner.execute("SELECT reason FROM hub.merge_request WHERE id = %s", (ident,)).fetchone()
+        assert left == ("superseded",)
+        return response
 
     def refused() -> Any:
         hub.clock.advance(1)
@@ -105,7 +117,12 @@ def test_the_registration_of_a_session_s_merge_stays_below_the_maximum(
     def repetition() -> Any:
         return ops.register(repeated)
 
-    calls: dict[str, Callable[[], Any]] = {"new": new, "refused": refused, "repetition": repetition}
+    calls: dict[str, Callable[[], Any]] = {
+        "new": new,
+        "in place of the hub's": in_place,
+        "refused": refused,
+        "repetition": repetition,
+    }
     for name, call in calls.items():
         call()  # warm
         found = []
