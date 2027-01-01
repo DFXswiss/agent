@@ -685,6 +685,12 @@ describe('the fallback read of "Open pull requests"', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
   const focus = () => act(() => void window.dispatchEvent(new Event('focus')));
+  /** One turn of the fallback interval of every read of the page: the counts and their course have one each. */
+  const ticksOf = (intervals: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }) => {
+    const ticks = intervals.mock.calls.filter(([, ms]) => ms === FALLBACK_MS).map(([tick]) => tick as () => void);
+    expect(ticks.length).toBeGreaterThan(0);
+    return () => ticks.forEach((tick) => tick());
+  };
   /** Lets every read that started answer and every follow-up start, so a count after it is exact. */
   const settle = () =>
     act(async () => {
@@ -699,14 +705,13 @@ describe('the fallback read of "Open pull requests"', () => {
     mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     expect(state.reads).toBe(1);
-    const tick = intervals.mock.calls.find(([, ms]) => ms === FALLBACK_MS)?.[0] as (() => void) | undefined;
-    expect(tick).toBeDefined();
-    act(() => tick!());
+    const tick = ticksOf(intervals);
+    act(() => tick());
     await settle();
     expect(state.reads).toBe(2);
     // hidden: neither the interval, the change nor a focus reads
     visibility('hidden');
-    act(() => tick!());
+    act(() => tick());
     focus();
     await settle();
     expect(state.reads).toBe(2);
@@ -740,8 +745,8 @@ describe('the fallback read of "Open pull requests"', () => {
     });
     mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(release).not.toBeNull());
-    const tick = intervals.mock.calls.find(([, ms]) => ms === FALLBACK_MS)?.[0] as (() => void) | undefined;
-    act(() => tick!());
+    const tick = ticksOf(intervals);
+    act(() => tick());
     focus();
     visibility('visible');
     expect(calls).toBe(1);

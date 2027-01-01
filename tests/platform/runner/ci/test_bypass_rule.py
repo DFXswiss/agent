@@ -227,13 +227,15 @@ def test_a_check_of_another_workgroup_asks_github_for_nothing(tmp_path: Path, ou
     link.pulls[7] = replace(PR_OWNER, wg_id=THIRD)
     control, clock = _restarted(tmp_path, link, github, LINT_ALONE)
     link.away = True
+    fetched = len(github.archives)
     _ticks(control, clock, 5)
     assert (github.linked, _started(link)) == ([], [])
+    assert len(github.archives) == fetched  # Review 1 of #4503: nor for the code of a check that starts nowhere
     assert "another workgroup" in _statuses(github, "agent/lint")[-1][1]
     link.hub.starts[FOURTH] = outside_start(FOURTH, wg=THIRD, **marks)
     _ticks(control, clock, 4)
     assert [body["fetch"] for body in link.ops("check")] == [{"url": URL}]
-    assert len(github.linked) == 1
+    assert (len(github.linked), len(github.archives)) == (1, fetched + 1)
 
 
 @pytest.mark.parametrize("member", ["none", "before", "after"])
@@ -610,12 +612,15 @@ def test_a_start_the_controller_cannot_place_after_its_first_poll_is_over(tmp_pa
     _runs_again(control, link, clock)
 
 
+@pytest.mark.parametrize("age_ms", [30_000, 500, 1], ids=["half a minute", "half a second", "a millisecond"])
 def test_what_a_controller_saw_leave_and_could_not_write_is_over_for_the_next_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age_ms: int
 ) -> None:
-    """The start was never in a ledger, and the closure neither: the next controller finds the head as it was."""
+    """The start was never in a ledger, and the closure neither: the next controller finds the head as it was. No age
+    is too small for that: a start given a millisecond before the pull request left is as little known to the next
+    controller as one given half a minute before."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
-    given = {**past_start(), "age_ms": 30_000}
+    given = {**past_start(), "age_ms": age_ms}
     with _full_disk(monkeypatch):
         link.hub.starts[OTHER], link.past, link.fail["starts"] = given, {OTHER}, [LinkDown("x")] * 2
         _leaves(control, github, clock, "closed")

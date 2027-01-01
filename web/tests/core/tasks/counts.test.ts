@@ -55,7 +55,8 @@ describe('counters', () => {
     expect(await loadCounts(client(ANSWER), ['o'], null, [])).toEqual({
       byStatus: ANSWER.by_status,
       byUrgency: ANSWER.by_urgency,
-      byOverview: ANSWER.by_situation,
+      // an older hub names no counter of the waits: it counts no such task (ADR-4759)
+      byOverview: { ...ANSWER.by_situation, pending: 0, unknown: 0 },
       total: 3,
     });
     for (const bad of [

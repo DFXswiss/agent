@@ -1,9 +1,9 @@
 // The measuring runs of an organization (ADR-2852): `/o/:org/repos/measuring`, a calm page below the repository
 // overview. The repositories a run can be started for with the setting of the runs, beside them the newest nights without
-// a run when there are some (`measuringNights.tsx`), then the newest runs; every run is on the list page the link below
-// them leads to (`AllMeasuringScreen.tsx`). An administrator of the organization starts
-// one or all, stops a run and changes the setting; everyone else reads. The way of the agent tool:
-// `agent-platform measure`.
+// a run when there are some (`measuringNights.tsx`), then the rows of develop that need a person when there are
+// some (`measuringGivenUp.tsx`), then the newest runs; every run is on the list page the link below them leads to
+// (`AllMeasuringScreen.tsx`). An administrator of the organization starts one or all, stops a run and changes the
+// setting; everyone else reads. The way of the agent tool: `agent-platform measure`.
 import '../../../core/i18n/lazy/measuring';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -32,6 +32,7 @@ import { Page, PageHead } from '../../calm/Page';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON, FIELD, LABEL, PRIMARY } from '../members/ActionDialog';
+import { GivenUpRows } from './measuringGivenUp';
 import { Nights } from './measuringNights';
 import { Code, type DialogProps, Failure, type Item, RunLine, useMeasuring } from './measuringRuns';
 import { measuringPath, repoPath } from './parts';
@@ -91,6 +92,7 @@ function SettingLine({ org, setting }: { readonly org: string; readonly setting:
       <Info topic={t('measuring.setting.bounds.topic')} testId="measuring.setting.bounds.info">
         {t('measuring.setting.bounds.info')}
       </Info>
+      <span data-testid="measuring.setting.renew">{t('measuring.setting.renew', bounds)}</span>
     </div>
   );
 }
@@ -369,6 +371,7 @@ function Measuring({ org }: { readonly org: string }) {
               <Nights nights={page.nights} more={page.moreNights} allTo={`${measuringPath(org)}/nights/all`} />
             )}
           </div>
+          {page.givenUp.total > 0 && <GivenUpRows given={page.givenUp} allTo={`${measuringPath(org)}/given/all`} />}
           <Newest org={org} items={items} more={items.length > RUNS_SHOWN || page.next !== null} />
         </>
       )}

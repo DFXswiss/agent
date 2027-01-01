@@ -151,7 +151,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Before it leaves the run out it asks for the jobs of the run, once per run and attempt while the answer proves them.
   A build that left such a run out asks for the tip once more at its end; H-124 answers that read of the tip where the build makes it already.
   It also asks for the workflow runs (H-24) of a head with a skipped check run where the lifecycle names no workflow, which such a build did not ask before.
-  In such a repository `warm` then also asks for them ahead for the next head built there and its merge commit, whether or not that one has a skipped check run.
+  `warm` asks none of these reads ahead for the next head built there: what is asked only for a skipped check run is not learned (`hubfacts._only_here`), so a head without one asks neither for the workflow runs nor for a tip.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
@@ -350,8 +350,9 @@ Notes:
    While the guard is slow (below `SLOW_BELOW`), one build reads at a time and only changes are built.
    The builds read in the lane `read` of the hub's meter, REST (resource `core`) except the merge settings of H-115 (resource `graphql`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
    Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
-   The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51, H-54) - are kept across passes without any patch (`hubfacts.SETTLED`).
+   The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51) - are kept across passes without any patch (`hubfacts.SETTLED`).
    They are counted reads without an ETag; a rebuild of a head that did not move now sends none of them.
+   The two comparisons of H-54 name the base branch, not a SHA, so no answer of them is kept and every build of a conflicting coordinator pull sends both.
    Amended on 2026-12-26 (#3054): the files of a pull (H-16, H-33, H-46) come from the comparison of its base's and its head's SHA, read once per pair and then kept as paths, states, SHAs and counts, without any code (`hubfacts.AppRead._pull_files`).
    GitHub's own list is read as before, one counted read per page of 100 entries and rebuild (three for 300 entries).
    It is read for a fork and for `COMPARE_FILES` 300 counted files or more, where no comparison is asked for the files (since #4289 exactly 300 as well).
@@ -439,7 +440,7 @@ Notes:
     Each look of an enqueued request, at most once per `RECHECK_SECONDS` 60, sends H-62 once and then H-63 at most once (`executor._look`), so up to 120 calls of the two per hour for one enqueued request.
     A merge attempt that is a retry reads up to three times: H-62 before the retry (`merged_at`), H-63 before its enqueue (`_enqueue`) and to settle it (`_settled`).
     No refusal sends H-62 (Review 2 of #4187 at 515e2272, KONZEPT E-93): one that may hide a merge is decided by the hub's synced facts (`hub.core_pull`, `hub.gh_pull`, `executor._MERGED_KNOWN`); a first attempt whose direct merge GitHub answers merged reads none, so the minimum is 0.
-    A dequeue GitHub does not confirm keeps the request in the queue and is tried again at its next look, at most once per `RECHECK_SECONDS` 60; each attempt sends H-63 once, H-66 once, H-63 once more after an error, and H-62 after a confirmed one, so at most 3 reads of H-62 and H-63.
+    A dequeue GitHub does not confirm keeps the request in the queue and is tried again at its next look, at most once per `RECHECK_SECONDS` 60; each attempt sends H-63 once, H-66 once, H-63 once more after an error or an answer that does not name the removed entry, and H-62 after a confirmed one, so at most 3 reads of H-62 and H-63.
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
 11. Since #2801 (2026-12-26) the hub's start sets `live.WRITER` to the full writer `prflow.full_writer` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
     Before it no code bound the path of `prflow.live`; without the switch or the App `live.run_pass` still sends nothing.
@@ -706,7 +707,8 @@ Notes to the formulas:
     A comparison that does not read or does not fit GitHub's figures of the pull request is not kept, so each further build of the head asks for it once more (`UNFIT`): at most four soon after an event, then one per rebuild.
     A pull request with 300 files or more asks for none.
     Where all of that lets the run go, the build reads the jobs of each workflow run of the suite (`GET …/actions/runs/{run_id}/attempts/{n}/jobs?per_page=100`), usually one.
-    The answer that proves the check runs to be jobs is kept, so it is one read per run and attempt; one that does not is asked again by each further build of the head, like the comparison.
+    The answer that proves the check runs to be jobs is kept, so it is one read per run and attempt; one that does not, also one that is not whole by its `total_count`, is asked again by each further build of the head, like the comparison.
+    A finished build that read the listing of another default branch is renewed without a request while the proven tips of both branches stand; before, it was built in full each time.
 
 ### Figures in the repository
 

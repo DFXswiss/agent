@@ -98,6 +98,8 @@
   "task.withheld.retired": "retired",
   "task.wait": "The quota for this model is used up until {time}: the task waits until then.",
   "task.wait.open": "The quota for this model is used up: the task waits until it is free again.",
+  "task.lost": "The model “{model}” you chose cannot be used here: the agent of this task does not run it, or the model list does not offer it. Choose a model again or continue with the default.",
+  "task.lost.default": "Use the default model",
   "task.heading": "Model",
   "task.next-turn": "A change applies to the task's next session; a session keeps the model it was started on until it ends.",
   "task.failed": "The model could not be changed: {reason}",

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import time
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -30,10 +32,32 @@ def write(hub: HubHarness, items: Collection[Item], *, owns: Collection[str] = (
     return written
 
 
-def read(hub: HubHarness, order: str = "state", limit: int = 500) -> dict[str, Any]:
-    """The answer of the route at the hub's clock."""
+def read(hub: HubHarness, order: str = "state", limit: int = 500, search: store.Search | None = None) -> dict[str, Any]:
+    """The answer of the route, or of its search, at the hub's clock."""
     with hub.pool.connection() as connection:
-        return store.read(connection, hub.clock(), order=order, limit=limit)
+        return store.read(connection, hub.clock(), order=order, limit=limit, search=search)
+
+
+@contextmanager
+def writers_held(hub: HubHarness) -> Iterator[Callable[[int], None]]:
+    """Hold the lock of the writers for the block; the function it gives returns once so many writers wait for it."""
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(store.LOCK_SQL, (store.WRITE_LOCK,))
+
+        def until(waiting: int) -> None:
+            deadline = time.monotonic() + 20
+            while True:
+                [(found,)] = connection.execute(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s"
+                    " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+                    (store.WRITE_LOCK,),
+                ).fetchall()
+                if found == waiting:
+                    return
+                assert time.monotonic() < deadline, "the writers never waited for the lock"
+                time.sleep(0.005)
+
+        yield until
 
 
 def colours(hub: HubHarness) -> dict[str, str]:

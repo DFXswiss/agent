@@ -14,7 +14,7 @@ All times are in ms.
 `thread` and `connection` are the mean wait for a worker thread and for a database connection.
 `Longest thread` and `Longest connection` are the longest single wait of whichever request had it.
 `Longest db` is no wait: it is the largest sum of the statements of one request.
-`Over 100 ms` counts the requests above the one value the script compares every request with (`BUDGET_MS` of `docs/platform/measurements/device-lane/measure.py`, which it also gives the hub as the threshold of its line for a slow request).
+`Over 100 ms` counts the requests above the one value the script compares every request with (`BUDGET_MS` of `docs/platform/measurements/device-lane/measure.py`).
 It is a comparison value of this measurement and not the maximum response time of a call: those are kept per endpoint and per statement, and this note checks none of them.
 
 ## Phase 1: the requests of production
@@ -45,7 +45,8 @@ It is a comparison value of this measurement and not the maximum response time o
 - The hub used 45 % of a core with the lanes and 46 % with one lane.
 - No request waited longer than 8.6 ms for a thread or 3.7 ms for a connection in either variant.
 - Of the requests over 100 ms, 15 of 16 are reports with the lanes and 25 of 29 with one lane; the others are GitHub budgets (1 and 3) and one work start at 100.5 ms.
-  The table does not say where the time of these requests went: each column is the largest value of any request of the call, so no value is paired with a slow request.
+  The table does not say where the time of these requests went: `Requests` and `Over 100 ms` are counts, and `Median`, `p99` and the two means are taken over all requests of the call.
+  `Slowest` and each `Longest` column are maxima independent of each other, each the largest value of whichever request had it, so the table pairs none of them with the slowest request or with any request over 100 ms.
   The 127.1 ms and 131.2 ms of `Longest db` are the largest sum of the statements of one report, not the time of one statement and not a value of each report over 100 ms.
 - Every report was accepted (1176 answers 200) in both variants.
 

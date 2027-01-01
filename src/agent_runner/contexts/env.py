@@ -3,8 +3,8 @@
 `ContextEnv` holds the session area's environment (store, outbox, VMs and guest clients, verified logs, clocks), the
 signed hub client, the device signing key, the encrypted cache and scratch directories, the settings of ADR-072
 sections 4 and 6 and `wait_s` (how long a restore waits for the final checkpoint of the session it continues and
-retries the hub, review KOR-33 nos. 1 and 3), the wake-up events of the export and upload loops and one lock per
-session (one checkpoint of a session at a time, also when a VM is flushed). `contexts_for(context)` builds the
+retries the hub, review KOR-33 nos. 1 and 3), the wake-up events of the export, upload and involvement loops and one
+lock per session (one checkpoint of a session at a time, also when a VM is flushed). `contexts_for(context)` builds the
 production instance once per daemon context (None while the device is not enrolled) and keeps it on the context.
 """
 
@@ -57,6 +57,9 @@ class ContextEnv:
     """Set when a checkpoint became due (the export loop runs at once instead of at its next poll)."""
     upload_wake: asyncio.Event = field(default_factory=asyncio.Event)
     """Set when an object was sealed (the upload loop runs at once)."""
+    involved: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set when an operation that opens or finds a pull request ended (`operations.creations.decided`) or a
+    registration is due again soon (the involvement loop runs at once)."""
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     conversations: dict[str, str] = field(default_factory=dict)
     """Per `working` session the hash of its conversation at its last export (`checkpoint._watch_turn`)."""

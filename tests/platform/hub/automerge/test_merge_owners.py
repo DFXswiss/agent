@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,9 +26,11 @@ import psycopg
 import pytest
 
 import agent_hub
+from agent_hub.audit import chain, readwait
 from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import pool as db_pool
 from agent_hub.mergepolicy import engine
 from agent_hub.merging import executor, policy
 from agent_hub.merging import requests as merge_requests
@@ -55,8 +59,11 @@ from tests.platform.hub.automerge.test_selfmerge import (
 )
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.core.test_read_log_wait import audit_lock_held, waiting_rows
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.merging.support import Engine, ask, grant
 from tests.platform.hub.operations.test_readying_register import CLEAN, EveryOrg, Fixed
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 
 __all__ = ["fresh_memory", "owner", "recorded"]  # the fixtures this module takes from its neighbours
 
@@ -259,7 +266,7 @@ def test_an_owner_lifts_exactly_the_three_holds() -> None:
         ({"wording": False}, "pr_text"),
         ({"criteria": False}, "merge_criteria"),
         ({"rules_files": "mixed"}, "rules_mixed"),  # ADR-4767: no owner lifts the rules documents
-        ({"rules_files": None}, "rules_mixed"),
+        ({"rules_files": None}, "files_unread"),
         ({"rules_files": "only"}, "rules_release"),
         ({"merge_methods": ()}, "merge_method"),
     ],
@@ -1139,7 +1146,8 @@ def test_a_write_that_lets_it_pass_decides_a_left_alone_one_again_at_once(
     assert len(unlinked.LEFT) == unlinked.PER_PASS  # another repository: nothing freed
     hubdecide.again(repo=repo)
     assert unlinked.LEFT == {}
-    hubdecide._UNLINKED_AFTER.clear()  # the same window as the first pass
+    hubdecide._UNLINKED_AFTER.clear()  # the same window and order as the first pass
+    hubdecide._UNLINKED_FIRST.clear()
     assert hub_pass(checkpoints) == 0
     assert len(unlinked.LEFT) == unlinked.PER_PASS  # the same ones decided again at once, on the same build
     hubdecide.again(every=True)
@@ -1194,17 +1202,26 @@ def test_a_pull_request_the_pass_did_not_reach_heads_the_next_window(
     checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """More pull requests of the owner in one window than a pass decides (`unlinked.PER_PASS`): the cursor stays before
-    the first one the pass did not go through, so it is decided in the next pass and never skipped."""
+    the first one the pass did not go through, and the next pass decides it first, although the newer ones were built
+    again meanwhile and wait once more (`hubdecide._UNLINKED_FIRST`; Review 2 of #5035, to-do 25). Red before: each pass
+    took the newest build, so renewed builds kept the finished one behind for as long as they came."""
     monkeypatch.setattr(unlinked, "PER_PASS", 1)
     switched(checkpoints, facts(**PROTECTED))
     named(checkpoints, creator(checkpoints))
     unlink(checkpoints)
     copies(checkpoints, owner_role, 2)  # built after the scene's one, held by a failed check
+    repo, _number = pull_of(checkpoints)
     assert hub_pass(checkpoints) == 0  # the newest build is decided first: it waits
     assert hubdecide._UNLINKED_AFTER == {}  # the scene's one heads the window: nothing passed
-    assert hub_pass(checkpoints) == 0  # the next one
+    assert {"pulls": (repo, NUMBER)} == hubdecide._UNLINKED_FIRST
+    owner_role.execute(
+        "UPDATE hub.core_pull_facts SET built_at = built_at + interval '1 ms' WHERE repo_id = %s AND number > %s",
+        (str(repo), NUMBER),
+    )
     assert hub_pass(checkpoints) == 1  # the scene's one
     assert owner_requests(checkpoints) == [("owner", key_of(), "queued")]
+    assert {"pulls": (repo, NUMBER)} == hubdecide._UNLINKED_AFTER  # the cursor passed it
+    assert {"pulls": (repo, NUMBER + 1)} == hubdecide._UNLINKED_FIRST
 
 
 def test_why_a_head_without_a_link_waits_is_audited_once(checkpoints: Checkpoints) -> None:
@@ -1233,6 +1250,174 @@ def test_an_off_holds_a_pull_request_without_a_link(checkpoints: Checkpoints) ->
     unlink(checkpoints)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
+
+
+def test_a_write_during_a_decision_leaves_nothing_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3829, to-do 24: a write that may let the pull request pass (`forget`, from `hubdecide.again`)
+    commits while a decision reads the state before it; that decision leaves nothing alone, so the next pass decides
+    the pull request again at once (`unlinked._LEFT_GENERATION`). Red before: `_leave` entered the old decision after
+    `forget` emptied `LEFT`, and the pull request waited `LEFT_SECONDS`."""
+
+    @contextmanager
+    def opened(_pool: Any) -> Iterator[None]:
+        yield None
+
+    monkeypatch.setattr(db_pool, "transaction", opened)
+    built, pull = NOW - timedelta(seconds=5), (UUID(int=1), NUMBER)
+
+    def overtaken(*_args: Any, **_kwargs: Any) -> tuple[bool, datetime]:
+        unlinked.forget()  # the write commits after the decision's read
+        return False, built
+
+    monkeypatch.setattr(unlinked, "_decide_one", overtaken)
+    assert unlinked.decide(None, NOW, [pull]) == 0
+    assert unlinked.LEFT == {}
+    monkeypatch.setattr(unlinked, "_decide_one", lambda *_args, **_kwargs: (False, built))
+    assert unlinked.decide(None, NOW, [pull]) == 0  # no write meanwhile: left alone as before
+    left = {pull: (built, NOW + timedelta(seconds=unlinked.LEFT_SECONDS))}
+    assert left == unlinked.LEFT
+
+
+def test_a_reason_whose_audit_was_rolled_back_is_audited_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3829, to-do 26: the transaction of a decision that audited why the head waits is rolled back; the
+    reason counts as audited only after a commit (`unlinked._remember`), so the next decision audits it. Red before:
+    `TOLD` was set before the commit and the reason was never audited in this process."""
+    switched(checkpoints, facts(**PROTECTED, checks="failure"))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    audited = chain.append_audit
+
+    def rolled_back(*args: Any, **kwargs: Any) -> None:
+        audited(*args, **kwargs)
+        raise RuntimeError("the transaction of the decision fails after its audit row")
+
+    monkeypatch.setattr(unlinked, "append_audit", rolled_back)
+    assert hub_pass(checkpoints) == 0
+    assert (held_rows(checkpoints), unlinked.TOLD) == ([], {})
+    monkeypatch.setattr(unlinked, "append_audit", audited)
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 0
+    assert held_rows(checkpoints) == [("checks", "hub", "pull")]
+
+
+def test_the_memory_of_the_audited_reasons_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At `TOLD_MAX` a further head empties the memory and is kept, while a new reason of a head it holds replaces that
+    one alone (Review 2 of #5035, to-do 251)."""
+    monkeypatch.setattr(unlinked, "TOLD_MAX", 2)
+    one, two, three = ((OTHER, number, HEAD) for number in (1, 2, 3))
+    unlinked._remember([(one, "checks"), (two, "checks")])
+    unlinked._remember([(two, "draft")])  # at the bound, but known
+    assert {one: "checks", two: "draft"} == unlinked.TOLD
+    unlinked._remember([(three, "checks"), (one, "facts")])
+    assert {three: "checks", one: "facts"} == unlinked.TOLD
+
+
+def test_a_window_is_bounded_by_its_keys_alone(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3829, to-do 25: stale facts, an unlisted repository and pull requests left alone are asked of the
+    keys of a window, after its bound (`hubdecide._UNLINKED_OK`): a window of `UNLINKED_ASKED_LIMIT` reads that many
+    keys, answers those that do not qualify as none of this path's and the cursor passes them. Red before: they were
+    conditions before the bound, so the window walked past every one of them to find its keys."""
+    monkeypatch.setattr(hubdecide, "UNLINKED_ASKED_LIMIT", 3)
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    copies(checkpoints, owner_role, BEHIND)
+    repo, _number = pull_of(checkpoints)
+    hub = checkpoints.outbox.desk.hub
+    owner_role.execute(  # the first three keys have stale facts
+        "UPDATE hub.core_pull_facts SET built_at = %s WHERE repo_id = %s AND number < %s",
+        (hub.clock() - timedelta(days=1), str(repo), NUMBER + 3),
+    )
+    with hub.pool.connection() as connection:
+        [(name, keys, ours), *_rest] = hubdecide._unlinked(connection, hub.clock(), None)[1]
+    assert (name, [number for _repo, number in keys], ours) == ("pulls", [NUMBER, NUMBER + 1, NUMBER + 2], set())
+    hubdecide._advance([(name, keys, ours)], [])
+    assert hubdecide._UNLINKED_AFTER["pulls"] == keys[-1]  # the cursor passes them
+    assert list(hubdecide._UNLINKED_AFTER) == ["pulls"]
+
+
+def branch_write(checkpoints: Checkpoints, task: str) -> None:
+    """`task` pushed another head to the branch of the scene's pull request since it was opened."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created,"
+        " boundaries, base_sha, at) SELECT %s, %s, %s, repo_id, head, %s, false, '{}', %s, created_at"
+        " FROM hub.core_pull WHERE number = %s",
+        str(uuid7()),
+        desk.org,
+        task,
+        "f" * 40,
+        BASE,
+        NUMBER,
+    )
+
+
+def walks(plan: Any) -> list[int]:
+    """The loops of every scan of `unnest` in a plan of `EXPLAIN (ANALYZE, FORMAT JSON)`: the way back of
+    `hub.core_head_chain`, zero where it never ran."""
+    found: list[int] = []
+    nodes = [plan]
+    while nodes:
+        node = nodes.pop()
+        if node.get("Node Type") == "Function Scan" and node.get("Function Name") == "unnest":
+            found.append(int(node["Actual Loops"]))
+        nodes.extend(node.get("Plans", []))
+    return found
+
+
+def test_a_write_of_somebody_else_to_the_branch_costs_no_walk(checkpoints: Checkpoints) -> None:
+    """To-do 60 (security, low): `owners.HEAD_OWN` asks the branch's writes before it walks the way back of the head,
+    with the same answer, so a member's task that records a push to the branch costs no walk of up to `CHAIN_MAX`
+    heads. Red before: the way back ran first, whatever the branch showed."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    statement = f"SELECT {owners.HEAD_OWN} FROM hub.core_pull p WHERE p.number = %s"
+    desk = checkpoints.outbox.desk
+    assert desk.rows(statement, NUMBER) == [(True,)]
+    branch_write(checkpoints, worker(checkpoints, "member"))
+    assert desk.rows(statement, NUMBER) == [(False,)]
+    [(plan,)] = desk.rows("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, NUMBER)
+    assert walks(plan[0]["Plan"]) == [0]
+
+
+CHAIN = f"""
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created, boundaries,
+  base_sha, at)
+SELECT {V7}, w.org_id, w.task_id, w.repo_id, w.branch,
+  CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-' || a) || repeat('0', 8) END, false,
+  CASE WHEN a < %(heads)s THEN ARRAY[md5(p.id::text || '-' || (a + 1)) || repeat('0', 8)] ELSE '{{}}' END,
+  w.base_sha, w.at + interval '1 second'
+FROM hub.core_pull p JOIN hub.core_head_write w ON w.repo_id = p.repo_id AND w.head_sha = p.head_sha
+CROSS JOIN generate_series(1, %(heads)s) a WHERE p.number = %(number)s AND w.task_id = %(task)s AND w.created
+"""
+"""A way back of `heads` pushes of `task` below the present head of the scene's pull request, on the base of the
+proof's write and a second newer, so `hub.core_head_chain` takes it instead of the proof's write and follows it: each
+head names the next one, the last names none."""
+
+
+@pytest.mark.parametrize(("heads", "own"), [(owners.CHAIN_MAX, True), (owners.CHAIN_MAX + 1, False)])
+def test_a_way_back_longer_than_its_bound_proves_nothing(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], heads: int, own: bool
+) -> None:
+    """To-do 61: a head whose way back holds `owners.CHAIN_MAX` heads of the owner's task is the owner's; one more and
+    the proof holds none, so the pull request is nobody's (`hub.core_head_chain` reads at most `CHAIN_MAX` + 1)."""
+    switched(checkpoints, facts(**PROTECTED))
+    person = creator(checkpoints)
+    named(checkpoints, person, proved=False)
+    task = proof(checkpoints, person)
+    desk = checkpoints.outbox.desk
+    values = {"task": task, "heads": heads, "number": NUMBER}
+    assert owner_role.execute(CHAIN, values).rowcount == heads
+    walked = (
+        "SELECT hub.core_head_chain(c.repo_id, c.head, c.head_sha) IS NULL FROM hub.core_pull c WHERE c.number = %s"
+    )
+    assert desk.rows(walked, NUMBER) == [(not own,)]  # the walk itself: past its bound it proves nothing
+    statement = f"SELECT {owners.HEAD_OWN} FROM hub.core_pull p WHERE p.number = %s"
+    assert desk.rows(statement, NUMBER) == [(own,)]
 
 
 # ------------------------------------------------------------------ the setting
@@ -1270,6 +1455,92 @@ def test_the_setting_is_read_by_a_member_and_changed_by_an_admin(checkpoints: Ch
     assert [tuple(row) for row in rows] == [("false", "true"), ("true", "false")]
     status, read = error(scene_.reader.browser.get(owners_path(checkpoints) + "?limit=1"))
     assert (status, read["total"], len(read["owners"])) == (200, 1, 1)
+
+
+FILLED = """
+INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at)
+SELECT %s, overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, NULL, %s FROM generate_series(1, %s)
+"""
+"""Rows of persons, each with an ID of the contracts' form (version 7)."""
+
+
+def test_the_route_orders_counts_and_bounds_the_owners_of_its_organization(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #5035, to-do 27: the real route and its statements for what the tool's double answers
+    (`tests/platform/tool/fakes/repo_overview.py`): the current persons first, then the newest save; a row counts only
+    while its person is an admin, asked at the answer; `owners.OWNERS_MAX` bounds the rows of one organization, and a
+    full other one neither shows here nor takes a place."""
+    desk, first, second = checkpoints.outbox.desk, checkpoints.scene.admin.id, checkpoints.scene.reader.id
+    clock, third = desk.hub.clock, str(uuid7())
+    role = "UPDATE hub.org_member SET role = %s WHERE org_id = %s AND principal_id = %s"
+
+    def shown(answer: tuple[int, Any]) -> list[tuple[str, bool, bool]]:
+        assert answer[0] == 200, answer
+        return [(row["person_id"], row["merges"], row["counts"]) for row in answer[1]["owners"]]
+
+    owner_role.execute(FILLED, (str(uuid7()), clock(), owners.OWNERS_MAX))  # another organization, full
+    owner_role.execute(role, ("admin", desk.org, second))
+    assert shown(put(checkpoints, first, True)) == [(first, True, True)]
+    clock.advance(1)
+    assert shown(put(checkpoints, second, True)) == [(second, True, True), (first, True, True)]  # the newest save first
+    clock.advance(1)
+    assert shown(put(checkpoints, second, False)) == [(first, True, True), (second, False, False)]  # the current first
+    clock.advance(1)
+    assert shown(put(checkpoints, second, True))[0] == (second, True, True)
+    owner_role.execute(role, ("member", desk.org, second))
+    read = error(checkpoints.scene.admin.browser.get(owners_path(checkpoints)))
+    assert shown(read) == [(second, True, False), (first, True, True)]  # no admin any more: it counts no longer
+    owner_role.execute(FILLED, (desk.org, clock() - timedelta(hours=1), owners.OWNERS_MAX - 2))
+    owner_role.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0)",
+        (desk.org, third),
+    )
+    assert put(checkpoints, third, True) == (400, {"error": "params_invalid", "detail": {"pointers": [""]}})
+    assert len(shown(put(checkpoints, first, False))) == owners.OWNERS_MAX  # a stored one changes at the bound as well
+
+
+def test_two_first_saves_at_the_bound_store_one_owner(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #5144, to-do 27: one place is left, and two admins each save another new person at the same moment.
+    Both saves wait for the lock of the organization's new rows (`owners._NEW`), so the one that gets it second counts
+    the other's row: one is stored and one is refused. Without that lock neither would wait here, and both could count
+    before the other's commit."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    hub_pool = checkpoints.outbox.hub.pool
+    role = "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s"
+    owner_role.execute(role, (desk.org, scene_.reader.id))
+    owner_role.execute(FILLED, (desk.org, desk.hub.clock() - timedelta(hours=1), owners.OWNERS_MAX - 1))
+    with ThreadPoolExecutor(2) as callers:
+        with hub_pool.connection() as connection, connection.transaction():
+            connection.execute(owners._NEW, (str(desk.org),))
+            saves = [
+                callers.submit(put, checkpoints, person.id, True, person) for person in (scene_.admin, scene_.reader)
+            ]
+            until_waiting(hub_pool, 2, what="a first save")
+        answers = [save.result(timeout=10) for save in saves]
+    assert sorted(status for status, _body in answers) == [200, 400]
+    assert (400, {"error": "params_invalid", "detail": {"pointers": [""]}}) in answers
+    counted = "SELECT count(*) FROM hub.org_merge_owner WHERE org_id = %s"
+    assert desk.rows(counted, desk.org) == [(owners.OWNERS_MAX,)]
+
+
+def test_a_save_never_waits_for_the_audit_lock(checkpoints: Checkpoints) -> None:
+    """Review 2 of #5144, to-do 27: while another transaction holds the lock of the audit chain, both saves answer and
+    their audit rows are committed with them, waiting for their place (`readwait.record`); the next pass appends them
+    in the order of the saves."""
+    desk, person = checkpoints.outbox.desk, checkpoints.scene.admin.id
+    hub_pool = checkpoints.outbox.hub.pool
+    chained = "SELECT detail ->> 'before_merges', detail ->> 'merges' FROM hub.audit WHERE action = %s ORDER BY seq"
+    with ThreadPoolExecutor(1) as caller, audit_lock_held(hub_pool):
+        for merges in (True, False):
+            status, body = caller.submit(put, checkpoints, person, merges).result(timeout=10)
+            assert (status, [row["merges"] for row in body["owners"]]) == (200, [merges])
+        waits = [(action, seq) for _ident, action, seq in waiting_rows(hub_pool) if action == owners.AUDIT]
+        assert (waits, desk.rows(chained, owners.AUDIT)) == ([(owners.AUDIT, None)] * 2, [])
+    readwait.chain(hub_pool)
+    assert desk.rows(chained, owners.AUDIT) == [("false", "true"), ("true", "false")]
 
 
 def test_a_change_of_the_owners_decides_what_waited_again_at_once(

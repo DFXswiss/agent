@@ -442,6 +442,10 @@
       "group": "read"
     },
     {
+      "action": "branch.notice",
+      "group": "pr"
+    },
+    {
       "action": "read.platform.operations",
       "group": "read"
     },
@@ -2019,6 +2023,10 @@
     },
     {
       "action": "task.supervision",
+      "group": "task"
+    },
+    {
+      "action": "task.standstill",
       "group": "task"
     },
     {

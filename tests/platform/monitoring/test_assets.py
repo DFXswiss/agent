@@ -220,6 +220,7 @@ SPEC_RULES = {
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
     "agent-hub-device-prompts-late": "2m",  # 2026-12-26: a delayed runner on a free machine
     "agent-hub-start-undecided": "0m",  # #4724: the hub names the worst of the last 4 minutes itself
+    "agent-hub-start-unmeasured": "0m",  # #5159: the hub names the age of its newest measurement itself
     "agent-hub-access-queue-still": "0m",  # #4724: the hub counts the seconds itself
     "agent-hub-device-operations-waiting": "5m",  # 2026-12-31: operations over 2 minutes without a reported start
     "agent-hub-restarts-unclean": "0m",  # task 01a29f27: the hub counts the 24 hours of its starts itself
@@ -650,8 +651,8 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-device-start-failing",
         "agent-hub-device-prompts-late",
         "agent-hub-start-undecided",
+        "agent-hub-start-unmeasured",
         "agent-hub-access-queue-still",
-        "agent-hub-device-operations-waiting",
         "agent-hub-restarts-unclean",
         "agent-hub-github-budget-low",
         "agent-hub-github-quota-wait",

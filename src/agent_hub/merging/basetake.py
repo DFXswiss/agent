@@ -21,7 +21,8 @@ ones cost no statement: the row they wait for (`waits_for`) leaves them out of t
 
 **During a freeze or without a writer** the executor claims no request, yet a wait ends all the same: `OVERDUE` finds
 those that lasted `HELD_SECONDS` and still go on, and they end with the reason `judge` would end them with
-(`executor._settle_overdue`), asked only while a request waits (`basewait.asks`).
+(`executor._settle_overdue`), each judged once more under the lock of its base (`OVERDUE_NOW`). Asked only while a
+request waits (`basewait.asks`).
 
 **Once** (`_order`). The row is written, and the request put back to wait for it, in a transaction that commits before
 the call; no lock and no claim is held during the call. So a crash, a restart or a lost answer leaves a row that says
@@ -191,9 +192,11 @@ def _merged_into(request: LiteralString) -> LiteralString:
 
 ANY_WAIT = (
     "SELECT EXISTS (SELECT 1 FROM hub.merge_request WHERE state = 'queued'"
-    " AND (waits_for IS NOT NULL OR base_since IS NOT NULL))"
+    " AND (waits_for IS NOT NULL OR base_since IS NOT NULL)"
+    " AND reason IN (" + ", ".join(f"'{each}'" for each in (*sorted(WAITS), policy.FACTS_PENDING, UNSENT)) + "))"
 )
-"""Whether a request waits for the base, also one another process put back (`basewait.asks`, `basewait.learn`)."""
+"""Whether a request waits for the base, also one another process put back (`basewait.asks`, `basewait.learn`). One that
+waits with another reason by now, as for the end of a freeze, is none, whatever mark an earlier wait left on it."""
 _UNREAD_NOW: LiteralString = "q.reason IN ('" + UNREAD + "', '" + policy.FACTS_PENDING + "')"
 _NO_TIP: LiteralString = "k.facts -> '" + basestate.KEY + "' ->> 'tip' IS NULL"
 _CALLED: LiteralString = "q.reason IN ('" + TAKING + "', '" + UNCONFIRMED + "')"
@@ -213,7 +216,7 @@ _HOLDS_BACK: LiteralString = (
 )
 """The kept state `k` still holds the request back: it cannot be used, or it is the newest word and names a common
 file."""
-OVERDUE = (
+_RAN_OUT: LiteralString = (
     "SELECT q.id, q.org_id, q.repo, q.base, q.reason, p.id, CASE WHEN " + _CALLED + " THEN '" + LOST + "'"
     " WHEN " + _UNUSABLE + " THEN '" + UNKNOWN + "' WHEN q.reason = '" + BUSY + "' THEN '" + OCCUPIED + "'"
     " ELSE '" + NOT_SENT + "' END FROM hub.merge_request q"
@@ -231,8 +234,8 @@ OVERDUE = (
     " AND NOT " + session_over() + ""
     " WHEN q.reason = '" + UNSENT + "' THEN q.base_since <= %(since)s AND " + _HOLDS_BACK + ""
     " ELSE false END"
-    " ORDER BY q.created_at, q.id LIMIT %(limit)s"
 )
+OVERDUE = _RAN_OUT + " ORDER BY q.created_at, q.id LIMIT %(limit)s"
 """The requests whose wait for the base lasted `HELD_SECONDS` and still goes on, of an organization no pass claims them
 for: one that is frozen, or one the writer cannot write for now (`orgs` names those it can, None for every one). With
 the pull request and the reason `judge` would end them with. What a request waited for and no longer does leaves it
@@ -243,11 +246,12 @@ of it here. A request whose merge write, not its base merge, waits for a writer 
 (`merge_request_queued`) and unique keys."""
 _SAID = "UPDATE hub.merge_request SET base_since = NULL WHERE id = %s AND base_since IS NOT NULL"
 """The base holds the claimed request no more (`_unheld`): its wait is over, and a later one begins anew."""
-STILL = (
-    f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = %s AND state = 'queued' AND reason = %s"
-    " FOR UPDATE SKIP LOCKED"
-)
-"""One of them as it still waits, locked for its end."""
+STILL = f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = %s AND state = 'queued' FOR UPDATE SKIP LOCKED"
+"""One of them while it is queued, locked for its end."""
+OVERDUE_NOW = _RAN_OUT + " AND q.id = %(request)s"
+"""The same question once more for the one request `STILL` locked, under the lock of its base: since `OVERDUE` found it
+the facts may have been built anew, the freeze may be over or the request may wait for something else, so only this
+answer decides whether it ends and with which reason."""
 _STATE = (
     "SELECT p.id, " + basestate.COVERED + ", b.head_sha, b.read_at, f.facts -> '" + basestate.KEY + "',"
     " f.source_read_at, f.facts -> 'fork' = 'true'::jsonb, " + _merged_into("%(request)s") + ", p.repo_id,"
@@ -327,11 +331,14 @@ _HIDES = (
 """A request with an attempt before may hide a merge, so it is never recorded `refused` (`executor._hides`): it waits
 for the hub's facts, and the next request of the head ends with the reason the row keeps."""
 _AGAIN = (
-    "UPDATE hub.merge_request SET reason = %s, waits_for = NULL, updated_at = %s, looked_at = %s, facts_since = %s"
-    f" WHERE id = %s AND state = 'queued' AND reason = '{TAKING}' AND waits_for = %s RETURNING {requests.COLUMNS}"
+    "UPDATE hub.merge_request SET reason = %(reason)s, waits_for = NULL, updated_at = %(now)s, looked_at = %(looked)s,"
+    f" facts_since = %(now)s, base_since = CASE WHEN %(reason)s::text = '{policy.FROZEN}' THEN NULL ELSE base_since END"
+    f" WHERE id = %(request)s AND state = 'queued' AND reason = '{TAKING}' AND waits_for = %(call)s"
+    f" RETURNING {requests.COLUMNS}"
 )
-"""Back to the queue after a call that wrote nothing; `base_since` stays, so such waits end with `NOT_SENT`. Like the
-two above only while the request waits for its own call: a cancel after an attempt gave it another reason."""
+"""Back to the queue after a call that wrote nothing; `base_since` stays, so such waits end with `NOT_SENT`. Not where a
+freeze stopped the call: the request then waits for the end of the freeze, whose time is none GitHub had for the call.
+Like the two above only while the request waits for its own call: a cancel after an attempt gave it another reason."""
 SUPERSEDED = "superseded"
 """Why a call was not sent whose request or row is no longer the one ordered (`stopped`, `executor._take_lost`)."""
 MOVED = "stale_head"
@@ -584,7 +591,8 @@ def withdraw(
     makes it due (`executor._looked`)."""
     if connection.execute(_SETTLED, ("unsent", reason, call.id, call.at)).fetchone() is None:
         return reason
-    done = connection.execute(_AGAIN, (reason, now, looked, now, request, call.id)).fetchone()
+    again = {"reason": reason, "now": now, "looked": looked, "request": request, "call": call.id}
+    done = connection.execute(_AGAIN, again).fetchone()
     if done is not None:
         requests.audit(connection, done, "requeued", now=now, actor=None, said=said(call))
     return reason
@@ -600,7 +608,8 @@ def settle(connection: Connection, request: UUID, call: Call, refused: str | Non
     if connection.execute(_SETTLED, (state, refused, call.id, call.at)).fetchone() is None:
         return refused
     if refused == UNSENT:
-        done = connection.execute(_AGAIN, (UNSENT, now, now, now, request, call.id)).fetchone()
+        again = {"reason": UNSENT, "now": now, "looked": now, "request": request, "call": call.id}
+        done = connection.execute(_AGAIN, again).fetchone()
         if done is not None:
             requests.audit(connection, done, "requeued", now=now, actor=None, said=said(call))
         return UNSENT
@@ -628,3 +637,17 @@ def leads(connection: Connection, *, org: UUID, repo: str, number: int, pull: UU
     keys = {"pull": pull, "org": org, "repo": repo.lower(), "number": number, "now": now}
     keys["waits"] = sorted(WAITS - {UNCONFIRMED})
     return bool(cast(tuple[bool], connection.execute(_TAKEN_IN, keys).fetchone())[0])
+
+
+_PLACE_ENDS = (
+    "SELECT min(CASE WHEN p.head_sha = t.head_sha THEN least(t.held_until, t.taken_at + interval '10 minutes')"
+    " ELSE t.held_until END) FROM hub.base_take t JOIN hub.core_pull p ON p.id = t.pull_id"
+    " WHERE t.pull_id = %(pull)s AND " + holds("%(now)s::timestamptz")
+)
+"""When the time alone ends the place of a pull request (`holds`), by the unique key of its rows."""
+
+
+def place_ends(connection: Connection, pull: UUID, now: datetime) -> datetime | None:
+    """Until when `leads` holds by the time alone; None without a place: a waiting request ends with a change of it."""
+    row = connection.execute(_PLACE_ENDS, {"pull": pull, "now": now}).fetchone()
+    return cast(tuple[datetime | None], row)[0]

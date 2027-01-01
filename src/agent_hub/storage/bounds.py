@@ -491,7 +491,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "alert_state": (
             "latest",
-            "one row per alert rule and per series of a rule that was ever not in order: its newest state (ADR-4754)",
+            "one row per alert rule and per series of a rule that was ever not in order: its newest state (ADR-4754);"
+            " a period in which it fired is kept in row_history",
         ),
         "alert_input": (
             "retention",
@@ -767,6 +768,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_branch_place": ("entity", "one per branch name of a core repository pushed or deleted, kept (HOT-33)"),
         "core_branch_head": ("record", "one per head of a listed branch the hub saw, kept (E-66, ADR-4679)"),
         "core_branch_red": ("record", "one per red phase of a listed branch, at most one open (E-66, ADR-4679)"),
         "core_branch_red_cause": (
@@ -774,6 +776,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per cause of a red phase, at most one open per kind, at most 200 rows, checks and pull requests each"
             " (E-66, ADR-4679)",
         ),
+        "core_branch_notice": ("record", "at most two per red phase of a listed branch (E-66, ADR-4979)"),
         "core_branch_rule": (
             "entity",
             "at most one per org and repository and one for every org: what its check names mean (ADR-4679)",
@@ -817,6 +820,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_open_window": (
             "entity",
             "at most 12 per organization with an overview setting: three windows times four ages (ADR-1516 section 13)",
+        ),
+        "pull_life": (
+            "entity",
+            "at most one per pull request of a counted repository, when it was open (ADR-1516 section 17)",
+        ),
+        "pull_life_repo": ("entity", "at most one per counted repository, when GitHub was asked for it"),
+        "pull_course": ("entity", "at most one per organization with a counted repository (ADR-1516 section 17)"),
+        "pull_course_line": (
+            "entity",
+            "per organization and set of workgroups its members read at most one per person and age, each of at most"
+            " 1,440 points (ADR-1516 section 17)",
         ),
         "core_pull_acts": ("entity", "at most one per core pull request, what a person may do on it (ADR-3726)"),
         "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
@@ -1029,7 +1043,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "per pull request and open step the guard of open pull requests leaves unattended at most `MAX_WAKES`"
             " notices or starts and one `limit`, over all steps at most `MAX_TOTAL`, until its task pushes work of its"
-            " own or a person writes to it, and one `unheard` per head and silence of a device (ADR-1517 section 10),"
+            " own or a person writes to it, one notice more per change of the step while no device took the one before"
+            " (it is retired, `retired_at`), and one `unheard` per head and silence of a device (ADR-1517 section 10),"
             " at most one per `REPEAT_AFTER` (an hour), plus one notice or start per head whose Review 2"
             " names another model (ADR-1517 section 7) and one per row and reason the hub newly refuses there (section"
             " 9), and one `gave_up`, `waits` and `no_task` each; a new head"
@@ -1181,11 +1196,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per ignored entry of a core repository's lists, 50 open ones among a task's newest 200 (ADR-2778)",
         ),
-        "measuring_run": ("record", "one per core repository and night, and one per start by hand (ADR-2852)"),
+        "measuring_run": (
+            "record",
+            "one per core repository and night, one per start by hand and one per renewal of a few rows (ADR-2852)",
+        ),
         "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
         "measuring_source": ("record", "one per VM of a measuring run that asked for its source (ADR-2852)"),
-        "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
+        "measuring_setting": (
+            "record",
+            "one per organization that measures, with the rows that need a person, about 0.2 KB each (ADR-2852)",
+        ),
         "measuring_night": ("record", "one per measured repository and night (ADR-2852)"),
         "pull_note": ("entity", "one per note a session wrote about a pull request (ADR-2925)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
@@ -1215,6 +1236,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_request": ("entity", "one per open request to join, removed when decided"),
         "community_reject": ("entity", "one per rejected request"),
         "community_member": ("entity", "one per community member"),
+        "community_reader": (
+            "latest",
+            "one per person or session's agent that joined or posted, and one for everybody else (KONZEPT E-101,"
+            " 20270101140428_community_reader)",
+        ),
         "community_moderator": ("entity", "one per moderator"),
         "community_message": ("entity", "one per community message"),
         "direct_message": ("entity", "one per direct message between two members, rate-limited per person (ADR-1050)"),

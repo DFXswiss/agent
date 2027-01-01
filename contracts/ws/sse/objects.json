@@ -721,8 +721,45 @@
         },
         {
           "$ref": "#/$defs/frame_platform_ops_sources"
+        },
+        {
+          "$ref": "#/$defs/frame_device_waiting"
         }
       ]
+    },
+    "data_device_waiting": {
+      "type": "object",
+      "description": "the operations of a device that wait for their start changed (contracts/changes/DEVICE-OPERATIONS-WAITING.md): the value the device lists show from now on; the newer `at` of a list and a frame counts",
+      "properties": {
+        "device_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "operations_waiting": {
+          "$ref": "../../common.json#/$defs/device_operations_waiting"
+        }
+      },
+      "required": [
+        "device_id",
+        "operations_waiting"
+      ],
+      "additionalProperties": false
+    },
+    "frame_device_waiting": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "device_waiting"
+        },
+        "data": {
+          "$ref": "#/$defs/data_device_waiting"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_platform_alerts": {
       "type": "object",
@@ -787,7 +824,7 @@
     },
     "data_community": {
       "type": "object",
-      "description": "community change (14-community.md section 5): new or removed message (its seq), new key request, my key, my mute",
+      "description": "community change (14-community.md section 5): new or removed message (its seq), new key request, my key, my mute, my moved read position",
       "properties": {
         "change": {
           "type": "string",
@@ -796,7 +833,8 @@
             "delete",
             "request",
             "key",
-            "mute"
+            "mute",
+            "read"
           ]
         },
         "seq": {
@@ -1004,7 +1042,7 @@
     },
     "data_pulls": {
       "type": "object",
-      "description": "the stored pull requests of the organization's core repositories changed (ADR-1137 section 7): the hub's reader wrote a change; with measuring true only the standstill of a measuring run began or ended (ADR-2852)",
+      "description": "the stored pull requests of the organization's core repositories changed (ADR-1137 section 7): the hub's reader wrote a change; with measuring true only the standstill of a measuring run began or ended, or the rows of the measuring runs that need a person changed (ADR-2852)",
       "properties": {
         "org_id": {
           "$ref": "../../common.json#/$defs/uuid"

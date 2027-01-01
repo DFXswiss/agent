@@ -25,6 +25,7 @@ from functools import partial
 from typing import Any
 from uuid import UUID
 
+import httpx
 from psycopg.types.json import Jsonb
 
 from agent_hub.coordinator import failing, machine
@@ -84,8 +85,10 @@ UNDELIVERED = timedelta(minutes=15)
 """How long a job nobody got yet counts as what its pull request waits for: the hub's own bound of a delivery."""
 WORKED = frozenset({machine.REVIEW_RUNNING, machine.FIX_RUNNING, machine.WORK_RUNNING, machine.TURN_OPEN})
 """The hub's reasons that say somebody works on the pull request."""
+TURNS = frozenset({machine.TURN_OPEN, machine.PARKED, machine.SESSION_BUSY})
+"""The hub's reasons that say a turn of the main session runs; the last two stand on a job no session got yet."""
 IDLE = " (nobody works on it)"
-"""Behind a reason of `WORKED` while no actor does."""
+"""Behind a reason of `WORKED` or `TURNS` while no actor does."""
 CHECKED = frozenset({machine.CHECKS_PENDING, machine.RERUN_PENDING})
 """The hub's reasons that say a run of the head is on its way."""
 NO_RUN = " (no run of its head is open)"
@@ -740,16 +743,7 @@ class Crew:
         body = ops.request(session.id, "github.create_pull_request", device=device)
         operation = body["operation_id"]
         self._post(device, "/v1/device/operations", body)
-        seq = ops.outbox.position(device) + 1
-        event = ops.scene.wg_event(device, "operation.result", ref=operation)
-        step = {"operation_id": operation, "at": ops.outbox.now()}
-        done = {**step, "state": "succeeded", "result_event_id": event["header"]["id"]}
-        items = [
-            item(seq, "operation_transition", {**step, "state": "executing"}),
-            ops.outbox.event(seq + 1, event),
-            item(seq + 2, "operation_transition", done),
-        ]
-        self._post(device, "/v1/device/outbox", {"items": items})
+        self._ends(device, operation)
         involved = {
             "session_id": session.id,
             "operation_id": operation,
@@ -761,9 +755,36 @@ class Crew:
         }
         self._post(device, "/v1/device/pr-involvement", involved)
 
+    def _ends(self, device: Actor, operation: str, tries: int = 0) -> None:
+        """The device's report that it carried out an accepted operation, as the runner gives it for every one. Without
+        it the hub counts the operation as running work of the task. While the hub asks to wait, or the device is away,
+        the report comes again a minute later."""
+        again = partial(self._ends, device, operation)
+        if device.id in self.lost:
+            self.driver.after(AGAIN, "operation", partial(again, tries))
+            return
+        ops = self.process.ops
+        seq = ops.outbox.position(device) + 1
+        event = ops.scene.wg_event(device, "operation.result", ref=operation)
+        step = {"operation_id": operation, "at": ops.outbox.now()}
+        done = {**step, "state": "succeeded", "result_event_id": event["header"]["id"]}
+        items = [
+            item(seq, "operation_transition", {**step, "state": "executing"}),
+            ops.outbox.event(seq + 1, event),
+            item(seq + 2, "operation_transition", done),
+        ]
+        path = "/v1/device/outbox"
+        answer = self.process.fleet.client(device).post(path, json={"items": items})
+        if answer.status_code == 503 and tries < TRIES:
+            self.other_notices["the end of an operation was reported again a minute later"] += 1
+            self.driver.after(AGAIN, "operation", partial(again, tries + 1))
+            return
+        self._answered(path, answer)
+
     def _post(self, device: Actor, path: str, body: Mapping[str, Any]) -> None:
-        client = self.process.fleet.client(device)
-        answer = client.post(path, json=body)
+        self._answered(path, self.process.fleet.client(device).post(path, json=body))
+
+    def _answered(self, path: str, answer: httpx.Response) -> None:
         found = [one for one in answer.json().get("results", ()) if one["status"] != "ok"]
         if answer.status_code != 200 or found:
             self.refuse(f"{path} {answer.status_code} {found or answer.text[:200]}")
@@ -1189,6 +1210,8 @@ class Crew:
             self.driver.after(AGAIN, "review", lambda: self.verdict(helper, piece, run, head, tries + 1))
             return
         told = answer.json() if answer.status_code == 200 else {}
+        if told.get("state") == "accepted":
+            self._ends(helper.device, body["operation_id"])
         if (told.get("review_record") or {}).get("accepted"):
             result = "findings" if body["review_record"]["findings"] else "clean"
             work.reviewed.append((self.driver.clock.elapsed(), run, head, result))
@@ -1512,9 +1535,9 @@ class Crew:
         if state is None and not work.seen and work.published is not None and self._hidden(work.published):
             return "disturbance: GitHub refuses the hub, which never read the pull request"
         named = None if found is None else found.removeprefix("wait: ")
-        if named in WORKED and found is not None and found != named and sum(work.busy.values()) == 0:
+        if named in WORKED | TURNS and found is not None and found != named and sum(work.busy.values()) == 0:
             at_work = main is not None and main.state == "working" and not main.hangs
-            if named != machine.TURN_OPEN or not at_work:
+            if named not in TURNS or not at_work:
                 return f"{found}{IDLE}"
         if named in CHECKED and found != named and not self._runs(work):
             return f"{found}{NO_RUN}"
@@ -1531,7 +1554,8 @@ def states_of(value: Mapping[str, Any]) -> list[machine.State]:
 
 def reason_of(state: machine.State | None, work: Work, now: datetime) -> str | None:
     """What a pull request waits for: work an actor really does, the hub's named reason, or a job on its way for at most
-    `UNDELIVERED`; None without any. `silent` is the hub's word for having no reason, so it is none."""
+    `UNDELIVERED`, after that what the hub says on the job itself (`machine.Order.parked`, `machine.Order.held`), as its
+    list of pull requests shows it; None without any. `silent` is the hub's word for having no reason, so it is none."""
     for kind, count in work.busy.items():
         if count > 0:
             return f"work: {kind}"
@@ -1540,6 +1564,9 @@ def reason_of(state: machine.State | None, work: Work, now: datetime) -> str | N
     order, named = state.order, state.wait_reason or state.start_reason
     if named is not None and named != machine.SILENT:
         return f"wait: {named}"
-    if order is not None and order.delivered_at is None and now - order.at <= UNDELIVERED:
+    if order is None or order.delivered_at is not None:
+        return None
+    if now - order.at <= UNDELIVERED:
         return f"job: {order.kind} (undelivered)"
-    return None
+    waits = machine.PARKED if order.parked else order.held
+    return None if waits is None else f"wait: {waits}"

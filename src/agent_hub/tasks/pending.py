@@ -19,15 +19,19 @@ reads it: whether something still runs there is unknown.
 Each part is a scalar subquery of one row and no `EXISTS`: in a statement over many tasks the planner may answer an
 `EXISTS` from one scan of the whole table (ADR-1191), while a scalar one is looked up per task.
 
-Two more say whether the last turn of the newest main session ended the work (ADR-4681 section 7), for the attention
-record and the rules that close a task:
+Two more say whether the task's work ended with its last turn (ADR-4681 section 7), for the attention record and the
+rules that close a task:
 
-- `ended_early_sql`: the early-stop check (`agent_hub.earlystop`) found that this turn stopped early, no turn followed,
-  and the hub did not decide that the end needs nothing (`SETTLED`). `broken_off_sql` is its part the hub gave up
-  (`BROKEN_OFF`), which the record shows at once and not only after `REST`;
-- `end_unchecked_sql`: nobody checked the end of this turn. Its guest reported neither a case nor that it applied the
-  rule without a finding (`hub.session.checked_turn_seq`), so the absence of a case says nothing. The version of the
-  device's runner proves no single turn: the rule may be off, or the session or its guest's process began without it.
+- `ended_early_sql`: the early-stop check (`agent_hub.earlystop`) found that a turn stopped early, and nothing settled
+  its newest case since. One of these settles it: the hub's decision that the end needs nothing (`SETTLED`), a later
+  turn of the task's main sessions whose end the guest checked without a finding while a person's instruction asked for
+  work (`hub.session.worked_turn_seq`), or a close of the task. The answer to a mere question does not, and neither
+  does a turn whose end nobody checked. `broken_off_sql` is the case of the last turn the hub gave up (`BROKEN_OFF`),
+  which the record shows at once and not only after `REST`;
+- `end_unchecked_sql`: nobody checked the end of the last turn of the newest main session. Its guest reported neither a
+  case nor that it applied the rule without a finding (`hub.session.checked_turn_seq`), so the absence of a case says
+  nothing. The version of the device's runner proves no single turn: the rule may be off, or the session or its guest's
+  process began without it.
 
 `unread_sql` says that the last turn of the newest main session left an operation or a subagent at work (section 2), so
 its agent has not read what came of it, and that the wake for it may still come. It follows the rules by which a device
@@ -50,8 +54,11 @@ main sessions never worked:
 - `pull_missing`: a session changed a repository without a pull request (`hub.session.draft_missing_since`), and no pull
   request of the task is open or merged;
 - `files_unknown`: the device has not reported this rest of the newest main session that worked, or could not say
-  whether git holds its files;
-- `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet;
+  whether git holds its files, or its runner does not count the terminals (`rest_attaches` NULL: nothing binds such a
+  report to this rest);
+- `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet, or its device joined the
+  tunnel of one (`terminal_attaches`) that no report of a rest covers yet (`rest_attaches`), so a report that was on
+  its way when the terminal came closes nothing. Such a session counts also when it never worked;
 - `files_unsaved`: it holds files or commits git does not hold;
 - `files_unknown` again for a task with a live subagent: it has files of its own, and no device counts them.
 
@@ -147,23 +154,49 @@ def waits_sql(task: str) -> str:
 
 
 def ended_early_sql(task: str) -> str:
-    """SQL, a boolean: the last turn of the task's newest main session stopped early (module docstring). The case is
-    one row in the order of the unique index `early_stop_event_turn`, its decision a lookup by the case, and a case
-    before the session's newest `working` is one of an earlier turn, in the hub's order of the transitions."""
-    return _last_case_sql(task, f"pf.reason IN ({_SETTLED}) LIMIT 1) IS NULL")
+    """SQL, a boolean: the newest early stop of the task is not settled (module docstring), whatever turns followed.
+
+    `pe` is the newest case (`_newest_case_sql`); its decision is a lookup by the case, and the end of the work that
+    settles it stands on the row of its session or of a later main session of the task. The task's newest `closed` is
+    read by the primary key of `hub.task_transition` and compared with the end of the stopped turn, not with the time
+    the hub received the case: a case reported late is none of what was asked after the close."""
+    return (
+        "COALESCE((SELECT (SELECT true FROM hub.early_stop_event pf WHERE pf.case_id = pe.case_id"
+        f" AND pf.event = 'final' AND pf.reason IN ({_SETTLED}) LIMIT 1) IS NULL"
+        f" AND (SELECT true FROM hub.session pw WHERE pw.task_id = {task} AND pw.depth = 0"
+        " AND (pw.created_at, pw.id) >= (pe.created_at, pe.id)"
+        " AND pw.worked_turn_seq > CASE WHEN pw.id = pe.id THEN pe.turn_seq ELSE 0 END"
+        " ORDER BY pw.created_at DESC, pw.id DESC LIMIT 1) IS NULL"
+        f" AND COALESCE((SELECT pl.at < pe.turn_at FROM hub.task_transition pl WHERE pl.task_id = {task}"
+        " AND pl.state = 'closed' ORDER BY pl.seq DESC LIMIT 1), true)"
+        f" FROM {_newest_case_sql(task)} pe), false)"
+    )
+
+
+def stopped_at_sql(task: str) -> str:
+    """SQL, a time or NULL: when the turn of the task's newest early stop ended, by the clock of its device, as the
+    requests of the session's operations are timed; settled or not."""
+    return f"(SELECT pe.turn_at FROM {_newest_case_sql(task)} pe)"
+
+
+def _newest_case_sql(task: str) -> str:
+    """SQL, one row or none: the newest case of the newest main session that has one, each read in the order of an
+    index (the cases by `early_stop_event_turn`)."""
+    return (
+        "(SELECT pm.id, pm.created_at, pc.case_id, pc.turn_seq, pc.turn_at FROM hub.session pm"
+        " CROSS JOIN LATERAL (SELECT pk.id AS case_id, pk.turn_seq, pk.turn_at FROM hub.early_stop_event pk"
+        " WHERE pk.session_id = pm.id AND pk.event = 'found' ORDER BY pk.turn_seq DESC LIMIT 1) pc"
+        f" WHERE pm.task_id = {task} AND pm.depth = 0 ORDER BY pm.created_at DESC, pm.id DESC LIMIT 1)"
+    )
 
 
 def broken_off_sql(task: str) -> str:
-    """SQL, a boolean: as `ended_early_sql`, and the hub decided to continue it no more (`BROKEN_OFF`)."""
-    return _last_case_sql(task, f"pf.reason IN ({_BROKEN_OFF}) LIMIT 1) IS NOT NULL")
-
-
-def _last_case_sql(task: str, decided: str) -> str:
-    """The case of the last turn of the task's newest main session, false without one; `decided` ends the lookup of
-    its decision."""
+    """SQL, a boolean: the last turn of the task's newest main session stopped early, and the hub decided to continue
+    it no more (`BROKEN_OFF`). A case before the session's newest `working` is one of an earlier turn, in the hub's
+    order of the transitions: `ended_early_sql` names it once the task rested."""
     return (
         "COALESCE((SELECT (SELECT true FROM hub.early_stop_event pf WHERE pf.case_id = pe.id AND pf.event = 'final'"
-        f" AND {decided} FROM hub.early_stop_event pe"
+        f" AND pf.reason IN ({_BROKEN_OFF}) LIMIT 1) IS NOT NULL FROM hub.early_stop_event pe"
         f" WHERE pe.session_id = (SELECT pm.id FROM hub.session pm WHERE pm.task_id = {task} AND pm.depth = 0"
         " ORDER BY pm.created_at DESC, pm.id DESC LIMIT 1) AND pe.event = 'found'"
         " AND pe.turn_seq > COALESCE((SELECT pw.seq FROM hub.session_transition pw WHERE pw.session_id = pe.session_id"
@@ -174,7 +207,7 @@ def _last_case_sql(task: str, decided: str) -> str:
 def end_unchecked_sql(task: str) -> str:
     """SQL, a boolean: the end of the last turn of the task's newest main session has neither a case nor the proof that
     it was checked (module docstring); false for a session that never worked and for a task without one. Each lookup
-    reads one row in the order of an index, as `ended_early_sql` does."""
+    reads one row in the order of an index."""
     return (
         "COALESCE((SELECT GREATEST(COALESCE(pn.checked_turn_seq, 0), COALESCE((SELECT pc.turn_seq"
         " FROM hub.early_stop_event pc WHERE pc.session_id = pn.id AND pc.event = 'found'"
@@ -247,20 +280,23 @@ def _late_child_sql(now: str) -> str:
 
 def unsaved_sql(task: str) -> str:
     """SQL, a word or NULL: what a close of the task may lose (module docstring, `unsaved_sql`). Every lookup is by the
-    task or the session and reads one row; the report of the device is on the session's row."""
+    task or the session and reads one row, the one of a link that is not closed by the partial index
+    `pr_link_task_kept`; the report of the device is on the session's row."""
     return (
         f"(SELECT CASE WHEN (SELECT true FROM hub.session pd WHERE pd.task_id = {task}"
         " AND pd.draft_missing_since IS NOT NULL LIMIT 1) IS NOT NULL AND (SELECT true FROM hub.pr_link pk"
         f" WHERE pk.task_id = {task} AND pk.outcome IS DISTINCT FROM 'closed' ORDER BY pk.created_at LIMIT 1) IS NULL"
         f" THEN '{PULL_MISSING}'"
         f" WHEN pu.rest_seq IS NULL OR pu.rest_seq < pu.worked THEN '{FILES_UNKNOWN}'"
-        f" WHEN pu.rest_terminal THEN '{TERMINAL_OPEN}'"
+        f" WHEN pu.rest_terminal OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0) THEN '{TERMINAL_OPEN}'"
         f" WHEN pu.rest_workspace = 'git_unsaved' THEN '{FILES_UNSAVED}'"
-        f" WHEN pu.rest_workspace IS DISTINCT FROM 'git' THEN '{FILES_UNKNOWN}'"
+        f" WHEN pu.rest_workspace IS DISTINCT FROM 'git' OR pu.rest_attaches IS NULL THEN '{FILES_UNKNOWN}'"
         f" WHEN (SELECT true FROM hub.session pb WHERE pb.task_id = {task} AND pb.depth > 0"
         f" AND pb.state NOT IN ({_ENDED}) LIMIT 1) IS NOT NULL THEN '{FILES_UNKNOWN}' END"
         " FROM (SELECT ps.id, ps.created_at, ps.rest_seq, ps.rest_workspace, ps.rest_terminal,"
+        " ps.rest_attaches, ps.terminal_attaches,"
         " (SELECT pw.seq FROM hub.session_transition pw WHERE pw.session_id = ps.id AND pw.state = 'working'"
         f" ORDER BY pw.seq DESC LIMIT 1) AS worked FROM hub.session ps WHERE ps.task_id = {task} AND ps.depth = 0) pu"
-        " WHERE pu.worked IS NOT NULL ORDER BY pu.created_at DESC, pu.id DESC LIMIT 1)"
+        " WHERE pu.worked IS NOT NULL OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0)"
+        " ORDER BY pu.created_at DESC, pu.id DESC LIMIT 1)"
     )

@@ -61,7 +61,7 @@ from tests.platform.feature_switches import without
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
-from tests.platform.hub.contexts.test_pr_involvement import done, involve
+from tests.platform.hub.contexts.test_pr_involvement import ask, done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
@@ -165,8 +165,9 @@ def judged(ops: Ops) -> tuple[Any, tuple[str, ...]]:
 
 
 def merged(ops: Ops, scope: Any = None) -> dict[str, int]:
-    """One pass of the job `records.outside_merge`."""
+    """What the job `records.outside_follow` settles, then one pass of the job `records.outside_merge`."""
     found = Installation(ops.desk.org) if scope is None else scope
+    outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
     return outside_merge.run_pass(ops.hub.pool, ops.hub.clock(), found)
 
 
@@ -227,6 +228,141 @@ def test_a_head_without_any_check_is_never_asked_and_keeps_no_checks(ops: Ops) -
     assert asked(ops) == []
     assert marks(ops) == [(None, "held:no_checks")]
     assert merged(ops) == {}
+
+
+class Answers:
+    """The reader's client (`GitHubApp.graphql`), answering `data`."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+
+    async def graphql(self, _query: str, _variables: dict[str, Any]) -> SimpleNamespace:
+        return SimpleNamespace(data=self.data)
+
+
+def reads(ops: Ops, checks: str | None, *, switches: Any = ON, **pull: Any) -> None:
+    """The next read of the hub as a pass of the reader makes it: GitHub names `checks` at the head (None: no check),
+    with `pull` of the pull request changed. No build."""
+    ops.hub.clock.advance(2 * outside_read.QUIET_SECONDS)
+    rollup = None if checks is None else {"state": checks}
+    named = {"isDraft": False, "baseRefName": BASE, "headRefName": "feature/outside", "isCrossRepository": False}
+    commits = {"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": rollup}}]}
+    data = {
+        "repository": {
+            "guard": None,
+            "defaultBranchRef": {"name": BASE},
+            "pullRequest": {**ANSWER["repository"]["pullRequest"], **named, "commits": commits, **pull},
+        }
+    }
+    call = outside_read.read_due(
+        context(ops, switches),
+        Answers(data),
+        Installation(ops.desk.org),
+        outside_read.Budget(),
+        after=outside_merge.unchecked,
+    )
+    assert asyncio.run(call) == int(switches is not HUB_OFF)
+
+
+def test_the_read_says_that_a_finished_head_without_any_check_is_not_merged(
+    ops: Ops, builder: list[Any], frames_sent: list[str]
+) -> None:
+    """Review 2 of #4766: only green checks start a build, so without one nothing ever named the reason. No build is
+    seeded here: the read alone holds the head, once, tells the open page and asks nothing."""
+    kept(ops)
+    reads(ops, None)
+    assert shown(ops) == ("no_checks", "hub")
+    assert frames_sent == [str(ops.desk.org)]
+    assert build(ops) == 0
+    assert merged(ops) == {}
+    reads(ops, None)
+    assert (shown(ops), frames_sent) == (("no_checks", "hub"), [str(ops.desk.org)])
+    assert holds_audited(ops) == [("no_checks", "hub")]
+    assert asked(ops) == []
+
+
+@pytest.mark.parametrize("checks", ["PENDING", "FAILURE", "SUCCESS"])
+def test_the_hold_without_checks_ends_with_the_read_that_finds_one(ops: Ops, builder: list[Any], checks: str) -> None:
+    kept(ops)
+    reads(ops, None)
+    reads(ops, checks)
+    assert shown(ops) is None
+    assert builds(ops) == [(None, None, None, False)]
+    assert merged(ops) == {}  # nothing is asked without a build
+    reads(ops, "SUCCESS")
+    assert build(ops) == 1
+    assert merged(ops) == {"asked": 1}
+
+
+@pytest.mark.parametrize(
+    ("change", "who"),
+    [
+        ({"isCrossRepository": True}, "person"),
+        ({"baseRefName": "main"}, "person"),
+        ({"baseRefName": "feature/other"}, "person"),
+        ({"headRefName": "staging"}, "person"),
+        ({"headRefName": "feature/other"}, "hub"),
+    ],
+    ids=["fork", "release-base", "other-base", "path", "feature"],
+)
+def test_who_merges_a_head_without_checks_comes_from_the_read(ops: Ops, change: dict[str, Any], who: str) -> None:
+    kept(ops)
+    reads(ops, None, **change)
+    assert shown(ops) == ("no_checks", who)
+
+
+def test_an_off_leaves_a_head_without_checks_to_a_person(ops: Ops) -> None:
+    kept(ops)
+    set_to(ops, created_link(ops), "off")
+    reads(ops, None)
+    assert shown(ops) == ("no_checks", "person")
+    person_sets(ops, created_link(ops), "inherit")
+    assert shown(ops) == ("no_checks", "hub")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"isDraft": True}, {"mergeable": "CONFLICTING"}, {"state": "CLOSED"}, {"baseRefName": "a b"}],
+    ids=["draft", "conflict", "closed", "unread-base"],
+)
+def test_a_head_that_lacks_more_than_a_check_is_not_held_for_it(ops: Ops, change: dict[str, Any]) -> None:
+    kept(ops)
+    reads(ops, None, **change)
+    assert builds(ops) == [(None, None, None, False)]
+    reads(ops, None)
+    assert shown(ops) == ("no_checks", "hub")
+    reads(ops, None, **change)
+    assert shown(ops) is None
+
+
+def test_a_head_without_checks_waits_for_its_reviews_first(ops: Ops) -> None:
+    kept(ops, review2=False)
+    reads(ops, None)
+    assert shown(ops) is None
+
+
+def test_a_mergeability_github_still_computes_ends_no_hold(ops: Ops) -> None:
+    """Else each such read would end the hold and the next one audit it again."""
+    kept(ops)
+    for mergeable in ("MERGEABLE", "UNKNOWN", "MERGEABLE"):
+        reads(ops, None, mergeable=mergeable)
+        assert shown(ops) == ("no_checks", "hub")
+    assert holds_audited(ops) == [("no_checks", "hub")]
+
+
+def test_a_retargeted_head_without_checks_keeps_its_hold_at_the_new_base(ops: Ops) -> None:
+    kept(ops)
+    reads(ops, None)
+    reads(ops, None, baseRefName="main")
+    assert shown(ops) == ("no_checks", "person")
+    assert builds(ops) == [(HEAD, "main", "held:no_checks", True)]
+
+
+@pytest.mark.parametrize("switches", [HUB_OFF, EXECUTOR_OFF], ids=["hub-off", "executor-off"])
+def test_with_a_switch_off_no_read_holds_a_head_without_checks(ops: Ops, switches: Any) -> None:
+    kept(ops)
+    reads(ops, None, switches=switches)
+    assert builds(ops) == [(None, None, None, False)]
 
 
 @pytest.mark.parametrize(
@@ -713,6 +849,93 @@ def test_an_unnamed_link_tied_to_this_very_pull_request_holds_it(ops: Ops) -> No
     assert merged(ops) == {"asked": 1}
 
 
+@pytest.mark.parametrize("by", ["named", "tied"])
+def test_an_off_marked_same_with_a_tied_link_holds_and_is_taken_back_with_the_pull_request(ops: Ops, by: str) -> None:
+    """Review 1 of #4956: neither link of the group has a name, one is tied to this pull request from when the
+    organization listed the repository, so the other one's `off` is this pull request's as well."""
+    ready(ops)
+    stranger, _session = ops.session()
+    named, first, unnamed = created_link(ops), *(another_link(ops, stranger, number=None) for _ in range(2))
+    marked(ops, unnamed, first)
+    tied(ops, first, stranger, REPO.lower(), NUMBER)
+    set_to(ops, unnamed, "off")
+    assert merged(ops) == {"opt_out": 1}
+    assert asked(ops) == []
+    with ops.hub.pool.connection() as connection:
+        links = automerge.links(connection, [named, first, unnamed])
+    assert {link.setting for link in links.values()} == {"off"}
+    person_sets(ops, named if by == "named" else first, "inherit")
+    assert setting_of(ops, unnamed) == "inherit"
+    assert shown(ops) is None
+    assert merged(ops) == {"asked": 1}
+
+
+@pytest.mark.parametrize("watched", [True, False], ids=["watched", "unwatched"])
+def test_a_tie_by_the_watch_row_of_a_link_counts_like_one_by_its_involvement(ops: Ops, watched: bool) -> None:
+    """The second source of `held.TIE`: the watch row names the pull request and the task of the link worked on it."""
+    ready(ops)
+    stranger, _session = ops.session()
+    other, first, unnamed = (another_link(ops, stranger, number=None) for _ in range(3))
+    marked(ops, unnamed, first)
+    repo = tied(ops, other, stranger, REPO.lower(), NUMBER)
+    set_to(ops, unnamed, "off")
+    if watched:
+        ops.desk.execute(
+            "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+            " VALUES (%s, %s, %s, 'clean', now(), now(), %s, %s)",
+            *first,
+            repo,
+            NUMBER,
+        )
+    assert merged(ops) == {"opt_out" if watched else "asked": 1}
+
+
+@pytest.mark.parametrize("number", [NUMBER, OTHER])
+def test_a_lone_link_tied_only_by_its_watch_row_shows_the_off_of_its_pull_request(ops: Ops, number: int) -> None:
+    """Review 2 of #4999: no name, no mark and no involvement row of its own, only the watch row and its task say which
+    pull request the link is, so it showed `inherit` while the `off` of the named link held the merge."""
+    ready(ops)
+    stranger, _session = ops.session()
+    other, lone = (another_link(ops, stranger, number=None) for _ in range(2))
+    repo = tied(ops, other, stranger, REPO.lower(), number)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, %s, %s, 'clean', now(), now(), %s, %s)",
+        *lone,
+        repo,
+        number,
+    )
+    set_to(ops, created_link(ops), "off")
+    with ops.hub.pool.connection() as connection:
+        shows = automerge.links(connection, [lone])[lone].setting
+    assert shows == ("off" if number == NUMBER else "inherit")
+    assert merged(ops) == {"opt_out": 1}
+
+
+def test_an_off_marked_same_with_a_link_tied_to_another_pull_request_holds_nothing_here(ops: Ops) -> None:
+    ready(ops)
+    stranger, _session = ops.session()
+    first, unnamed = (another_link(ops, stranger, number=None) for _ in range(2))
+    marked(ops, unnamed, first)
+    tied(ops, first, stranger, REPO.lower(), OTHER)
+    set_to(ops, unnamed, "off")
+    person_sets(ops, created_link(ops), "inherit")
+    assert setting_of(ops, unnamed) == "off"
+    assert merged(ops) == {"asked": 1}
+
+
+def test_a_persons_word_for_a_tied_link_without_a_name_reaches_the_named_ones(ops: Ops) -> None:
+    """The tie names the pull request of a link whose group has no name (`requests.LINK_PULL`)."""
+    ready(ops)
+    stranger, _session = ops.session()
+    named, unnamed = created_link(ops), another_link(ops, stranger, number=None)
+    tied(ops, unnamed, stranger, REPO.lower(), NUMBER)
+    set_to(ops, named, "off")
+    assert merged(ops) == {"opt_out": 1}
+    person_sets(ops, unnamed, "inherit")
+    assert (setting_of(ops, named), shown(ops)) == ("inherit", None)
+
+
 def test_a_head_asked_before_stays_with_a_person_after_its_last_off(ops: Ops) -> None:
     """Review 1 of #4791: the hub asks once per head, so the end of the `off` leaves such a head to a person; the page
     showed no hold until a build of the hour's budget said so again."""
@@ -770,6 +993,21 @@ def test_the_page_hears_at_once_of_a_hold_that_no_setting_ended(ops: Ops, follow
     assert followed == [str(ops.desk.org)]
 
 
+def test_the_page_hears_at_once_that_a_person_asked_a_task_with_an_off(ops: Ops, followed: list[str]) -> None:
+    """Review 1 of #4956: a person asks another task to work on the pull request, whose unnamed link is set `off`, so a
+    person merges it from then on."""
+    ready(ops, guardless(wording=False))
+    stranger, _session = ops.session()
+    set_to(ops, another_link(ops, stranger, number=None), "off")
+    assert merged(ops) == {"pr_text": 1}
+    assert shown(ops) == ("pr_text", "hub")
+    followed.clear()
+    _wg, epoch, link_tag = created_link(ops)
+    assert ask(ops, stranger, epoch=epoch, tag=link_tag)[0] == 201
+    assert shown(ops) == ("pr_text", "person")
+    assert followed == [str(ops.desk.org)]
+
+
 @pytest.mark.parametrize("by", ["mark", "record"])
 def test_the_page_hears_at_once_that_an_off_became_this_pull_requests(ops: Ops, followed: list[str], by: str) -> None:
     """Review 1 of #4791: a mark or a record of its task makes the `off` of an unnamed link hold this pull request, so a
@@ -808,7 +1046,8 @@ def test_holds_beyond_the_limit_of_one_statement_end_at_once(ops: Ops, frames_se
     )
     set_to(ops, key, "inherit")
     frames_sent.clear()
-    assert outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org))) == more + 1
+    done = outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+    assert (len(set(done.ended)), done.left) == (more + 1, False)
     assert set(marks(ops)) == {(None, None)}
     assert frames_sent == [str(ops.desk.org)] * 2
 
@@ -1550,6 +1789,7 @@ def test_the_job_that_follows_the_links_runs_behind_the_same_switches(
     assert merged(ops) == {"opt_out": 1}
     set_to(ops, key, "inherit")
     monkeypatch.setattr(github_access, "scope_for", lambda _config: Installation(ops.desk.org))
+    monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())
     assert outside_merge.follow(context(ops, switches)) == ended
     assert (shown(ops) is None) is bool(ended)
     [job] = [one for one in outside_merge.JOBS if one.name == outside_hold.FOLLOW_JOB]

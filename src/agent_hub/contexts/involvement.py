@@ -29,6 +29,14 @@ the pull request rows), so it never holds the locks of a link while it waits for
 the key share of its task's row by then (the foreign key), which no writer of the task waits for
 (`agent_hub.sessions.taskstate.ROW_LOCK`).
 
+**An adoption that turns out to be the creation** (`_raise`): a device registers a pull request its session found open
+at once as `adopted`, also while it does not know yet which of its sessions opened it, and the same operation once more
+as `created` when it knows (the runner's `operations.creations`). The row of the same session, operation and pull
+request (its tag, or one of `aliases` after a rotation of the key) then takes the role `created` (`hub.row_history`
+keeps the row before), a core repository's pull request gets one more task link of that role, and the change is audited
+like a new row. Only from `adopted` to `created`: every other pair stays `409 id_conflict`, and the same request again
+is `replayed`.
+
 **A release pull request** (`register_release`, `release` true; ADR-4675, the runner's op `release`): the CI controller
 of the device opened it by a release rule, so no operation created it. The session is the one of the repository's fixed
 task, `role` is `created`, `pull` names it with its head, and `operation_id` is an ID the device derives; one that names
@@ -70,9 +78,9 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
-from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, store, watch
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.models.names import label_sql
@@ -80,6 +88,7 @@ from agent_hub.pulls import linked, tasks
 from agent_hub.pulls.covered import created
 from agent_hub.records import contained, outside, outside_hold
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.work import served
 from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
@@ -286,7 +295,10 @@ def register(
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
         (operation_id, session.wg_id, epoch, tag, session.task_id, session.session_id, role, sealed, operation[3], now),
     ).fetchone()
-    if stored is None:
+    raised = (
+        stored is None and role == "created" and _raise(connection, session, operation_id, [(epoch, tag), *aliases])
+    )
+    if stored is None and not raised:
         _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
@@ -311,6 +323,7 @@ def register(
             at=operation[3],
             now=now,
             pull_id=pull_id,
+            row_id=uuid7(int(now.timestamp() * 1000)) if raised else None,
         )
         if head is not None and effects is not None:
             outside_hold.tell(connection, effects)  # a new head ends the hold of the one before
@@ -387,6 +400,21 @@ def _link(
         _mark(connection, session, device, changes, now=now)
 
 
+def _raise(
+    connection: Connection, session: store.SessionRow, operation_id: str, tags: Sequence[tuple[int, str]]
+) -> bool:
+    """Give the session's own `adopted` row of the operation, of the pull request one of `tags` names, the role
+    `created` (module docstring); False when there is no such row, also when another request raised it first."""
+    return (
+        connection.execute(
+            "UPDATE hub.pr_involvement SET role = 'created' WHERE id = %s AND session_id = %s AND role = 'adopted'"
+            " AND (epoch, tag) IN (SELECT * FROM unnest(%s::integer[], %s::text[])) RETURNING id",
+            (operation_id, session.session_id, [tag[0] for tag in tags], [tag[1] for tag in tags]),
+        ).fetchone()
+        is not None
+    )
+
+
 def _replay(
     connection: Connection,
     session: store.SessionRow,
@@ -422,6 +450,7 @@ def _pull_rows(
     at: datetime,
     now: datetime,
     pull_id: int | None = None,
+    row_id: str | None = None,
 ) -> bool:
     """The clear rows a new involvement row with `pull` writes, under the audit lock (`register`): the task link of a
     core repository (`tasks.link_operation`, which writes none for a repository the hub does not list); with `head`,
@@ -454,6 +483,7 @@ def _pull_rows(
             at=at,
             pull=pull,
             pull_id=pull_id,
+            row_id=row_id,
         )
     return False
 
@@ -535,8 +565,8 @@ _ROWS = (
 """The involvement rows of every named place, oldest first, at most `INVOLVED_MAX + 1` each (`pr_involvement_pull`)."""
 _SESSIONS = (
     "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
-    f" {label_sql('s.model_id')} FROM unnest(%s::uuid[]) AS t(id)"
-    " CROSS JOIN LATERAL (SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at"
+    f" {label_sql('s.model_id')}, s.meaning FROM unnest(%s::uuid[]) AS t(id)"
+    " CROSS JOIN LATERAL (SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at, meaning"
     " FROM hub.session WHERE task_id = t.id ORDER BY created_at, id LIMIT %s) s"
 )
 """The sessions of every listed task, oldest first, at most `SESSIONS_MAX + 1` each (`session_task`)."""
@@ -558,6 +588,7 @@ def session_json(row: tuple[Any, ...]) -> dict[str, Any]:
         "parent_session_id": None if row[2] is None else str(row[2]),
         "depth": row[3],
         "state": row[4],
+        "meaning": served(row[4], row[9]),
         "model_id": row[5],
         "model_label": row[8],
         "created_at": format_time(row[6]),
@@ -571,12 +602,12 @@ def columns(places: list[Place]) -> tuple[list[UUID], list[int], list[str]]:
 
 def links(connection: Connection, places: list[Place], *, now: datetime, online_seconds: int) -> dict[Place, Any]:
     """The `link` of every place that has one, with its `watch`, `untold` (ADR-608), `auto_merge` (ADR-695 section 10)
-    and `obligation` (ADR-1153 decision 8) as the link routes answer them: one statement for the links, one each for
-    the auto-merge states and the obligations of all of them, the two watch reads once per workgroup."""
+    and `obligation` (ADR-1153 decision 8) as the link routes answer them: one statement for the links, one for the
+    obligations of all of them, the two watch reads and the stored states once per workgroup. `auto_merge` is what the
+    job `contexts.link_states` stored (`store.states`, KONZEPT E-101), absent for a link it has not looked at yet."""
     found: dict[Place, Any] = store.tag_links(connection, places)
     if not found:
         return found
-    merges = automerge.links(connection, ((str(wg), epoch, tag) for wg, epoch, tag in found))
     owed = {
         (str(key[0]), key[1], key[2]): built for key, built in obligations.find_links(connection, list(found)).items()
     }
@@ -586,11 +617,13 @@ def links(connection: Connection, places: list[Place], *, now: datetime, online_
     for wg, keys in by_wg.items():
         watched = watch.watches(connection, wg, keys, now=now)
         untold = watch.untold(connection, wg, keys, now=now, online_seconds=online_seconds)
+        stored = store.states(connection, wg, keys)
         for key in keys:
             link = found[(wg, *key)]
             link["watch"] = watched.get(key)
             link["untold"] = untold.get(key)
-            link["auto_merge"] = automerge.view(merges[(str(wg), *key)])
+            if "auto_merge" in stored.get(key, {}):
+                link["auto_merge"] = stored[key]["auto_merge"]
             built = owed.get((str(wg), *key))
             link["obligation"] = None if built is None else obligations.view(built)
     return found

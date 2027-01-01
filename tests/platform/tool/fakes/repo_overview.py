@@ -29,8 +29,9 @@
 - `GET /v1/orgs/{org}/merge-owners` (members): the persons whose pull requests the hub merges at once
   (`repos(hub).owners`; ADR-695, addendum of 2026-12-28).
 - `PUT /v1/orgs/{org}/merge-owners` (admins, else `403`): one person on or off; a person `repos(hub).admins` does not
-  name is `400 params_invalid` at `/person_id` when named on. As in the hub (`agent_hub.automerge.owners`), an
-  unchanged save writes nothing.
+  name is `400 params_invalid` at `/person_id` when named on, a new person past `OWNERS_MAX` at the empty pointer. As
+  in the hub (`agent_hub.automerge.owners`), an unchanged save writes nothing, the answer names the current persons
+  first and the newest save before older ones, and a row counts only while its person is an admin.
 - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` (members) and `PUT` (admins, else `403`): the release
   of one pull request (`repos(hub).released`; ADR-1153, amendment of 2026-12-30). One the test did not name in
   `repos(hub).releasable` is `404 not_found` to read and `409 conflict` with the reason `not_core` to release; a reason
@@ -53,6 +54,8 @@ COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "rele
 PULL_QUERY = {"repo", "state", "class", "mergeable", "merge_ready", "release", "author", "task", "ignored", "after"}
 RULES_MAX = 100
 """The most merge rules an organization stores (`agent_hub.automerge.mergerules.RULES_MAX`)."""
+OWNERS_MAX = 100
+"""The most merge owners an organization stores and one answer holds (`agent_hub.automerge.owners.OWNERS_MAX`)."""
 
 
 @dataclass
@@ -84,10 +87,13 @@ class Repos:
     """The merge rules as `GET /v1/orgs/{org}/merge-rules` answers them."""
     refused: list[str] = field(default_factory=list)
     """The pointer of every merge rule refused with `400`, in order: the tool prints the refusal without it."""
-    owners: list[Json] = field(default_factory=list)
-    """The merge owners as `GET /v1/orgs/{org}/merge-owners` answers them."""
-    admins: list[str] = field(default_factory=list)
-    """The persons the fake takes as admins of the organization for a merge owner."""
+    owners: dict[str, list[Json]] = field(default_factory=dict)
+    """org -> the stored rows of its merge owners, each `{person_id, merges, counts, set_by, set_at}`; the answer of
+    `GET /v1/orgs/{org}/merge-owners` orders them and asks `counts` anew (`_install_merge_owners`)."""
+    saves: list[str] = field(default_factory=list)
+    """The person of every save that changed a row, in order: each later save has a later `set_at`."""
+    admins: dict[str, list[str]] = field(default_factory=dict)
+    """org -> the persons the fake takes as its admins for a merge owner."""
     releasable: dict[str, str | None] = field(default_factory=dict)
     """`owner/name#number` in lower case -> why the hub refuses its release, None for one an admin may release."""
     released: dict[str, Json] = field(default_factory=dict)
@@ -230,32 +236,47 @@ def _install_release_branches(hub: HubFake, role: Callable[[Request, str], str |
 
 
 def _install_merge_owners(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
-    """The routes of the merge owners (module docstring)."""
+    """The routes of the merge owners (module docstring), answered as the hub's statement `owners._LIST` and its save
+    `owners.put` answer them, each organization with its own rows, admins and bound: the current persons first, then the
+    newest save, then the person's ID; a row counts while it is current and its person an admin (`repos(hub).admins`),
+    asked at every answer, not at the save; a new row past `OWNERS_MAX` is `400 params_invalid` at the empty pointer."""
 
-    def answer() -> Json:
-        return {"owners": repos(hub).owners, "total": len(repos(hub).owners)}
+    def answer(org: str) -> Json:
+        rows = repos(hub).owners.get(org, [])
+        if not (isinstance(rows, list) and all(isinstance(item, dict) for item in rows)):
+            return {"owners": rows, "total": len(rows)}  # an answer outside the contract, as a test stores it
+        ordered = sorted(rows, key=lambda item: str(item["person_id"]))
+        ordered = sorted(ordered, key=lambda item: str(item["set_at"]), reverse=True)
+        ordered = sorted(ordered, key=lambda item: not item["merges"])
+        admins = repos(hub).admins.get(org, [])
+        shown = [{**item, "counts": bool(item["merges"]) and item["person_id"] in admins} for item in ordered]
+        return {"owners": shown[:OWNERS_MAX], "total": len(rows)}
 
     def owners(request: Request, body: Any, org: str) -> tuple[int, Any]:
-        return (404, {"error": "not_found"}) if role(request, org) is None else (200, answer())
+        return (404, {"error": "not_found"}) if role(request, org) is None else (200, answer(org))
 
     def put(request: Request, body: Any, org: str) -> tuple[int, Any]:
         if role(request, org) != "admin":
             return 403, {"error": "forbidden"}
         person, merges = body["person_id"], body["merges"]
-        if merges and person not in repos(hub).admins:
+        if merges and person not in repos(hub).admins.get(org, []):
             return 400, {"error": "params_invalid", "detail": {"pointers": ["/person_id"]}}
-        stored = next((item for item in repos(hub).owners if item["person_id"] == person), None)
+        rows = repos(hub).owners.get(org, [])
+        stored = next((item for item in rows if item["person_id"] == person), None)
+        if stored is None and merges and len(rows) >= OWNERS_MAX:
+            return 400, {"error": "params_invalid", "detail": {"pointers": [""]}}
         if (stored is None and merges) or (stored is not None and stored["merges"] != merges):
-            others = [item for item in repos(hub).owners if item is not stored]
+            others = [item for item in rows if item is not stored]
             saved = {
                 "person_id": person,
                 "merges": merges,
                 "counts": merges,
                 "set_by": request.user,
-                "set_at": "2026-12-28T12:00:00.000Z",
+                "set_at": f"2026-12-28T12:{len(repos(hub).saves) // 60:02d}:{len(repos(hub).saves) % 60:02d}.000Z",
             }
-            repos(hub).owners = [*others, saved]
-        return 200, answer()
+            repos(hub).saves.append(person)
+            repos(hub).owners[org] = [*others, saved]
+        return 200, answer(org)
 
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/merge-owners", owners)
     hub.add_route("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/merge-owners", put)

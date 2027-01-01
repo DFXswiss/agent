@@ -11,7 +11,8 @@ Until now their reasons stood in the database alone.
   With `waiting_run` they are those of one run alone; `waiting_before`, the `waiting_next_before` of the page before, gives the next page.
   A `waiting_before` that names no such check of the task is `400 request_invalid` with the pointer `/waiting_before`.
   Each names its run, repository, pull request, commit, name and cores, since when it waits, `why` and since when that holds.
-  - `room`: every device was judged and none may take it; `devices` names each device of the workgroup with the first point it fails on.
+  - `room`: at `since` every device was judged and none could take it; `devices` names each device of the workgroup with the first point it failed on then.
+    It is the last stored judgement and no statement about now: the devices may have changed since, or an earlier check may hold the queue.
   - `queue`: it stands behind an earlier check and was not judged.
   - `busy`: other placements of the hub went first, so no judgement was kept.
   - null: no reason is kept now, as before its first round or after a device gave it back.
@@ -20,7 +21,7 @@ Until now their reasons stood in the database alone.
 - `enums/ui-views.json`: the list page `/o/:org/t/:task/ci/waiting` is reported as `other`, like the other sub-pages of the task page.
 
 ## The reasons of a device
-- `offline`, `paused` (closed for new work), `outside` (not open to VMs of the workgroup), `organization` (assigned through the organization only), `version` (runner too old), `credit` (not available to the organization now), `refused` (refused the VM), `feature` (does not run the hub's checks).
+- `offline`, `paused` (closed for new work), `outside` (not open to VMs of the workgroup), `organization` (assigned through the organization only), `version` (runner too old), `credit` (was not available to the organization), `refused` (had not taken a VM shortly before: it refused this or any other VM, or was lost before it took this check), `feature` (does not run the hub's checks).
 - What its room lacks: `size` (offers no VM of this size), `cpu`, `memory`, `disk`.
 
 ## Compatibility

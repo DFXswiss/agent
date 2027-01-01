@@ -9,9 +9,11 @@
   `session_id`, `short_id`, `model_id`, `model` (its name in the hub's model catalog, `shown_model`), `started_at` and
   `started`, the rows directly below it: its subagents and the main sessions of tasks it created). A node
   at the top names the hub's figures of its card (`creators` of the read): `started` its distinct tasks and `groups`
-  its tasks per group (`waiting`, `running`, `noagent`, `finished`; null while a task has no group) - both null in a
-  cut read and from an older hub, never counted here. On a node at the top `started` meant the number of rows below it
-  before the ADR-715 addendum of 2026-12-23; it is now the hub's number of distinct tasks or null;
+  its tasks per group (`waiting` for a person, `running`, `pending` goes on by itself, `unknown`, `noagent`,
+  `finished`; a hub before ADR-4759 counts `pending` and `unknown` as `noagent` and does not name them; null while a
+  task has no group) - both null in a cut read and from an older hub, never counted here. On a node at the top
+  `started` meant the number of rows below it before the ADR-715 addendum of 2026-12-23; it is now the hub's number
+  of distinct tasks or null;
   a task's main session also names `task_id`, `number`, `title` (the verified title, read once per workgroup with
   `sessions.metas`) and `pinned`. A session the hub names as creator (the asking session of a task captured with
   `person.request`, `role` `asking`, or an orchestrator, `role` `orchestrator`) is the session node itself: the tasks
@@ -121,10 +123,19 @@ def _creator(value: object) -> tuple[str, dict[str, Any] | None] | None:
 
 GROUPS = ("waiting", "running", "noagent", "finished")
 """The groups of a creator's tasks the hub counts (`start_count.groups`)."""
+STATE_GROUPS = ("waiting", "running", "pending", "unknown", "noagent", "finished")
+"""The groups that tell a wait and an unknown task from rest (`start_count.state_groups`, ADR-4759)."""
 
 
 def _figure(value: object, least: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= least
+
+
+def _per_group(value: object, names: tuple[str, ...]) -> bool:
+    """The figures of exactly these groups, or null."""
+    if value is None:
+        return True
+    return isinstance(value, dict) and set(value) == set(names) and all(_figure(n, 0) for n in value.values())
 
 
 def _counts(value: object) -> tuple[dict[str, dict[str, Any]] | None, int]:
@@ -146,9 +157,10 @@ def _counts(value: object) -> tuple[dict[str, dict[str, Any]] | None, int]:
             rejected += 1
             continue
         creator, groups = _creator(item["creator"]), item["groups"]
-        valid = groups is None or (
-            isinstance(groups, dict) and set(groups) == set(GROUPS) and all(_figure(n, 0) for n in groups.values())
-        )
+        valid = _per_group(groups, GROUPS)
+        if "state_groups" in item:  # absent from a hub before ADR-4759
+            groups = item["state_groups"]
+            valid = valid and _per_group(groups, STATE_GROUPS)
         if creator is not None and valid:
             found[creator[0]] = {"tasks": item["tasks"], "groups": groups}
         else:

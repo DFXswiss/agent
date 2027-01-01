@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from agent_platform import subaddresses, sublist
+from agent_platform import refusals, subaddresses, sublist
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
@@ -767,7 +767,8 @@ def _hold_stored(
     without a use, because the answer is about the login whatever this says."""
     try:
         body, _signed = _replaced(account, kind, record, current)
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("stored_login", error, kind=kind)
         body = {}
     told.hold(account, kind, str(record["header"]["id"]), body)
 
@@ -920,4 +921,5 @@ def put_record(
         conflict = error.fields.get("hub_error") == "version_conflict"
         if not conflict and not (judges_record and _another_record(error)):
             raise
+        refusals.settled(error)  # written once more below over the record stored now, or refused as a whole
     return _put(account, kind, body, guard, plain, new_id=new_id, first=held, told=told)

@@ -43,6 +43,7 @@ import logging
 import math
 import threading
 from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, NamedTuple, TypeVar, cast
@@ -68,13 +69,14 @@ from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
 from agent_hub.jobs import wake as wake_job
 from agent_hub.jobs.turns import bound
+from agent_hub.push.store import unread
 from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
 from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.backlog import Asked, Backlog, Rows
-from agent_hub.stream.bus import RELAY_JOB, Bus, BusMessage, Connect, encode
+from agent_hub.stream.bus import NO_INSTANCE, RELAY_JOB, Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import (
     BROWSER_LIVE_REF,
     CLOSE_KEYS,
@@ -387,8 +389,24 @@ class StreamService:
             return
         if message.oversized:
             self._call(self._deliver_resync, message.item)
+        elif message.instance == NO_INSTANCE and message.item.frame == "notification":
+            self._call(self._deliver, self._recounted(message.item))
         else:
             self._call(self._deliver, message.item)
+
+    def _recounted(self, item: Published) -> Published:
+        """A notification its own transaction sent (`agent_hub.stream.bus.tell`), with the person's unread count as it
+        is now: the transaction counted before its commit, without a row or a marking that committed beside it. Read
+        only where a stream of the person is open; one that cannot be read leaves the count of the transaction."""
+        if item.audience.id not in self.by_user:
+            return item
+        try:
+            with self.context.pool.connection() as connection:
+                count = unread(connection, item.audience.id)
+        except Exception:
+            LOG.error("live bus: the unread count of a notification could not be read", exc_info=True)
+            return item
+        return replace(item, data={**item.data, "unread": count})
 
     def _on_gap(self) -> None:
         self._places.clear()
@@ -735,7 +753,9 @@ class StreamService:
         if previous is not None:
             previous.close(POLICY)
         try:
-            if not was_online:
+            if was_online:  # the connection took the place of another one and may name another runner or host
+                await asyncio.to_thread(presence.announce_renewed, device_id)
+            else:
                 await asyncio.to_thread(presence.announce_presence, device_id, True)
             await self._serve(socket, window)
         finally:
@@ -948,6 +968,8 @@ class StreamService:
             )
             if result.revoked:
                 self._end_relayed(socket.device_id)
+            if result.returned:  # the heartbeat cleared an offline time: the device is announced as after a connect
+                await asyncio.to_thread(presence.announce_presence, socket.device_id, True)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current

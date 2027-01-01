@@ -10,6 +10,7 @@ real passes of builds (`test_hubfacts_unchanged.Lane`) over a push that deletes 
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -27,8 +28,10 @@ from agent_hub.pulls.queue import Key
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.automerge import test_hubfacts_build as built
 from tests.platform.hub.automerge import test_hubfacts_requests as requests
+from tests.platform.hub.automerge import test_hubfacts_told as told
 from tests.platform.hub.automerge.test_hubfacts_backend import mirror_status, mirrored_with
 from tests.platform.hub.automerge.test_hubfacts_build import HEAD, NOW, NUMBER, Rules, pull, rules, run_
+from tests.platform.hub.automerge.test_hubfacts_memo import FakeApp
 from tests.platform.hub.automerge.test_hubfacts_requests import OWNER, Desk, GitHub, stored
 from tests.platform.hub.automerge.test_hubfacts_unchanged import NEXT, Lane
 from tests.platform.hub.automerge.test_mirrored import DONE, GREEN, Scene, State, flow
@@ -148,6 +151,11 @@ def written(ident: int, run: int, **change: Any) -> dict[str, Any]:
     """A check run a workflow wrote with its token, as GitHub lists it among the jobs of the run whose suite it was
     added to (159388167555 of run 51566923268 of DFXswiss/agent, written by the run 51570587480; ADR-2111)."""
     return {**job(ident, run), "html_url": f"https://github.com/{built.REPO}/runs/{ident}", "steps": [], **change}
+
+
+def jobs_of(*jobs: dict[str, Any]) -> dict[str, Any]:
+    """GitHub's whole list of the jobs of an attempt."""
+    return {"total_count": len(jobs), "jobs": list(jobs)}
 
 
 def head(*paths: str, conclusion: str | None = "skipped", number: int = NUMBER) -> Noted:
@@ -503,6 +511,20 @@ def test_a_tip_that_does_not_read_at_the_end_holds_the_head(app: Rules) -> None:
     read.tips["develop"] = [TIP, UNREADABLE]
     with pytest.raises(hubfacts.Moved):
         built.build(read)
+
+
+def test_the_facts_hold_only_at_the_tip_a_run_was_left_out_at(app: Rules) -> None:
+    """Red before: where the platform runs no light checks the facts named no tip, so after a second push that brings
+    the workflow back they were decidable until they aged."""
+    facts = built.build(head(GONE)).facts
+    assert (facts["checks"], facts[hubfacts.BASE_TIP]) == ("success", TIP)
+    assert hubfacts.at_tip(facts, built.REPO, TIP)
+    assert not hubfacts.at_tip(facts, built.REPO, MOVED)
+    facts = built.build(beside_main()).facts
+    assert facts[hubfacts.BASE_TIP] == TIP  # the base's, not the one of the default branch
+    facts = built.build(head()).facts  # no run left out: nothing to compare, as before
+    assert hubfacts.BASE_TIP not in facts
+    assert hubfacts.at_tip(facts, built.REPO, MOVED)
 
 
 @pytest.mark.parametrize("judged", [MOVED, TIP])
@@ -891,25 +913,28 @@ def test_a_skipped_check_run_another_workflow_wrote_is_never_hidden(
 
 
 NO_JOBS: dict[str, Any] = {
-    "written with a token": {"jobs": [written(100, 1100)]},
-    "written beside the job": {"jobs": [job(100, 1100), written(300, 1100)]},
-    "another check run": {"jobs": [job(101, 1100)]},
-    "the address of another job": {"jobs": [job(100, 1100, html_url=job(101, 1100)["html_url"])]},
-    "the address of another run": {"jobs": [job(100, 1100, html_url=job(100, 1101)["html_url"])]},
-    "the address in another repository": {
-        "jobs": [job(100, 1100, html_url="https://github.com/o/fork/actions/runs/1100/job/100")]
-    },
-    "another host": {"jobs": [job(100, 1100, html_url="https://example.com/o/r/actions/runs/1100/job/100")]},
-    "a longer address": {"jobs": [job(100, 1100, html_url=f"{job(100, 1100)['html_url']}?x")]},
-    "no address": {"jobs": [job(100, 1100, html_url=None)]},
-    "a job of another run": {"jobs": [job(100, 1100, run_id=1101)]},
-    "a job of another attempt": {"jobs": [job(100, 1100, run_attempt=2)]},
-    "a job that failed": {"jobs": [job(100, 1100, "failure")]},
-    "a job that runs": {"jobs": [job(100, 1100, None)]},
-    "an ID out of form": {"jobs": [job(100, 1100, id="100")]},
-    "an entry out of form": {"jobs": [job(100, 1100), None]},
-    "no job": {"total_count": 0, "jobs": []},
-    "no list": {"jobs": None},
+    "written with a token": jobs_of(written(100, 1100)),
+    "written beside the job": jobs_of(job(100, 1100), written(300, 1100)),
+    "another check run": jobs_of(job(101, 1100)),
+    "the address of another job": jobs_of(job(100, 1100, html_url=job(101, 1100)["html_url"])),
+    "the address of another run": jobs_of(job(100, 1100, html_url=job(100, 1101)["html_url"])),
+    "the address in another repository": jobs_of(
+        job(100, 1100, html_url="https://github.com/o/fork/actions/runs/1100/job/100")
+    ),
+    "another host": jobs_of(job(100, 1100, html_url="https://example.com/o/r/actions/runs/1100/job/100")),
+    "a longer address": jobs_of(job(100, 1100, html_url=f"{job(100, 1100)['html_url']}?x")),
+    "no address": jobs_of(job(100, 1100, html_url=None)),
+    "a job of another run": jobs_of(job(100, 1100, run_id=1101)),
+    "a job of another attempt": jobs_of(job(100, 1100, run_attempt=2)),
+    "a job that failed": jobs_of(job(100, 1100, "failure")),
+    "a job that runs": jobs_of(job(100, 1100, None)),
+    "an ID out of form": jobs_of(job(100, 1100, id="100")),
+    "an entry out of form": {"total_count": 1, "jobs": [job(100, 1100), None]},
+    "a job more than listed": {**jobs_of(job(100, 1100)), "total_count": 101},  # red before, like the next two
+    "no count": {"jobs": [job(100, 1100)]},
+    "a count out of form": {**jobs_of(job(100, 1100)), "total_count": True},
+    "no job": jobs_of(),
+    "no list": {"total_count": 0, "jobs": None},
     "no object": [],
     "it does not read": GitHubAppError("unavailable", 502),
     "it is not found": GitHubAppError("not_found", 404),
@@ -939,7 +964,7 @@ def test_a_check_run_not_proven_to_be_a_job_of_the_run_stays_a_check(app: Rules,
 def test_each_attempt_of_a_run_is_asked_once_however_often_the_lists_name_it() -> None:
     """Red before: one request for each time a list named the run."""
     read, run = head(), workflow(GONE, 9)
-    read.answers[jobs_at(2000)] = {"jobs": []}
+    read.answers[jobs_at(2000)] = jobs_of()
     assert left_out(read, run, run, {**run, "id": 2000}) == frozenset({9})
     assert of_jobs(read) == [(jobs_at(1009), {"per_page": 100}), (jobs_at(2000), {"per_page": 100})]
 
@@ -952,7 +977,7 @@ def test_the_jobs_of_one_run_never_hide_the_unproven_list_of_another(name: str) 
     read.answers[jobs_at(1100)] = NO_JOBS[name]
     for flows in ((run, {**run, "id": 1100}), ({**run, "id": 1100}, run)):
         assert left_out(read, *flows) == frozenset()
-    read.answers[jobs_at(1100)] = {"jobs": [job(12, 1100)]}
+    read.answers[jobs_at(1100)] = jobs_of(job(12, 1100))
     assert left_out(read, run, {**run, "id": 1100}) == frozenset({9})
 
 
@@ -967,7 +992,7 @@ def test_a_workflow_run_without_an_id_or_attempt_in_form_proves_no_job(change: d
 
 def test_a_re_run_is_judged_by_the_jobs_of_its_last_attempt() -> None:
     read, again = head(), {**workflow(GONE, 9), "run_attempt": 2}
-    read.answers[jobs_at(1009, 2)] = {"jobs": [job(11, 1009, run_attempt=2)]}
+    read.answers[jobs_at(1009, 2)] = jobs_of(job(11, 1009, run_attempt=2))
     assert left_out(read, again) == frozenset({9})
     assert of_jobs(read) == [(jobs_at(1009, 2), {"per_page": 100})]
 
@@ -978,6 +1003,51 @@ def test_the_jobs_of_a_skipped_run_are_asked_ahead_for_no_other_pull_request(app
     assert hubfacts.SHAPES["o/r"] == (light,)
     assert hubfacts._fixed(jobs_at(1100), (("per_page", "100"),))
     assert not hubfacts._fixed(jobs_at(1100), ())  # the read of `heavyrows`, asked of GitHub as before
+
+
+RUNS = f"/repos/{built.REPO}/actions/runs"
+
+
+def after_the_last(read: Noted) -> tuple[str, set[str]]:
+    """One pass over `read` through the hub's own `AppRead`: what the build before taught is asked ahead (`warm`), then
+    the head is built and teaches the next. `checks`, and which of the workflow runs and the base's tip was asked."""
+    github = FakeApp({**read.answers, f"/repos/{built.REPO}/pulls/{NUMBER}": read.pulls[0]})
+    for path, text in read.files.items():
+        content = {"content": base64.b64encode(str(text).encode()).decode()}
+        github.answers[f"/repos/{built.REPO}/contents/{path}"] = content
+    for answer in github.answers.values():
+        for key in ("check_runs", "workflow_runs"):
+            if isinstance(answer, dict) and key in answer:
+                answer["total_count"] = len(answer[key])  # a list without it counts as cut (`hubfacts.Cut`)
+    facts = told.build(github)[0].facts
+    return facts["checks"], {path for path, _ in github.calls} & {RUNS, tip_at()}
+
+
+def test_a_skipped_run_teaches_the_next_build_no_read(app: Rules) -> None:
+    """Red before: the workflow runs and the tip, asked only for the skipped run, were asked ahead for the next head and
+    its merge commit too, which has none."""
+    app.config = {name: value for name, value in built.CONFIG.items() if name != "lifecycle"}
+    for _ in range(2):
+        assert after_the_last(head(GONE)) == ("success", {RUNS, tip_at()})
+        assert after_the_last(head()) == ("success", set())
+    app.config = {**built.CONFIG, "lifecycle": LIFECYCLE}  # names a workflow: every head needs the runs, none the tip
+    assert after_the_last(head(GONE)) == ("success", {RUNS, tip_at()})
+    assert RUNS in {ask.path for ask in hubfacts.SHAPES[built.REPO]}
+    assert after_the_last(head()) == ("success", {RUNS})
+
+
+@pytest.mark.parametrize("order", [(True, False), (False, True)], ids=["skipped run first", "skipped run last"])
+def test_a_read_every_head_needs_is_learned_whoever_asked_it_first(order: tuple[bool, ...]) -> None:
+    asks: dict[hubfacts.Ask, None] = {}
+    token = hubfacts.ASKS.set(asks)
+    try:
+        for alone in order:
+            with hubfacts._only_here(alone):
+                hubfacts._note(hubfacts.Ask("one", tip_at()))
+    finally:
+        hubfacts.ASKS.reset(token)
+    hubfacts.learn(built.REPO, NUMBER, pulled(), asks)
+    assert hubfacts.SHAPES[built.REPO] == (hubfacts.Ask("one", tip_at()),)
 
 
 # ----------------------------------------------------------------------- a check suite that is there but out of form
@@ -1064,7 +1134,7 @@ def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[in
     one job of its run where `read` does not say otherwise."""
     read.answers[f"/repos/{built.REPO}/actions/runs"] = {"workflow_runs": list(flows)}
     for one in flows:
-        read.answers.setdefault(jobs_at(one["id"]), {"jobs": [job(11, one["id"])]})
+        read.answers.setdefault(jobs_at(one["id"]), jobs_of(job(11, one["id"])))
 
     async def trusted(_ref: str) -> dict[str, Any]:
         return {"lifecycle": LIFECYCLE}
@@ -1112,8 +1182,12 @@ def test_a_deleted_workflow_with_a_space_in_its_name_is_left_out(name: str) -> N
     assert left_out(read, workflow(f"{DIRECTORY}{name}", 9)) == frozenset()  # the base still has it
 
 
-@pytest.mark.parametrize("name", ["heavy%20cancel.yml", "l\u00f6schen.yml", "x.yml@main", "x.yml/", "x.md", ".yml"])
+@pytest.mark.parametrize(
+    "name",
+    ["heavy%20cancel.yml", "l\u00f6schen.yml", "x.yml@main", "x@main.yml", "@x.yml", "x.yml/", "x.md", ".yml"],
+)
 def test_a_path_that_may_be_another_way_to_write_a_listed_one_counts(name: str) -> None:
+    """Red before for an `@` in front of the ending."""
     read = head()
     assert left_out(read, workflow(f"{DIRECTORY}{name}", 9)) == frozenset()
     assert read.of_base() == []
@@ -1269,6 +1343,13 @@ def test_the_listing_stands_on_the_base_only_at_its_proven_tip() -> None:
         job = cast(hubfacts._Job, SimpleNamespace(held=held, tips=tips))
         found.append(hubfacts._covers(read, ask, job, "develop", None))
     assert found == [{"develop": TIP}, None, None]
+    # the listing of a default branch that is not the base stands on its own proven tip; red before, so a head whose
+    # build read it was built in full each time
+    job = cast(hubfacts._Job, SimpleNamespace(held=held, tips={"develop": MOVED, "main": TIP}))
+    assert hubfacts._covers(read, ask, job, "develop", None, default="main") == {"main": TIP}
+    assert hubfacts._covers(read, ask, job, "develop", None, default="other") is None
+    elsewhere = hubfacts.Ask("one", path, (("ref", OTHER),))
+    assert hubfacts._covers(read, elsewhere, job, "develop", None, default="main") is None
     assert not hubfacts._defined(held, path, (("ref", "develop"),))
 
 
@@ -1302,7 +1383,7 @@ def base_has(lane: Lane, tip: str, *names: str) -> None:
     config = guard_config.CONFIG_PATH
     world.files[(config, OTHER)] = world.files[(config, "main")]
     address = f"https://github.com/{requests.REPO}/actions/runs/930/job/30"
-    world.answers[CANCELLED_JOBS] = {"jobs": [job(30, 930, html_url=address)]}
+    world.answers[CANCELLED_JOBS] = jobs_of(job(30, 930, html_url=address))
 
 
 def held_lane(stored: Desk, monkeypatch: pytest.MonkeyPatch, *, current: bool) -> Lane:
@@ -1350,6 +1431,26 @@ def test_the_push_that_deletes_the_workflow_makes_the_held_pull_request_due_at_o
     assert lane.github.spent().count(CANCELLED_JOBS) == 1
 
 
+def test_a_build_that_listed_the_default_branch_s_workflows_is_remembered_until_that_branch_moves(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: its listing at the tip of `main`, which is not the base, stood on nothing, so the finished head was
+    built in full at every due time."""
+    lane = held_lane(stored, monkeypatch, current=True)
+    deleted(lane)
+    for name, tip in (("develop", NEXT), ("main", OTHER)):
+        lane.branch(name, tip)
+    for _ in range(3):  # the first builds ask before the tips settled
+        lane.due()
+        lane.build()
+    assert lane.kept()[0]["checks"] == "success"
+    lane.due()
+    assert lane.build() == 0
+    lane.branch("main", MOVED)
+    lane.due()
+    assert lane.build() > 0
+
+
 def test_a_check_run_written_into_the_suite_holds_a_head_the_hub_s_rows_answer(
     stored: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1357,7 +1458,7 @@ def test_a_check_run_written_into_the_suite_holds_a_head_the_hub_s_rows_answer(
     lane = held_lane(stored, monkeypatch, current=True)
     deleted(lane)
     address = f"https://github.com/{requests.REPO}/runs/30"
-    lane.github.world.answers[CANCELLED_JOBS] = {"jobs": [job(30, 930, html_url=address)]}
+    lane.github.world.answers[CANCELLED_JOBS] = jobs_of(job(30, 930, html_url=address))
     assert lane.build() > 0
     assert lane.kept()[0]["checks"] == "failure"
 

@@ -84,8 +84,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
     # ADR-2852: a page of `agent_hub.measuring.read.PAGE` (10) runs with its `next_before`, one of as many nights
-    # without a run with its `next_nights_before`, and the measured ones of the listed core repositories (a closed list
-    # of the repository)
+    # without a run with its `next_nights_before`, at most `renewal.SHOWN` (10) rows given up with their `total`, and
+    # the measured ones of the listed core repositories (a closed list of the repository)
     "/v1/orgs/{org}/measuring-runs": "capped:100",
     # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
     # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
@@ -136,8 +136,9 @@ BOUNDS: dict[str, str] = {
     # ADR-1516 section 10: a page of every open pull request of the setting's repositories, `after` and `limit` (at most
     # `every.OPEN_ALL_MAX`, 50)
     "/v1/orgs/{org}/pulls/open-all": "paged",
-    # ADR-1516 section 8: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`)
-    "/v1/orgs/{org}/pulls/open-history": "capped:1440",
+    # ADR-1516 sections 8 and 17: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`,
+    # `pulls.course`), and the page's total as the last one
+    "/v1/orgs/{org}/pulls/open-history": "capped:1441",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
     "/v1/orgs/{org}/pulls/ignores": "capped:500",
     # ADR-1088 section 13: one `auto_fix` per named pull request, 1 to 50 named (`agent_hub.autofix.routes.PULLS_MAX`)
@@ -458,7 +459,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/log": "paged",
     "/v1/support/releases": "paged",
     "/v1/platform/ui-health": "capped:10000",
-    "/v1/platform/alerts": "capped:1428",  # ADR-4754: 68 rules, each with at most 20 series beside its own row
+    "/v1/platform/alerts": "capped:1449",  # ADR-4754: 69 rules, each with at most 20 series beside its own row
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     # ADR-3035: one point per step of the range, at most 360 (the contracts' maxItems)
     "/v1/platform/fleet/series": "capped:360",

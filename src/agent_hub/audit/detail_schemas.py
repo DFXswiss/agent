@@ -324,6 +324,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["cause", "ended", "added"],
     },
     "board.unarchive": {"properties": {}, "required": []},
+    "branch.notice": {
+        "properties": {
+            "side": [{"type": "string", "enum": ["red", "green"]}],
+            "reason": [{"type": "string", "enum": ["turned_red", "cause_joined", "checks_green", "undelivered"]}],
+            "red_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "causes": [{"type": "string", "pattern": "^[a-z,]{1,64}$"}],
+            "recipients": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["side", "reason", "red_id", "causes", "recipients"],
+    },
     "branch.red": {
         "properties": {
             "step": [{"type": "string", "enum": ["opened", "changed", "closed"]}],
@@ -1542,6 +1554,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_published",
                         "no_task",
                         "no_device",
+                        "no_order",
                         "not_started",
                         "not_placed",
                         "vm_silent",
@@ -1554,8 +1567,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["reason", "told"],
     },
     "measuring_run.standstill_over": {"properties": {}, "required": []},
-    "measuring_run.start": {"properties": {}, "required": []},
-    "measuring_run.stop": {"properties": {}, "required": []},
+    "measuring_run.start": {
+        "properties": {
+            "reason": [{"type": "string", "enum": ["renewal"]}],
+            "rows": [{"type": "integer", "minimum": 1, "maximum": 100000}],
+        },
+        "required": [],
+    },
+    "measuring_run.stop": {"properties": {"reason": [{"type": "string", "enum": ["night_began"]}]}, "required": []},
     "measuring_setting.set": {
         "properties": {
             "free_percent": [{"type": "integer", "minimum": 0, "maximum": 90}],
@@ -1563,6 +1582,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "device_cores": [{"type": "integer", "minimum": 1, "maximum": 6}],
             "total_vms": [{"type": "integer", "minimum": 1, "maximum": 32}],
             "total_cores": [{"type": "integer", "minimum": 1, "maximum": 64}],
+            "renew_hours": [{"type": "integer", "minimum": 4, "maximum": 48}],
         },
         "required": ["free_percent"],
     },
@@ -3288,6 +3308,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "files_unread",
                         "heavy_rows",
                         "summary_missing",
                         "ready_writer_unavailable",
@@ -3790,7 +3811,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "step": [
                 {
                     "type": "string",
-                    "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task", "limit", "unheard"],
+                    "enum": [
+                        "notice",
+                        "start",
+                        "gave_up",
+                        "delivered",
+                        "waits",
+                        "no_task",
+                        "limit",
+                        "unheard",
+                        "retired",
+                    ],
                 }
             ],
             "next_step": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
@@ -4925,6 +4956,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "workspace": [{"type": "string", "enum": ["git", "git_unsaved", "unknown"]}],
             "terminal": [{"type": "boolean"}],
+            "attaches": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
         },
         "required": ["workspace", "terminal"],
     },
@@ -5033,7 +5065,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["rule", "at"],
     },
     "session.turn_checked": {
-        "properties": {"rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "properties": {
+            "rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "scope": [{"type": "string", "enum": ["work", "only"]}],
+        },
         "required": ["rule"],
     },
     "session.urgency_held": {
@@ -5134,6 +5169,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "notify_sprint": [{"type": "boolean"}],
             "notify_offer": [{"type": "boolean"}],
             "notify_rule": [{"type": "boolean"}],
+            "notify_branches": [{"type": "boolean"}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
@@ -5559,6 +5595,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "light_late",
                         "session_asked",
                         "review_waits_device",
+                        "review_refused",
                         "parked",
                         "turn_hung",
                         "session_busy",
@@ -5739,6 +5776,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "shifted": [{"type": "integer", "minimum": 0}],
         },
         "required": ["cause"],
+    },
+    "task.standstill": {
+        "properties": {
+            "reason": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
+            "named": [{"type": "boolean"}],
+            "open": [{"type": "string", "enum": ["pull", "todo", "merge", "prompt"]}],
+            "stood_s": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "named", "open", "stood_s"],
     },
     "task.supervision": {
         "properties": {

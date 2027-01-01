@@ -1,6 +1,7 @@
 """The runtime charges of one push, read for and written together (ADR-1191, task 01a2cba7).
 
-A runner's meter sends one `runtime` item per holder of every running VM every 5 s, so most items of a device's outbox
+A runner's meter measures every holder of every running VM every 5 s. It sends one `runtime` item per holder and up to
+120 s (`agent_runner.billing.meter`), one of an older version an item every 5 s: then most items of a device's outbox
 are of this kind. On a platform device whose VMs are charged each of them used to run statements of its own: a
 savepoint, the price list with its whole document parsed again, the exchange rate, the person of the item and four
 writes. Such an item could not stand beside an event either, so a push that alternated between the two ended after a few

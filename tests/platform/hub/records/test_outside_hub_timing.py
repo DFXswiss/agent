@@ -17,7 +17,8 @@ reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside
 `PENDING_EVERY`-th row's 40th and 45th left), and `outside_light.SETTLE`;
 and the statements of the hub's merge
 (#2558, every `MERGE_EVERY`-th open row ready for it, half of them with a build): the reader pass's
-`outside_merge.BUILD_DUE` and `outside_merge.KEEP`, the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
+`outside_merge.BUILD_DUE` and `outside_merge.KEEP`, those of a head without any check after its read
+(`outside_merge.UNCHECKED`, `BARE` and `CHECKED`), the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
 `outside_merge.ROW`, `outside_merge.HOLD` and `outside_merge.ASKED`, and the executor's `requests.OUTSIDE_PULL`; and
 `outside_merge.BUILD_DUE` and `outside_merge.ROW` again while every pull request ready for the merge is one of a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person;
@@ -25,7 +26,9 @@ and the statements that look for an `off` of any link of a pull request (`reques
 link per pull request and `UNNAMED` unnamed links of the task every row belongs to, once more while one of those
 unnamed links alone holds every held row, and the whole request of a setting that takes back `FAN` - 1 other links;
 and who can merge the held rows (`outside_follow.FOLLOW`, #4956) with the whole setting and the whole append of a role
-that change it, and the whole registrations of a Ready and of a review record that end a hold (`outside_hold.MOVED`).
+that change it, and the other statements of the job `records.outside_follow` (#4999: `outside_follow.ADMIT`, `LEFT`,
+`outside_merge.AGAIN` and `JUDGED`), and the whole registrations of a Ready and of a review record that end a hold
+(`outside_hold.MOVED`).
 Every request and every statement must hold the bound, no percentile
 (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: it runs only in a
 measuring run."""
@@ -473,6 +476,20 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("asked", []).append(ms)
         _orgs, ms = _timed(partial(outside_hold.moved, connection))
         took.setdefault("hold moved", []).append(ms)
+        found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
+        assert found.fetchone() == (None,)
+        took.setdefault("unchecked", []).append(ms)
+        connection.execute(
+            "UPDATE hub.pull_record_pull SET merge_asked = NULL, facts = facts || %s WHERE id = %s",
+            (Jsonb({"checks": "none", "base_ref": "develop"}), row[0]),
+        )
+        found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
+        assert found.fetchone() == ("hold",)
+        took.setdefault("unchecked, to hold", []).append(ms)
+        _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
+        took.setdefault("bare", []).append(ms)
+        _cursor, ms = _timed(partial(connection.execute, outside_merge.CHECKED, (row[0],)))
+        took.setdefault("checked", []).append(ms)
 
 
 OWNER_EVERY = 4
@@ -594,6 +611,20 @@ LINK_SEED = (
     " WHERE org_id = %(org)s AND state = 'open'",
 )
 """The links of the pull requests with their names and settings (`requests.OUTSIDE_OFF`)."""
+TIE_SEED = (
+    "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at) SELECT gen_random_uuid(), %(org)s,"
+    " found.repo, %(now)s, %(now)s FROM (SELECT DISTINCT repo FROM hub.pull_record_pull WHERE org_id = %(org)s) found",
+    "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+    f" SELECT {V7}, ln.wg_id, ln.epoch, ln.tag, %(task)s, gen_random_uuid(), 'pushed', repeat('A', 379), %(now)s,"
+    " %(now)s FROM hub.pr_link_pull ln WHERE ln.org_id = %(org)s",
+    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)"
+    " SELECT i.id, ln.org_id, r.id, ln.number, i.task_id, i.session_id, gen_random_uuid(), 'pushed', 'operation', i.at"
+    " FROM hub.pr_involvement i JOIN hub.pr_link_pull ln USING (wg_id, epoch, tag)"
+    " JOIN hub.core_repo r ON r.org_id = ln.org_id AND r.full_name = ln.repo WHERE i.role = 'pushed'",
+)
+"""The organization listed the repositories once and every named link is tied to its pull request from then, so each
+search for an `off` also follows the ties (`requests.TIED_LINKS`)."""
+TIES = ("hub.core_repo", "hub.pr_involvement", "hub.core_pull_task")
 
 
 @pytest.mark.timing
@@ -610,9 +641,9 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
-    for statement in LINK_SEED:
+    for statement in (*LINK_SEED, *TIE_SEED):
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge", *TIES)
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     links = owner.execute("SELECT wg_id::text, epoch, tag, repo, number FROM hub.pr_link_pull LIMIT 1000").fetchall()
@@ -646,6 +677,9 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
             setting = {"setting": "inherit", "user": ops.scene.writer.id, "now": now}
             _cursor, ms = _timed(partial(connection.execute, store._TAKE_BACK_NAMED, {**setting, **key}))
             took.setdefault("take back", []).append(ms)
+    # Review 2 of #4791: the two statements of the owner's case above, here past the links' settings and no row due
+    measured_work("outside_hold.opt_out_build_due", max(took["build due, all held"]) / 1000, "outside_merge.BUILD_DUE")
+    measured_work("outside_hold.opt_out_row", max(took["row"]) / 1000, "outside_merge.ROW")
     _within(took)
 
 
@@ -678,11 +712,11 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
-    for statement in LINK_SEED:
+    for statement in (*LINK_SEED, *TIE_SEED):
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
     for statement in ONE_UNNAMED:
         owner.execute(statement)
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge", *TIES)
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     held = owner.execute(
@@ -712,6 +746,9 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
                 found, ms = _timed(partial(connection.execute, statement, values))
                 assert found.fetchall() == []  # the one `off` holds them all
                 took.setdefault(f"one unnamed: {case}", []).append(ms)
+            found, ms = _timed(partial(connection.execute, outside_follow.LEFT, release))
+            assert found.fetchone() == (False,)
+            took.setdefault("one unnamed: what is left, none", []).append(ms)
         # Review 2 of #4791: the held rows by their index, never by a walk of the table
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + requests.RELEASE, release).fetchall())
     assert "Seq Scan on pull_record_pull" not in plan, plan
@@ -781,14 +818,14 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     tasks = [ops.session()[0] for _ in range(LINK_TASKS)]
-    for statement in LINK_SEED:
+    for statement in (*LINK_SEED, *TIE_SEED):
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
     owner.execute("UPDATE hub.pr_link_auto_merge SET setting = 'inherit' WHERE setting = 'off'")
     for statement in OWNER_SEED[2:5]:  # the creation of each by the one task and its person as an admin
         owner.execute(statement, {**params, "session": session, "sealed": "A" * 379})
     owner.execute(HELD_BY_HUB, {"org": ops.desk.org})
     links = ("hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
-    seeded = (*SEEDED, *links, "hub.pr_involvement")
+    seeded = (*SEEDED, *links, *TIES)
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     who = "SELECT hold_by, count(*) FROM hub.pull_record_pull WHERE hold = 'held:pr_text' GROUP BY 1 ORDER BY 1"
@@ -808,7 +845,10 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
             with ops.hub.pool.connection() as connection:
                 found, ms = _timed(partial(connection.execute, outside_follow.FOLLOW, follow))
                 assert found.rowcount == rows
-            took.setdefault(f"who can merge follows, {case}", []).append(ms)
+                took.setdefault(f"who can merge follows, {case}", []).append(ms)
+                left, ms = _timed(partial(connection.execute, outside_follow.LEFT, follow))
+                assert left.fetchone() == (rows > 0,)  # of the more than 1,000 held rows the rest still has to
+                took.setdefault(f"what is left, {case}", []).append(ms)
         assert owner.execute(who).fetchall() == moved
         owner.execute(back)
         owner.execute(setting, ("inherit", wg, epoch, tag_))
@@ -817,15 +857,60 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
         assert owner.execute(who).fetchall() == moved
         owner.execute(back)
         owner.execute(setting, ("inherit", wg, epoch, tag_))
+    _by_its_index(ops)
+    _judged_again(ops, owner, took)
+    _roles(ops, owner, monkeypatch, task, took)
+    _admitted(ops, owner, task, took)
+    _within(took)
+    # Review 2 of #4956: a pass that changes nothing reads every row, so it may be the slower one
+    slowest = max(max(times) for case, times in took.items() if case.startswith("who can merge follows")) / 1000
+    measured_work("outside_hold.follow", slowest, f"the slower of no row and {outside_follow.FOLLOW_ROWS} at once")
+
+
+def _by_its_index(ops: Ops) -> None:
+    """`outside_follow.FOLLOW` reads the held rows by their index, never by a walk of the table."""
     with ops.hub.pool.connection() as connection:
-        lines = connection.execute("EXPLAIN " + outside_follow.FOLLOW, follow).fetchall()
+        lines = connection.execute("EXPLAIN " + outside_follow.FOLLOW, {"org": ops.desk.org}).fetchall()
     plan = "\n".join(str(row[0]) for row in lines)
     assert "Seq Scan on pull_record_pull" not in plan, plan
     assert "pull_record_pull_hub_merges" in plan, plan
-    _roles(ops, owner, monkeypatch, task, took)
-    _within(took)
-    slowest = max(took["who can merge follows, as many as it may"]) / 1000
-    measured_work("outside_hold.follow", slowest, f"{outside_follow.FOLLOW_ROWS} rows at once")
+
+
+def _judged_again(ops: Ops, owner: psycopg.Connection[Any], took: dict[str, list[float]]) -> None:
+    """The statements of `outside_merge.judge_again` while every held row waits for it, each round a whole
+    transaction of it; nothing is left of a round in the next one."""
+    owner.execute("UPDATE hub.pull_record_pull SET merge_by = NULL WHERE hold IS NOT NULL")
+    for _round in range(ROUNDS):
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            found, ms = _timed(partial(connection.execute, outside_merge.AGAIN, {"org": ops.desk.org}))
+            rows = found.fetchall()
+            assert len(rows) == outside_merge.AGAIN_ROWS
+            took.setdefault("judge again, the rows", []).append(ms)
+            for row_id, repo, number, hold in rows:
+                merger, ms = _timed(partial(outside_merge.merger_at, connection, ops.desk.org, repo, number, hold))
+                took.setdefault("judge again, one row", []).append(ms)
+                assert merger is not None
+                kept = {"id": row_id, "who": merger[1], "person": merger[2]}
+                _cursor, ms = _timed(partial(connection.execute, outside_merge.JUDGED, kept))
+                took.setdefault("judge again, one write", []).append(ms)
+    owner.execute("UPDATE hub.pull_record_pull SET merge_by = 'hub' WHERE hold IS NOT NULL")
+
+
+def _admitted(ops: Ops, owner: psycopg.Connection[Any], task: str, took: dict[str, list[float]]) -> None:
+    """Every held row is held for the role of the one person: `outside_follow.ADMIT` while the person is a member, and
+    as many holds as it may end once the person is an admin."""
+    owner.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:not_admin' WHERE merge_failure LIKE 'held:%'")
+    role = (
+        "UPDATE hub.org_member SET role = %s WHERE org_id = %s AND kind = 'user'"
+        " AND principal_id = (SELECT owner_id FROM hub.task WHERE id = %s)"
+    )
+    for _round in range(ROUNDS):
+        for case, value, rows in (("none", "member", 0), ("as many as it may", "admin", requests.RELEASE_ROWS)):
+            owner.execute(role, (value, ops.desk.org, task))
+            with ops.hub.pool.connection() as connection:
+                found, ms = _timed(partial(connection.execute, outside_follow.ADMIT, {"org": ops.desk.org}))
+                assert len(found.fetchall()) == rows
+            took.setdefault(f"holds for a role end, {case}", []).append(ms)
 
 
 def _one_unnamed(owner: psycopg.Connection[Any]) -> tuple[Any, ...]:

@@ -733,6 +733,28 @@ tests:
         alertname: agent-hub-start-undecided
         exp_alerts: []
 
+  # A hub whose job no longer measures: the hub names the age itself, so the rule has no `for`; the age between two
+  # writes of a hub that measures does not fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_measured_age_seconds{server="hub-host"}'
+        values: '180x40'
+      - series: 'agent_hub_start_measured_age_seconds{server="busy-hub"}'
+        values: '9x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-unmeasured
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_measured_age_seconds{server="busy-hub"}'
+        values: '9x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-unmeasured
+        exp_alerts: []
+
   # The queue of the access decisions: the hub counts how long nothing was closed; a busy queue that moves does not fire.
   - interval: 15s
     input_series:
@@ -754,22 +776,31 @@ tests:
         alertname: agent-hub-access-queue-still
         exp_alerts: []
 
-  # The backlog of a device: operations over 2 minutes without a reported start fire once they last 5 minutes; a backlog
-  # that ends before does not.
+  # The backlog of a device: operations over 2 minutes without a reported start fire once they last 5 minutes and
+  # until the backlog ends; one that ends before does not fire.
   - interval: 15s
     input_series:
       - series: 'agent_hub_device_operations_waiting{server="hub-host", device="late-device"}'
-        values: '40x60'
+        values: '40x32 stale'
       - series: 'agent_hub_device_operations_waiting{server="hub-host", device="short-device"}'
         values: '40x8 stale'
     alert_rule_test:
       - eval_time: 4m
         alertname: agent-hub-device-operations-waiting
         exp_alerts: []
-      - eval_time: 6m
+      # the first evaluation at which the backlog lasted 5 minutes
+      - eval_time: 5m
         alertname: agent-hub-device-operations-waiting
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
+      - eval_time: 8m
+        alertname: agent-hub-device-operations-waiting
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
+      # the device reported the starts: its series ended and the alert with it
+      - eval_time: 9m
+        alertname: agent-hub-device-operations-waiting
+        exp_alerts: []
 
   # The hub's unclean starts (task 01a29f27): the hub counts the 24 hours itself, so the rule has no `for`. Two unclean
   # starts within the day fire at once; one (a host reboot) does not.

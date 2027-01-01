@@ -75,11 +75,15 @@
     ["active_at", "timestamp with time zone"],
     ["parent_device_id", "uuid"],
     ["join_vm_id", "text"],
+    ["meaning", "jsonb"],
     ["checked_turn_seq", "integer"],
     ["rest_seq", "integer"],
     ["rest_workspace", "text"],
     ["rest_terminal", "boolean"],
-    ["rest_at", "timestamp with time zone"]
+    ["rest_at", "timestamp with time zone"],
+    ["worked_turn_seq", "integer"],
+    ["terminal_attaches", "integer"],
+    ["rest_attaches", "integer"]
   ],
   "unique": [
     "task_id, agent_path",
@@ -101,6 +105,7 @@
     "(created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND (parent_session_id IS NOT NULL) AND (retry_of IS NULL))",
     "(wg_id, created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND ((parent_session_id IS NULL) OR (retry_of IS NOT NULL)))",
     "(task_id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
+    "(task_id) WHERE ((state <> ALL (ARRAY['stopped'::text, 'failed'::text])) AND (state <> 'stopping'::text) AND ((state <> ALL (ARRAY['idle'::text, 'suspended'::text])) OR (wait_until IS NOT NULL) OR (github_wait_until IS NOT NULL) OR (retry_wait_until IS NOT NULL) OR (state_reason = 'model_quota_exhausted'::text) OR ((interrupted_at IS NOT NULL) AND ((interruption_ended_at IS NULL) OR (interruption_ended_at < interrupted_at))) OR ((meaning ->> 'kind'::text) = 'work'::text) OR ((meaning ->> 'kind'::text) = 'wait'::text) OR ((meaning ->> 'kind'::text) = 'unknown'::text)))",
     "(task_id) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))",
     "(parent_device_id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND (parent_session_id IS NOT NULL) AND (retry_of IS NULL))"
   ],
@@ -159,7 +164,9 @@
       "V57, migration 20261222182519_session_active_order: the newest transition's received_at, else created_at",
       "ADR-1191, #2046, migration 20261224093003_session_parent_device: the device of a child's parent at its request;",
       "kept by the triggers of 20261224133000_session_parent_device_kept (ADR-1191, #1894) on every child",
-      "ADR-4681, migration 20261231220800_session_turn_checked: the newest turn end the guest checked"
+      "ADR-4759, migration 20261231161500_session_meaning: what the session does, stored where its task is derived",
+      "ADR-4681, migration 20261231220800_session_turn_checked: the newest turn end the guest checked",
+      "ADR-4681, migration 20261231235000_session_turn_worked: the newest of them after an instruction that asked for work"
     ],
     "plaintext_allowed": [
       "ordinals joined by dots, a subagent's place below its main agent (ADR-095)"
@@ -180,6 +187,7 @@
       "ADR-1191, #2046, migration 20261223212858_session_waiting_first: the first children left waiting, oldest first",
       "ADR-1191, #2046, migration 20261223230756_session_waiting_ordinary: the waiting sessions but the first children",
       "ADR-1191, #2046, migration 20261224093000_session_task_live: the sessions of a task that have not ended",
+      "ADR-4759, migration 20270101161500_session_unsettled: the live sessions that may be more than at rest",
       "ADR-1191, #2046, migration 20261224093001_session_release_open_task: the open release marks of a task",
       "ADR-1191, #2046, migration 20261224093004_session_waiting_parent_device: the waiting first children by device",
       "ADR-2928, ADR-3028, migration 20261226193305_session_vm_indexes: a device's sessions whose VM is not known yet, by placement"

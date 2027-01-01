@@ -64,6 +64,7 @@ from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import TICK, end_apart, ended_runs, head_rows, lock_head, new_id, own_displays, rollup
 from agent_hub.records import contained
 from agent_hub.records.lists import DECIDING
+from agent_hub.sessions.effects import Effects
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
 MAX_VALUE_BYTES = 1024
@@ -315,12 +316,13 @@ def write_repo(
 
 def _write_checks(
     connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime, number: int | None = None
-) -> tuple[bool, str, dict[str, int]]:
-    """The checks of a head (one row per kind, workflow and name): whether one is new or changed, and the head's CI with
-    its counts. The column `heavy` is written no more (ADR-4554: no heavy suite runs in the CI); a new row takes its
-    default, false. A check run stands in one row: one a delivery kept apart (`derive.apart`) stays there, since this
-    read does not see its App, and a row without its workflow gives way to the one that names it. The time of its newest
-    state goes with it (`updated_at`, as a delivery names it), so an older delivery that comes late still loses.
+) -> tuple[bool, str, dict[str, int], bool]:
+    """The checks of a head (one row per kind, workflow and name): whether one is new or changed, the head's CI with
+    its counts, and whether a run waits for a read that asks later (`end_apart`). The column `heavy` is written no more
+    (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false. A check run stands in one row: one a
+    delivery kept apart (`derive.apart`) stays there, since this read does not see its App, and a row without its
+    workflow gives way to the one that names it. The time of its newest state goes with it (`updated_at`, as a delivery
+    names it), so an older delivery that comes late still loses.
 
     GitHub's answer decides over every row written before it was asked (`now`). After that a delivery may have written a
     newer state of a run (`_newest`) or a newer run of the name, whose row then stays. A run that stands apart ends
@@ -329,16 +331,28 @@ def _write_checks(
     the App's ID alone, so `parse_checks` cannot tell.
 
     The CI is that of `checks` (`_ci`), and beside them count the rows of four kinds of runs the answer leaves out
-    (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
-    this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
-    of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
-    one that has another name since. The last two supersede none that GitHub names, but for the first of them where
-    its row was written after GitHub was asked and is of the same workflow (`later`). A row of an earlier read that the
-    answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check left does not
-    count (`_heavy`)."""
+    (`rollup`): one that stands apart; such a newer run, which supersedes older ones of the answer (`_outrun`); one
+    whose end this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds
+    one run of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands
+    apart, or one that has another name since. The last two supersede none that GitHub names. What decides stands in the
+    rows, so another read of the same moment decides alike, and an earlier one that is written last follows what the
+    later one counted (`_at_once`), with two limits until the next read: of two runs of a name without a workflow only
+    the newer has a row, so the earlier read shows its result alone; and after a delivery that wrote one of two runs
+    again since the later read, the newer one supersedes the older, as in the CI that delivery computed. A row of an
+    earlier read that the answer leaves out for no such reason counts no more. For the pull request `number` what a
+    heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
-    ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
+    names = {check.github_id: check.name for check in answered}
+    ended = end_apart(
+        connection,
+        repo.id,
+        head_sha,
+        now,
+        besides=unfinished,
+        answered=names.keys(),
+        suites={check.github_id: check.workflow for check in checks if check.kind == "check_suite"},
+    )
     ends = ended_runs(connection, repo.id, head_sha, unfinished, now)
     rows = connection.execute(
         "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at, started_at, completed_at,"
@@ -348,12 +362,11 @@ def _write_checks(
     stored = {(row[1], row[2], row[3]): (row[4], row[5]) for row in rows}
     ran = [row for row in rows if row[1] == "check_run"]
     apart = {row[6] for row in ran if row[2].startswith(derive.APART)}
-    rowless = {check.github_id for check in answered} - {row[6] for row in ran}
+    rowless = names.keys() - {row[6] for row in ran}
     opened = rowless.intersection(unfinished)
-    displays = {run for run in opened if run in ends and ends[run].shown}
-    displays |= own_displays(connection, repo.id, head_sha, opened)
+    shown = {run for run in opened if run in ends and ends[run].shown}
+    displays = shown | own_displays(connection, repo.id, head_sha, opened)
     aside = apart | displays
-    names = {check.github_id: check.name for check in answered}
     times: dict[int, tuple[datetime | None, datetime]] = {}
     found: list[Check] = []
     for check in checks:
@@ -385,22 +398,8 @@ def _write_checks(
             if check.github_id not in aside
         )
     ]
-    # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
-    # row gets one beside it, which nothing would end once the later run loses its proof. One whose end this read took
-    # from the mirror is one of them only where its workflow is known (its suite's row) and is that of each run of the
-    # answer in whose place it may stand
-    later = {
-        row[6]
-        for row, places in unnamed
-        if row[10] > now and (not ended.get(row[6]) or (row[2] and all(check.workflow == row[2] for check in places)))
-    }
-    past = {
-        check.github_id
-        for row, places in unnamed
-        if row[6] in later
-        for check in places
-        if check.github_id < row[6] and check.github_id in rowless
-    }
+    # such a run without a row gets none beside the later one, which nothing would end once that loses its proof
+    outrun = _outrun([row for row, _ in unnamed if row[10] > now], ran, keys)
     # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone. What
     # a delivery wrote after GitHub was asked may have another name than the run had in GitHub's list
     skipped = [(row[6], row[3], row[10] > now) for row in ran if row[6] in apart and row[6] not in keys]
@@ -408,6 +407,7 @@ def _write_checks(
         row[6]
         for row, places in unnamed
         if ended.get(row[6])
+        or row[10] >= now
         or any(run > row[6] and (renamed or name == row[3]) for run, name, renamed in skipped)
         or any(
             check.github_id > row[6] and (check.github_id in aside or names[check.github_id] != check.name)
@@ -415,20 +415,20 @@ def _write_checks(
         )
     }
     _take_out(connection, gone)
-    # nor does an older run of the answer take the row of a displaced one that did not pass
+    # no older run of the answer takes the row of a later one or of a displaced one that did not pass
     changed, taken = (
         bool(ended or gone),
         {
             (row[2], row[3])
             for row, _ in unnamed
-            if row[6] in later or (row[6] in displaced and row[5] not in derive.SUCCESS)
+            if row[10] > now or (row[6] in displaced and row[5] not in derive.SUCCESS)
         },
     )
     for check in checks:
-        key = (check.workflow, check.name)
-        if check.kind == "check_run" and (check.github_id in past or key in taken or check.github_id < newest_of[key]):
+        key, ident, run = (check.workflow, check.name), check.github_id, check.kind == "check_run"
+        if run and (ident in outrun & rowless or key in taken or ident < newest_of[key]):
             continue
-        updated_at, read_at = times[check.github_id] if check.kind == "check_run" else (None, now)
+        updated_at, read_at = times[ident] if run else (None, now)
         connection.execute(
             "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
             " github_id, started_at, completed_at, updated_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
@@ -455,14 +455,89 @@ def _write_checks(
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
-    beside, left = (apart | later) - keys.keys(), displaced - later
-    if not beside and not left:
-        return changed, *_ci(checks, heavy)
-    runs = [row for row in head_rows(connection, repo.id, head_sha) if row.kind == "check_run"]
-    named = [derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion) for item in checks]
-    # the displaced runs count like checks of the answer, so they supersede none that GitHub names
-    named += derive.newest(row for row in runs if row.github_id in left)
-    return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named)
+    beside = apart - keys.keys()
+    runs = head_rows(connection, repo.id, head_sha) if beside or displaced else []
+    # these runs count like checks of the answer, so they supersede none that is left of it
+    standing = _standing([row for row in runs if row.kind == "check_run" and row.github_id in displaced], ran, now)
+    _at_once(
+        connection,
+        repo.id,
+        head_sha,
+        {run: (names[run], times[run][1]) for run in keys.keys() - outrun - apart}
+        | {
+            row[6]: (row[3], row[10])
+            for row, _ in unnamed
+            if row[5] in derive.SUCCESS or row[6] in {item.github_id for item in standing}
+        },
+    )
+    if not beside and not displaced:
+        return changed, *_ci(checks, heavy), False
+    named = [
+        derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion)
+        for item in checks
+        if item.kind != "check_run" or item.github_id not in outrun
+    ] + standing
+    return (
+        changed,
+        *rollup([row for row in runs if row.kind == "check_run" and row.github_id in beside], heavy, named),
+        None in ended.values(),
+    )
+
+
+def _standing(rows: Sequence[derive.CheckRow], ran: Sequence[Any], now: datetime) -> list[derive.CheckRow]:
+    """The displaced `rows` that count: each but one that a newer run of the name among them supersedes. A read that
+    asked at `now` or later and wrote both (`ran`, with one `read_at`) counted both, so there neither supersedes the
+    other."""
+    at = {row[6]: row[10] for row in ran}
+    return [
+        row
+        for row in rows
+        if not any(
+            derive.superseded_by(row, other) and not at[row.github_id] == at[other.github_id] >= now for other in rows
+        )
+    ]
+
+
+_AT_ONCE = (
+    "WITH counted AS (SELECT id, name, read_at FROM hub.core_check WHERE repo_id = %(repo)s AND head_sha = %(sha)s"
+    " AND kind = 'check_run' AND name = ANY(%(names)s) AND github_id = ANY(%(runs)s::bigint[])"
+    " AND NOT starts_with(workflow, %(apart)s))"
+    " UPDATE hub.core_check k SET read_at = m.at"
+    " FROM counted c JOIN (SELECT name, max(read_at) AS at FROM counted GROUP BY name) m ON m.name = c.name"
+    " WHERE k.id = c.id AND c.read_at < m.at"
+)
+
+
+def _at_once(connection: Any, repo_id: UUID, head_sha: str, seen: Mapping[int, tuple[str, datetime]]) -> None:
+    """Give the rows of the runs of each name this read has `seen` beside one another - with their name and `read_at`:
+    the counted ones, and a pass the answer leaves out, which superseded none of them - one `read_at`, where they have
+    several: the newest, since a delivery may have written one after this read asked. It says to a read that asked
+    earlier and is written later that none of them supersedes another (`_outrun`, `_standing`). A run that stands apart
+    supersedes none and keeps its time, which says whether its end came later (`sync.ENDS_APART`)."""
+    times: dict[str, set[datetime]] = {}
+    for name, read_at in seen.values():
+        times.setdefault(name, set()).add(read_at)
+    names = [name for name, several in times.items() if len(several) > 1]
+    if names:
+        asked = {"repo": repo_id, "sha": head_sha, "names": names, "runs": list(seen), "apart": derive.APART}
+        connection.execute(_AT_ONCE, asked)
+
+
+def _outrun(written: Sequence[Any], ran: Sequence[Any], keys: dict[int, tuple[str, str]]) -> set[int]:
+    """Which checks of the answer - `keys`: the workflow and the present name of each run - a newer run of the name
+    supersedes whose row was `written` after GitHub was asked. Each pair of the two is decided for itself: the newer one
+    is of the same workflow or of none that is known, and no read that asked later wrote the rows of both (`ran`, with
+    one `read_at`), since that read counted both."""
+    at_once = {(row[6], row[10]) for row in ran}
+    return {
+        run
+        for run, (workflow, name) in keys.items()
+        if not workflow.startswith(derive.APART)
+        and any(
+            run < row[6] and name == row[3] and row[2] in ("", workflow) and (run, row[10]) not in at_once
+            for row in written
+        )
+    }
 
 
 def _take_out(connection: Any, gone: Sequence[tuple[UUID, int]]) -> None:
@@ -590,11 +665,14 @@ def lock_pulls(connection: Any, repo: Repo, branches: Sequence[Branch]) -> None:
 
 class BranchWritten(NamedTuple):
     """What `write_branch` did: whether its head, CI or a check changed, the open pull requests into it to read again,
-    and whether the branch moved while GitHub was asked, so the answer wrote nothing (`older`)."""
+    whether the branch moved while GitHub was asked, so the answer wrote nothing (`older`), whether the lists belong to
+    another head than before (`listed`), and whether a check waits for the next read (`waits`, `_write_checks`)."""
 
     changed: bool
     outdated: frozenset[int]
     older: bool = False
+    listed: bool = False
+    waits: bool = False
 
 
 def write_branch(
@@ -620,21 +698,25 @@ def write_branch(
     time before the read): facts of a build begun until then may have read the older tip.
 
     `known` is what the hub knew of the branches before GitHub was asked (`tips`). When the row says under its lock
-    that the branch moved since - a delivered push, also a forced one back to an earlier head, or another read's head -
-    and the answer names another head than the row, or no branch, it may be the state before that move: it writes
-    nothing, so it never sets the head back (`BranchWritten.older`; the caller reads the branch again, follow-up of
-    #4731 and #4777). No time decides this: `hub.core_branch.read_at` also moves with every check of the stored head,
-    and after a push whose delivery was lost such checks would have refused each answer that names the new head. An
-    answer that names the stored head writes its checks under their own order (`_write_checks`), and the row's time
-    never goes back. Without `known` nothing is compared."""
+    that the branch moved since - a delivered push, also a forced one back to an earlier head or one that left the
+    kept head and chain as they were (`delivered_pushes`), or another read's head - and the answer names another head
+    than the row, or no branch, it may be the state before that move: it writes nothing, so it never sets the head back
+    (`BranchWritten.older`; the caller reads the branch again, follow-up of #4731, #4777 and #4838). A branch `known`
+    has no entry for was not listed then, and may have been listed again and pushed since: it counts as moved. Beside a
+    hub of the version before the count, which neither counts nor compares it, a push that leaves the head and the
+    chain as they were is missed until the branch is read next (ADR-695; follow-up of #5025). No time
+    decides this: `hub.core_branch.read_at` also moves with every check of the stored head, and after a push whose
+    delivery was lost such checks would have refused each answer that names the new head. An answer that names the
+    stored head writes its checks under their own order (`_write_checks`), and the row's time never goes back. Without
+    `known` nothing is compared."""
     outdated: frozenset[int] = frozenset()
     row = connection.execute(
-        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since FROM hub.core_branch"
+        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, delivered_pushes, lists_sha FROM hub.core_branch"
         " WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
     ).fetchone()
-    before_asking = None if known is None else known.get(branch.name)
-    moved_since = row is not None and before_asking is not None and before_asking != (row[0], row[3], row[4])
+    # a branch `known` lacks was not listed when GitHub was asked: it may have been listed again and pushed since
+    moved_since = row is not None and known is not None and known.get(branch.name) != (row[0], *row[3:6])
     if row is not None and moved_since and row[0] != branch.head_sha:
         return BranchWritten(False, outdated, older=True)
     if branch.head_sha is None:
@@ -644,13 +726,15 @@ def write_branch(
         moved = {"now": written or now, "repo": repo.id, "base": branch.name}
         outdated = frozenset(row[0] for row in connection.execute(BASE_UNKNOWN, moved).fetchall())
         connection.execute(BASE_READ, moved)
-    checks, ci, counts = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
+    checks, ci, counts, waits = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
     connection.execute(
         "UPDATE hub.core_branch SET head_sha = %s, lists_sha = %s, ci = %s, ci_counts = %s,"
         " read_at = GREATEST(read_at, %s) WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
-    return BranchWritten((before or ()) != (branch.head_sha, ci, counts) or checks, outdated)
+    listed = row is not None and row[6] != branch.head_sha
+    changed = (before or ()) != (branch.head_sha, ci, counts) or checks
+    return BranchWritten(changed, outdated, listed=listed, waits=waits)
 
 
 def pushed_sha(connection: Any, repo_id: UUID, branch: str) -> str | None:
@@ -791,7 +875,9 @@ def _stored(records: bool) -> str:
         + _BEHIND
         + " LIMIT 1) IS NULL ELSE false END,"
         " CASE WHEN p.state = 'open' AND s.stopped AND p.ci IN ('failure', 'pending') THEN (SELECT"
-        " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion))" + _COUNTED + ") END"
+        " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion, c.completed_at))"
+        + _COUNTED
+        + ") END"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT ARRAY(SELECT e.name FROM hub.core_pull_facts f"
         f" CROSS JOIN LATERAL jsonb_array_elements_text(f.facts -> '{leftovers.KEY}') e (name)"
         " WHERE p.state = 'open' AND f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
@@ -828,7 +914,10 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
         values[-2] = tuple(values[-2])  # own
         stored = Stored(*values)
         if checks is not None:
-            judged = frozenset(derive.CheckRow(*check) for check in checks)
+            judged = frozenset(
+                derive.CheckRow(kind, workflow, name, run, result, ended and datetime.fromisoformat(ended))
+                for kind, workflow, name, run, result, ended in checks
+            )
             stored = replace(stored, superseded_by=derive.superseding(stored.ci, judged), judged=judged)
         found[pull] = stored
     return found
@@ -840,8 +929,9 @@ class Seen:
     may be the one of that moment, so it is written as current only while the base did not move since (`moved`)."""
 
     branches: dict[str, tuple[Any, ...]]
-    """The listed branches: the kept head, the head the newest delivered push left and since when the chain of the
-    pushes is unbroken. Every move the hub learns of changes one of them, also a forced push back to an earlier head."""
+    """The listed branches: the kept head, the head the newest delivered push left, since when the chain of the pushes
+    is unbroken and how many pushes the hub took. Every move the hub learns of changes one of them, also a forced push
+    back to an earlier head and a push forward to the kept head again."""
     pull: tuple[Any, ...] | None
     """The stored pull request: its base, whether its merge state is current and `changed_at`, one of which every push
     to an unlisted base changes (`handoff._push`); None for one the hub did not know."""
@@ -849,18 +939,19 @@ class Seen:
     def moved(self, now: Seen, base: str) -> bool:
         """Whether the base may have moved between this and `now`, read under the locks of the write. Of an unlisted
         base any change of the pull request counts, and so does one the hub did not know, whose pushes left no trace:
-        the read is repeated, never trusted."""
-        if base in self.branches and base in now.branches:
-            return self.branches[base] != now.branches[base]
+        the read is repeated, never trusted. So is the read of a base listed or unlisted in between: a push after that
+        may have changed only what this did not see (follow-up of #5025)."""
+        if base in self.branches or base in now.branches:
+            return self.branches.get(base) != now.branches.get(base)
         return self.pull is None or self.pull != now.pull
 
 
 def tips(connection: Any, repo: Repo) -> dict[str, tuple[Any, ...]]:
     """What the hub knows of each listed branch now, before a read asks GitHub (`Seen.branches`): the kept head, the
-    head the newest delivered push left and since when the chain of the pushes is unbroken. A check changes none of
-    them (one statement by the unique key of `hub.core_branch`; no lock)."""
+    head the newest delivered push left, since when the chain of the pushes is unbroken and how many pushes the hub
+    took for it. A check changes none of them (one statement by the unique key of `hub.core_branch`; no lock)."""
     rows = connection.execute(
-        "SELECT name, head_sha, pushed_sha, linear_since FROM hub.core_branch"
+        "SELECT name, head_sha, pushed_sha, linear_since, delivered_pushes FROM hub.core_branch"
         " WHERE repo_id = %s AND unlisted_at IS NULL",
         (repo.id,),
     ).fetchall()
@@ -973,13 +1064,15 @@ def runs(
 class Written:
     """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, whether the
     pull request is new, ended or open again (`moved`), and the CI it stored (None when it wrote nothing); and whether a
-    delivery wrote the row after the read began, so the read wrote nothing and must be read again (`refused`)."""
+    delivery wrote the row after the read began, so the read wrote nothing and must be read again (`refused`), or a
+    check waits for the next read (`waits`, `_write_checks`)."""
 
     changed: bool
     pending: bool
     moved: bool = False
     ci: str | None = None
     refused: bool = False
+    waits: bool = False
 
 
 _PULL_COLUMNS = (
@@ -1229,7 +1322,16 @@ def _default_branch(connection: Any, repo: Repo) -> str | None:
     return None if row[0] is None else str(row[0])
 
 
-def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
+def write_pull(
+    connection: Any,
+    repo: Repo,
+    pull: Pull,
+    context: Context,
+    *,
+    cause: str,
+    now: datetime,
+    effects: Effects | None = None,
+) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`), and before it the lock of the head's checks (`lock_head`) and then
@@ -1242,7 +1344,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     author and creation time would count for the new one (follow-up of #4777, to-do 210). The delivery's payload lacks
     fields only a read gives, so that read is `refused` and read again; a read that began at the same time writes. A
     push of the base leaves `read_at`, so it refuses no read. The class counts with the default branch the repository's
-    row has now, not the one of the pass's start (`repo`)."""
+    row has now, not the one of the pass's start (`repo`). A pull request of a measuring run that is new or changed its
+    state or base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the
+    frame that tells it, sent after the commit."""
     lock_head(connection, repo.id, pull.head_sha)
     locks.lock_heads(connection, repo.id)
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
@@ -1262,7 +1366,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         ]
         reviewed = [(comment, review) for comment, review in found if review is not None]
         first, second, model = runs(connection, repo, pull.base, pull.number, reviewed)
-    checks, ci, counts = _write_checks(connection, repo, pull.head_sha, pull.checks, now=now, number=pull.number)
+    checks, ci, counts, waits = _write_checks(connection, repo, pull.head_sha, pull.checks, now=now, number=pull.number)
     facts = derive.Facts(
         state=pull.state,
         draft=pull.draft,
@@ -1356,12 +1460,18 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         reviews = _write_reviews(connection, repo, pull, reviewed, now, classes=context.classes)
         mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     if context.count_contained and contained.moves_count(before, values, linked=linked is not None):
-        contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
+        contained.queue_repo(connection, repo.id, now)  # after the pull request's row and its links
+    if before is None or (before["state"], before["base"]) != (pull.state, pull.base):
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+
+        announced = Effects() if effects is None else effects
+        # last: it holds the row of the setting
+        renewal.moved(connection, repo.org_id, repo.id, pull.number, now, effects=announced)
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     # an answer the base moved under is asked again like one GitHub still computes
     unanswered = mergeable_unanswered(pull) or (moved and pull.state == "open")
     another_state = before is None or before["state"] != pull.state
-    return Written(answered or checks or reviews, unanswered, moved=another_state, ci=ci)
+    return Written(answered or checks or reviews, unanswered, moved=another_state, ci=ci, waits=waits)
 
 
 _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})
