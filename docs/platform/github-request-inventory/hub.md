@@ -153,6 +153,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   It also asks for the workflow runs (H-24) of a head with a skipped check run where the lifecycle names no workflow, which such a build did not ask before.
   In such a repository `warm` then also asks for them ahead for the next head built there and its merge commit, whether or not that one has a skipped check run.
 - Amended on 2027-01-01: #5140 lets `cicontrol.links` ask for the merge base of the head as well (H-129, role `reader`, operation `measuring.source`) and for the download link of that commit (H-114); no new caller and no new exit.
+  While GitHub names no merge base, each pass of 3 s asks once more per head, until the check leaves its device after `sources.GIVE_UP`.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
@@ -677,7 +678,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-126 | 2 per commit of a base or default branch, 1 per head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
 | H-127 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
 | H-128 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
-| H-129 | Mostly one per head of `light.PLATFORM` the hub checks, one more per 2 min a check waits for the claim of its device; one per pass of 3 s while GitHub names no merge base, until the check leaves its device (`sources.GIVE_UP`) |
+| H-129 | Mostly one per head of `light.PLATFORM` the hub checks, one more per 2 min a check waits for the claim of its device |
 
 Notes to the formulas:
 
