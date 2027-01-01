@@ -279,6 +279,28 @@ describe('device list', () => {
     );
   });
 
+  it('names the operations of a device that wait for their start, and none for a calm or malformed row', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, {
+      operations_waiting: { count: 57, oldest_seconds: 610, limit_seconds: 120 },
+    });
+    devices[1] = hubRow(w.others.dev2.id, {
+      operations_waiting: { count: 0, oldest_seconds: null, limit_seconds: 120 },
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    const badge = 'devices.item.operations-waiting';
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId(badge)).toBeVisible());
+    expect(within(item(w.others.dev1.id)).getByTestId(badge)).toHaveTextContent(
+      /^Operations waiting57 wait for their start, the oldest for 10 minutes$/,
+    );
+    expect(within(item(w.others.dev2.id)).queryByTestId(badge)).toBeNull();
+    const i18n = createI18n('de');
+    expect(i18n.t('device-card.operations-waiting')).toBe('Operationen warten');
+    expect(i18n.t('device-card.operations-waiting.detail', { count: '57', minutes: '10' })).toBe(
+      '57 warten auf ihren Start, die älteste seit 10 Minuten',
+    );
+  });
+
   it('names the minimum runner version in German', () => {
     const i18n = createI18n('de');
     expect(i18n.t('device-card.runner-below')).toBe('Veraltet');

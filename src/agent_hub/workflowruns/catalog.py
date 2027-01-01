@@ -10,7 +10,8 @@ changed only by a pull request, and the hard deny, an assertion of its own that 
 
 No heavy suite is an entry, on any branch, and none may become one: heavy suites never run as a check of the CI, neither
 by themselves nor on an order (ADR-4554; `tests/platform/test_workflow_run_catalog.py` fails on one). Their runs happen
-in test VMs: the hub's measuring run of `develop` and `scripts/due_tests.py run`.
+in test VMs: the hub's measuring run of `develop` and `scripts/due_tests.py run`. `HEAVY` names the files that ran them
+before, per repository: a session re-runs none of their old runs either.
 
 A re-run follows the same list, because the deny reads a file name only: `agent-core-dev.yaml` deploys and carries none
 of its words, so a run of a workflow that is no entry is never re-run. A re-run keeps the inputs of its run, which the
@@ -74,12 +75,60 @@ WORKFLOWS: Mapping[str, tuple[Workflow, ...]] = MappingProxyType(
     }
 )
 """The reviewed list per repository (lower case)."""
+HEAVY: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "dfxswiss/agent": frozenset(
+            {
+                "due-tests.yml",
+                "heavy-results.yml",
+                "platform-guest-linux.yml",
+                "platform-hub-volume.yml",
+                "platform-runner.yml",
+                "platform-web-e2e.yml",
+                "platform-web.yml",
+                "test.yml",
+            }
+        ),
+        "dfxswiss/app": frozenset(
+            {
+                "codeql.yml",
+                "full-stack-e2e.yml",
+                "handbook-check.yaml",
+                "pr-review-bot.yml",
+                "visual-update.yml",
+                "visual.yml",
+            }
+        ),
+        "dfxswiss/backend": frozenset(
+            {
+                "api-main.yaml",
+                "api-suite.yaml",
+                "codeql.yml",
+                "handbook-check.yaml",
+                "handbook-spar-deploy.yaml",
+                "live-e2e.yml",
+                "pr-review-bot.yml",
+            }
+        ),
+        "dfxswiss/front-api": frozenset({"db-routes-pg.yml"}),
+        "dfxswiss/wallet-api": frozenset({"wallet-api-heavy.yml"}),
+    }
+)
+"""The workflow files of each repository (lower case) that ran heavy work in the CI. Every repository removed them, and
+their old runs stay at GitHub, where a re-run would start the heavy work again: a session's `github.rerun` of one is
+refused, on every branch (`agent_hub.operations.rerun`, ADR-3800, amendment of 2026-12-31). The files are named per
+repository, because the same name is a light check elsewhere (`test.yml` of `DFXswiss/front-api`)."""
 
 
 def denied(name: str) -> bool:
     """Whether the hard deny (`DENY`) holds the workflow file `name`, whatever the list says; a session's re-run asks it
     of the branch too (`agent_hub.operations.rerun`)."""
     return DENY.search(name) is not None
+
+
+def heavy(repo: str, name: str | None) -> bool:
+    """Whether the workflow file `name` of `repo` (its name in any case) ran heavy work in the CI (`HEAVY`)."""
+    return name in HEAVY.get(repo.lower(), frozenset())
 
 
 def of_repo(repo: str, listed: Mapping[str, tuple[Workflow, ...]] | None = None) -> tuple[Workflow, ...]:

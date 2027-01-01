@@ -434,11 +434,63 @@ describe('the list pages of the billing', () => {
     const prefix = `billing.list.${list}`;
     const rows = () => screen.getByTestId(`${prefix}.rows`);
     await waitFor(() => expect(rows().dataset.total).toBe('50'));
-    // no order is made here of the pages read so far (KONZEPT E-101)
-    expect(screen.queryByTestId(`${prefix}.sort`)).toBeNull();
+    // no order is made here of the pages read so far (KONZEPT E-101): only the lists by time offer one, the hub's
+    const timed = list === 'credits' || list === 'days';
+    expect(screen.queryByTestId(`${prefix}.sort`) !== null).toBe(timed);
+    const asked = t.client.of(`GET /v1/orgs/${t.org}/billing`).map((call) => call.target);
+    expect(asked.every((target) => target.includes('sort=newest') === timed)).toBe(true);
     if (find === null) return;
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: find } });
     await waitFor(() => expect(rows().dataset.total).toBe('1'));
+  });
+
+  it('reads the days, the credits and the market prices oldest first from the hub, page by page', async () => {
+    const t = await credWorld();
+    const day = (at: number) => ({ day: `day-${at}`, ...totals });
+    const credit = (at: number) => ({
+      at: T,
+      kind: 'grant',
+      amount_micro_usd: 1e6,
+      balance_micro_usd: at,
+      reason: `r${at}`,
+    });
+    const price = (at: number) => ({ ...vcpu(at), source: { ...vcpu(at).source, product: `Q${at}` } });
+    /** Three rows, two on the first page of each order. */
+    const answer = (target: string, make: (at: number) => unknown) => {
+      const query = new URL(target, 'http://hub.invalid').searchParams;
+      const order = query.get('sort') === 'oldest' ? [1, 2, 3] : [3, 2, 1];
+      const first = query.get('before') === null;
+      return {
+        rows: (first ? order.slice(0, 2) : order.slice(2)).map(make),
+        next_before: first ? `c-${query.get('sort')}` : null,
+      };
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, (_body, target) => {
+      const part = new URL(target, 'http://hub.invalid').searchParams.get('part')!;
+      const { rows, next_before } = answer(target, part === 'days' ? day : credit);
+      return { currency: 'USD', part, [part]: rows, next_before, total: 3 };
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/market-prices`, (_body, target) => {
+      const { rows, next_before } = answer(target, price);
+      return { ...market(1), prices: rows, next_before, total: 3 };
+    });
+    for (const [list, word] of [
+      ['days', /day-(\d)/g],
+      ['credits', /r(\d)(?!\d)/g],
+      ['market-prices', /Q(\d)/g],
+    ] as const) {
+      open(t, list);
+      const prefix = `billing.list.${list}`;
+      const order = () =>
+        [...(screen.queryByTestId(`${prefix}.rows`)?.textContent ?? '').matchAll(word)].map((found) => found[1]);
+      await waitFor(() => expect(order()).toEqual(['3', '2']));
+      fireEvent.change(screen.getByTestId(`${prefix}.sort`), { target: { value: 'oldest' } });
+      await waitFor(() => expect(order()).toEqual(['1', '2']));
+      readOn(`${prefix}.rows`);
+      await waitFor(() => expect(order()).toEqual(['1', '2', '3']));
+      expect(t.client.calls.at(-1)!.target).toContain('before=c-oldest');
+      cleanup();
+    }
   });
 
   it('names the reader "you" and an unknown person neutrally, never by an ID, and finds them by that', async () => {

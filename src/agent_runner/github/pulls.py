@@ -32,7 +32,7 @@ the same head and base ends the operation with it and `existing:true` (the pipel
 checks). A `422` because such a pull request was opened meanwhile is answered the same way; an unknown head or base is
 `not_found`; other refusals are `upstream_error`. An identity that may only read the repository opens the pull request
 from its fork when the fork holds `head` (the pre-check's `fork`, HOT-33): `head` is then `<fork owner>:<head>` and the
-result names the fork (`fork`).
+result names the fork (`fork`) and what will not run for it (`fork_notice`, `fork.notice`).
 
 The page line (PR-2279): when the hub answered the registration with the address of the pull request's page without
 its number (`pull_page`, kept with the checks), the creation writes the text a second time, with the address first, as
@@ -68,7 +68,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import app, hubpull, merge, mirror, ops, pull_page, pullbatch, pullquery
+from agent_runner.github import app, fork, hubpull, merge, mirror, ops, pull_page, pullbatch, pullquery
 from agent_runner.github.client import GitHubClient, GitHubError, ReadyRefused, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -532,7 +532,7 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     routed = ctx.data.get("fork")
     forked: dict[str, str] = {}
     if isinstance(routed, dict):  # the head is a branch of the identity's fork (HOT-33)
-        head, forked = str(routed["head"]), {"fork": ops.text(routed["repo"], ops.REPO_RE)}
+        head, forked = str(routed["head"]), fork.notice(repo, ops.text(routed["repo"], ops.REPO_RE))
     existing = await _open_pull(ctx, client, repo, head, base, posted=ctx.attempt > 1)  # a lost answer of attempt 1
     if existing is not None:
         return {**existing, **forked}

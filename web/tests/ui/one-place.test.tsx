@@ -39,6 +39,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the linked pull requests of a task: "Show all {n}" of its tab "Pull requests"',
   '/o/:org/t/:task/ci': 'the full list of the runs of the checks of a task: "Show all" of its tab "CI"',
   '/o/:org/t/:task/ci/checks': 'the full list of the checks of one of these runs: "Show all" of the run',
+  '/o/:org/t/:task/ci/waiting': 'the full list of the checks of a task that wait for a device: "Show all" of its tab',
   '/o/:org/t/:task/links': 'the full list of the links of a task, below its task page: "Show all {n}" of its links',
   '/o/:org/t/:task/fields': 'the full list of the custom fields of a task, below its task page: "Show all" of them',
   '/o/:org/t/:task/labels': 'the full list of the labels of a task, below its task page: "Show all" of its labels',
@@ -772,8 +773,10 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
   ],
   // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their two list pages;
-  // the page itself builds the addresses of these lists from its own, and `parts.tsx` holds the address
+  // the page itself builds the addresses of these lists from its own, and `parts.tsx` holds the address; the notice of
+  // a run that stands still opens it as well
   '/o/:org/repos/measuring': [
+    'src/ui/screens/notifications/useOpen.ts',
     'src/ui/screens/repos/AllMeasuringScreen.tsx',
     'src/ui/screens/repos/AllNightsScreen.tsx',
     'src/ui/screens/repos/MeasuringScreen.tsx',
@@ -929,6 +932,9 @@ const SHOWN = '/o/:org?show=';
 const LIST_ROUTES: Readonly<Record<string, string>> = {
   '/o/:org/audit': 'src/ui/screens/audit/AuditScreen.tsx',
   '/o/:org/workgroups': 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
+  // every alert rule of the platform with its state (ADR-4754)
+  '/platform/alerts': 'src/ui/screens/platform-alerts/PlatformAlertsScreen.tsx',
+  '/platform/operations/sources': 'src/ui/screens/platform-ops-sources/PlatformOpsSourcesScreen.tsx',
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
@@ -1177,6 +1183,7 @@ const SUB_PAGES: Readonly<
   // every run of the platform's own checks and every check of one run (ADR-691): the tab "CI" shows the first ten
   '/o/:org/t/:task/ci': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
   '/o/:org/t/:task/ci/checks': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
+  '/o/:org/t/:task/ci/waiting': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
   // the action record of a session's browser: the tab "Browser" of the session shows the newest ten; its address lies
   // below the task of the session, its way back leads to that tab
   '/o/:org/t/:task/sessions/:session/record': {

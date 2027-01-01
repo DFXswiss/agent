@@ -12,7 +12,7 @@ The commit names no author, so GitHub makes it the App's and signs it; one GitHu
 branch. `write` reads before each step, so a pass that broke off is taken up by the next one: a commit without its
 branch is unreachable, a branch at the commit the hub kept for this run (`Proposal`) gets no second one while the run
 would write the same, and a branch without its pull request gets it. `finish` ends the refresh of an open pull request
-that broke off, from what the hub kept, and reads nothing at GitHub (E-93).
+that broke off, or sends its text once more (`publish`), from what the hub kept, and reads nothing at GitHub (E-93).
 """
 
 from __future__ import annotations
@@ -66,10 +66,11 @@ class Standing:
 
 @dataclass(frozen=True)
 class Written:
-    """What GitHub has now: the commit and the pull request."""
+    """What GitHub has now: the commit, the pull request and its text."""
 
     commit: str
     number: int
+    text: str
 
 
 Text = Callable[[Mapping[str, tuple[str, ...]], Sequence[Change]], tuple[str, str]]
@@ -155,13 +156,13 @@ class Repository:
         commit = self._commit(standing, tree, proposal, body)
         if proposal.refreshes is not None:
             self.finish(proposal.refreshes, commit, title, body)
-            return Written(commit, proposal.refreshes)
+            return Written(commit, proposal.refreshes, body)
         said = {"title": title, "body": body}
         if standing.number is not None:
             self._ask("pull", "PATCH", f"pulls/{standing.number}", json=said)
-            return Written(commit, standing.number)
+            return Written(commit, standing.number, body)
         opened = self._ask("pull", "POST", "pulls", json={**said, "head": BRANCH, "base": BASE, "draft": False})
-        return Written(commit, int(opened["number"]))
+        return Written(commit, int(opened["number"]), body)
 
     def finish(self, number: int, commit: str, title: str, body: str) -> None:
         """Bring the branch to `commit`, a commit of the hub's own that follows its head or is it already, and then

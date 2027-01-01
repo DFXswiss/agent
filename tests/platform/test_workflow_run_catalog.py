@@ -16,6 +16,8 @@ import pytest
 import yaml
 
 from agent_hub.coordinator import light
+from agent_hub.device.features import RERUN_HEAVY
+from agent_hub.operations import rerun
 from agent_hub.prflow import live
 from agent_hub.workflowruns import catalog, slots, store
 from agent_hub.workflowruns.target import Repository
@@ -70,6 +72,64 @@ def test_no_entry_starts_or_repeats_a_heavy_suite() -> None:
 def test_a_removed_heavy_workflow_on_the_list_again_is_found(file: str) -> None:
     assert heavy(AGENT, catalog.Workflow(file, catalog.ARTEFACT, catalog.LEADS, catalog.LEADS))
     assert catalog.find(AGENT, file) is None
+
+
+HEAVY = sorted((repo, file) for repo, files in catalog.HEAVY.items() for file in files)
+
+
+def run_of(repo: str, file: str | None, **changes: Any) -> rerun.RerunFacts:
+    """The facts of a run of the task's own pull request."""
+    named = {"repo": repo, "run_id": 1, "own": True, "fork": False, "event": "pull_request", "branch": "feature"}
+    return rerun.RerunFacts.model_validate(named | {"workflow": file} | changes)
+
+
+def decided(facts: rerun.RerunFacts) -> str | None:
+    """The hub's decision on the facts alone: a connection that is used fails."""
+    nothing: Any = None
+    return rerun.decide(nothing, rerun.TYPE, facts, org=None)
+
+
+def test_the_heavy_files_of_this_repository_are_those_it_removed() -> None:
+    assert catalog.HEAVY[AGENT] == rule.HEAVY_REMOVED
+
+
+@pytest.mark.parametrize(("repo", "file"), HEAVY)
+def test_a_session_re_runs_no_heavy_run(repo: str, file: str) -> None:
+    """Of its own pull request, of another one, of an old run on a lead branch and of a run GitHub names no branch of,
+    with the repository in any case (ADR-3800, amendment of 2026-12-31). The decision reads no database."""
+    assert repo == repo.lower()
+    assert catalog.find(repo, file) is None
+    for name in (repo, repo.upper()):
+        assert decided(run_of(name, file)) == rerun.HEAVY_WORKFLOW
+        for branch in (*catalog.LEADS, None):
+            for own in (True, False):
+                facts = run_of(name, file, own=own, event="workflow_dispatch", branch=branch)
+                assert decided(facts) == rerun.HEAVY_WORKFLOW
+
+
+@pytest.mark.parametrize(
+    ("repo", "file"),
+    [
+        *sorted(pairs(catalog.LIGHT, catalog.ARTEFACT)),
+        ("dfxswiss/front-api", "test.yml"),  # the name of a heavy workflow of this repository
+        ("dfxswiss/wallet-api", "wallet-api-ci.yml"),
+        ("dfxswiss/backend", "api-pr.yaml"),
+        ("octo-org/hello", "visual.yml"),
+        ("dfxswiss/app", None),
+    ],
+)
+def test_a_session_re_runs_the_light_runs_of_its_pull_request(repo: str, file: str | None) -> None:
+    assert not catalog.heavy(repo, file)
+    assert decided(run_of(repo, file)) is None
+
+
+def test_only_a_device_that_reads_the_reason_of_a_heavy_run_gets_it() -> None:
+    refused = ("rejected", rerun.CODE)
+    named = {rerun.FIELD: {"refused": rerun.HEAVY_WORKFLOW}}
+    assert rerun.answered(rerun.HEAVY_WORKFLOW, refused, features={RERUN_HEAVY}) == named
+    assert rerun.answered(rerun.HEAVY_WORKFLOW, refused, features=()) == {}
+    assert rerun.answered(rerun.HEAVY_WORKFLOW, ("accepted", None), features={RERUN_HEAVY}) == {}
+    assert rerun.answered(rerun.TAG, refused, features=()) == {rerun.FIELD: {"refused": rerun.TAG}}
 
 
 def test_the_workflows_are_those_a_session_may_start() -> None:

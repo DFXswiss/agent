@@ -121,6 +121,7 @@ PASSING: dict[str, Any] = {
     "changes_requested": False,
     "criteria": True,
     "protected": False,
+    "rules_files": "none",
     "approvals": 0,
     "named_checks": "none",
     "head_at": "2026-11-21T10:00:00.000Z",
@@ -134,6 +135,11 @@ PASSING: dict[str, Any] = {
     "red_checks": False,
 }
 """Every condition holds, in a class (ADR-1276: only a head in a class merges, whatever wants the link)."""
+READ: dict[str, Any] = {
+    "ready_hold": {"state": "none", "holder": None, "else": "none", "ready": None},
+    "review2_model_read": True,
+}
+"""What the hub's Ready rule reads besides: no person holds the draft, and the approval policy loaded."""
 UNCLASSED: dict[str, Any] = {name: value for name, value in PASSING.items() if name != "change_class"}
 """The facts of a runner before the classes: no `change_class`, so in no class."""
 FLAGS = {
@@ -719,7 +725,7 @@ def test_off_on_the_pull_request_wins_over_the_mode_and_the_class(checkpoints: C
         ({"protected": True}, None, "protected_path"),
         ({"fork": True}, None, "fork"),
         ({"open": False}, None, "closed"),
-        ({"draft": True, "review2": "missing"}, None, "draft"),  # a finished draft is marked ready instead (Ready)
+        ({"draft": True, "review2": "missing"}, None, "review2"),  # a finished draft is marked ready instead (Ready)
         ({"draft_hold": "unavailable"}, None, "draft_hold"),
         ({"checks": "failure"}, None, "checks"),
         ({"checks": "pending"}, None, "checks"),
@@ -1621,6 +1627,23 @@ CLASSED = store.State("merging", None, HEAD, FACTS, MERGING.attempt, classed=Tru
 
 
 @pytest.mark.parametrize(
+    ("reason", "stopped", "expected"),
+    [
+        ("superseded", False, ("outdated", None)),  # it gave way to the merge a person asked for
+        ("superseded", True, ("refused", "rights_denied")),  # a person had cancelled it before their own merge
+        ("cancelled", False, ("refused", "rights_denied")),  # a person cancelled it
+    ],
+)
+def test_only_a_request_that_gave_way_refuses_nothing(reason: str, stopped: bool, expected: tuple[Any, ...]) -> None:
+    """ADR-1660 section 4: a cancelled request of the hub refuses its head only where a person cancelled that one."""
+    nothing: Any = None  # no statement: the report read the request before
+    known: Any = (MERGING.attempt, "cancelled", reason, stopped)
+    found = store._executed(nothing, a_link(MERGING), MERGING, gone=False, known=known)
+    assert found is not None
+    assert (found.outcome, found.code) == expected
+
+
+@pytest.mark.parametrize(
     ("state", "changes", "expected"),
     [
         (MERGING, {}, (True, True, True, ("merging", None))),
@@ -2143,10 +2166,10 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
         recorded.append((number, head_key))
         return readying.RECORDED
 
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
-    draft = facts(
-        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
-    )
+    unchecked = {"checks": "none", "light_missing": True, "guard": "missing", "guard_source": "approval"}
+    draft = facts(draft=True, mergeable=False, **unchecked, **READ)
     [first] = full(checkpoints, merge_item(draft))
     assert (first["state"], first["reason"], first["attempt"], first["dispatch"]) == ("waiting", "draft", None, None)
     assert first["ready"] is None
@@ -2194,10 +2217,10 @@ def test_a_ready_the_hub_cannot_record_is_forgotten_and_wanted_again(
         asked.append(number)
         return outcome
 
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
-    draft = facts(
-        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
-    )
+    unchecked = {"checks": "none", "light_missing": True, "guard": "missing", "guard_source": "approval"}
+    draft = facts(draft=True, mergeable=False, **unchecked, **READ)
     [first] = full(checkpoints, merge_item(draft))
     assert (first["reason"], first["ready"]) == ("draft", None)
     assert first["tell"] is None or first["tell"]["event"] != "readied"
@@ -2274,29 +2297,33 @@ def test_a_runner_from_gate_work_keeps_its_ready_order(
 
 
 @pytest.mark.parametrize(
-    "changes",
+    ("changes", "holds"),
     [
-        {"review1": "defects"},  # Review 1 found defects
-        {"review2": "defects"},  # Review 2 found defects
-        {"review2": "missing"},
-        {"draft_hold": "held"},  # a person holds the draft
-        {"draft_hold": "pending"},
-        {"draft_hold": "unavailable"},
-        {"checks": "failure", "red_checks": True},  # a red check
-        {"red_checks": ...},  # absent: a device that does not tell red checks from the verdicts on A38
-        {"protected": True},  # a protected path stays with a person
-        {"head_release": True},  # a release
-        {"fork": True},
-        {"changes_requested": True},
-        {"wording": False},
+        ({"review1": "defects"}, "review1"),  # Review 1 found defects
+        ({"review2": "defects"}, "review2"),  # Review 2 found defects
+        ({"review2": "missing"}, "review2"),
+        ({"draft_hold": "held"}, "draft_hold"),  # a person holds the draft
+        ({"draft_hold": "pending"}, "draft_hold"),
+        ({"draft_hold": "unavailable"}, "ready_unread"),  # nobody knows whether a person holds it
+        ({"checks": "failure", "red_checks": True}, "checks"),  # a red check
+        ({"red_checks": ...}, "checks"),  # absent: a device that does not tell red checks from the verdicts on A38
+        ({"protected": True}, "protected_path"),  # a protected path stays with a person
+        ({"head_release": True}, "release_base"),  # a release
+        ({"fork": True}, "fork"),
+        ({"changes_requested": True}, "changes_requested"),
+        ({"wording": False}, "pr_text"),
     ],
 )
-def test_a_draft_that_is_not_finished_is_never_marked_ready(checkpoints: Checkpoints, changes: dict[str, Any]) -> None:
+def test_a_draft_that_is_not_finished_is_never_marked_ready_and_names_what_holds_it(
+    checkpoints: Checkpoints, changes: dict[str, Any], holds: str
+) -> None:
+    """Red before 2026-12-31 for the reason alone: every one of them showed `draft`."""
     by_default(checkpoints)
     draft = {key: value for key, value in facts(draft=True, **changes).items() if value is not ...}
     [found] = full(checkpoints, merge_item(draft))
-    assert (found["reason"], found["ready"]) == ("draft", None)
-    assert ("readied", "draft", None) not in events(checkpoints)
+    assert (found["reason"], found["ready"]) == (holds, None)
+    assert shown(checkpoints)["reason"] == holds
+    assert events(checkpoints) == [("waiting", holds, None)]
 
 
 def test_the_light_checks_are_started_for_a_new_head_and_never_for_a_red_one(checkpoints: Checkpoints) -> None:

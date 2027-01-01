@@ -192,6 +192,68 @@ def test_review_1_is_ordered_retried_once_and_then_asked() -> None:
     assert step(facts(), delivered(asked), timedelta(days=1)) == delivered(asked)  # asked: waits for a person
 
 
+def test_a_state_nobody_can_read_goes_on_as_the_wait_for_a_review_that_may_run() -> None:
+    """`machine.rebuilt` (ADR-1417, addendum "One failing pull request stops no other")."""
+    stored = delivered(replace(step(facts(), State()), rounds=3, closed_head=True, conflict_given=True)).json(NOW)
+    broken = {key: value for key, value in stored.items() if key != "since"} | {"carry": "no list of runs"}
+    found = machine.rebuilt(broken, facts(), NOW)
+    assert (found.step, found.order, found.tries, found.since) == ("review_1", None, 1, NOW)
+    assert (found.rounds, found.closed_head, found.conflict_given, found.carry) == (3, True, True, ())
+    assert State.of(found.json(NOW)) == found
+    assert step(facts(), found, timedelta(hours=1)).order is None  # the hub does not know that no review runs
+    again = step(facts(), found, machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.tries) == ("review_1", 2)
+    # a result the hub holds moves it on: Review 2 may be running then
+    second = machine.rebuilt(broken, facts(review1=clean(1)), NOW)
+    assert (second.step, second.order) == ("review_2", None)
+    # another head: nothing of the head before counts for it
+    other = machine.rebuilt(broken, facts(head=OTHER), NOW)
+    assert (other.head, other.closed_head, other.conflict_given, other.rounds) == (OTHER, False, False, 3)
+    assert machine.rebuilt(broken, None, NOW) == State()
+    assert machine.rebuilt({}, facts(), NOW).step == "review_1"
+    assert step(facts(open=False), found).step == "closed"
+
+
+def test_a_closing_job_no_session_got_comes_again_after_a_state_nobody_can_read() -> None:
+    """`machine.rebuilt` drops the job, so the head must not count as closed: red before, it became `done` and nobody
+    was told to close it. A job a session got closes the head, and an undelivered job of another kind changes nothing
+    of it."""
+    reviewed = facts(review1=clean(1), review2=clean(2), ci="success")
+    closing = step(reviewed, State())
+    assert closing.order is not None
+    assert (closing.order.kind, closing.closed_head) == (machine.CLOSING, True)
+
+    def rebuilt(state: State) -> State:
+        value = {key: item for key, item in state.json(NOW).items() if key != "since"}
+        return machine.rebuilt(value, reviewed, NOW)
+
+    lost = rebuilt(closing)
+    assert (lost.order, lost.closed_head) == (None, False)
+    again = step(reviewed, lost)
+    assert again.order is not None
+    assert (again.order.kind, again.closed_head) == (machine.CLOSING, True)
+    assert rebuilt(delivered(closing)).closed_head
+    asked = replace(closing, order=replace(closing.order, kind=machine.ASK, reason=machine.NOT_MERGED))
+    assert rebuilt(asked).closed_head
+
+
+def test_a_closing_job_that_comes_again_gives_the_hub_no_second_closing_comment() -> None:
+    """The hub's own writes of the head are taken over with the rebuilt state (`machine._REBUILT_OF_HEAD`); where they
+    do not read, the closing job of the hub's own comment does not come again."""
+    reviewed = facts(review1=clean(1), review2=clean(2), ci="success", hub_writes=True)
+    closing = step(reviewed, State())
+    [write] = closing.writes
+    value = {key: item for key, item in closing.json(NOW).items() if key != "since"}
+    again = step(reviewed, machine.rebuilt(value, reviewed, NOW))
+    assert again.order is not None
+    assert (again.order.kind, again.order.hub, again.writes) == (machine.CLOSING, True, (write,))
+    unread = machine.rebuilt({**value, "writes": "no list of writes"}, reviewed, NOW)
+    assert (unread.closed_head, unread.writes) == (True, ())
+    other = machine.rebuilt(value, facts(head=OTHER), NOW)
+    assert (other.closed_head, other.writes) == (False, ())
+
+
 def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
     """The second live test of the mode (2026-12-21): a job the device never confirmed holds the machine only for
     `DELIVERY_BOUND`; then a review comment of its run posted after the job counts as its delivery, else it is
@@ -488,6 +550,41 @@ def test_a_pass_without_facts_never_ends_the_wait_of_a_fork_s_head() -> None:
     assert (again.wait_reason, again.order) == ("fork_head", None)
     moved = step(facts(head="9" * 40), again, late)
     assert (moved.step, moved.head, moved.fork_wait) == ("review_1", "9" * 40, False)  # a new head starts over
+
+
+def test_a_hub_that_leads_names_the_person_once_nobody_started_the_checks_of_a_fork_s_head() -> None:
+    """Gap 25 of docs/platform/coordinator-investigation.md: the wait had no end and named nobody. Only a person may
+    start these checks, so no job comes, however long it lasts, and the head is never closed as if they were green."""
+    fork, second = _on_a_fork(records=True, leads=True), timedelta(seconds=1)
+    named = step(fork, State())
+    assert (named.step, named.wait_reason, named.wait_until) == ("checks", "fork_head", NOW + machine.LIGHT_WAIT)
+    assert step(fork, named, machine.LIGHT_WAIT) == named
+    over = step(fork, named, machine.LIGHT_WAIT + second)
+    assert (over.step, over.wait_reason, over.wait_until) == ("checks", "person_merge", None)
+    assert (over.order, over.fork_wait, over.closed_head, over.since) == (None, True, False, NOW)
+    assert State.of(over.json(NOW)) == over
+    assert step(fork, over, machine.CHECKS_WAIT * 9) == over  # said once, and never asked of a session
+    # without a hub that leads nothing changed
+    alone = step(replace(fork, leads=False), named, machine.LIGHT_WAIT + second)
+    assert (alone.wait_reason, alone.wait_until, alone.order) == ("fork_head", None, None)
+
+
+def test_the_person_named_for_a_fork_s_head_goes_with_the_first_run_of_its_checks() -> None:
+    fork, late = _on_a_fork(records=True, leads=True), machine.LIGHT_WAIT * 2
+    over = step(fork, step(fork, State()), late)
+    assert over.wait_reason == "person_merge"
+    # facts nobody can read name their own reason and prove no run; the time goes on
+    unread = step(replace(fork, wait=("read_throttled", None, ())), over, late)
+    assert (unread.wait_reason, unread.wait_until, unread.fork_wait) == ("read_throttled", None, True)
+    assert step(fork, unread, late).wait_reason == "person_merge"
+    # a run: the wait for its result starts with it, for as long as at every other head
+    running = replace(fork, wait=(machine.CHECKS_PENDING, None, ()))
+    began = step(running, over, late)
+    assert (began.wait_reason, began.since, began.fork_wait) == ("checks_pending", NOW + late, False)
+    assert cast(machine.Order, step(replace(fork, ci="failure"), over, late).order).kind == "fix_checks"
+    assert cast(machine.Order, step(replace(fork, ci="success"), over, late).order).kind == "closing"
+    moved = step(replace(fork, head="9" * 40, review1=None, review2=None), over, late)
+    assert cast(machine.Order, moved.order).kind == "review_1"  # a new head starts over
 
 
 @pytest.mark.parametrize("reason", ["read_throttled", machine.CHECKS_PENDING])

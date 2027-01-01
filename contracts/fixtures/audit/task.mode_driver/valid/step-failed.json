@@ -1,0 +1,7 @@
+{
+  "mode": "coordinator",
+  "step": "review_1",
+  "reason": "step_failed",
+  "error": "QueryCanceled",
+  "number": 41
+}

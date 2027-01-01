@@ -19,7 +19,8 @@ const TOOLS =
   'flex min-w-0 max-w-full flex-wrap items-center gap-2 [&>a]:inline-flex [&>a]:items-center [&>a]:justify-center';
 
 /** The heading with the magnifier at the right end of its line. Below `md` the classes `filter-head` and
- *  `filter-head-tools` (`src/index.css`) keep the tools on the line they have without the button. */
+ *  `filter-head-tools` (`src/index.css`) keep the tools on the line they have without the button, and
+ *  `filter-head-lead` keeps the target of the heading's (i) clear of it. */
 const FILTER_LINE = 'flex min-w-0 max-w-full grow items-center md:gap-4';
 
 export interface PageHeadProps {
@@ -36,6 +37,7 @@ export interface PageHeadProps {
 }
 
 export function PageHead({ title, tools, info, filter, testId = 'calm.page.head' }: PageHeadProps) {
+  const marker = (name: string) => (filter === undefined ? '' : ` ${name}`);
   const heading = (
     <h1 className={info === undefined ? `${PAGE_TITLE} mr-auto` : PAGE_TITLE} data-testid={`${testId}.title`}>
       {title}
@@ -45,12 +47,11 @@ export function PageHead({ title, tools, info, filter, testId = 'calm.page.head'
     info === undefined ? (
       heading
     ) : (
-      <div className="mr-auto flex min-w-0 items-center gap-x-1">
+      <div className={`mr-auto flex min-w-0 items-center gap-x-1${marker('filter-head-lead')}`}>
         {heading}
         {info}
       </div>
     );
-  const marker = (name: string) => (filter === undefined ? '' : ` ${name}`);
   return (
     // the head is 16 px above the first block, as the design's head; the page's gap is 24 px from `md`
     <header

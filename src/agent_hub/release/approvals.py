@@ -173,16 +173,27 @@ UNPARSED_BOUND = 16
 """The most stored signatures of one key the database could not read that an approval reads itself
 (`_used_unparsed`); beyond it the key counts as used, so the work of an approval stays bounded and fails closed
 (follow-up of #4452, point 5 of the second analysis)."""
-_HOLDING = (
-    "SELECT true, not_after FROM hub.release_request WHERE merge_request_id = %(merge)s AND merge_owner"
-    " AND id <> %(release)s UNION ALL SELECT false, not_after FROM hub.release_request"
-    " WHERE merge_request_id = %(merge)s AND NOT merge_owner AND id <> %(release)s"
+_RECORDS = (
+    "SELECT %(merge)s::uuid UNION SELECT o.id FROM hub.merge_request r JOIN hub.merge_request o"
+    " ON o.org_id = r.org_id AND o.repo = r.repo AND o.number = r.number AND o.head_sha = r.head_sha"
+    " AND o.state = 'merged' WHERE r.id = %(merge)s"
 )
-"""Every other release request ordered with the merge request, whether it owns it, and the end of its text: the owner
-by the unique index `release_request_merge` (migration `20261230120000_release_request_refers`), the texts that refer
-to it by the partial index `release_request_refers` (migration `20261230215000_release_request_one_rollout`). Before,
-only the owner was read, so while a second text that referred to the merge was still valid a third one could order the
-rollout once more (follow-up of #4464)."""
+"""The merge request and every `merged` record of the same organization, repository, number and head: the primary key
+and the partial index `merge_request_merged_head`. The rows of earlier hub code may hold two records of one merge
+(ADR-1660 section 4, note 15), and the rollout refers to the oldest one alone (`requests._MERGED_AT`)."""
+_HOLDING = (
+    f"WITH m (id) AS ({_RECORDS}) SELECT q.merge_request_id = %(merge)s, q.not_after FROM m"
+    " JOIN hub.release_request q ON q.merge_request_id = m.id AND q.merge_owner AND q.id <> %(release)s"
+    " UNION ALL SELECT false, q.not_after FROM m"
+    " JOIN hub.release_request q ON q.merge_request_id = m.id AND NOT q.merge_owner AND q.id <> %(release)s"
+)
+"""Every other release request ordered with a record of the merge (`_RECORDS`), whether it owns the merge request, and
+the end of its text: the owners by the unique index `release_request_merge` (migration
+`20261230120000_release_request_refers`), the texts that refer to one by the partial index `release_request_refers`
+(migration `20261230215000_release_request_one_rollout`). Before, only the owner was read, so while a second text that
+referred to the merge was still valid a third one could order the rollout once more (follow-up of #4464); and only
+the texts of the oldest record were read, so where an older hub had left two records, a valid text of the newer one
+did not hold a new rollout (Review 2 of #4614)."""
 
 
 def _used_unparsed(connection: Connection, fingerprint: str, used: bytes) -> bool:
@@ -580,8 +591,8 @@ def _order(
     owned = any(owner for owner, _not_after in holding)
     if (owned and merge[14] != "merged") or any(scope.now < not_after for _owner, not_after in holding):
         # the record of this merge is the order of another release text (`requests._end_proven`,
-        # `requests._MERGED_AT`) that can still be carried out: its merge still decides, or a text that owns it or
-        # refers to it is still valid for the rollout of the merge - one valid approval, one rollout, whatever text asks
+        # `requests._MERGED_AT`) that can still be carried out: its merge still decides, or a text that owns or refers
+        # to a record of the merge is still valid for its rollout - one valid approval, one rollout, whatever text asks
         raise HubError("conflict", detail={"reason": "request_ordered"})
     # a recorded merge whose every ordering text expired: this text refers to that one record without owning it, so a
     # valid text can always roll the merge out, and the merge keeps one record (follow-up of #4452, point 3 of the

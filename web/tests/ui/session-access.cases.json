@@ -27,11 +27,11 @@
   },
   "cases": [
     {
-      "name": "the freest subscription",
-      "chosen": {},
+      "name": "a subscription its free quota decided for",
+      "chosen": { "placements": 2, "rank": 24.153333333333332 },
       "more": { "most_free": true },
       "key": "decision.chosen.most",
-      "text": "Runs on max-01 – 72.5% free, the most of the subscriptions it may use.",
+      "text": "Runs on max-01 – 72.5% free, other sessions counted: 2. No other subscription it may use had more free quota.",
       "wait": null
     },
     {
@@ -39,7 +39,7 @@
       "chosen": { "free_percent": 12, "rank": 12 },
       "more": {},
       "key": "decision.chosen.kept",
-      "text": "Runs on max-01 – 12% free. It keeps the subscription it runs on while that stays usable.",
+      "text": "Runs on max-01 – 12% free, other sessions counted: 0. It keeps the subscription it runs on while that stays usable.",
       "wait": null
     },
     {
@@ -47,15 +47,15 @@
       "chosen": { "free_percent": 12, "rank": 12 },
       "more": { "applied": false },
       "key": "decision.chosen.kept",
-      "text": "Runs on max-01 – 12% free. It keeps the subscription it runs on while that stays usable.",
+      "text": "Runs on max-01 – 12% free, other sessions counted: 0. It keeps the subscription it runs on while that stays usable.",
       "wait": null
     },
     {
-      "name": "the starts in flight decided",
-      "chosen": { "free_percent": 75, "rank": 75 },
-      "more": { "most_free": true, "in_flight": true },
+      "name": "a subscription the counted sessions decided for",
+      "chosen": { "free_percent": 75, "placements": 1, "rank": 37.5 },
+      "more": { "in_flight": true },
       "key": "decision.chosen.flight",
-      "text": "Runs on max-01 – 75% free. Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it.",
+      "text": "Runs on max-01 – 75% free, other sessions counted: 1. Another subscription it may use had no less free quota, but more sessions.",
       "wait": null
     },
     {
@@ -71,7 +71,7 @@
       "chosen": { "source": "shared", "label": null, "free_percent": 55, "rank": 55 },
       "more": { "source": "shared", "most_free": true },
       "key": "decision.chosen.most",
-      "text": "Runs on a subscription of the organization – 55% free, the most of the subscriptions it may use.",
+      "text": "Runs on a subscription of the organization – 55% free, other sessions counted: 0. No other subscription it may use had more free quota.",
       "wait": null
     },
     {

@@ -61,6 +61,11 @@ test.describe('with the switch on', () => {
       // all ranges side by side where the header has the room beside the name, else the button with the chosen one
       await expect(page.getByTestId('home.period.open')).toBeVisible({ visible: width < 1440 });
       await expect(page.getByTestId('home.period.wide')).toBeVisible({ visible: width >= 1440 });
+      if (width >= 1440) continue;
+      // a touch target below `md` (861 px), from there the design's height, as the switcher
+      const box = (await page.getByTestId('home.period.open').boundingBox())!;
+      expect(box.height, `${width} px`).toBe(width < 861 ? 44 : 36);
+      expect(box.width, `${width} px`).toBeGreaterThanOrEqual(44);
     }
     // with the keyboard: directly after the switcher, the arrow keys choose, Escape closes with the focus back
     const button = page.getByTestId('home.period.open');
@@ -77,6 +82,14 @@ test.describe('with the switch on', () => {
     await choosePeriod(page, '90d');
     await expect(page).toHaveURL(/[?&]range=90d(&|$)/);
     await expect(page.getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '90d');
+    // a width that changes the form closes the open ranges, and the focus stays in the control, there and back
+    await button.click();
+    await expect(page.getByTestId('home.period.menu.90d')).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await expect(page.getByTestId('home.period.90d')).toBeFocused();
+    await page.setViewportSize({ width: 820, height: 800 });
+    await expect(button).toBeFocused();
+    await expect(page.getByTestId('home.period.menu')).toHaveCount(0);
   });
 
   test('a desktop of 1280 px without a credit shows every range beside a short name in each language', async ({
@@ -106,6 +119,15 @@ test.describe('with the switch on', () => {
       expect(await headerProblems(page), language).toEqual([]);
       expect(await horizontalOverflow(page), language).toBeNull();
     }
+    // the backdrop of a dialog opened from the switcher covers the period too: a click there does not reach it
+    await page.getByTestId('org-switcher.current').click();
+    await page.getByTestId('org-switcher.create.open').click();
+    await expect(page.getByTestId('org-switcher.create')).toBeVisible();
+    const reached = await page.getByTestId('home.period.24h').evaluate((range) => {
+      const box = range.getBoundingClientRect();
+      return range.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    });
+    expect(reached).toBe(false);
   });
 
   test('beside the credit the period has the form its balance leaves room for, and the bar one line', async ({
@@ -113,23 +135,33 @@ test.describe('with the switch on', () => {
     baseURL,
   }) => {
     await addAuthenticator(page);
-    // the test hub has no billing: its answer for a balance, in front of the page
-    let balance = 0;
-    await page.route('**/v1/orgs/*/billing?*', (route) =>
-      route.fulfill({ json: { balance_micro_usd: balance * 1e6, exhausted: false, billing_active: true } }),
-    );
+    // The test hub has no billing, and the page takes only an answer the hub signed: so the hub's own answer passes the
+    // check of its signature, and the balance of the case goes into it as the page reads it.
+    await page.addInitScript(() => {
+      const parse = JSON.parse;
+      JSON.parse = (...args: Parameters<typeof parse>) => {
+        const body = parse(...args) as { billing_active?: unknown } | null;
+        const balance = sessionStorage.getItem('e2e.balance');
+        if (balance === null || typeof body?.billing_active !== 'boolean') return body;
+        return { ...body, balance_micro_usd: Number(balance) * 1e6, exhausted: false, billing_active: true };
+      };
+    });
     const user = await onboard(page, { origin: baseURL!, name: 'DFX', code: false });
     for (const { language, usd, words, wideAt1280 } of [
-      { language: 'de', usd: 12.34, words: /^Guthaben 12,34\s\$$/, wideAt1280: true },
+      { language: 'de', usd: 12.34, words: /^Guthaben 12,34\s\$$/, wideAt1280: false },
       { language: 'de', usd: 123456.78, words: /^Guthaben 123\.456,78\s\$$/, wideAt1280: false },
-      { language: 'en', usd: 123456.78, words: /^Credit \$123,456\.78$/, wideAt1280: true },
+      { language: 'en', usd: 12.34, words: /^Credit \$12\.34$/, wideAt1280: true },
+      { language: 'en', usd: 123456.78, words: /^Credit \$123,456\.78$/, wideAt1280: false },
     ]) {
-      balance = usd;
+      await page.evaluate((balance) => sessionStorage.setItem('e2e.balance', balance), String(usd));
       await navigateInApp(page, '/settings/preferences');
       await page.getByTestId('settings.language.select').selectOption(language);
       await expect(page.locator('html')).toHaveAttribute('lang', language);
-      // loaded anew, so the header reads this balance
+      // the hub has the language before the page is left: the load below reads it from there
+      await expect(page.getByTestId('settings.language.saved')).toBeVisible();
+      // loaded anew, so the header reads this balance; the load locks the identity, so the user signs in again
       await page.goto(`/o/${user.org}`);
+      await page.getByTestId('login.submit').click();
       await expect(page.getByTestId('credit.badge')).toHaveText(words);
       for (const width of [1440, 1280, 1101, 820, 390, 360]) {
         await page.setViewportSize({ width, height: 800 });

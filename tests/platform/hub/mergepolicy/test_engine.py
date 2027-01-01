@@ -433,6 +433,8 @@ class DecidedPool:
     def answer(self, sql: str) -> tuple[Any, ...] | None:
         if sql in ENGINE_ROWS:
             return self.found
+        if sql == decide._KEPT_VIEW:  # no facts of the base and no stored view
+            return (None, None, None)
         return self.pulled if sql in DECIDE_ROWS else None
 
     @contextmanager
@@ -451,7 +453,10 @@ class DecidedPool:
                 def fetchone() -> tuple[Any, ...] | None:
                     return answer
 
-                return SimpleNamespace(fetchone=fetchone, rowcount=pool.written_rows)
+                def fetchall() -> list[tuple[Any, ...]]:
+                    return []  # no check that did not succeed (`decide._EXCUSED`)
+
+                return SimpleNamespace(fetchone=fetchone, fetchall=fetchall, rowcount=pool.written_rows)
 
         yield Connection()
 
@@ -526,8 +531,9 @@ def test_the_stored_decision_answers_as_the_executors_own_assessment(
         found = decided_assessor(pool, decided=decided).assess(request(base))
         answers.append((found.passes, found.head_sha, found.method, found.reasons, found.blockers))
         assert bool(pool.written()) is decided
-        # the executor's decision runs with `records_decide` on: the read and the guarded write
-        assert {sql for sql, _params in pool.asked} == (
+        # the executor's decision runs with `records_decide` on: the read and the guarded write, beside the checks the
+        # view of the page names
+        assert {sql for sql, _params in pool.asked} - {decide._EXCUSED} == (
             {engine._ROW_RECORDED, decide._ROW_RECORDED, decide._WRITE_GUARDED} if decided else {engine._ROW_RECORDED}
         )
     assert answers[1] == answers[0]
@@ -561,6 +567,18 @@ def test_the_answer_on_kept_facts_names_their_generation() -> None:
         assert decided_assessor(pool, decided=decided).assess(request()).generation == (BUILT, BUILT)
     assert assessor(None).assess(request()).generation is None
     assert assessor(row(clean, failure="moved")).assess(request()).generation is None
+
+
+@pytest.mark.parametrize("first", [None, NOW - timedelta(minutes=5)], ids=["no build yet", "an older build"])
+def test_with_decided_the_generation_is_that_of_the_decisions_own_read(first: Any) -> None:
+    """Review 2 of #4601: a build kept between the executor's first read and the decision's own one is what the
+    decision judges. Before, the answer named the first read's generation: none where no build was kept yet, so it
+    passed and the executor asked nothing about the facts before it wrote, not even where the head was red since."""
+    pool = decided_pool(stored(UNREAD_FACTS))
+    assert pool.found is not None
+    pool.found = (*pool.found[:8], first, first, *pool.found[10:])
+    found = decided_assessor(pool, decided=True).assess(request())
+    assert (found.passes, found.generation) == (True, (BUILT, BUILT))
 
 
 @pytest.mark.parametrize("missing", [8, 9])

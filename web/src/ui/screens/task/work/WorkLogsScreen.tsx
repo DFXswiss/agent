@@ -1,21 +1,22 @@
 // The full list of the work logs of a task (ADR-906 sections 9 and 10; calm pages C4; work package WM-17): route
 // `/o/:org/t/:task/worklogs`, the sub-page of the task page, whose detail column shows the newest logs and "Show all
 // work logs" to here (`TimeField.tsx`). Every log the hub holds - live, voided and replaced alike, nothing is ever
-// removed - newest first (the hub's one order) or by the person's name, which only the client knows and applies to the
-// whole list alone, read in pages of 200 as the list is scrolled, each as the row of the task page with its sealed note and, where allowed, "Correct" and "Void". The notes
-// are read for the rows the windowed list renders, as they come into view (`useNotes`: the newest page of notes once,
-// an older note by its log's ID), so an older log never reads "no note" while one is stored. The search covers the
-// person, the duration and the note of every loaded log: every note the store holds counts, and while a search is on
-// the missing notes of the loaded logs are read as well; how many are still being read, or could not be read, is said
-// above the list, so the search never claims notes it has not read. A void or a correction is applied in place
-// (`useLogPages`): the pages read stay and the changed row keeps the focus. A failed read of a further page is said
-// above the list with "Read again"; a failed first read is said instead of the list. The route belongs to work
-// management (`WORK_ROUTE`).
+// removed - newest or oldest first, both orders the hub's (`useHubView`), or by the person's name, which only the
+// client knows and applies to the whole list alone, read in pages of 200 as the list is scrolled, each as the row of
+// the task page with its sealed note and, where allowed, "Correct" and "Void". The notes are read for the rows the
+// windowed list renders, as they come into view (`useNotes`: the newest page of notes once, an older note by its log's
+// ID), so an older log never reads "no note" while one is stored. The search covers the person, the duration and the
+// note of every loaded log: every note the store holds counts, and while a search is on the missing notes of the loaded
+// logs are read as well; how many are still being read, or could not be read, is said above the list, so the search
+// never claims notes it has not read. A void or a correction is applied in place (`useLogPages`): the pages read stay
+// and the changed row keeps the focus. A failed read of a further page is said above the list with "Read again"; a
+// failed first read is said instead of the list. The route belongs to work management (`WORK_ROUTE`).
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { SEARCH_KEY } from '../../../../core/calm/query';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { formatDuration, mayCorrect, type WorkLog, WORKLOGS_PAGE_MAX } from '../../../../core/work/worklogs';
 import { FullListPage } from '../../../calm/FullListPage';
+import { useHubView } from '../../../calm/useHubView';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
@@ -73,12 +74,13 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
   const task = useTaskWords(row);
   const { state, userId } = useOrgView(row.org_id);
   const directory = useDirectory(row.org_id, state !== null);
-  const { pages, readOn, apply } = useLogPages(row.task_id, WORKLOGS_PAGE_MAX);
+  const hub = useHubView<WorkLog>();
+  const { pages, readOn, apply } = useLogPages(row.task_id, WORKLOGS_PAGE_MAX, true, hub);
   const nameOf = (item: WorkLog) => personName(t, directory, item.user_id);
   const sorts = useListSorts(
     pages.logs,
     logKey,
-    { given: 'newest', name: nameOf },
+    { given: 'newest', name: nameOf, hub: hub.controls.sorts },
     {
       hasMore: pages.next !== null,
       loading: pages.status === 'loading',
@@ -145,6 +147,7 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
         items={pages.logs}
         getKey={logKey}
         sorts={sorts}
+        sortStays
         Row={Row}
         // the search covers what the row says: the person, the duration and the opened note
         text={(item) => {

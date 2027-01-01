@@ -725,14 +725,15 @@ class Chain:
     default_tip: str | None
     compared: Mapping[str, bool | None]
     default_read: bool = True
-    """False when GitHub failed on the default branch, a comparison of it or a part it does not name, or the default
-    branch does not parse (`CHAIN_PARTS`): then `default_branch` and `default_tip` say nothing and every comparison is
-    no answer; only `github_id` counts (`heads.answered` with `default` false, follow-up of #4558)."""
+    """False when the page gives no tip of the default branch beside an error of it or of no part (`CHAIN_PARTS`), or
+    the default branch does not parse: then `default_tip` says nothing, every comparison is no answer and
+    `default_branch` is the name GitHub still gave or None (`heads.answered` with `default` false, follow-up of #4558;
+    follow-up of #4589)."""
 
 
 CHAIN_PARTS = frozenset({None, "defaultBranchRef"})
-"""The parts of `repository` an error must not name for `parse_chain` to read the default branch: the default branch
-with its tip and comparisons, and an error that names no part. GitHub's ID is read on its own (`parse_chain`)."""
+"""The parts of `repository` whose error makes `parse_chain` read the default branch with care: the default branch with
+its tip and comparisons, and an error that names no part. GitHub's ID is read on its own (`parse_chain`)."""
 
 
 def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
@@ -740,9 +741,13 @@ def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
     other parts may fail to parse (a null pull request node beside its error, follow-up of #4526, point S5), as
     `parse_page` reads them; None only when GitHub names an error of the ID or it does not parse: the caller keeps only
     what this proves against the chain (`heads.answered` without `confirm`). The ID is read on its own (follow-up of
-    #4558): where GitHub names an error of the default branch, of one of its comparisons or of no part
-    (`CHAIN_PARTS`), or the default branch does not parse, the chain carries the ID alone (`Chain.default_read` false)
-    and every comparison is no answer, never a confirmation, so another ID on the same page still breaks the chain."""
+    #4558); where the default branch does not parse, the chain carries the ID alone (`Chain.default_read` false).
+    Where GitHub names an error of the default branch, of one of its comparisons or of no part (`CHAIN_PARTS`), the
+    name and the tip it still gave are read apart from it, as `parse_page` reads them (follow-up of #4589): a
+    comparison whose own path the error names is no answer, and every comparison is no answer where the error names
+    the default branch itself or no part; without a tip the chain carries the ID and the name alone
+    (`Chain.default_read` false). So another ID or another default branch on the same page still breaks the chain,
+    and a failure never confirms it."""
     failed = _failed(answer)
     if "databaseId" in failed:
         return None
@@ -751,16 +756,21 @@ def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
         github_id = _id(repository, "databaseId")
     except AnswerInvalid:
         return None
-    unread = Chain(github_id, None, None, dict.fromkeys(bases), default_read=False)
-    if failed & CHAIN_PARTS:
-        return unread
     try:
         default = _get(repository, "defaultBranchRef")
         tip, compared = ancestry(default, bases)
         branch = None if default is None else _name(default, "name")
     except AnswerInvalid:
-        return unread
-    return Chain(github_id, branch, tip, compared)
+        return Chain(github_id, None, None, dict.fromkeys(bases), default_read=False)
+    if not failed & CHAIN_PARTS:
+        return Chain(github_id, branch, tip, compared)
+    if tip is None:
+        return Chain(github_id, branch, None, dict.fromkeys(bases), default_read=False)
+    paths = [issue.path for issue in answer.issues]
+    broad = any(len(path) < 2 or (len(path) == 2 and path[1] == "defaultBranchRef") for path in paths)
+    named = {path[2] for path in paths if len(path) > 2 and path[1] == "defaultBranchRef"}
+    kept = {base: None if broad or f"base{index}" in named else compared[base] for index, base in enumerate(bases)}
+    return Chain(github_id, branch, tip, kept)
 
 
 def parse_page(

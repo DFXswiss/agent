@@ -6,8 +6,16 @@
   "type": "object",
   "properties": {
     "before": {
-      "$ref": "../common.json#/$defs/uuid",
-      "description": "the next_before of the page before: the ID of its last run"
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{40,256}$"
+        }
+      ],
+      "description": "the next_before of the page before: the ID of its last run, with sort oldest the cursor of that order"
     },
     "limit": {
       "type": "string",
@@ -18,6 +26,22 @@
       "type": "string",
       "pattern": "^([1-9]|1[0-9]|20)$",
       "description": "the newest events of each run, 1 to 20, 10 without it"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by the ID of the run, which begins with its time: newest first (the order without it) or the other way round (LISTS-VIEWS-TIMES); before then belongs to this order (any other 400 request_invalid, pointer /before); the events of a run stay newest first"
+    },
+    "waiting_run": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "waiting names the checks of this run alone (CI-WAITS); the runs stay the same"
+    },
+    "waiting_before": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the waiting_next_before of the page of waiting checks before (CI-WAITS)"
     }
   },
   "additionalProperties": false

@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_hub.models import device_state as hub_state
 from agent_runner.billing import pause
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
@@ -405,6 +406,55 @@ def test_a_rate_limited_turn_the_platform_gives_up_fails_the_child_as_before(rig
         assert await found.env.rows("SELECT 1 FROM runner.turn_retry WHERE session_id = %s", child) == []
         answer = await result(found, parent, child)
         assert answer == {"session_id": child, "state": "failed", "finished_at": answer["finished_at"]}
+
+    run(rig, body)
+
+
+def test_a_child_whose_login_was_refused_keeps_its_turn_and_its_waiting_instructions(rig: Rig) -> None:
+    """A renewal revokes the former access token at once: a child whose turn ended on the refused login neither fails
+    nor hands the next instructions to the dead token. They wait until the continued turn has ended."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        waiting = asyncio.ensure_future(instruct(found, parent, child, "A"))
+        await until(lambda: _count(found, child, 2), "instruction A")
+        found.service.env.desired = deciding({"model_fallback": hub_state.fallback()})  # the hub orders it
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error=retry.LOGIN_REFUSED)
+        await settle_turn(found)
+        await asyncio.sleep(0.05)
+        assert ("failed", "agent_exited") not in await found.ops.kit.transitions(child)
+        assert found.pinged == []
+        assert not waiting.done()
+        assert guest(found).registered() == []
+        # the continuation runs on an access that works: its answer is the first instruction's, then A follows
+        continued = retry.prompt_id(child, await failed_at(found, child))
+        await found.state(child, "prompt_accepted", prompt_id=continued)
+        await found.output(child, "Done after all.", "msg_a", turn=2)
+        await turn_ends(found, child)
+        await until(waiting.done, "instruction A handed over")
+        handed = await waiting
+        assert handed.state == "succeeded"
+        assert [prompt_id for _sid, prompt_id, _text, _line in guest(found).registered()] == [handed.id]
+        assert (await rows(found, child))[0].operation_id == first
+
+    run(rig, body)
+
+
+def test_a_child_whose_login_was_refused_fails_as_before_without_the_hubs_schedule(rig: Rig) -> None:
+    """An older hub orders no continuation after a refused login, so the runner makes none (KONZEPT E-76)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, first = await full_child(found)
+        found.service.env.desired = deciding({"model_fallback": {"api": 5}})
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error=retry.LOGIN_REFUSED)
+        await settle_turn(found)
+        assert ("failed", "agent_exited") in await found.ops.kit.transitions(child)
+        await found.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
 
     run(rig, body)
 

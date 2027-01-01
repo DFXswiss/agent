@@ -3,7 +3,7 @@
 The decision is [ADR-695](../../docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-31.
 
 This is an additive contract change (ADR-027 section 3) without a feature switch; the owner asked for none.
-A creation of a core pull request counts for an exemption only for the incarnation of the repository whose pull request it created, not for the pull request of the same number after the repository was replaced under the same name, apart from the gap named under Hub.
+A creation of a core pull request counts for an exemption only for the incarnation of the repository whose pull request it created, not for the pull request of the same number after the repository was replaced under the same name, apart from the gaps named under Hub.
 
 ## Added
 
@@ -22,9 +22,13 @@ No body, code or field of an existing answer changes.
 - `agent_hub.automerge.admins.creation_counts` decides at each decision whether a creation is proven to be that of the present pull request of its number.
   - It is proven by the ID where the mirror holds the pull request (`hub.gh_pull`) with the reader's creation time, and never where the IDs differ; a mirror row with another creation time, such as the old pull request before the next read of the repository, is not compared.
   - Without an ID to compare it is proven only if the hub received the end of the operation (`hub.operation.finished_at`) no earlier than 60 seconds before GitHub created the present pull request, and the mirror holds no pull request of the creation's ID that GitHub created at another time.
-  - One gap stays, no worse than before: a creation decided by the times alone, reported late or within the 60 seconds, still counts for a replacement opened before the report arrived (ADR-695, addendum of 2026-12-31).
   - Without the reader's row of the pull request it is not proven.
   - `admins.CORE` and `agent_hub.automerge.owners` let a proven creation count for an exemption; a row of anybody else, a creation or adoption too, counts against it whatever pull request it names.
+- `agent_hub.automerge.owners` reads the author of a pull request without a proven creation from the mirror's row only when GitHub's creation time in it is the reader's; otherwise the author is unknown and gives no exemption until the next read of the repository.
+- Two gaps stay, each no worse than before (ADR-695, addendum of 2026-12-31).
+  - A creation decided by the times alone, reported late or within the 60 seconds, still counts for a replacement opened before the report arrived.
+  - When the old repository and its replacement opened the number in the same second, the old mirror's row passes the comparison of the times until the next read of the repository, so the old ID proves the old creation and the old author counts.
+    The reader keeps no immutable ID the mirror's row could be compared with, so closing it needs a new column and a change of the reader.
 
 ## Roll-out
 

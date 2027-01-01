@@ -23,11 +23,11 @@ import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { readOn } from './reach';
 
-function wrap(t: TaskWorld, children: ReactNode) {
+function wrap(t: TaskWorld, children: ReactNode, locale: 'en' | 'de' = 'en') {
   const app = appStandIn({ store: t.store, tasks: t.context });
   return (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
-      <I18nProvider value={createI18n('en')}>{children}</I18nProvider>
+      <I18nProvider value={createI18n(locale)}>{children}</I18nProvider>
     </AppEnvProvider>
   );
 }
@@ -38,7 +38,7 @@ function Address() {
   return <output data-testid="address">{`${pathname}${search}${hash}`}</output>;
 }
 
-function mount(t: TaskWorld, path: string) {
+function mount(t: TaskWorld, path: string, locale: 'en' | 'de' = 'en') {
   return render(
     wrap(
       t,
@@ -51,6 +51,7 @@ function mount(t: TaskWorld, path: string) {
         </Routes>
         <Address />
       </MemoryRouter>,
+      locale,
     ),
   );
 }
@@ -481,6 +482,33 @@ describe('a repository', () => {
     // three are no more than ten: no link to a list page, and no further page is read
     expect(screen.queryByTestId('repos.repo.show-all')).toBeNull();
     expect(queries).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'en',
+      'waiting',
+      'Not ready to merge – Every required check: The aggregate status of the light checks judged an earlier definition',
+      'ready to merge',
+    ],
+    [
+      'de',
+      'wartet',
+      'Nicht bereit zum Mergen – Alle verlangten Prüfungen: Der Sammelstatus der leichten Prüfungen beurteilte eine',
+      'bereit zum Merge',
+    ],
+  ] as const)('names the condition that holds a pull request, in %s', async (locale, word, line, ready) => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const hold = { kind: 'all_checks', found: { code: 'aggregate_earlier', values: {} } };
+    const held = pullRow(1, { class: 'waiting', merge_ready: false, merge_hold: hold });
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => ({ pulls: [held, pullRow(2)], more: false, next: null }));
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`, locale);
+    const [first, second] = await screen.findAllByTestId('repos.pull');
+    expect(within(first!).getByTestId('repos.pull.class')).toHaveTextContent(word);
+    expect(within(first!).getByTestId('repos.pull.hold')).toHaveTextContent(line);
+    expect(within(second!).getByTestId('repos.pull.class')).toHaveTextContent(ready);
+    expect(within(second!).queryByTestId('repos.pull.hold')).toBeNull();
   });
 
   it('shows five pull requests and leads with the number of the hub and the filters to all of them', async () => {

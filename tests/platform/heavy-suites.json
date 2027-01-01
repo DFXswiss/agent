@@ -308,6 +308,13 @@
       ]
     },
     {
+      "name": "hub volume/task rows",
+      "kind": "volume",
+      "paths": [
+        "tests/platform/hub/volume/test_task_rows*"
+      ]
+    },
+    {
       "name": "hub volume/tasks and topics",
       "kind": "volume",
       "paths": [
@@ -321,6 +328,13 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/agents/"
+      ]
+    },
+    {
+      "name": "hub/alerts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/alerts/"
       ]
     },
     {
@@ -912,6 +926,7 @@
       "name": "hub/platform",
       "kind": "platform",
       "paths": [
+        "tests/platform/hub/opssources/",
         "tests/platform/hub/platform/"
       ]
     },
@@ -2814,14 +2829,21 @@
     "src/agent_hub/cicontrol/checkruns.py": [
       "tests/platform/hub/cicontrol/test_checkruns.py"
     ],
+    "src/agent_hub/cicontrol/waits.py": [
+      "tests/platform/hub/cicontrol/test_waits.py",
+      "tests/platform/hub/contexts/test_lists_timing.py"
+    ],
     "src/agent_hub/ghmirror/cireports.py": [
-      "tests/platform/hub/contexts/test_mirror_ci_reports.py"
+      "tests/platform/hub/cicontrol/test_checkruns.py",
+      "tests/platform/hub/contexts/test_mirror_ci_reports.py",
+      "tests/platform/runner/ci/test_check_run_life.py"
     ],
     "src/agent_hub/github_calls.py": [
       "tests/platform/hub/test_github_calls.py",
       "tests/platform/hub/automerge/test_buildhours.py",
       "tests/platform/hub/deliveryledger/test_listing.py",
-      "tests/platform/hub/monitoring/test_github_breakdown.py"
+      "tests/platform/hub/monitoring/test_github_breakdown.py",
+      "tests/platform/trial/test_trial.py"
     ],
     "src/agent_platform/alone.py": [
       "tests/platform/tool/test_alone.py"
@@ -3023,6 +3045,9 @@
       "web/tests/ui/person-acts.test.tsx",
       "web/tests/ui/release-approval.test.tsx"
     ],
+    "web/src/core/platform/alerts.ts": [
+      "web/tests/core/platform/alerts.test.ts"
+    ],
     "web/src/core/platform/fleet-series.ts": [
       "web/tests/core/platform/fleet-series.test.ts"
     ],
@@ -3043,6 +3068,9 @@
     "web/src/core/platform/invites.ts": [
       "web/tests/core/platform/invites.test.ts",
       "web/tests/ui/platform-invites.test.tsx"
+    ],
+    "web/src/core/platform/ops-sources.ts": [
+      "web/tests/core/platform/ops-sources.test.ts"
     ],
     "web/src/core/platform/work-starts.ts": [
       "web/tests/core/platform/work-starts.test.ts"

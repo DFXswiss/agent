@@ -17,7 +17,9 @@ closes the socket with 1008/1003/1009. Each heartbeat refreshes `device_presence
 `device.capacity`, and one that carries a load measurement adds a row to `device_load` and sets the device's load
 score (ADR-819, `agent_hub.stream.presence.heartbeat`). What it names of the sessions is kept in
 `device_presence.reported_states` for the watchdog alone (`agent_hub.failover.watchdog`); the VM list is checked but
-not stored. The session and VM states the hub shows and acts on reach it through the outbox. A socket without a
+not stored. `sessions` null says that the device could not read them: such a frame says nothing of any session, also not
+that the device has it no more. The session and VM states the hub shows and acts on reach it through the outbox. A
+socket without a
 heartbeat for
 `AGENT_HUB_DEVICE_ONLINE_SECONDS` is closed (1008): the device is offline. A newer socket of the same
 device replaces an older one (closed with 1008 in this process; in another process its next heartbeat finds the presence
@@ -34,17 +36,21 @@ import json
 import logging
 import re
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
+from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS, measurement
+from agent_hub.stream.backlog import Backlog
 
 LOG = logging.getLogger("agent_hub.stream")
+BEATS = "heartbeat"
+"""The key of a socket's heartbeats in its backlog."""
 HINT_BUFFER = 256
 MAX_FRAME_BYTES = 64 * 1024
 REFUSAL_BUFFER = 256
@@ -169,11 +175,11 @@ def parse_heartbeat(text: str) -> dict[str, Any]:
     return read_heartbeat(text)[0]
 
 
-def read_heartbeat(text: str) -> tuple[dict[str, Any], dict[str, str]]:
-    """The capacity of a heartbeat frame and the state of each session it names, by session ID (`FrameInvalid` for
-    anything else). The capacity: the three counters, optionally the further
-    counters and settings of ADR-075 section 2 and the load measurement of ADR-819 - `cpu_use_pct` and
-    `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The counters of
+def read_heartbeat(text: str) -> tuple[dict[str, Any], dict[str, str] | None]:
+    """The capacity of a heartbeat frame and the state of each session it names, by session ID, or None when the device
+    could not read its sessions (`FrameInvalid` for anything else). The capacity: the three counters,
+    optionally the further counters and settings of ADR-075 section 2 and the load measurement of ADR-819 -
+    `cpu_use_pct` and `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The counters of
     `DROPPED_CAPACITY_KEYS` are accepted and left out of the result."""
     try:
         data = json.loads(text)
@@ -192,8 +198,10 @@ def read_heartbeat(text: str) -> tuple[dict[str, Any], dict[str, str]]:
     figures = [counts[key] for key in LOAD_KEYS if key in counts]
     if len(figures) == 1 or any(value > LOAD_FULL_PCT for value in figures):
         raise FrameInvalid("load")
-    _items(data["sessions"], ("session_id", "state"), _UUID_RE, SESSION_STATES)
     _items(data["vms"], ("vm_id", "state"), _VM_ID_RE, VM_STATES)
+    if data["sessions"] is None:
+        return counts, None
+    _items(data["sessions"], ("session_id", "state"), _UUID_RE, SESSION_STATES)
     return counts, {item["session_id"]: item["state"] for item in data["sessions"]}
 
 
@@ -216,8 +224,10 @@ class DeviceSocket:
     delivery reads no statement (`UNCONSUMED`, `agent_hub.stream.publish`)."""
     run_relay: bool = False
     """The device announced `agent_hub.device.features.RUN_RELAY` on this connection (`agent_hub.relay.paths`)."""
-    states: dict[str, str] = field(default_factory=dict)
-    """The states of the device's sessions as its newest heartbeat frame names them (`receive_loop`)."""
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    """The hub's clock, read once for each heartbeat when it arrives."""
+    wrote_rows: bool = False
+    """A frame of this socket wrote audit rows since it last waited for room (`agent_hub.stream.backlog.Rows.room`)."""
     _hints: deque[str] = field(default_factory=deque)
     _refusals: deque[str] = field(default_factory=deque)
     _lanes: deque[deque[str]] = field(default_factory=deque)
@@ -286,9 +296,23 @@ class DeviceSocket:
             self._wake.clear()
             await self._wake.wait()
 
-    async def receive_loop(self, window: float, on_heartbeat: Any, on_frame: Any = None) -> None:
+    async def _beat(
+        self, on_heartbeat: Any, capacity: dict[str, Any], states: dict[str, str] | None, arrived: datetime
+    ) -> None:
+        """Record one heartbeat with what its own frame named and the time it arrived at. When the socket ended while it
+        waited for its turn, only one with a load measurement is still recorded: the history keeps every measurement
+        the hub received (ADR-819 section 3)."""
+        if self.close_code is not None and measurement(capacity) is None:
+            return
+        if not await on_heartbeat(capacity, states, arrived):
+            self.close(POLICY)
+
+    async def receive_loop(
+        self, window: float, on_heartbeat: Any, on_frame: Any = None, backlog: Backlog | None = None
+    ) -> None:
         """Read heartbeats, and the frames of placed runs' streams (`run.*`, handed to `on_frame`), until the device
-        leaves, stays silent for `window` seconds or sends an invalid frame."""
+        leaves, stays silent for `window` seconds or sends an invalid frame. With `backlog` the next frame is read while
+        a heartbeat is still written; the heartbeats keep their order."""
         while self.close_code is None:
             try:
                 message = await asyncio.wait_for(self.websocket.receive(), window)
@@ -312,10 +336,12 @@ class DeviceSocket:
                     return
                 continue
             try:
-                capacity, self.states = read_heartbeat(text)
+                capacity, states = read_heartbeat(text)
             except FrameInvalid:
                 self.close(POLICY)
                 return
-            if not await on_heartbeat(capacity):
-                self.close(POLICY)
-                return
+            beat = partial(self._beat, on_heartbeat, capacity, states, self.clock())
+            if backlog is None:
+                await beat()
+            else:
+                await backlog.add(BEATS, beat)

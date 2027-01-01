@@ -92,7 +92,7 @@ def test_a_test_run_from_before_the_last_push_does_not_finish_the_head(ops: Ops)
 
 def test_an_older_pull_request_seen_first_during_the_turn_on_it_gets_its_job(ops: Ops) -> None:
     """The session pushed the older pull request last, and the driver never kept a state of it: its test run finishes
-    the head, and without one the time since the first sight does (`AUTHOR_WAIT`)."""
+    the head, and without one the time since the first sight does (`OWN_TURN_WAIT`)."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", OLDER)
@@ -101,7 +101,7 @@ def test_an_older_pull_request_seen_first_during_the_turn_on_it_gets_its_job(ops
     _sweep(ops, now)
     assert _kinds(ops, task) == {NEWEST: "review_1", OLDER: None}
     assert _states(ops, task)[OLDER]["wait_reason"] == "turn_open"
-    _sweep(ops, now + machine.AUTHOR_WAIT + MINUTE)
+    _sweep(ops, now + machine.OWN_TURN_WAIT + MINUTE)
     assert _kinds(ops, task)[OLDER] == "review_1"
 
 

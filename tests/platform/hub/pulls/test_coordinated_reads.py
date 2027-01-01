@@ -33,6 +33,9 @@ READER = {
     " of `pulls/covered/repos.py`: the core reader keeps those of every listed repository, also of an overview-only"
     " one, so reading `coordinated` here would keep and show them twice, in a repository that module retires. It"
     " decides no coordination",
+    "deliveryledger/askstore.py": "the read anew for a lost delivery nobody can take in (ADR-2032, `REPOSITORIES`): it"
+    " hands every listed row of the repository GitHub names, also an overview-only one, to the reader, which reads them"
+    " all, as `pulls/handoff.py` does for a delivery that arrived. It decides no coordination",
     "contexts/linkstates.py": "the stored state of a linked pull request: the row of every listed repository the reader"
     " can read says whether it is open, also of an overview-only one, as `pulls/linked.py` takes it; whether the hub"
     " merges there asks `coordinated` itself (`_facts_sql`, `_going_sql`)",

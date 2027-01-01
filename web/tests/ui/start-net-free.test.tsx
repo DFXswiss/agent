@@ -895,8 +895,8 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     const card = await screen.findByTestId('home.org-card');
     // the summary of the page (C14: at most six figures): the tile of the deploy requests, always the first one, and
     // the five task states of the organization card, directly after the head; no situation on the page (rule E-61: the
-    // situations have their sub-page). The period stands in the header (ADR-4707, `shell/page-tools.test.tsx`); rendered
-    // without the shell, as here, it stays in place
+    // situations have their sub-page). The period stands in the header (ADR-4707, `shell/page-tools.test.tsx`);
+    // rendered without the shell, as here, it stays in place
     expect(within(card).getAllByTestId(/^home\.org-card\.tile\.[a-z]+$/)).toHaveLength(5);
     const filters = screen.getByTestId('home.head').nextElementSibling!;
     expect(filters).toBe(screen.getByTestId('home.filters'));

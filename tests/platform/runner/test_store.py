@@ -283,6 +283,8 @@ TABLES = {
     "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
     # 20261227132219_workvm_placement_end (ML-18): the ends of placements without a VM row, until the hub took them
     "workvm_placement_end": ["placement", "reason", "given_up_at"],
+    # 20261231221100_workvm_unheard: the failures of a work VM its session did not get, for the next call
+    "workvm_unheard": ["workvm_id", "kind", "message", "failed_at"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
     "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
     # 0006 (RUN-09): the last response number of a device request
@@ -360,7 +362,9 @@ TABLES = {
     ],
     # 0011 (KOR-23, ADR-052): the operator's token file a session is bound to
     "operator_binding": ["session_id", "file_name", "bound_at"],
-    "billing_meter": ["vm_id", "measured_through"],
+    # 20261231130500_billing_item: when the meter saw the VM first, and the runtime it has not written yet
+    "billing_meter": ["vm_id", "measured_through", "began"],
+    "billing_item": ["id", "body", "sharers"],  # sharers: 20261231165000_billing_item_sharers
     "operator_origin": ["session_id", "bound_at"],
     # actor_id: 0040; actor_typed: 20261210131328_continuation_actor_typed (ADR-636)
     "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id", "actor_typed"],
@@ -416,6 +420,8 @@ TABLES = {
         "continued_at",
         "not_before",
         "not_before_seq",
+        "undecided",
+        "login_attempts",
     ],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],

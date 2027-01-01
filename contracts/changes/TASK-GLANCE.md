@@ -75,3 +75,5 @@ Reasons of an unknown stage:
 - The hub (`agent_hub.glance`) produces the answer.
 - The web client reads it with `web/src/core/tasks/glance.ts`.
 - The agent tool shows the same facts in `agent-platform task show` (`glance`).
+
+> Extended by [ADR-1517.md](ADR-1517.md): `glance.state` adds the word `unknown`.

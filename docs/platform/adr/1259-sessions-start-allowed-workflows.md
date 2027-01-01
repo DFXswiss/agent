@@ -38,9 +38,12 @@ They need no GitHub and refuse before the pre-check reads anything, each with `p
    Its first entries were `DFXswiss/app` with `visual-update.yml` and `RealUnitCH/app` with `golden-regenerate.yaml`; the second one is left.
    Amendment of 2026-12-31: `DFXswiss/app` removed `visual-update.yml` (`DFXswiss/app#2705`), so its entry left this list and the hub's (`agent_hub.workflowruns.catalog`).
    The app makes its visual baselines with its own script `scripts/visual/render.mjs`, outside the CI, because heavy work never starts in the CI, not by hand either ([ADR-4554](4554-no-workflow-runs-a-heavy-suite.md)).
+   A session runs that script only when its change alters what the images show or one of them is missing, after a clean Review 1 and green light checks, for the specs concerned alone and as a `test.run`; the new images need a new Review 1, or the visual review of [ADR-1525](1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md) (harness topic `run-order`).
+   A baseline that is not committed yet is no defect of that Review 1, and a light check that is red only because of it does not hold the script: the lint job of `DFXswiss/app` fails until every catalogued wallet state has its image or a reason why it is unreachable.
+   Where missing images are the whole change, no file stands for a review yet: there the script runs first.
    Its `staging` and `main` may hold the file until the next release; the platform offers no start there either, since the list names no branch.
    Runs and requests from before stay readable in the hub: it shows them with the workflow's name, and a run without a kind.
-   None of them is run again, and a request that still waited is refused `not_permitted` without a call to GitHub.
+   None of them is run again, not by a session's `github.rerun` either ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md), amendment of 2026-12-31), and a request that still waited is refused `not_permitted` without a call to GitHub.
    [ADR-1478](1478-coordinator-light-checks-on-push.md) adds the light checks of the CI gate (`$defs/light`), which check H4c admits only for a task in the working mode `coordinator` (the fact `light`).
 
 `ops/objects.json#/$defs/params_github_workflow_dispatch` applies `workflow-dispatch.json#/$defs/params`, so the rules are part of the parameters' schema and every party validates the same reviewed text.

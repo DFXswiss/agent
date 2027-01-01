@@ -13,6 +13,8 @@
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.
 // The live channel adds new states while the tab is open; a log exists only after its check ended. A red check shows
 // its failure tail, the last 8 KiB of its output with secrets masked (ADR-080 clarification of 2026-12-16), as text.
+// Above the runs stand the checks that wait for a device of the hub's own queue, with the reason of each device
+// (`Waits.tsx`): no event tells of them before a device has them.
 import { Card } from '../../calm/Card';
 import '../../../core/i18n/lazy/ci';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
@@ -28,7 +30,7 @@ import {
   runState,
   selectCiEntries,
 } from '../../../core/ci/checks';
-import { keepCiEvents, listedRun, readCiRun, readCiRuns, RUNS_COUNTED } from '../../../core/ci/runs';
+import { keepCiEvents, type ListedRun, listedRun, readCiRun, readCiRuns, RUNS_COUNTED } from '../../../core/ci/runs';
 import { parseTime } from '../../../core/encoding/time';
 import { requestErrorCode } from '../../../core/requests/client';
 import type { EventEntry } from '../../../core/store/slices/events';
@@ -38,6 +40,7 @@ import { useStore } from '../../hooks/useStore';
 import { Disclosure } from '../../calm/Disclosure';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { NameWithId } from '../../calm/NameWithId';
+import type { AskedView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { OpenLog } from '../../logs/LogView';
@@ -51,6 +54,7 @@ import { StateLabel } from '../../calm/StateLabel';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { EventTime } from '../chat/EventTime';
 import { LINK } from '../../screens/task/look';
+import { useCiWaits, Waits } from './Waits';
 
 /** The ring of a check's state (the design's ring and word). */
 const RING: Readonly<Record<CiState, RingKind>> = {
@@ -327,8 +331,9 @@ export function RunRow({ item }: RowProps<RunItem>) {
   return <RunView {...item} single={false} />;
 }
 
-/** The list page of the runs of a task; the one of the checks of a run stands below it. */
+/** The list page of the runs of a task; those of the checks of a run and of the waiting checks stand below it. */
 const ciPath = (org: string, task: string): string => `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/ci`;
+const waitingPath = (org: string, task: string): string => `${ciPath(org, task)}/waiting`;
 
 /** The workgroup of the task and its checks in the store, which keeps them while the view shows them. */
 function useLiveChecks(taskId: string) {
@@ -339,25 +344,38 @@ function useLiveChecks(taskId: string) {
   return { app, wg, live: useStore(select, app.store) };
 }
 
-/** The runs of a task as the hub lists them, newest first, ten a page, with the number of them all. The live channel
- *  adds new states to the runs shown; a run that begins meanwhile has the pages read so far read again. */
-export function useCiRuns(orgId: string, taskId: string) {
+/** The newest of the runs `rows` and of those read behind their pages, in whatever order the hub listed them; '' for
+ *  none. */
+const newestOf = (rows: readonly ListedRun[]): string =>
+  rows
+    .flatMap(({ run, later }) => [run, ...later.map((found) => found.run)])
+    .reduce((newest, run) => (run > newest ? run : newest), '');
+
+/** The runs of a task as the hub lists them, newest first or in the order the page `asked` for, ten a page, with the
+ *  number of them all. The live channel adds new states to the runs shown; a run that begins meanwhile has the pages
+ *  read so far read again. With the oldest first the runs behind a page (`later`) are not shown: they only name what
+ *  replaced a run of it. */
+export function useCiRuns(orgId: string, taskId: string, asked?: AskedView) {
   const { app, wg, live } = useLiveChecks(taskId);
   // the newest run the live channel named that the pages did not hold
   const [begun, setBegun] = useState('');
+  const { view, took } = asked ?? {};
   const read = useCallback(
     // read only once the task's row names its workgroup
-    (before: string | null) => readCiRuns(app.tasks, orgId, wg!, taskId, before),
-    [app, orgId, wg, taskId],
+    async (before: string | null) => {
+      const page = await readCiRuns(app.tasks, orgId, wg!, taskId, before, view);
+      return took === undefined ? page : took(page);
+    },
+    [app, orgId, wg, taskId, view, took],
   );
   const list = usePagedList(read, listedRun, begun, wg !== undefined);
   const { rows, code } = list;
-  const known = useMemo(
-    () => ciRuns(rows?.flatMap((row) => row.entries) ?? [], live, wg ?? '', taskId),
-    [rows, live, wg, taskId],
-  );
+  const known = useMemo(() => {
+    const held = rows?.flatMap((row) => [...row.entries, ...row.later.flatMap((found) => found.entries)]) ?? [];
+    return ciRuns(held, live, wg ?? '', taskId);
+  }, [rows, live, wg, taskId]);
   const newest = known[0]?.run ?? '';
-  if (rows !== null && newest > (rows[0]?.run ?? '') && newest !== begun) setBegun(newest);
+  if (rows !== null && newest > newestOf(rows) && newest !== begun) setBegun(newest);
   const runs = useMemo(() => {
     const byId = new Map(known.map((run) => [run.run, run]));
     return (rows ?? []).flatMap(({ run: id, whole }) => {
@@ -447,13 +465,44 @@ function TabFrame({ status, children }: { readonly status: Load['status']; reado
   );
 }
 
+/** The checks of the task that wait for a device, read once the task's row names its workgroup, like the runs. */
+function useTabWaits(taskId: string, run: string | null) {
+  const { app } = useAppEnv();
+  return useCiWaits(
+    taskId,
+    run,
+    useStore((state) => state.tasks.tasks[taskId] !== undefined, app.store),
+  );
+}
+
+/** The failed read of the waiting checks; a failed read of the runs says it for both, with one "Try again". */
+function WaitsFailed({
+  waiting,
+  load,
+  again,
+}: {
+  readonly waiting: Pick<ReturnType<typeof useCiWaits>, 'code'>;
+  readonly load: Load;
+  readonly again: () => void;
+}) {
+  if (waiting.code === null || load.status === 'failed') return null;
+  return <LoadError code={waiting.code} testId="ci.waits.failed" retry={again} />;
+}
+
 /** The ten newest runs with the hub's number of them all. */
 function NewestRuns({ orgId, taskId, tab }: { readonly orgId: string; readonly taskId: string; readonly tab: string }) {
   const { t } = useI18n();
-  const { load, runs, unreadable, total, paging, again } = useCiRuns(orgId, taskId);
+  const { load, runs, unreadable, total, paging, again: runsAgain } = useCiRuns(orgId, taskId);
+  const waiting = useTabWaits(taskId, null);
+  const again = () => {
+    runsAgain();
+    waiting.reload();
+  };
   const items = runs.map((item): RunItem => ({ ...item, org: orgId, tab }));
   return (
     <TabFrame status={load.status}>
+      <WaitsFailed waiting={waiting} load={load} again={again} />
+      <Waits waits={waiting} run={null} org={orgId} allTo={waitingPath(orgId, taskId)} />
       {items.length > 0 && load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
       {/* the link to every run stands also when none of the newest can be opened here: older ones may */}
       <Overview
@@ -486,15 +535,27 @@ function OneRun({
   readonly id: string;
 }) {
   const { t } = useI18n();
-  const { load, run, reading, again } = useCiRun(orgId, taskId, id);
+  const { load, run, reading, again: runAgain } = useCiRun(orgId, taskId, id);
+  const waiting = useTabWaits(taskId, id);
+  const again = () => {
+    runAgain();
+    waiting.reload();
+  };
+  // no event tells of a run before a device has one of its checks: while they all wait, the card above says so, and
+  // until that list was read, also after a failed read, the run is not called unknown
+  const waits = waiting.rows === null ? waiting.code !== null : waiting.rows.length > 0;
+  const unasked = waiting.rows === null && waiting.code === null;
+  const nothing: Load = load.status === 'ready' && unasked ? { status: 'loading', code: null } : load;
   return (
     <TabFrame status={load.status}>
       <Link to={{ pathname: tab, search: '?tab=ci' }} className={`${LINK} self-start text-sm`} data-testid="ci.all">
         {t('ci.run.all')}
       </Link>
+      <WaitsFailed waiting={waiting} load={load} again={again} />
+      <Waits waits={waiting} run={id} org={orgId} allTo={waitingPath(orgId, taskId)} />
       {run !== null && load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
       {run === null ? (
-        <CiNothing load={load} again={again} none={t('ci.run.missing')} />
+        !(waits && load.status === 'ready') && <CiNothing load={nothing} again={again} none={t('ci.run.missing')} />
       ) : (
         <RunView run={run} reading={reading} org={orgId} tab={tab} single />
       )}

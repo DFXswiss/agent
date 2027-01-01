@@ -19,7 +19,9 @@ may void it (`handoff.hand_off_safely`, `heads.doubted`).
 - points S5 and R3 of the follow-up of #4526: a first page GitHub answered in part keeps what it proves before the read
   fails, and a hold of the REST compare records no successful read;
 - the follow-up of #4558: a first page that failed on the default branch, a comparison or no named part keeps another
-  GitHub ID, and the expiry and the relay's signs lock the repositories in the order of their id.
+  GitHub ID, and the expiry and the relay's signs lock the repositories in the order of their id;
+- the follow-up of #4589: a read that failed on the default branch never writes an older branch over the one another
+  reader stored meanwhile.
 
 `heads.wanted` (the heads the proofs of the open pull requests rest on, by the owners' rows) is replaced by the heads a
 test names, the kept tip always first (`ASKED` empty: the real one); its statements are tested in
@@ -42,7 +44,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
 from agent_hub.automerge import heads
-from agent_hub.pulls import handoff
+from agent_hub.pulls import derive, handoff, store
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.pulls.github_double import FakeBranch, FakeRepo, GitHub
@@ -775,6 +777,66 @@ def test_review_1_of_4589_a_break_by_another_id_keeps_the_branch_and_no_tip_so_t
     assert proof(scene, C, "0b" * 20) is not None, "the whole reads after the break did not give the proof back"
 
 
+def test_follow_up_of_4589_a_failed_default_branch_never_writes_an_older_branch_over_a_newer_one(
+    writer: psycopg.Connection[Any],
+    pool: Any,
+    key: Any,
+    frames: Any,
+    migrated_db: HubDatabase,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #4589, follow-up (MEDIUM): a reader whose first page GitHub failed on the default branch, without a
+    name, wrote the branch its pass had read before (`store.listed`) and counted with it; another reader that stored
+    `trunk` meanwhile lost it to the older `develop`. Here the other reader holds the row with `trunk` while this read
+    takes its lock to write the repository (`store.superseded`), and commits once this one waits for it. Now the branch
+    the row has under its lock stays, and the reconciliation counts with it (`store.write_repo`,
+    `derive.counting_base`). Red on develop at 6557536f: `develop` was written over `trunk` and counted."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert stored_branch(scene) == "develop"
+    whole_page_without_default(scene, monkeypatch, error=True)
+    real_lock, real_counting = store.superseded, derive.counting_base
+    counted: list[str | None] = []
+    written: list[bool] = []
+    waited: list[bool] = []
+
+    def counting(branches: Any, default_branch: str | None) -> str | None:
+        if written and not counted:  # the reconciliation's own, right after its write of the repository
+            counted.append(default_branch)
+        return real_counting(branches, default_branch)
+
+    target = scene.repo().id
+
+    def racing(connection: Any, repo: store.Repo, began: datetime) -> Any:
+        if written or repo.id != target:
+            return real_lock(connection, repo, began)
+        result: list[Any] = []
+        pid = connection.info.backend_pid
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
+            with other.transaction():  # the other reader stores `trunk` and holds the row
+                other.execute("UPDATE hub.core_repo SET default_branch = 'trunk' WHERE id = %s", (repo.id,))
+                thread = threading.Thread(target=lambda: result.append(real_lock(connection, repo, began)))
+                thread.start()
+                deadline = time.monotonic() + 10
+                blocking = "SELECT %s = ANY(pg_blocking_pids(%s))"
+                while not waited and time.monotonic() < deadline:
+                    if other.execute(blocking, (other.info.backend_pid, pid)).fetchone() == (True,):
+                        waited.append(True)
+                    time.sleep(0.02)
+            thread.join(timeout=30)
+        written.append(True)
+        return result[0]
+
+    monkeypatch.setattr(store, "superseded", racing)
+    monkeypatch.setattr(derive, "counting_base", counting)
+    read(scene)
+    assert waited, "this read did not wait for the other reader's lock of the repository"
+    assert written, "the reconciliation wrote no repository"
+    assert stored_branch(scene) == "trunk", "a read that failed on the default branch wrote an older branch over trunk"
+    assert counted[:1] == ["trunk"], f"the reconciliation counted with another branch than the row has: {counted}"
+
+
 def test_review_2_of_4558_point_3_a_default_branch_missing_without_an_error_breaks_the_chain(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -909,15 +971,25 @@ def test_the_expiry_and_the_relay_s_signs_lock_the_repositories_in_the_order_of_
     scan met them, while the relay's signs take the repositories a delivery names in the order of their id
     (`handoff.signs`, `listed_repos`, `heads.doubted`). With the higher id stored first, the relay held the lower row
     and waited for the higher one the expiry held while it waited for the lower one: PostgreSQL ended one of them as a
-    deadlock. Now the expiry locks its rows in the order of their id first. Red on develop at f52d8254: a deadlock."""
+    deadlock. Now the expiry locks its rows in the order of their id first. Red on develop at f52d8254: a deadlock.
+
+    Follow-up of #4589: the test passed as well with an expiry that does nothing, since the relay signs both rows
+    after its wait ran out. Now the expiry must be seen waiting for the relay's lock before the relay signs the higher
+    row, and a third due row that only the expiry signs must carry its sign. Red with `heads.expire` a no-op."""
     scene = Scene(writer, pool, key, github(A))
     read(scene)
     low, high = (row[0] for row in writer.execute("SELECT id FROM hub.core_repo ORDER BY id LIMIT 2").fetchall())
     now = scene.clock()
+    third = uuid4()
     with writer.transaction():
         writer.execute(
-            "UPDATE hub.core_repo SET ancestry_read_at = %s, ancestry_doubt_at = NULL WHERE id IN (%s, %s)",
-            (now - timedelta(hours=1), low, high),
+            "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) SELECT %s, org_id, 'dfxswiss/invented-third',"
+            " %s FROM hub.core_repo WHERE id = %s",
+            (third, now, low),
+        )
+        writer.execute(
+            "UPDATE hub.core_repo SET ancestry_read_at = %s, ancestry_doubt_at = NULL WHERE id IN (%s, %s, %s)",
+            (now - timedelta(hours=1), low, high, third),
         )
         # the lower id's row a newer version, stored after the higher one: the scan meets the higher id first
         writer.execute("UPDATE hub.core_repo SET ancestry_doubt_at = NULL WHERE id = %s", (low,))
@@ -941,20 +1013,30 @@ def test_the_expiry_and_the_relay_s_signs_lock_the_repositories_in_the_order_of_
                 failures.append(error)
 
         thread = threading.Thread(target=expiry)
+        blocked = False
         try:
             with relay.transaction():
                 heads.doubted(relay, low, branch=None, plain=True, github_id=1, now=now)  # the lower id first
                 thread.start()
-                waited = "SELECT count(*) FROM pg_stat_activity WHERE pid = %s AND wait_event_type = 'Lock'"
+                # the lock manager's live view (`pg_stat_activity` keeps one snapshot per transaction)
+                waited = "SELECT %s = ANY(pg_blocking_pids(%s))"
                 deadline = time.monotonic() + 10
-                while relay.execute(waited, (pid,)).fetchone() != (1,) and time.monotonic() < deadline:
-                    time.sleep(0.05)
+                while not blocked and time.monotonic() < deadline:
+                    blocked = relay.execute(waited, (relay.info.backend_pid, pid)).fetchone() == (True,)
+                    time.sleep(0 if blocked else 0.05)
                 heads.doubted(relay, high, branch=None, plain=True, github_id=1, now=now)
         except psycopg.errors.DeadlockDetected as error:
             failures.append(error)
         thread.join(timeout=30)
     assert failures == [], f"the expiry and the relay's signs waited for each other in a circle: {failures}"
+    assert blocked, "the expiry never waited for the relay's lock of the lower id: it locked nothing"
     doubts = writer.execute(
         "SELECT count(*) FROM hub.core_repo WHERE id IN (%s, %s) AND ancestry_doubt_at IS NOT NULL", (low, high)
     )
     assert doubts.fetchone() == (2,)
+    signed = writer.execute(
+        "SELECT ancestry_doubt_at = ancestry_read_at - make_interval(secs => %s) + interval '1 microsecond'"
+        " FROM hub.core_repo WHERE id = %s",
+        (heads.WINDOW_S, third),
+    )
+    assert signed.fetchone() == (True,), "the expiry did not sign the third due row, which the relay never signs"

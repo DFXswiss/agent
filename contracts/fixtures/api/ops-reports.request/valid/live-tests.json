@@ -1,0 +1,9 @@
+{
+  "kind": "live_tests",
+  "environment": "hub-env-a",
+  "started_at": "2026-12-31T10:50:00.000Z",
+  "ended_at": "2026-12-31T11:00:00.000Z",
+  "exit_code": 0,
+  "passed": 12,
+  "failed": 0
+}

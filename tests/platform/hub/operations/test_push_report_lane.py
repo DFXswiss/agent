@@ -18,7 +18,7 @@ THREADS = 2
 """The threads of each lane of the served hub in this test."""
 HELD_SECONDS = 30.0
 """How long the other device calls hold their threads at most when the push was not answered: the test fails then."""
-POLLS = timing.Owner("POST", "/v1/device/work-start")
+POLLS = timing.Owner("GET", "/v1/device/state")
 """A device call of the device lane."""
 
 

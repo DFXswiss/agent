@@ -6,7 +6,8 @@
 | `GET /v1/tasks/{task}/operations?before&limit` | `task:read` | `read` |
 | `GET /v1/operations/{id}` | `task:read` | `read` |
 
-The registration runs in one transaction in a worker thread (run once more when PostgreSQL aborts it as a deadlock
+The registration runs in one transaction in a worker thread, once it is its turn (`agent_hub.audit.turns`: until then it
+holds neither a thread nor a connection; run once more when PostgreSQL aborts it as a deadlock
 victim, like the outbox push, and once more when another call stored its params event since the checks, in either order;
 for a `task.capture`, which may capture a task, a second deadlock or a serialization failure is
 `409 conflict` with `detail.reason` `hierarchy`, `agent_hub.workitems.store.concurrent`); a verdict that waits for an
@@ -25,6 +26,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit import turns
 from agent_hub.db import snapshot
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -90,7 +92,7 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                     awaited.keep(connection, waits.waiting)
                 raise
 
-    outcome = await asyncio.to_thread(run)
+    outcome = await turns.REGISTRATIONS.run(run)  # it takes the audit lock: no thread and no connection before its turn
     await asyncio.to_thread(outcome.effects.flush)
     await publish_rows_async(context, outcome.notices)  # a milestone's transition (ADR-1049 section 8)
     return outcome.body

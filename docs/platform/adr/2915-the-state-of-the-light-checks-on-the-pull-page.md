@@ -28,12 +28,15 @@ Below, `pending` reads `queued` while the checks wait and `in_progress` while th
    Ended, it is `success` only when the newest run of every light workflow succeeded, `failure` when one failed or ran out of time, and `error` when one was cancelled or ended without a result.
    A run that skipped every job ran nothing, so it decides only for a workflow without any other run on the head.
    Amended on 2026-12-28 (#3639): a start that brought no run and that no other start follows is `error` with the same true words, no longer `pending` for good (`cistatus._over`).
-   - Where the retries are a person's that is at once after a start that surely began no run (refused before any request, or for its only workflow), and 10 minutes after any other one, also one refused for only one of several workflows.
-   - Elsewhere it is 15 minutes, since one recovery follows after 10.
+   - That is 15 minutes after the start, since one recovery follows after 10.
+     Amended on 2026-12-31 (#4696): in every repository, also where the retries are a person's, because the recovery of a start that brought no run follows there too ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) section 5).
+     Before, the entry ended there at once after a start that surely began no run, and 10 minutes after any other one.
+     Amended on 2026-12-31 (#4863): the exception is DFXswiss/agent while the records do not decide (the switch `records_decide`), since no recovery follows there then and the question `ci_lost` comes 10 minutes after the start (ADR-1661 section 8).
+     The 15 minutes until the entry shows the `error` stay the same there; the job writes entries only while the records decide, so without them an entry keeps its last words.
      The recovery needs fresh facts of the head, so it may come later still and then sets the entry back to `pending`.
-     Refused before any request are also the lasting refusals of the provider while it makes the client of the start, such as `cross_tenant` or `permission_missing` (`cistatus.NO_CLIENT`, #3643).
+     A start refused before any request counts the same, also one the provider lastingly refuses while it makes the client of the start, such as `cross_tenant` or `permission_missing` (`cistatus.NO_CLIENT`, #3643).
    - After a start that is planned again (never sent, or refused by GitHub's rate limit) it is 35 minutes without the next one.
-     The last refusal by the rate limit is not planned again ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks"), so the first two points hold for it (#3643).
+     The last refusal by the rate limit is not planned again ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks"), so the first point holds for it (#3643).
    - After a start that was never sent and that no other one follows, it is `error` once the question `ci_lost` is recorded: "not started: the hub could not send the start" (#3643).
    - A person's hold keeps it `pending`, and a later start or run takes its place.
    - Only a start of the open cycle counts: a pull request reopened at the same head shows that its new start is due (#3643).

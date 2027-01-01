@@ -13,6 +13,8 @@ core repositories"; `agent_hub.records.outside_merge`) on a real PostgreSQL:
 - the merge writer admits such a repository only while the switch is on (`access`);
 - the reader's build keeps the facts of the builder of the core repositories on the row once per change, within its
   hour's budget, and its failure beside the last build;
+- an auto-merge `off` of any link of the pull request holds it (`requests.OUTSIDE_OFF`), whatever its task, workgroup
+  or key epoch, until a person takes it back, and the executor asks the same again before its write;
 - with `pull_records_outside_hub` or `merge_executor` off the job and the build read and write nothing;
 - in a repository without a trusted `.github/pr-guard.json` - no pr-guard configuration at all, as such a repository
   really has - the records stand in for the guard and the hub asks the merge into `develop` (#2687); a file that exists
@@ -25,6 +27,8 @@ import asyncio
 import dataclasses
 import importlib
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -36,8 +40,11 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import features, github_access
+from agent_hub.audit.chain import AUDIT_LOCK, wait_audit_lock
 from agent_hub.automerge import hubfacts
+from agent_hub.automerge import store as automerge
 from agent_hub.automerge.conditions import Conditions, method_of
+from agent_hub.db.pool import transaction
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy import inputs as merge_inputs
@@ -185,7 +192,7 @@ def shown(ops: Ops) -> tuple[Any, Any] | None:
     with ops.hub.pool.connection() as connection:
         row = store.outside_of(connection, org, REPO.lower(), NUMBER)
         assert row is not None
-        hold = row.api(outside_merge.merger_of(connection, org, row))["hold"]
+        hold = row.api(holds=True)["hold"]
     return None if hold is None else (hold["reason"], hold["merged_by"])
 
 
@@ -254,6 +261,254 @@ def test_the_wait_for_a_person_holds_the_merge_until_a_person_ended_it(ops: Ops)
     person_waits.end(ops.desk, table="pull_record_pull", number=NUMBER)
     built(ops)
     assert merged(ops) == {"asked": 1}
+
+
+def created_link(ops: Ops) -> tuple[str, int, str]:
+    """The key of the link the creation of `REPO#544` made, which its device named."""
+    [(wg, epoch, link_tag)] = ops.desk.rows(
+        "SELECT l.wg_id::text, l.epoch, l.tag FROM hub.pr_link l JOIN hub.pr_link_pull n USING (wg_id, epoch, tag)"
+        " WHERE n.repo = %s AND n.number = %s",
+        REPO.lower(),
+        NUMBER,
+    )
+    return str(wg), int(epoch), str(link_tag)
+
+
+def set_to(ops: Ops, key: tuple[str, int, str], value: str) -> None:
+    """The auto-merge setting of a link, as its row keeps it."""
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, %s, %s, %s, '{}', %s, now()) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET setting = %s",
+        *key,
+        value,
+        ops.scene.writer.id,
+        value,
+    )
+
+
+def another_link(ops: Ops, task: str, *, number: int | None = NUMBER, wg: str | None = None) -> tuple[str, int, str]:
+    """A link of `task` under another key epoch, named as the pull request `number` of `REPO` (None: without a name)."""
+    key = (created_link(ops)[0] if wg is None else wg, 2, tag("another-epoch"))
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, now())",
+        *key,
+        task,
+        new_id(),
+    )
+    if number is not None:
+        ops.desk.execute(
+            "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 'device', now())",
+            *key,
+            ops.desk.org,
+            REPO.lower(),
+            number,
+        )
+    return key
+
+
+def person_sets(ops: Ops, key: tuple[str, int, str], value: str) -> dict[str, Any]:
+    """A person's setting of the link (`automerge.store.set_link`); the link's answer."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        return automerge.set_link(
+            connection,
+            UUID(str(ops.scene.writer.id)),
+            UUID(key[0]),
+            key[1],
+            key[2],
+            setting=value,
+            conditions=None,
+            now=ops.hub.clock(),
+        )
+
+
+def setting_of(ops: Ops, key: tuple[str, int, str]) -> str:
+    [(found,)] = ops.desk.rows(
+        "SELECT setting FROM hub.pr_link_auto_merge WHERE wg_id = %s AND epoch = %s AND tag = %s", *key
+    )
+    return str(found)
+
+
+def test_an_off_of_the_only_link_holds_the_merge_until_a_person_takes_it_back(ops: Ops, builder: list[Any]) -> None:
+    """Red before: a setting row outside the core list keeps no pull request, so nothing found the `off`."""
+    ready(ops)
+    key = created_link(ops)
+    set_to(ops, key, "off")
+    assert merged(ops) == {"opt_out": 1}
+    assert asked(ops) == []
+    assert marks(ops) == [(None, "held:opt_out")]
+    assert shown(ops) == ("opt_out", "person")
+    assert holds_audited(ops) == [("opt_out", "person")]
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert build(ops) == 0  # while it stands, its age makes no build due
+    person_sets(ops, key, "inherit")
+    assert build(ops) == 1
+    assert merged(ops) == {"asked": 1}
+
+
+def test_a_taken_back_off_makes_a_fresh_build_due_at_once(ops: Ops, builder: list[Any]) -> None:
+    """Review 1 of #4723: the merge does not wait until the held build is old."""
+    ready(ops)
+    key = created_link(ops)
+    set_to(ops, key, "off")
+    assert merged(ops) == {"opt_out": 1}
+    assert build(ops) == 0
+    person_sets(ops, key, "inherit")
+    assert build(ops) == 1
+    assert merged(ops) == {"asked": 1}
+
+
+@pytest.mark.parametrize("off", ["older", "newer"])
+@pytest.mark.parametrize("named", [True, False], ids=["named", "unnamed"])
+def test_an_off_of_any_link_holds_the_whole_pull_request(ops: Ops, off: str, named: bool) -> None:
+    """Two links of one task to one pull request under two key epochs, `off` on one and `inherit` on the other: it
+    holds whichever has it, also while the hub has no name of the second link."""
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    newer, older = created_link(ops), another_link(ops, task, number=NUMBER if named else None)
+    set_to(ops, older, "off" if off == "older" else "inherit")
+    set_to(ops, newer, "off" if off == "newer" else "inherit")
+    assert merged(ops) == {"opt_out": 1}
+    assert asked(ops) == []
+    with ops.hub.pool.connection() as connection:
+        links = automerge.links(connection, [older, newer])
+    assert links[older if off == "older" else newer].setting == "off"
+    if named:  # each link of the pull request shows the setting that holds
+        assert {link.setting for link in links.values()} == {"off"}
+
+
+@pytest.mark.parametrize(
+    ("bound", "outcome"),
+    [
+        ("other_task", "opt_out"),
+        ("other_workgroup", "opt_out"),
+        ("same_group", "opt_out"),
+        ("closed", "opt_out"),
+        ("merged", "asked"),
+        ("other_pull", "asked"),
+        ("strangers", "asked"),
+    ],
+)
+def test_which_links_hold_the_pull_request(ops: Ops, bound: str, outcome: str) -> None:
+    """An `off` holds from every task and workgroup, from an unnamed link marked same, and from one booked `closed`
+    (it may be reopened); not from a `merged` one, one of another pull request, or an unnamed one of a stranger."""
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    stranger, _session = ops.session()
+    named = {"same_group": None, "strangers": None, "other_pull": OTHER}.get(bound, NUMBER)
+    owner_task = stranger if bound in ("other_task", "same_group", "strangers") else task
+    key = another_link(ops, owner_task, number=named, wg=new_id() if bound == "other_workgroup" else None)
+    set_to(ops, key, "off")
+    if bound == "same_group":
+        _wg, epoch, link_tag = created_link(ops)
+        ops.desk.execute("UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE epoch = 2", epoch, link_tag)
+    if bound in ("closed", "merged"):
+        ops.desk.execute(
+            "UPDATE hub.pr_link SET outcome = %s, outcome_at = now(), outcome_seen_at = now() WHERE epoch = 2", bound
+        )
+    assert merged(ops) == {outcome: 1}
+
+
+@pytest.mark.parametrize("known_by", ["push", "record"])
+def test_the_off_of_an_unnamed_link_holds_from_every_task_known_to_have_worked_on_it(ops: Ops, known_by: str) -> None:
+    """Review 1 of #4723: the row names only the task that registered it last, so an earlier one is found by its push
+    under a named link or by its record of the pull request."""
+    ready(ops)
+    earlier, _session = ops.session()
+    set_to(ops, another_link(ops, earlier, number=None), "off")
+    if known_by == "push":
+        ops.desk.execute(
+            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+            " SELECT %s, wg_id, epoch, tag, %s, %s, 'pushed', sealed, at, created_at FROM hub.pr_involvement"
+            " WHERE role = 'created' LIMIT 1",
+            new_id(),
+            earlier,
+            new_id(),
+        )
+    else:
+        ops.desk.execute(
+            "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at,"
+            " run, passes, models, blockers, todos, hints) SELECT %s, org_id, wg_id, pull_id, number, kind, %s, %s, %s,"
+            " at, run, passes, models, blockers, todos, hints FROM hub.pull_record WHERE run = 1 LIMIT 1",
+            new_id(),
+            "0" * 40,
+            new_id(),
+            earlier,
+        )
+    assert merged(ops) == {"opt_out": 1}
+    assert asked(ops) == []
+
+
+def test_in_a_listed_repository_only_the_named_links_of_the_old_row_hold(ops: Ops) -> None:
+    """Review 1 of #4723: the row of a repository listed later stays, and an unnamed `off` of its task may be another
+    pull request's; a named one is this pull request's and still holds."""
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    set_to(ops, another_link(ops, task, number=None), "off")
+    pull = {"org": UUID(str(ops.desk.org)), "repo": REPO.lower(), "number": NUMBER}
+
+    def held() -> bool:
+        with ops.hub.pool.connection() as connection:
+            [(found,)] = connection.execute(f"SELECT {requests.PULL_OFF}", pull).fetchall()
+        return bool(found)
+
+    assert held()
+    overview(ops)
+    assert not held()
+    set_to(ops, created_link(ops), "off")
+    assert held()
+
+
+def test_a_persons_inherit_of_an_unnamed_link_frees_the_named_one_marked_same(ops: Ops) -> None:
+    """Review 1 of #4723: the link without a name is that of the link it is marked same with."""
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    named, unnamed = created_link(ops), another_link(ops, task, number=None)
+    ops.desk.execute("UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE epoch = 2", *named[1:])
+    set_to(ops, named, "off")
+    assert merged(ops) == {"opt_out": 1}
+    person_sets(ops, unnamed, "inherit")
+    assert setting_of(ops, named) == "inherit"
+
+
+def test_a_persons_inherit_takes_back_the_off_of_every_link_of_the_pull_request(ops: Ops) -> None:
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    newer, older = created_link(ops), another_link(ops, task)
+    set_to(ops, older, "off")
+    assert merged(ops) == {"opt_out": 1}
+    assert person_sets(ops, newer, "inherit")["setting"] == "inherit"
+    assert setting_of(ops, older) == "inherit"
+    built(ops)
+    assert merged(ops) == {"asked": 1}
+
+
+def test_the_off_of_an_unnamed_link_stays_until_a_person_sets_that_link(ops: Ops) -> None:
+    """It may be another pull request's of the task, so the setting of a second link does not free that one."""
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    unnamed = another_link(ops, task, number=None)
+    set_to(ops, unnamed, "off")
+    person_sets(ops, created_link(ops), "inherit")
+    assert setting_of(ops, unnamed) == "off"
+    assert merged(ops) == {"opt_out": 1}
+    person_sets(ops, unnamed, "inherit")
+    built(ops)
+    assert merged(ops) == {"asked": 1}
+
+
+def test_the_executor_refuses_a_queued_request_once_any_link_is_set_off(ops: Ops) -> None:
+    """Asked again right before the write: an `off` set after the hub asked for the merge."""
+    ready(ops)
+    assert merged(ops) == {"asked": 1}
+    request = ops.desk.rows(f"SELECT {requests.COLUMNS} FROM hub.merge_request")[0]
+    with ops.hub.pool.connection() as connection:
+        assert executor._authority(connection, request, ops.hub.clock()) is None
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    set_to(ops, another_link(ops, task), "off")
+    with ops.hub.pool.connection() as connection:
+        assert executor._authority(connection, request, ops.hub.clock()) == "opt_out"
 
 
 def test_a_repository_outside_the_installations_reach_or_listed_asks_nothing(ops: Ops) -> None:
@@ -861,12 +1116,17 @@ def test_a_guard_file_that_exists_or_does_not_read_or_judge_holds_the_head(
     assert marks(ops) == [(None, f"held:{reason}")]
 
 
-def test_without_the_guard_file_only_an_allowed_base_is_merged(ops: Ops) -> None:
-    other = "release/next"
-    ready(ops, guardless(base_listed=False, base_default=False), base=other, seen={**READ, "base_ref": other})
+@pytest.mark.parametrize(
+    ("other", "default", "reason"), [("release/next", BASE, "base_not_allowed"), ("trunk", "trunk", "release_base")]
+)
+def test_without_the_guard_file_only_an_allowed_base_is_merged(ops: Ops, other: str, default: str, reason: str) -> None:
+    """The default branch of a repository without `develop` counts as a release base, whatever its name: it may be
+    production."""
+    seen = {**READ, "base_ref": other, "default_branch": default}
+    ready(ops, guardless(base_listed=False, base_default=other == default), base=other, seen=seen)
     found, codes = judged(ops)
-    assert (found.stage, found.verdict, codes[:1]) == ("feature", "blocked", ("base_not_allowed",))
-    assert merged(ops) == {"base_not_allowed": 1}
+    assert (found.stage, found.verdict, codes[:1]) == ("feature", "blocked", (reason,))
+    assert merged(ops) == {reason: 1}
     assert asked(ops) == []
 
 
@@ -884,6 +1144,7 @@ def test_master_is_a_release_base_of_the_hubs_merge_outside_the_core_list() -> N
         "held:person",
         "held:stage",
         "held:asked",
+        "held:rules_release",
     }
 
 
@@ -1014,13 +1275,15 @@ def test_a_fork_or_a_protected_path_is_left_to_a_person_while_the_file_does_not_
 def test_a_build_whose_facts_do_not_read_still_names_who_can_merge(
     ops: Ops, facts: dict[str, Any], admin: bool, merger: str
 ) -> None:
-    """Red before: a time of another form is an error of its own kind, and the page of the records failed."""
+    """Red before: a time of another form is an error of its own kind, and whoever asked who can merge failed."""
     kept(ops, admin=admin)
     read(ops, READ)
     built(ops)
     whole = {**stored(guardless(), config=NO_FILE), **facts} if facts else {}
     ops.desk.execute("UPDATE hub.pull_record_pull SET merge_facts = %s, merge_failure = 'held:pr_text'", Jsonb(whole))
-    assert shown(ops) == ("pr_text", merger)
+    org = UUID(str(ops.desk.org))
+    with ops.hub.pool.connection() as connection:
+        assert outside_merge.merger_at(connection, org, REPO.lower(), NUMBER, "held:pr_text") == merger
 
 
 def test_a_hold_the_job_kept_while_github_answered_is_audited_once(
@@ -1043,6 +1306,36 @@ def test_a_hold_the_job_kept_while_github_answered_is_audited_once(
     monkeypatch.setattr(hubfacts, "build", meanwhile)
     assert build(ops) == 1
     assert marks(ops) == [(None, "held:pr_text")]
+    assert holds_audited(ops) == [("pr_text", "hub")]
+
+
+@pytest.mark.parametrize("writer", ["build", "job"])
+def test_a_hold_waits_for_the_audit_lock_before_it_locks_the_row(
+    ops: Ops, answered: dict[str, Any], writer: str
+) -> None:
+    """A registration and a refused write hold the audit lock when they write the row. Before, the build and the job
+    locked the row first and then waited for the audit lock, so both waited for each other and the hold or the refusal
+    could be lost."""
+    answered["facts"] = guardless(wording=False)
+    if writer == "job":
+        ready(ops, guardless(wording=False))
+    else:
+        kept(ops)
+        read(ops, READ)
+    results: list[Any] = []
+    step = threading.Thread(target=lambda: results.append(merged(ops) if writer == "job" else build(ops)))
+    waiting = "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = %s AND NOT granted"
+    with transaction(ops.hub.pool) as registration:
+        wait_audit_lock(registration)
+        step.start()
+        deadline = time.monotonic() + 10
+        while not ops.desk.rows(waiting, AUDIT_LOCK):
+            assert time.monotonic() < deadline, "the writer never waited for the audit lock"
+            time.sleep(0.002)
+        # refused at once where the waiting writer holds the row
+        assert registration.execute("SELECT id FROM hub.pull_record_pull FOR UPDATE NOWAIT").fetchall()
+    step.join(timeout=10)
+    assert results == [{"pr_text": 1} if writer == "job" else 1]
     assert holds_audited(ops) == [("pr_text", "hub")]
 
 

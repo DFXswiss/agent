@@ -126,8 +126,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   reading of the App's JWT limit (`hook_budget`) and never the guard's. Only the job `deliveryledger.compare` calls it,
   and only while the provider is verified (`agent_hub.deliveryledger.sources`). `hook_redeliver` (S1c) asks GitHub to
   send one listed attempt again (`POST /app/hook/deliveries/{id}/attempts`) and `hook_address` reads where the
-  webhook posts (`GET /app/hook/config`), sent the same way; `_send` admits each only under the provider's lock while
-  it is verified and no refusal stands (`_admit_verified`), so a source kept across a refusal sends nothing.
+  webhook posts (`GET /app/hook/config`), `hook_content` reads one attempt with its content
+  (`GET /app/hook/deliveries/{id}`, ADR-2032, amendment of 2026-12-31), sent the same way; `_send` admits each only
+  under the provider's lock while it is verified and no refusal stands (`_admit_verified`), so a source kept across a
+  refusal sends nothing.
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
@@ -144,8 +146,9 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple, Self
 
 import httpx
 from cryptography.hazmat.primitives import serialization
@@ -153,7 +156,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary, ci_checks, display, release_pull, results
+from agent_hub.dfx_app import base_take, boundary, ci_checks, display, release_pull, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.dfx_app.pending import Pending
@@ -234,11 +237,16 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # the release pull request of a repository whose checks the platform runs (ADR-1316 P11a), only in the bodies of
     # `release_pull.allowed`
     "pull.release": release_pull.WRITES,
+    # GitHub's merge of the base into the head of a pull request (#4680), only in the body of `base_take.allowed`
+    "pull.base": base_take.WRITES,
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
 nothing. `tests/platform/hub/dfx_app/test_identity_file.py` keeps this table and `dfx_app.json` in step."""
 TEXT_ONLY = frozenset({"pull.text"})
 """The operations whose write carries exactly the one field `body` (`ScopedClient._check_write`, `body_refused`)."""
+CHECKED = frozenset({"pull.base"})
+"""The operations whose write is refused `authorization_missing` without a check that runs right before the send
+(`ScopedClient.request`): the hub's order may end while the token is minted (ADR-1660 section 4)."""
 RELEASE_CONTEXTS = frozenset({"release record / release review", "release record / Cloudflare security review"})
 """The commit statuses the release gates of the repositories read as the results of the two reviews of a release: only
 the operation `status.release` writes them, and it writes nothing else."""
@@ -393,6 +401,10 @@ class RepositoryFacts:
     private: bool | None
     archived: bool
     default_branch: str | None
+    asked_at: datetime | None = field(default=None, compare=False)
+    """When the ask of GitHub that said it began, by the hub's clock; None where the reader of the list keeps none. A
+    `repository` delivery the hub received later says the newer word of `archived`
+    (`agent_hub.pulls.covered.repos`, ADR-4518)."""
 
 
 def _repository_facts(repo: Mapping[str, Any]) -> RepositoryFacts:
@@ -404,6 +416,34 @@ def _repository_facts(repo: Mapping[str, Any]) -> RepositoryFacts:
         repo.get("archived") is True,
         branch if kept else None,
     )
+
+
+class Listed(frozenset[str]):
+    """The repositories one ask of GitHub named for an installation (`DfxAppProvider._installed`), with what the same
+    answer said of each beside its name (`facts`, by the name in lower case). One value, made once and never changed:
+    whoever accepts the names of an ask has the facts of that ask and of no other."""
+
+    facts: Mapping[str, RepositoryFacts]
+
+    def __new__(cls, facts: Mapping[str, RepositoryFacts]) -> Self:
+        made = super().__new__(cls, facts)
+        made.facts = MappingProxyType(dict(facts))
+        return made
+
+
+def listed_facts(repos: frozenset[str]) -> Mapping[str, RepositoryFacts]:
+    """The facts that came with these names (`Listed`); none for a set that carries none, as one that was cut down
+    after its ask (`DfxAppProvider._take_further`): the facts of a repository then stay as they were last accepted."""
+    return dict(getattr(repos, "facts", {}))
+
+
+class Reached(NamedTuple):
+    """One answer of `DfxAppProvider.reach_answer`: the repositories, whether the answer may lack those of a further
+    installation, and the facts of exactly these repositories, each from the ask that named it."""
+
+    repos: frozenset[str]
+    partial: bool
+    facts: Mapping[str, RepositoryFacts]
 
 
 HEAD_OPERATION = "heads.read"
@@ -506,10 +546,6 @@ def _repo_parts(repo: str) -> tuple[str, str]:
 
 class DfxAppProvider:
     """The provider of one hub process (module docstring). Thread-safe: the hub's jobs run in threads."""
-
-    _facts: Mapping[str, Mapping[str, RepositoryFacts]] = MappingProxyType({})
-    """What GitHub said of the repositories of each account, by the account's login in lower case (`repository_facts`).
-    Never changed in place: every answer puts a new mapping on the provider under the lock."""
 
     def __init__(
         self,
@@ -975,7 +1011,7 @@ class DfxAppProvider:
         self._fresh()
         operation, canonical = self._scope("writer", name, repo, tenant)
         key = self._grant(operation, canonical, tenant)
-        return self._token(key, canonical, operation.permissions), key
+        return self._token(key), key
 
     def _scope(self, role: str, name: str, repo: str, tenant: str) -> tuple[Operation, str]:
         operation = self.identity.operations.get(name)
@@ -1019,11 +1055,12 @@ class DfxAppProvider:
             tuple(sorted(operation.permissions.items())),
         )
         if _kept(key):  # a token that is never kept is minted at its use, not here as well (`UNKEPT`)
-            self._token(key, canonical, operation.permissions)
+            self._token(key)
         return key
 
-    def _token(self, key: TokenKey, repo: str, permissions: Mapping[str, str]) -> str:
-        """The token of `key`, kept or minted. Every use passes here, also of a client made before: while the binding is
+    def _token(self, key: TokenKey) -> str:
+        """The token of `key`, kept or minted for its repository and permissions alone, whatever a client says by then.
+        Every use passes here, also of a client made before: while the binding is
         refused nothing is answered, a stale binding is verified again before a kept token is handed out or a new one
         is minted, and a token whose permissions the installation's present verification no longer grants is dropped
         and refused `permission_missing` (module docstring, "Withdrawn permissions"). A token of `UNKEPT` is minted at
@@ -1042,12 +1079,12 @@ class DfxAppProvider:
                 return kept.value
             self._tokens.pop(key, None)
             self._fresh()
-            name = _repo_parts(repo)[1]
+            name, permissions = _repo_parts(key.repo)[1], dict(key.permissions)
             status, _headers, body = self._send(
                 "POST",
                 f"/app/installations/{key.installation_id}/access_tokens",
                 f"Bearer {app_jwt(self._app, self._clock())}",
-                json={"repositories": [name], "permissions": dict(permissions)},
+                json={"repositories": [name], "permissions": permissions},
                 app=True,
                 installation=key.installation_id,
             )
@@ -1066,9 +1103,9 @@ class DfxAppProvider:
             if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None:
                 raise DfxAppError("token_refused", status)
             if (
-                found.get("permissions") != dict(permissions)
+                found.get("permissions") != permissions
                 or found.get("repository_selection") != "selected"
-                or not _only(found.get("repositories"), repo)
+                or not _only(found.get("repositories"), key.repo)
             ):
                 raise DfxAppError("scope_mismatch", status)
             until = _expires(expires)
@@ -1104,13 +1141,23 @@ class DfxAppProvider:
         or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
         only, never in a request (ADR-1191).
         With them, the repositories of the verified further installations (`reach`)."""
-        found = self.reach()
-        return None if found is None else found[0]
+        found = self.reach_answer()
+        return None if found is None else found.repos
 
     def reach(self) -> tuple[frozenset[str], bool] | None:
-        """`installed_repositories` and whether it may lack the repositories of a further installation
-        (`further_pending`), both of one moment: a check that ends right after it never makes an answer without an
-        installation look complete.
+        """The names and the completeness of `reach_answer`, for a caller that takes no facts."""
+        found = self.reach_answer()
+        return None if found is None else (found.repos, found.partial)
+
+    def reach_answer(self) -> Reached | None:
+        """`installed_repositories`, whether it may lack the repositories of a further installation
+        (`further_pending`), and GitHub's facts of exactly these repositories, all of one moment and in one value: a
+        check that ends right after it never makes an answer without an installation look complete, and the provider
+        keeps no facts of its own beside it. The facts of the provider's own installation are those of this very ask
+        (`Listed`), those of a further installation the ones of its verification that is in force (`Further.repos`),
+        so an ask or a check that ends late and is not accepted leaves no fact behind: whoever accepts this answer
+        (`github_access.Scope`, by the number of its ask) takes the names and the facts together, and who drops it
+        drops both. The facts name what GitHub said of a repository and decide nothing about access.
         The further repositories are those their last verification read; an answer after a start or a refusal asks for
         these first (`verify_further`) until each has a definite result, so it does not leave them out. A failure of
         theirs never takes away this answer (module docstring, "Further installations"). None also when the provider's
@@ -1132,18 +1179,20 @@ class DfxAppProvider:
         with self._lock:
             if self._refusal is not None or self._verified is None:
                 return None
-            return own.union(*(found.repos for found in self._further.values())), self.further_pending()
-
-    def repository_facts(self) -> Mapping[str, RepositoryFacts]:
-        """What GitHub's last complete answers said of each reached repository beside its name (`_installed`), by its
-        name in lower case, from memory: for the set of covered repositories (`agent_hub.pulls.covered.repos`,
-        ADR-4518). It decides nothing about access: `reach` alone names what is reached."""
-        return {name: facts for found in self._facts.values() for name, facts in found.items()}
+            further = list(self._further.values())
+            facts: dict[str, RepositoryFacts] = {}
+            for found in further:
+                facts.update(listed_facts(found.repos))
+            facts.update(listed_facts(own))
+            repos = own.union(*(found.repos for found in further))
+            return Reached(repos, self.further_pending(), MappingProxyType(facts))
 
     def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
         """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
-        (`installed_repositories`); None for an answer that is not complete or a token that is not exactly the asked
-        one. A failed request raises its `DfxAppError`."""
+        (`installed_repositories`), with the facts of the same answer (`Listed`); None for an answer that is not
+        complete or a token that is not exactly the asked one. A failed request raises its `DfxAppError`. It keeps
+        nothing on the provider: the caller that takes the names takes the facts with them."""
+        began = datetime.fromtimestamp(self._clock(), UTC)  # of every fact of this ask (`RepositoryFacts.asked_at`)
         status, _headers, body = self._send(
             "POST",
             f"/app/installations/{installation_id}/access_tokens",
@@ -1166,7 +1215,6 @@ class DfxAppProvider:
         ):
             return None
         owner = login.lower()
-        found: set[str] = set()
         facts: dict[str, RepositoryFacts] = {}
         for page in range(1, MAX_INSTALLED // 100 + 1):
             status, _headers, body = self._send(
@@ -1183,14 +1231,11 @@ class DfxAppProvider:
             for repo in repos:
                 name = repo.get("full_name") if isinstance(repo, dict) else None
                 if isinstance(name, str) and name.lower().partition("/")[0] == owner:
-                    found.add(name.lower())
-                    facts[name.lower()] = _repository_facts(repo)
+                    facts[name.lower()] = replace(_repository_facts(repo), asked_at=began)
             if len(repos) < 100:
                 break
         del token
-        with self._lock:
-            self._facts = {**self._facts, owner: facts}
-        return frozenset(found)
+        return Listed(facts)
 
     # --- the App's own webhook (ADR-2032 S1) -----------------------------------------------------------------------
 
@@ -1233,6 +1278,25 @@ class DfxAppProvider:
                 return ledger_listing.Answered(failed.status, failed.named_at, True)
             raise
         return ledger_listing.answered(status, headers, self._clock())
+
+    def hook_content(self, attempt_id: int) -> tuple[ledger_listing.Answered, bytes]:
+        """GitHub's answer to the read of the App webhook's attempt `attempt_id` with its content and the body of that
+        answer (`GET /app/hook/deliveries/{id}`, ADR-2032, amendment of 2026-12-31) with the App's JWT, sent and
+        refused as `hook_redeliver`."""
+        try:
+            status, headers, body = self._send(
+                "GET",
+                ledger_listing.delivery_path(attempt_id),
+                f"Bearer {app_jwt(self._app, self._clock())}",
+                app=True,
+                ledger=True,
+                verified=True,
+            )
+        except DfxAppError as failed:
+            if failed.code == "rate_limited" and failed.status is not None:
+                return ledger_listing.Answered(failed.status, failed.named_at, True), b""
+            raise
+        return ledger_listing.answered(status, headers, self._clock()), body
 
     def hook_address(self) -> str | None:
         """The URL the App's own webhook posts to (`GET /app/hook/config`, ADR-2032 S1c) with the App's JWT, as
@@ -1723,7 +1787,7 @@ class DfxAppProvider:
             canonical.lower(),
             tuple(sorted(operation.permissions.items())),
         )
-        self._token(key, canonical, operation.permissions)
+        self._token(key)
         return ScopedClient(self, operation, canonical, key, None)
 
     def _drop(self, key: TokenKey) -> None:
@@ -1849,7 +1913,8 @@ class RoleView:
 
 class ScopedClient:
     """The requests of one operation on one repository (module docstring). It holds the key of its token, never the
-    token."""
+    token. The key alone says which repository that is, for every path and every renewal of the token; `repo` only names
+    it for a reader, and changing it reaches no other one."""
 
     def __init__(
         self,
@@ -1881,8 +1946,8 @@ class ScopedClient:
         """Finish the refresh an earlier client of `measuring.results` began: only with the commit and the pull request
         the hub's own record names as pending for the organization and the repository of this client's token
         (`pending`). The caller's word is never enough, and without a record to ask nothing is pending. It authorizes
-        the two writes of that refresh once (`results.Recovery`); a refusal ends an earlier authorization as well, also
-        that for the text of a pull request this client read."""
+        the two writes of that refresh once (`results.Recovery`). Refused or not, it ends an earlier authorization and
+        every write this client could send for what it read or made before (`results.Seen.begins`)."""
         self._results.begins()
         recovery = results.Recovery(commit, number)
         self._check_pending(recovery)
@@ -1909,7 +1974,7 @@ class ScopedClient:
         ):
             # a segment `.` or `..` is refused; `base...head` of a comparison is a name, not a step
             raise DfxAppError("path_refused")
-        prefix = f"/repos/{self.repo}".lower()
+        prefix = f"/repos/{self._key.repo}"
         lowered = path.lower()
         if lowered == prefix:
             return ""
@@ -1942,6 +2007,8 @@ class ScopedClient:
             raise DfxAppError("body_refused")
         if name == "pull.release" and not release_pull.allowed(body):
             raise DfxAppError("body_refused")
+        if name == "pull.base" and not base_take.allowed(body):
+            raise DfxAppError("body_refused")
         if name == "measuring.results" and not self._results.allowed(method, rest, body):
             raise DfxAppError("body_refused")
         self._check_named(method, body)
@@ -1970,10 +2037,14 @@ class ScopedClient:
         json: Any = None,
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
+        check: Callable[[], None] | None = None,
     ) -> Answer:
         """One REST request below the client's repository (module docstring); `etag` makes a `GET` conditional
-        (`If-None-Match`; GitHub's `304` counts against no budget)."""
+        (`If-None-Match`; GitHub's `304` counts against no budget). `check` runs once the token is there, right before
+        the send: what it raises leaves this request unsent. A write of `CHECKED` is refused without one."""
         method = method.upper()
+        if self.operation.name in CHECKED and method != "GET" and check is None:
+            raise DfxAppError("authorization_missing")
         # any write ends the authorization to finish a refresh, whatever becomes of it (`results.Recovery`)
         recovery = None if method == "GET" else self._results.taken()
         if method not in METHODS:
@@ -1985,7 +2056,7 @@ class ScopedClient:
             self._check_pending(recovery)
         elif method != "GET":
             self._check_write(method, rest, json)
-        answer = self._sent(method, path, json=json, params=params, etag=etag if method == "GET" else None)
+        answer = self._sent(method, path, json=json, params=params, etag=etag if method == "GET" else None, check=check)
         if self.operation.name == "measuring.results":
             self._results.took(method, rest, answer.status, answer.data)
         if recovery is not None:
@@ -2021,17 +2092,21 @@ class ScopedClient:
         json: Any = None,
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
+        check: Callable[[], None] | None = None,
     ) -> Answer:
         """One request with the token of the client's key. GitHub carries out nothing of a request it answers with
         `401`: the token is dropped and the same request sent once more with a new one, as the merge writer does
-        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`."""
+        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`. A request with a `check` is not sent
+        again here: one check allows one send, so its caller judges and orders it anew."""
         provider = self._provider
-        for last in (False, True):
+        for last in (check is not None, True):
             try:
-                token = provider._token(self._key, self.repo, self.operation.permissions)
+                token = provider._token(self._key)
             except DfxAppError as error:  # whatever happened to the mint, nothing of this request was carried out
                 error.unsent = True
                 raise
+            if check is not None:
+                check()
             status, headers, body = provider._send(
                 method,
                 path,

@@ -24,6 +24,7 @@ from agent_runner.__main__ import main as runner_main
 AREAS: dict[ModuleType, list[str]] = {
     agent_hub: [
         "agents",
+        "alerts",
         "analysis",
         "attachments",
         "attention",
@@ -85,6 +86,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "merging",
         "methods",
         "milestones",
+        "mirror",
         "model_credentials",
         "models",
         "modes",
@@ -97,6 +99,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "offers",
         "openpulls",
         "operations",
+        "opssources",
         "orchestration",
         "orgs",
         "outbox",

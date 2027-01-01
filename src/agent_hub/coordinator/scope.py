@@ -32,8 +32,9 @@ pass judges none; what is said of records below is the form such a scope has in 
   (`cut`), when more than `FILES_MAX` files are touched (`wide`), or when a read failed (`unread`). A read the budget
   holds ends the pass; a transient failure records nothing, so the next pass reads again.
 - **Kept** (`keep`): in the mode's driver state of the task (`machine.State.scope`), only while the state is still at
-  the judged head and has no scope; the history of `hub.task_mode` keeps every earlier state (E-66). Paths, counts,
-  SHAs and comment IDs only (E-67).
+  the judged head of exactly the judged pull request and has no scope: two pull requests of a task may have the same
+  head, and the findings and the base are those of one of them; the history of `hub.task_mode` keeps every earlier
+  state (E-66). Paths, counts, SHAs and comment IDs only (E-67).
 - **Measured**: the driver state's history holds per later head the scope with `interdiff_lines` and `own_lines`, the
   job names the scope, and the Review 1 comment of a scoped round carries the line of `texts.SCOPE_LINE`; the cost of a
   Review 1 run is the usage of the review session the job starts (ADR-1476, "Measurement").
@@ -59,7 +60,8 @@ from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import carry, store
-from .machine import FULL, SCOPED, Found, Scope, State
+from .failing import readable
+from .machine import FULL, SCOPED, Found, Scope
 
 Connection = psycopg.Connection[Any]
 FILES_MAX = 100
@@ -95,6 +97,7 @@ class Due:
 
     task_id: UUID
     repo: str
+    number: int
     base: str
     head: str
     reviewed: carry.Candidate
@@ -137,7 +140,7 @@ def due(
         since = cast(datetime, reviewed.at)
         noted = () if records else findings(connection, repo_id, number, head, since)
         kept = record_findings(connection, repo_id, number, head, since) if records else ()
-        found.append(Due(cast(UUID, task_id), str(repo), str(base), head, reviewed, noted, org_id, kept))
+        found.append(Due(cast(UUID, task_id), str(repo), int(number), str(base), head, reviewed, noted, org_id, kept))
     return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
 
 
@@ -226,14 +229,14 @@ async def judge(app: GitHubApp, item: Due, now: datetime) -> Scope | None:
     return scoped(item, files, (own, reviewed_own), (_merge_base(theirs), _merge_base(mine)), now)
 
 
-def keep(connection: Connection, task_id: UUID, head: str, found: Scope, now: datetime) -> bool:
-    """Keep the scope in the task's driver state while it is at `head` and has none (module docstring, "Kept"); whether
-    it changed. A row another transaction holds is left to the next pass."""
+def keep(connection: Connection, task_id: UUID, at: tuple[str, int, str], found: Scope, now: datetime) -> bool:
+    """Keep the scope in the task's driver state while it is `at` the judged repository, number and head and has none
+    (module docstring, "Kept"); whether it changed. A row another transaction holds is left to the next pass."""
     row = connection.execute(store.ROW, (task_id, store.MODE)).fetchone()
     if row is None:
         return False
-    state = State.of(row[0])
-    if state.head != head or state.scope is not None:
+    state = readable(row[0])  # None: the coordinator's own pass counts and shows it; the other tasks' scopes go on
+    if state is None or (state.repo, state.number, state.head) != at or state.scope is not None:
         return False
     after = replace(state, scope=found)
     kept = store.with_others(row[0], after.json(now))  # the other open pull requests' states stay
@@ -268,5 +271,5 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
         if scope is None:
             continue
         with transaction(context.pool) as connection:
-            kept += keep(connection, item.task_id, item.head, scope, now)
+            kept += keep(connection, item.task_id, (item.repo, item.number, item.head), scope, now)
     return kept

@@ -1,12 +1,14 @@
 // Every measuring run of an organization (ADR-2852): `/o/:org/repos/measuring/runs/all`, the list page of
-// `MeasuringScreen.tsx`. The newest first or by repository, the further ones come while scrolling; the search, the
-// filters and the order are over the runs read so far. An administrator of the organization stops a run here as well.
+// `MeasuringScreen.tsx`. The newest first, the further ones come while scrolling, or by repository, which applies to the
+// whole list alone, so the further pages are read for it (`calm/orders.ts`); the search and the filters are over the
+// runs read so far. An administrator of the organization stops a run here as well.
 import '../../../core/i18n/lazy/measuring';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { nameOf, RUN_STATES } from '../../../core/measuring/runs';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { asGiven, byText, useWholeList } from '../../calm/orders';
 import { useI18n } from '../../i18n';
 import { Failure, type Item, RunLine, useMeasuring } from './measuringRuns';
 import { measuringPath } from './parts';
@@ -21,7 +23,7 @@ const matches = (item: Item, values: Readonly<Record<string, string>>): boolean 
   (!values.repo || nameOf(item) === values.repo) && (!values.state || item.state === values.state);
 
 function AllMeasuring({ org }: { readonly org: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { runs, items, dialog } = useMeasuring(org, true);
   const { page } = runs;
   const filters = useMemo<FilterDef[]>(() => {
@@ -42,12 +44,19 @@ function AllMeasuring({ org }: { readonly org: string }) {
   }, [page, t]);
   const sorts = useMemo<SortDef<Item>[]>(
     () => [
-      { id: 'newest', label: t('measuring.sort.newest'), compare: () => 0 },
+      { id: 'newest', label: t('measuring.sort.newest'), compare: asGiven },
       // the runs of one repository stay in their order, the newest first
-      { id: 'repo', label: t('measuring.sort.repo'), compare: (a, b) => nameOf(a).localeCompare(nameOf(b)) },
+      { id: 'repo', label: t('measuring.sort.repo'), compare: byText<Item>(nameOf, locale) },
     ],
-    [t],
+    [t, locale],
   );
+  const paging = {
+    hasMore: page !== null && page.next !== null,
+    loading: runs.more === 'reading',
+    failed: runs.more === 'failed',
+    loadMore: runs.loadMore,
+  };
+  useWholeList(sorts, paging);
   return (
     <>
       <FullListPage<Item>
@@ -63,10 +72,10 @@ function AllMeasuring({ org }: { readonly org: string }) {
         matches={matches}
         sorts={sorts}
         ready={page !== null}
-        hasMore={page !== null && page.next !== null}
-        loading={runs.more === 'reading'}
-        failed={runs.more === 'failed'}
-        onLoadMore={runs.loadMore}
+        hasMore={paging.hasMore}
+        loading={paging.loading}
+        failed={paging.failed}
+        onLoadMore={paging.loadMore}
         intro={page !== null && runs.code !== null ? <Failure runs={runs} old /> : undefined}
         empty={
           page === null && runs.code !== null ? (

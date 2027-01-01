@@ -42,7 +42,7 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 - `pulls[].blockers`: the same words as before, now stored.
 - `pulls[].next`: `session`, `person`, `author`, `merge`, `ci`, `hub` or `release`; the hub derives it together with `state` and `work`, so the three cannot contradict each other.
   - `session` (new): the responsible task has the work, for example a missing review, defects, red checks or a conflict.
-  - `person`: only a person can go on: the owner's merge, or a finished pull request that waits for a person.
+  - `person`: only a person can go on: the owner's merge, a finished pull request that waits for a person, or a head in a fork whose light checks still have no run when the hub's wait for them ends (`person_merge`, [ADR-1417](../../docs/platform/adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum on forks).
   - `author`: no task is responsible, so the author has it.
   - `merge`: its merge is due, queued or runs, or it is ready and nobody has a step.
   - `ci`: `work` waits for the checks or for GitHub's merge state; also of a pull request without a task, where `work` was `idle` before.

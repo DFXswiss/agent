@@ -157,14 +157,15 @@ def measured(call: Callable[[], Any], after: Callable[[], Any] = lambda: None) -
     return found
 
 
-WORKER = "signal notifications"
-"""The owner of the notification worker's statements in the hub's recording (`agent_hub.notifications.signals`)."""
+WORKER = tuple(f"signal {lane}" for lane in worker.LANES)
+"""The owners of the notification worker's statements in the hub's recording, one per lane
+(`agent_hub.notifications.signals`)."""
 
 
 def worker_figures() -> tuple[int, int, float]:
     """The statements of the notification worker the hub recorded so far: their count, how many took over 100 ms and
     the longest in ms (`agent_hub.http.timing`)."""
-    found = [item for item in timing.TIMINGS.snapshot().statements if item.owner == WORKER]
+    found = [item for item in timing.TIMINGS.snapshot().statements if item.owner in WORKER]
     return (
         sum(item.count for item in found),
         sum(item.over for item in found),

@@ -63,6 +63,10 @@ Every round after the first is a later head.
   The reason `no_change_yet` of `observe` counts there as well (ADR-1417, addendum of 2026-12-22).
   The reason `merge_unknown`, a wait without a review job while GitHub's merge state of the head is not current, counts there as well (ADR-1417, addendum of 2026-12-23).
   So do `review_late` and `light_late`, a start the hub owes for more than 15 minutes (ADR-1417, addendum "A review needs no fresh read").
+  So do `rounds_pause`, the wait before a Review 1 after ten rounds, and `many_rounds` and `job_again`, one row for each further round or repetition (ADR-4718).
+  So do `review_waits_device` and `session_asked`, and of a job `parked`, `turn_hung`, `session_busy`, `session_paused`, `session_updating`, `session_offline` and `no_device` (ADR-4700).
+  Rows before ADR-4700 name `person_asked` for what is `session_asked` since then; add the two for a time that spans both.
+  So does `step_failed`, a decision of the hub that failed three times in a row (ADR-1417, addendum "One failing pull request stops no other").
   The reason row of the step `handed_back` counts there as well: auto-merge's read reasons and `not_named` (ADR-1417, addendum "The hand-back").
   The row of a new step or job never carries a reason (the reason is a row of its own after it), so every entry into a step counts as that step.
   A row with a `number` (a pull request of the task besides its newest, also its last row `closed`; ADR-1417 addendum "Every open pull request") counts the same way.

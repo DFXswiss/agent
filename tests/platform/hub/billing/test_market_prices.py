@@ -18,6 +18,7 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
@@ -58,6 +59,18 @@ def test_the_pages_are_the_whole_list(priced: Bill, limit: str) -> None:
             break
         before = {"before": page["next_before"]}
     assert rows == whole["prices"]
+
+
+def test_the_prices_come_in_both_orders(priced: Bill) -> None:
+    """LISTS-VIEWS-TIMES: the oldest valid-from first with `sort=oldest`, the resources of one time by their names in
+    both orders; an order alone asks for a page."""
+    whole = _get(priced)["prices"]
+    turned = sorted(whole, key=lambda row: (row["valid_from"], row["resource"]))
+    path = f"/v1/orgs/{priced.org}/market-prices"
+    assert both_orders(priced.scene.admin.browser, path, "prices", turned=turned) == whole
+    page = _get(priced, sort="oldest")
+    assert (page["prices"], page["next_before"], page["total"]) == (turned, None, len(whole))
+    assert page["in_force"] == _get(priced)["in_force"]
 
 
 def test_the_price_in_force_is_the_newest_that_has_begun(priced: Bill) -> None:
@@ -116,15 +129,19 @@ def test_the_pages_go_past_a_price_of_a_late_year(bill: Bill) -> None:
             break
         before = {"before": page["next_before"]}
     assert rows == whole
+    turned = sorted(whole, key=lambda row: (row["valid_from"], row["resource"]))
+    path = f"/v1/orgs/{bill.org}/market-prices"
+    assert both_orders(bill.scene.admin.browser, path, "prices", turned=turned) == whole
 
 
-def test_a_page_reads_its_rows_in_the_order_of_the_index(many: Bill) -> None:
+@pytest.mark.parametrize(("statement", "way"), [(prices._PAGE, "Scan Backward"), (prices._OLDEST_PAGE, "Scan")])
+def test_a_page_reads_its_rows_in_the_order_of_the_index(many: Bill, statement: str, way: str) -> None:
     """The rows of a page come from the unique index, not from a read of the whole table that is sorted after it."""
     values = {"at": None, "resource": None, "resources": list(prices.UNITS), "limit": 11, "bound": 1}
     with many.hub.pool.connection() as connection:
-        lines = [row[0] for row in connection.execute(f"EXPLAIN (COSTS OFF) {prices._PAGE}", values).fetchall()]
+        lines = [row[0] for row in connection.execute(f"EXPLAIN (COSTS OFF) {statement}", values).fetchall()]
     assert not [line for line in lines if "Seq Scan" in line], lines
-    assert [line for line in lines if "Index Scan Backward using market_price_resource_valid_from_key" in line], lines
+    assert [line for line in lines if f"Index {way} using market_price_resource_valid_from_key" in line], lines
 
 
 def test_the_total_stops_at_the_bound(priced: Bill, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,6 +211,12 @@ def test_every_page_of_many_prices_stays_within_100_ms(many: Bill) -> None:
         ({"limit": "10", "before": first["next_before"]}, 10),
         ({"limit": "200"}, 200),
         ({"limit": "200", "before": last}, 59),
+    ]
+    turned = _get(many, sort="oldest", limit="10")
+    pages += [
+        ({"sort": "oldest", "limit": "10"}, 10),
+        ({"sort": "oldest", "limit": "10", "before": turned["next_before"]}, 10),
+        ({"sort": "oldest", "limit": "200"}, 200),
     ]
     worst: dict[str, float] = {}
     for params, rows in pages:

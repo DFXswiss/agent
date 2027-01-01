@@ -248,6 +248,10 @@ CHILD_REFUSAL = "child.refusal"
 """The runner reads `child_refused` of a registration answer (contracts/changes/CHILD-REFUSED.md): the hub names why it
 refused a `subagent.request` and what is allowed (`agent_hub.operations.child_refusal`) only to such a device, whose
 parser takes the field; an older runner's parser refuses it, so it reads the neutral reason of the code as before."""
+RERUN_HEAVY = "rerun.heavy"
+"""The runner reads the reason `heavy_workflow` of a refused `github.rerun` (contracts/changes/RERUN-HEAVY.md): the hub
+names it (`agent_hub.operations.rerun.answered`) only to such a device; an older runner's parser refuses a reason it
+does not know, so it gets the same refusal without one and reads the general sentence."""
 IDLE_LIVE = "idle.live"
 """The runner takes a new `idle.session_s` and `idle.vm_s` of `decisions` without a restart of its daemon
 (contracts/changes/IDLE-LIVE.md): the hub shortens the two while sessions wait for room (`agent_hub.device.decisions`,
@@ -591,7 +595,11 @@ configured central executor.
 
 Since `idle.live` (contracts/changes/IDLE-LIVE.md) every runner announces one more, so the largest valid announcement is
 74 tokens and 80 leaves room for six. The token sorts early and stays; a hub of 72 or less cuts one more token for it,
-only of a fully configured central executor."""
+only of a fully configured central executor.
+
+Since `rerun.heavy` (contracts/changes/RERUN-HEAVY.md) every runner announces one more, so the largest valid
+announcement is 75 tokens and 80 leaves room for five. A hub of 72 or less cuts one more token for it, only of a fully
+configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

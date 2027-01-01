@@ -69,3 +69,37 @@ had a fork of each repository, and earlier pull requests came from those forks.
     `list_operations` and `list_workgroup_operations` without `fork` and with `repo_read_only` named
     `repo_not_accessible`; the message keeps the exact sentence.
     The hub and the events carry the real code.
+
+## Addendum of 2026-12-31: the repository before a fork
+
+Observed: tasks whose owner's own account may only read a repository the platform coordinates had their branches in that account's fork, and their pull requests came from there.
+The hub starts no light checks for a branch in a fork, the heavy runs need green light checks, and the hub does not merge such a pull request (ADR-902, ADR-3478).
+So these pull requests stood still without a word, although an organization's GitHub App enabled for the same workgroup could have written the repository.
+
+The cause is the order of two decisions, not the person who instructed the task.
+An own primary identity that signs acts without a look at its right to write (ADR-078, addendum of 2026-12-02), and point 2 above then goes to the fork because `permissions.push` is false.
+The App was used only where a session named it as `github_identity`.
+
+11. **The fork is the last way.**
+    Before `fork.route` and `fork.pull_route`, `github.branch_home.writes_here` looks for another identity the task owner may act with that signs and writes the repository itself.
+    With one, `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` act with it, by the rules of ADR-078 (addendum of 2026-12-31).
+    Without one, points 2 to 8 hold as before.
+    A failure of the moment at GitHub or the hub while it looks is no answer: the operation is not sent to a fork for it, and one GitHub did not answer is held and checked again (HOT-52).
+    So is one for which the credential key of the writing record is still on its way to the device; a hub that gives no answer is `upstream_error`.
+    A chosen identity is never replaced: the operation is `repo_read_only` and names the writing identity, except for the pull request of a branch that is in the repository and not in the fork, which needs no fork.
+12. **A branch that is in the fork already stays there.**
+    A pushed commit goes where the task made it.
+    A branch only the fork holds, or whose tip in the fork is a commit the task made there, gets its next commits and its pull request there.
+    A fork copies the branches of its repository, so a branch of the same name alone says nothing.
+    A new branch always goes to the repository.
+13. **No silent dead end.**
+    The results of `github.create_branch` and `github.create_pull_request` carry `fork_notice` beside `fork`: what will not run for the branch, and what helps.
+    The hub marks the open pull request on its row (`fork: true`, `contracts/changes/PR-LINK-FORK.md`), which the page of the task shows, an open one at once.
+14. **Rights stay as they are.**
+    The identity taken is one the session could have named itself: a company record an admin enabled for the workgroup, or an own one.
+    Whether the hub merges, and who may change protected paths, follows from the task, its owner and the changed files, never from the account that wrote the branch.
+    The commit names the task owner as before (ADR-681).
+15. **The pull request goes on with the identity that opened it.**
+    GitHub lets only the author of a pull request, or an account that may write the repository, change its title, text and draft state or close it.
+    So `github.update_pull_request` and the state change of `github.update_issue` act with the writing identity for a pull request it opened, by the rules of point 11 (`github.branch_home.changes_here`).
+    A pull request anybody else opened, every issue and the labels stay with the identity resolved before.

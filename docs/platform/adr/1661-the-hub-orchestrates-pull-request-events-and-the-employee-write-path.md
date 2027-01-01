@@ -125,9 +125,14 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   Amended on 2026-12-31 (#4696): a start that brought no run gets the one `ci_recover` there as well (detail `no_run`), while the records decide.
   - Reason: nothing ran, so it is no retry and costs no second budget; before, a start GitHub answered with a server error or not at all left the head without checks until a person came.
   - It is planned only on facts that prove a light workflow without a run two minutes after the start (`runs.KNOWN_AFTER`), and is sent only on fresh facts of the head.
-    Facts prove it until 355 seconds before their build (`mirrored.UNSEEN_S`), or before the time a renewal proves: the longest a lost delivery of a run stays unseen by a build the webhook mirror answers.
+    The facts keep until when they prove it (`hub.core_pull_facts.proven_at`, #4770): where the webhook mirror answered the workflow runs, as far as GitHub's lists of deliveries were compared, less `mirrored.PROVEN_S`; else the time the build was taken, since it asked GitHub itself.
+    Before, a fixed 355 seconds before the build passed for it, which a comparison over several passes, as after a long outage, exceeds.
+    A renewal without a build moves it as far as the lists are compared by then, and facts without it prove nothing.
     The question `ci_lost` after the recovery needs the same proof about the recovery, so a run that exists leads to neither.
     A quiet head is built again before its facts are too old to decide on (`hubfacts.MAX_AGE_S`), so the proof comes without a change of the pull request.
+    Amended on 2026-12-31 (#4863): the build remembers which of the two gave the list of the head's workflow runs (`hubfacts.Used.runs_mirrored`).
+    A list the mirror proves but cannot give, because it lacks the time or the file of a run, comes from GitHub and so proves up to the time the build was taken.
+    While a long comparison of the lists goes on, several builds the mirror answered may prove too little; only one that proves until two minutes after the start ends the wait.
   - It starts only the workflows without a run (`live._ran`); a run that ended with `startup_failure` ran no job and counts as none (`checks.without_job`).
   - When it brings no run either, `ci_lost` follows, and where the hub leads, the coordinator orders its job on it at once ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
@@ -190,7 +195,8 @@ The second review of this ADR's first pull request found seven defects, and the 
 - CI recovery: a light check that the assessment still reports `missing` `CI_WAIT_SECONDS` after the dispatch is recovered once, also when a run of the head was seen and is gone.
 - `Done.recovered` means the recovery was carried out, and `ci_lost` is asked only `CI_WAIT_SECONDS` after that.
   Amended on 2026-12-28 (#3643): it also comes without a recovery that was carried out, at once when every attempt of the dispatch or of the recovery was lost (section 5).
-  In DFXswiss/agent, which has no recovery, it comes `CI_WAIT_SECONDS` after the dispatch.
+  In DFXswiss/agent it comes `CI_WAIT_SECONDS` after the dispatch while the records do not decide, since no recovery follows there then.
+  Amended on 2026-12-31 (#4696): while the records decide, the one recovery of a start without a run follows there too, and the question comes after it as elsewhere (section 5).
 - A pull request reopened on the same head starts a new open cycle (`View.cycle`); `ci_cancel`, `ci_dispatch`, `ci_recover` and the `ci_lost` question carry it in their keys, so the reopened pull request gets new CI.
 - Events: a snapshot of exactly the view's second decides only when its read began (`View.read_at`) after the view's newest pull request event arrived at the hub (`View.arrived_at`, from `Event.received_at`).
 - An earlier or unknown read never changes the state and never clears `tied`: one that agrees with the view is `in_sync` and takes only its conflict flag, and one that differs is `tied` and marks the view `tied`.

@@ -25,6 +25,7 @@ from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import conditions, policy
 from agent_hub.pulls import leftovers
@@ -55,7 +56,8 @@ def path(checkpoints: Checkpoints, number: int = NUMBER, wg: str | None = None, 
 def rules(**outcomes: tuple[str, str | None]) -> dict[str, Any]:
     codes = (*tree.FEATURE_RULES, "not_eligible")
     found = [[code, *outcomes.get(code, ("pass", WORDS.get(code)))] for code in codes]
-    return {"head": HEAD, "stage": tree.FEATURE, "authorization": "unattended", "rules": found}
+    judged = {"head": HEAD, "base": "develop", "stage": tree.FEATURE, "authorization": "unattended"}
+    return {**judged, "rules": found}
 
 
 def decided(checkpoints: Checkpoints, stored: dict[str, Any], *, blockers: tuple[str, ...] = ()) -> None:
@@ -127,7 +129,8 @@ def check(
 
 
 def review(checkpoints: Checkpoints, run: int, harms: tuple[str, ...] = ()) -> None:
-    """The record of a review run at `HEAD` with a merge blocker per harm."""
+    """The record of a review run at `HEAD` with a merge blocker per harm, its review row and the review columns of the
+    pull request, as `agent_hub.records.store` writes the three."""
     desk, now, ident = checkpoints.outbox.desk, checkpoints.outbox.hub.clock(), uuid7()
     desk.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
@@ -154,6 +157,30 @@ def review(checkpoints: Checkpoints, run: int, harms: tuple[str, ...] = ()) -> N
             desk.org,
             harm,
         )
+    result = "defects" if harms else "no_defect"
+    desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-one', %s, %s)",
+        uuid7(),
+        desk.org,
+        repo_id(checkpoints),
+        NUMBER,
+        ident,
+        run,
+        HEAD,
+        result,
+        len(harms),
+        now,
+        now,
+    )
+    desk.execute(
+        f"UPDATE hub.core_pull SET review{run}_count = 1, review{run}_result = %s, review{run}_head_sha = %s,"
+        f" review{run}_on_head = true WHERE repo_id = %s AND number = %s",
+        result,
+        HEAD,
+        repo_id(checkpoints),
+        NUMBER,
+    )
 
 
 def started(checkpoints: Checkpoints, outcome: str) -> None:
@@ -242,8 +269,10 @@ def test_a_pull_request_the_hub_has_not_judged_yet_is_unknown_and_never_met(chec
     assert (found["stage"], found["judged"], found["assessed_at"]) == ("feature", False, None)
     assert {entry(found, kind)["found"]["code"] for kind in ("text", "change_class", "all_checks")} == {"never_read"}
     assert {entry(found, kind)["state"] for kind in ("text", "change_class", "all_checks")} == {"unknown"}
+    # the background stores the entry of a review with the first decision; the request makes none of its own
+    given = entry(found, "review1_given")
+    assert (given["state"], given["found"]["code"], given["read_at"]) == ("unknown", "never_read", None)
     # what the hub's own rows say needs no facts
-    assert entry(found, "review1_given")["found"]["code"] == "review_missing"
     assert entry(found, "no_draft")["state"] in ("met", "open")
     assert (found["facts_built_at"], found["facts_outdated"], found["done"]) == (None, False, 0)
     assert len(found["points"]) == 10
@@ -252,16 +281,27 @@ def test_a_pull_request_the_hub_has_not_judged_yet_is_unknown_and_never_met(chec
 STATEMENTS = (conditions.PULL, conditions.CHECKS, conditions.REVIEWS, conditions.WORKGROUP, conditions.REQUESTS)
 
 
-def aged(checkpoints: Checkpoints, *, head: str = HEAD, base: str = "develop", minutes: int = 20) -> str:
+def aged(
+    checkpoints: Checkpoints,
+    *,
+    head: str = HEAD,
+    base: str = "develop",
+    minutes: int = 20,
+    words: tuple[str, str] | None = None,
+) -> str:
     """The decision without fresh facts of the pull request (`unknown`, blocker `facts`) with the outcomes on facts of
-    `head` and `base` from `minutes` ago; the time of these facts as the answer has it."""
+    `head` and `base` from `minutes` ago, and with the reviews `words` of its records read as long ago; the time of
+    these facts as the answer has it."""
     built = checkpoints.outbox.hub.clock() - timedelta(minutes=minutes)
     decided(checkpoints, {**rules(), "rules": [["facts", "unknown", "not_read_yet"]]}, blockers=("facts",))
-    shown = [*rules()["rules"], ["not_admin", "pass", None]]
+    shown = {**rules(), "head": head, "rules": [*rules()["rules"], ["not_admin", "pass", None]], "approvals": 1}
+    view = tree.refreshed(tree.view(shown, base))
+    if words is not None:
+        view = tree.reviewed(view, words, format_time(built))
     checkpoints.outbox.desk.execute(
         "UPDATE hub.core_pull_decision SET verdict = 'unknown', assessed_sha = NULL, shown_rules = %s,"
         " shown_facts_built_at = %s WHERE number = %s",
-        Jsonb({**rules(), "head": head, "rules": shown}),
+        Jsonb(view),
         built,
         NUMBER,
     )
@@ -285,7 +325,7 @@ def test_a_draft_with_aged_facts_shows_its_real_state_and_no_merge(checkpoints: 
     constrained(checkpoints)
     pull(checkpoints, NUMBER)
     facts(checkpoints)
-    built = aged(checkpoints)
+    built = aged(checkpoints, words=("defects", "missing"))
     set_pull(checkpoints, NUMBER, draft=True, mergeable="clean", mergeable_current=True)
     review(checkpoints, 1, ("money",))
     found = read(checkpoints)
@@ -295,12 +335,13 @@ def test_a_draft_with_aged_facts_shows_its_real_state_and_no_merge(checkpoints: 
         "running", "text_ok", True, built,
     )  # fmt: skip
     assert (entry(found, "no_draft")["state"], entry(found, "no_conflict")["state"]) == ("open", "met")
-    assert entry(found, "review1_given")["found"]["code"] == "review_blocked"
+    given = entry(found, "review1_given")
+    assert (given["found"]["code"], given["read_at"]) == ("review_blocked", built)
     assert entry(found, "fresh_facts")["state"] == "running"
     asked = [entry(found, tree.PLACES[code]) for code in (constraints.NOT_GREEN, constraints.APPROVALS)]
     assert [(node["state"], node["found"]["code"], node["refreshing"]) for node in asked] == [
         ("running", "checks_green", True),
-        ("open", "approvals_short", True),
+        ("running", "approvals_read", True),
     ]
     unread = [node["kind"] for node in entries(found["points"]) if node["found"]["code"] in ("unread", "never_read")]
     assert unread == []
@@ -355,8 +396,8 @@ def test_what_rests_on_facts_nothing_is_decided_on_is_shown_with_their_time_and_
     assert {kind: (node["state"], node["found"]["code"], node["refreshing"]) for kind, node in shown.items()} == {
         "text": ("running", "text_ok", True),
         "green_checks": ("running", "checks_green", True),
-        "github_approvals": ("running", "approvals_reached", True),
-        "extra_approvals": ("running", "approvals_reached", True),
+        "github_approvals": ("running", "approvals_read", True),
+        "extra_approvals": ("running", "approvals_read", True),
     }
     assert {node["read_at"] for node in shown.values()} == {built}
     assert entry(found, "extra")["state"] == "running"
@@ -370,6 +411,135 @@ def test_facts_of_another_head_or_base_are_never_shown(checkpoints: Checkpoints,
     aged(checkpoints, **changes)
     found = read(checkpoints)
     assert (entry(found, "text")["found"]["code"], found["facts_built_at"]) == ("never_read", None)
+
+
+def test_a_pull_request_moved_to_another_base_shows_nothing_of_the_base_before(checkpoints: Checkpoints) -> None:
+    """Red before: the view was of another base and refused, but the rules and the stage of the same fresh decision
+    counted on, so a pull request moved from develop to main without a new commit showed the path of a change with its
+    rules met, the red check of the old merge commit and the old merge request as its own."""
+    pull(checkpoints, NUMBER)
+    set_pull(checkpoints, NUMBER, mergeable="clean", mergeable_current=True)
+    facts(checkpoints, not_started=[["report", False]])
+    check(checkpoints, "merged", 102, head=NEW_HEAD, conclusion="failure")
+    decided(checkpoints, rules())
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    desk.execute("UPDATE hub.core_pull_facts SET merge_sha = %s WHERE repo_id = %s", NEW_HEAD, repo_id(checkpoints))
+    view = tree.reviewed(tree.view(rules(), "develop"), ("clean", "clean"), format_time(now))
+    desk.execute(
+        "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = facts_built_at WHERE number = %s",
+        Jsonb(view),
+        NUMBER,
+    )
+    desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " policy_version, idempotency_key, state, created_at, updated_at, ended_at, reason) VALUES (%s, %s, %s,"
+        " 'dfxswiss/agent', %s, 'develop', %s, 'hub', 'auto_merge', 'v1', 'old-base', 'refused', now(), now(), now(),"
+        " 'github_refused')",
+        uuid7(),
+        desk.org,
+        desk.wg,
+        NUMBER,
+        HEAD,
+    )
+    before = read(checkpoints)
+    assert (before["stage"], before["judged"], before["facts_built_at"]) == ("feature", True, format_time(now))
+    assert (entry(before, "text")["state"], entry(before, "last_attempt")["state"]) == ("met", "open")
+    assert entry(before, "check", "merged")["state"] == "open"
+    set_pull(checkpoints, NUMBER, base="main")
+    moved = read(checkpoints)
+    assert (moved["head_sha"], moved["base"]) == (HEAD, "main")
+    assert (moved["stage"], moved["judged"], moved["facts_built_at"]) == ("release_main", False, None)
+    for kind in ("release_head", "path", "method", "release_reviews", "all_checks", "release_gate", "migrations"):
+        one = entry(moved, kind)
+        assert (one["state"], one["found"]["code"], one["read_at"]) == ("unknown", "never_read", None), kind
+    assert {node["name"] for node in entries(moved["points"])} & {"merged", "report"} == set()
+    assert (entry(moved, "last_attempt")["state"], entry(moved, "approval")["state"]) == ("met", "open")
+    assert entry(moved, "no_draft")["state"] == "met", "the hub's own row"
+    set_pull(checkpoints, NUMBER, base="develop")
+    assert read(checkpoints)["judged"] is True
+
+
+def test_the_same_rows_give_the_same_reviews_whatever_the_time_of_the_request(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101. Red before: the entries of the reviews carried the time of the request."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    built = aged(checkpoints, words=("clean", "missing"))
+    kinds = ("review1", "review2")
+    first = [entry(read(checkpoints), kind) for kind in kinds]
+    checkpoints.outbox.hub.clock.advance(timedelta(hours=2).total_seconds())
+    assert [entry(read(checkpoints), kind) for kind in kinds] == first
+    assert [point["children"][0]["read_at"] for point in first] == [built] * 2
+
+
+def test_the_request_shows_the_stored_flag_and_compares_no_time(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101: the same rows give the same words however long ago the hub wrote them, until the job writes
+    others, and what the job kept for the end of the pull request is not read."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    built = aged(checkpoints)
+    desk = checkpoints.outbox.desk
+    first = read(checkpoints)
+    checkpoints.outbox.hub.clock.advance(timedelta(hours=1).total_seconds())
+    later = read(checkpoints)
+    for found in (first, later):
+        text = entry(found, "text")
+        assert (text["state"], text["refreshing"], text["read_at"]) == ("running", True, built)
+        assert (found["facts_built_at"], found["facts_outdated"]) == (built, True)
+    kept = "UPDATE hub.core_pull_decision SET shown_rules = shown_rules -> %s WHERE number = %s"
+    desk.execute(kept, tree.BEFORE, NUMBER)
+    fresh = read(checkpoints)
+    assert (entry(fresh, "text")["state"], fresh["facts_outdated"], fresh["facts_built_at"]) == ("met", False, built)
+
+
+@pytest.mark.parametrize("key", [tree.BEFORE, tree.BEFORE_FORMER])
+def test_an_ended_pull_request_shows_its_last_state_and_says_that_it_has_ended(
+    checkpoints: Checkpoints, key: str
+) -> None:
+    """The stored `state` says that nothing is read again; also a view stored under the key's former name is read."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    built = aged(checkpoints)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull_decision SET shown_rules = (shown_rules - %s) || jsonb_build_object(%s::text,"
+        " shown_rules -> %s) WHERE number = %s",
+        tree.BEFORE,
+        key,
+        tree.BEFORE,
+        NUMBER,
+    )
+    opened = read(checkpoints)
+    assert (opened["state"], entry(opened, "text")["state"], opened["facts_outdated"]) == ("open", "running", True)
+    set_pull(checkpoints, NUMBER, state="closed")
+    found = read(checkpoints)
+    assert (found["state"], entry(found, "text")["state"], found["facts_outdated"]) == ("closed", "met", False)
+    assert found["facts_built_at"] == built
+
+
+def test_a_pull_request_opened_again_never_shows_old_outcomes_as_current(checkpoints: Checkpoints) -> None:
+    """Red before: the end of the pull request stored the view as current, and one opened again at the same head showed
+    it so until its next decision."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    desk, clock = checkpoints.outbox.desk, checkpoints.outbox.hub.clock
+    built = clock() - timedelta(minutes=1)
+    fresh = "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = %s WHERE number = %s"
+    desk.execute(fresh, Jsonb(tree.view(rules(), "develop")), built, NUMBER)
+
+    def text() -> tuple[Any, ...]:
+        found = read(checkpoints)
+        node = entry(found, "text")
+        return node["state"], node["refreshing"], node["read_at"], found["facts_outdated"], found["judged"]
+
+    set_pull(checkpoints, NUMBER, state="merged")
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        assert decide.end(connection, clock()) == 1
+    assert text() == ("met", False, format_time(built), False, True), "nobody reads its facts again"
+    set_pull(checkpoints, NUMBER, state="open")
+    assert text() == ("running", True, format_time(built), True, False)
+    # a decision that ended before the hub stored such a view: its rules count for no open pull request
+    desk.execute(fresh, Jsonb(rules()), built, NUMBER)
+    assert text() == ("unknown", False, None, False, False)
 
 
 def test_the_tree_is_read_in_five_statements_by_key(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -529,7 +699,7 @@ def test_a_new_head_takes_every_outcome_of_the_decision_away(checkpoints: Checkp
     found = read(checkpoints)
     assert (found["head_sha"], found["judged"]) == (NEW_HEAD, False)
     given = entry(found, "review1_given")
-    assert (given["state"], given["found"]["code"]) == ("open", "review_missing"), "no record names the new commit"
+    assert (given["state"], given["found"]["code"]) == ("unknown", "never_read"), "until the next pass stores its own"
     assert entry(found, "text")["found"]["code"] == "never_read"
     assert entry(found, "review1_given")["link"] is None, "the record is of the older commit"
     assert entry(found, "same_commit")["state"] == "running"
@@ -599,6 +769,13 @@ def test_a_check_of_the_merge_commit_that_turns_red_after_the_decision_is_shown_
     decided(checkpoints, rules())
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.core_pull_facts SET merge_sha = %s WHERE repo_id = %s", NEW_HEAD, repo_id(checkpoints))
+    # the view the background stores with the decision names the red check only when its facts read it
+    red = tree.Check("check_run", "merged", "CI", "completed", conclusion, 102, checkpoints.outbox.hub.clock())
+    desk.execute(
+        "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = facts_built_at WHERE number = %s",
+        Jsonb(tree.view(rules(), "develop", tree.excused(rules(), () if later else (red,)))),
+        NUMBER,
+    )
     if later:
         desk.execute(
             "UPDATE hub.core_check SET read_at = read_at + interval '5 minutes' WHERE repo_id = %s AND name = 'merged'",

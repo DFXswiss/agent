@@ -68,6 +68,7 @@ import {
 } from './capacity';
 import { workgroupOrder } from './members';
 import { withHostName, withNameHint } from './name-hint';
+import { type DeviceOperationsWaiting, isDeviceOperationsWaiting } from './operations-waiting';
 import { LIMIT_MAX, type ListPage, pageTotal, PREVIEW, readHubPage } from './pages';
 import { type DeviceRetirement, isDeviceRetirement } from './retirement';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from './runner-version';
@@ -150,6 +151,8 @@ export interface HubDevice extends CapacityFigures {
   /** Rule E-78 point 6: the start failures the hub counted and whether they take the device out of the placement
    *  (absent from an older hub, and dropped when malformed). */
   readonly start_failures?: DeviceStartFailures;
+  /** The operations that wait for their start (absent from an older hub, and dropped when malformed). */
+  readonly operations_waiting?: DeviceOperationsWaiting;
 }
 
 /** The runner version of a hub row when it is below the minimum (the card's badge), else null. */
@@ -173,20 +176,22 @@ const isDeviceServes = (value: unknown): value is DeviceServes =>
   count(value.sessions) &&
   count(value.vms);
 
-/** The row with its proposal, its host name, its runner version and its start failures checked: a malformed
- *  `name_hint`, `host_name`, `runner_version` or `start_failures` is dropped, never the row. */
+/** The row with its proposal, its host name, its runner version, its start failures and its waiting operations checked:
+ *  a malformed one of them is dropped, never the row. */
 function hubDevice(row: HubDevice): HubDevice {
   const {
     name_hint: hint,
     host_name: host,
     runner_version: version,
     start_failures: failures,
+    operations_waiting: waiting,
     ...rest
   } = row as HubDevice & {
     readonly name_hint?: unknown;
     readonly host_name?: unknown;
     readonly runner_version?: unknown;
     readonly start_failures?: unknown;
+    readonly operations_waiting?: unknown;
   };
   return {
     ...rest,
@@ -194,6 +199,7 @@ function hubDevice(row: HubDevice): HubDevice {
     ...withHostName(host),
     ...(isDeviceRunnerVersion(version) && { runner_version: version }),
     ...(isDeviceStartFailures(failures) && { start_failures: failures }),
+    ...(isDeviceOperationsWaiting(waiting) && { operations_waiting: waiting }),
   };
 }
 

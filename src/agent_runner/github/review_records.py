@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/core-reviews/{owner}/{name}/{head}"
@@ -288,24 +288,35 @@ def _query(number: int | None, base: str | None, *, asks: bool) -> str:
     return query
 
 
-async def read(context: Any, repo: str, head: str, number: int | None = None, base: str | None = None) -> Reviews:
+async def read(
+    context: Any,
+    repo: str,
+    head: str,
+    number: int | None = None,
+    base: str | None = None,
+    *,
+    client: HubClient | None = None,
+) -> Reviews:
     """The hub's review facts of `head` of the pull request `number` of `repo` (without `number`: the pull request
     whose current head it is), as the module docstring says; never raises. `base`: the base GitHub names for the pull
     request, for a place that asks whether Review 2 follows its merge. A device that is not enrolled has no hub that
-    could have the switch on for it: before its first device state the comments decide there."""
+    could have the switch on for it: before its first device state the comments decide there. `client`: the hub client
+    of a reader with an event loop of its own (`ci.beside`); without it the runner's."""
     switch = published()
     if switch is False:
         return COMMENTS
-    sync = runtime(context)
+    if client is None:
+        sync = runtime(context)
+        client = None if sync is None else sync.client
     owner, _, name = repo.partition("/")
-    if sync is None:
+    if client is None:
         return COMMENTS if switch is None else _unread(NO_HUB)
     if not owner or not name or not SHA_RE.fullmatch(head) or (number is not None and _count(number, 1) is None):
         return _unread(BROKEN)
     asks = ASKS[0] and number is not None
     target = TARGET.format(owner=quote(owner), name=quote(name), head=head) + _query(number, base, asks=asks)
     try:
-        answer = await sync.client.request("GET", target)
+        answer = await client.request("GET", target)
     except HubTransportError:
         return _unread(UNREACHABLE)
     except HubRefusal as refused:

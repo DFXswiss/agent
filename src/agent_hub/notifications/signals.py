@@ -25,6 +25,11 @@ connects right after the start finds its subscribers at work), and the job `noti
 background thread (the emitter may run on the event loop); a failure there is logged and never reaches the emitter.
 Rows are written in their own transaction, frames and hints are published after it committed. `wait` drains the queue
 (tests, shutdown).
+
+The model access decisions (`agent_hub.models.pending`) have two threads of their own (`LANES`): the first decisions of
+subagents (`CHILDREN`), and every decision made again (`DECISIONS`). Many decisions made again hold up neither the start
+of a subagent nor a notification. The work of one lane runs in the order it was queued; two lanes do not wait for each
+other.
 """
 
 from __future__ import annotations
@@ -45,7 +50,12 @@ from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.notifications")
 _context: dict[str, Any] = {}
-_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="notifications")
+NOTIFICATIONS, CHILDREN, DECISIONS = "notifications", "access-children", "access-decisions"
+_notifier = ThreadPoolExecutor(max_workers=1, thread_name_prefix=NOTIFICATIONS)
+_children = ThreadPoolExecutor(max_workers=1, thread_name_prefix=CHILDREN)
+_decisions = ThreadPoolExecutor(max_workers=1, thread_name_prefix=DECISIONS)
+LANES: Mapping[str, ThreadPoolExecutor] = {NOTIFICATIONS: _notifier, CHILDREN: _children, DECISIONS: _decisions}
+"""One thread per lane (module docstring), for the life of the process."""
 _pending: list[Future[None]] = []
 Work = Callable[[Any], None]
 
@@ -66,21 +76,21 @@ def run(work: Work) -> None:
         LOG.error("notification work failed", exc_info=True)
 
 
-def _queue(work: Work) -> bool:
+def _queue(work: Work, lane: str = NOTIFICATIONS) -> bool:
     if _context.get("hub") is None:
         return False
     _pending[:] = [future for future in _pending if not future.done()]
-    # the worker thread carries no context: its statements count under `signal notifications` (http.timing)
-    _pending.append(_worker.submit(timing.owned("signal", "notifications", run), work))
+    # the lane's thread carries no context: its statements count under `signal <lane>` (http.timing)
+    _pending.append(LANES[lane].submit(timing.owned("signal", lane, run), work))
     return True
 
 
-def queue(work: Work) -> bool:
-    """Queue a piece of after-commit notification work of another area on this worker, with the bound context (the
-    watchers of ADR-906 section 9, `agent_hub.watchers.signals`): it runs after the work queued before it. False when
-    no context is bound and nothing was queued, for a caller that keeps what is pending
+def queue(work: Work, lane: str = NOTIFICATIONS) -> bool:
+    """Queue a piece of after-commit work of another area with the bound context (the watchers of ADR-906 section 9,
+    `agent_hub.watchers.signals`): it runs after the work queued before it on the same lane (module docstring). False
+    when no context is bound and nothing was queued, for a caller that keeps what is pending
     (`agent_hub.sessions.signals`)."""
-    return _queue(work)
+    return _queue(work, lane)
 
 
 def wait() -> None:

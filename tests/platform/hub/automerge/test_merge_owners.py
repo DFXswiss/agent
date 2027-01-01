@@ -28,12 +28,15 @@ from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine
+from agent_hub.merging import executor, policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.merging.policy import Pinned
+from agent_hub.operations import readying
+from agent_hub.prflow import live, plan
 from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
-from tests.platform.hub.automerge.test_decision import HEAD, facts, setting
-from tests.platform.hub.automerge.test_executor_handover import request_of
-from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
+from tests.platform.hub.automerge.test_decision import HEAD, NEW_HEAD, OTHER_FACTS, facts, setting
+from tests.platform.hub.automerge.test_executor_handover import Outage, outlast, request_of
+from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent, owner
 from tests.platform.hub.automerge.test_selfmerge import (
     OTHER,
@@ -47,6 +50,8 @@ from tests.platform.hub.automerge.test_selfmerge import (
 )
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.merging.support import Engine, ask, grant
+from tests.platform.hub.operations.test_readying_register import CLEAN, EveryOrg, Fixed
 
 __all__ = ["fresh_memory", "owner", "recorded"]  # the fixtures this module takes from its neighbours
 
@@ -206,6 +211,7 @@ FINISHED = Facts(
     wording=True,
     merge_methods=("squash",),
     from_owner=True,
+    rules_files="none",
 )
 """A finished head of an owner's pull request of nobody admin (`from_admin` false) in no class that changes a protected
 path."""
@@ -247,6 +253,9 @@ def test_an_owner_lifts_exactly_the_three_holds() -> None:
         ({"changes_requested": True}, "changes_requested"),
         ({"wording": False}, "pr_text"),
         ({"criteria": False}, "merge_criteria"),
+        ({"rules_files": "mixed"}, "rules_mixed"),  # ADR-4767: no owner lifts the rules documents
+        ({"rules_files": None}, "rules_mixed"),
+        ({"rules_files": "only"}, "rules_release"),
         ({"merge_methods": ()}, "merge_method"),
     ],
 )
@@ -437,10 +446,36 @@ def test_a_change_between_the_hand_over_and_the_write_holds_the_request(checkpoi
 # ------------------------------------------------------------------ the owner's own account (b)
 
 
-def authored(checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case: str) -> None:
+def mirrored(checkpoints: Checkpoints, *, earlier: timedelta | None) -> None:
+    """The mirror's row of the number under the repository's GitHub ID 9001, authored by `ACCOUNT`: the present pull
+    request, which GitHub created at the reader's time (`hub.core_pull.created_at`), as one read of the repository
+    stores both, or - `earlier` before it - an older pull request of the same number, from before the repository was
+    replaced under the same name, which the mirror keeps under the old GitHub ID until the next read."""
+    repo, _number = pull_of(checkpoints)
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
+        " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
+        " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) SELECT 424242, 'dfxswiss', 9001,"
+        " c.number, 'open', false, false, %s, 'the-owner', 'feature', %s, 'develop', %s, '{}', '{}',"
+        " c.created_at - %s, false, '{}', 1, decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1,"
+        " now(), now(), 'delivery' FROM hub.core_pull c WHERE c.repo_id = %s AND c.number = %s",
+        ACCOUNT,
+        sha_of(HEAD),
+        "b" * 40,
+        earlier or timedelta(0),
+        str(repo),
+        NUMBER,
+    )
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.gh_pull WHERE id = 424242") == [(1,)]
+
+
+def authored(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case: str, *, earlier: timedelta | None = None
+) -> None:
     """The pull request's author on GitHub is the account `ACCOUNT`, which the admin named it confirmed as their own
     (`case`): `confirmed`, `unconfirmed`, `shared` (another person confirmed it too) or `members task` (a member's task
-    created the pull request through the owner's account). In every case but `members task` no task created it."""
+    created the pull request through the owner's account). In every case but `members task` no task created it. With
+    `earlier` the mirror's row is the older pull request of the number (`mirrored`)."""
     desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin.id
     repo, _number = pull_of(checkpoints)
     if case == "members task":
@@ -450,17 +485,7 @@ def authored(checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case
         owner_role.execute("UPDATE hub.core_pull_task SET role = 'read' WHERE number = %s", (NUMBER,))
         owner_role.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER")
     desk.execute("UPDATE hub.core_repo SET github_id = 9001 WHERE id = %s", str(repo))
-    desk.execute(
-        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
-        " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
-        " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES (424242, 'dfxswiss', 9001, %s,"
-        " 'open', false, false, %s, 'the-owner', 'feature', %s, 'develop', %s, '{}', '{}', now(), false, '{}', 1,"
-        " decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, now(), now(), 'delivery')",
-        NUMBER,
-        ACCOUNT,
-        sha_of(HEAD),
-        "b" * 40,
-    )
+    mirrored(checkpoints, earlier=earlier)
     desk.execute(
         "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at)"
         " VALUES (%s, %s, now(), CASE WHEN %s THEN now() END)",
@@ -486,6 +511,22 @@ def test_an_owners_own_account_counts_only_confirmed_alone_and_without_a_task(
     authored(checkpoints, owner_role, case)
     assert hub_pass(checkpoints) == merged
     assert requests(checkpoints) == merged
+
+
+@pytest.mark.parametrize("earlier", [timedelta(hours=1), timedelta(seconds=1)], ids=["an-hour", "a-second"])
+def test_the_author_of_an_older_pull_request_of_the_number_counts_for_nobody(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], earlier: timedelta
+) -> None:
+    """The repository was replaced under the same name and somebody else opened the present pull request of the number;
+    until the next read of the repository the mirror still holds the old pull request under the old GitHub ID, and its
+    author is the owner's confirmed account. No task created the present one and the owner's task published its head
+    (`HEAD_OWN` holds), so only the author decides: the old pull request's author says nothing about the present one,
+    which keeps the protected path (red before: `owners.AUTHOR` read the mirror's row by its number alone and the
+    hub merged it)."""
+    switched(checkpoints, facts(**PROTECTED), repo=OTHER)
+    authored(checkpoints, owner_role, "confirmed", earlier=earlier)
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
 
 
 @pytest.mark.parametrize("admin", [False, True], ids=["a member", "another admin"])
@@ -612,6 +653,25 @@ def test_a_request_github_gave_no_answer_uses_up_none_of_the_head(checkpoints: C
         ended(checkpoints, "failed", reason)
 
 
+def test_a_write_and_reads_that_failed_use_up_none_of_the_head(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4697, without a link: the executor carries each request through a write that timed out, two failed
+    reads and one that shows no merge (`outlast`). Red before: each ended `attempts_exhausted`, and the third one
+    stopped the head for good."""
+    judge, writer = Engine(), Outage(answer="unclear")
+    policy.configure(assessor=judge)
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    for attempt in range(1, store.MAX_REFUSALS + 3):
+        on_line(checkpoints)  # the reader goes on meanwhile: its answers and facts stay fresh
+        finished(checkpoints, facts(**PROTECTED))
+        again()
+        assert hub_pass(checkpoints) == 1
+        assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
+        assert outlast(checkpoints, judge, writer) == ("failed", "read_failed", executor.MAX_ATTEMPTS)
+    assert len(owner_requests(checkpoints)) == store.MAX_REFUSALS + 2
+
+
 @pytest.mark.parametrize("reason", ["policy_changed", "assessment_unavailable", "assessment_failed", "switch_off"])
 def test_a_refusal_that_passes_lets_a_new_request_follow_at_most_three_times(
     checkpoints: Checkpoints, reason: str
@@ -653,6 +713,76 @@ def test_a_lasting_refusal_stops_the_head(checkpoints: Checkpoints, state: str, 
     assert len(owner_requests(checkpoints)) == 1
 
 
+def asked(checkpoints: Checkpoints) -> None:
+    """A person with a grant asks for the merge of the scene's head: the hub's queued request gives way."""
+    writer = checkpoints.scene.writer
+    grant(checkpoints, writer.id, repo=OTHER)  # refused where the person holds it already
+    status, body = ask(checkpoints, writer, NUMBER, repo=OTHER, head_sha=sha_of(HEAD))
+    assert status == 200, body
+
+
+def test_a_request_that_gave_way_lets_the_head_be_asked_again(checkpoints: Checkpoints) -> None:
+    """ADR-1660 section 4: the person's request that took the place of the hub's ends by a grant that ended. While it
+    lives nothing is asked beside it, afterwards the next pass asks once, however often that happens (red before: both
+    the hub's cancelled request and the person's ended one stopped the head for good)."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    for attempt in range(1, store.MAX_REFUSALS + 2):
+        again()
+        assert hub_pass(checkpoints) == 1
+        assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
+        again()
+        assert hub_pass(checkpoints) == 0
+        asked(checkpoints)
+        again()
+        assert hub_pass(checkpoints) == 0
+        assert ("owner", key_of(attempt), "cancelled") in owner_requests(checkpoints)
+        ended(checkpoints, "refused", "grant_revoked")
+    unlink(checkpoints, closed=False)  # a link that appears later orders the head as well
+    again()
+    assert hub_pass(checkpoints) == 1
+    assert [row[0] for row in owner_requests(checkpoints)].count("auto_merge") == 1
+
+
+@pytest.mark.parametrize(
+    ("state", "reason", "stopped"),
+    [
+        ("cancelled", "cancelled", False),  # the person's cancel of the request that took the place
+        ("refused", "github_refused", False),
+        ("refused", "grant_revoked", True),  # a person had cancelled the hub's own request before
+    ],
+)
+def test_a_persons_cancel_or_a_lasting_refusal_after_a_request_gave_way_stops_the_head(
+    checkpoints: Checkpoints, state: str, reason: str, stopped: bool
+) -> None:
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    assert hub_pass(checkpoints) == 1
+    asked(checkpoints)
+    ended(checkpoints, state, reason)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.merge_request SET cancel_requested = %s WHERE origin = 'owner'", stopped
+    )
+    again()
+    assert hub_pass(checkpoints) == 0
+
+
+def test_a_links_request_that_gave_way_leaves_the_head_to_this_path_once_its_task_closed(
+    checkpoints: Checkpoints,
+) -> None:
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    assert hub_pass(checkpoints) == 1
+    asked(checkpoints)
+    ended(checkpoints, "refused", "grant_revoked")
+    unlink(checkpoints)
+    again()
+    assert hub_pass(checkpoints) == 1
+    assert ("owner", key_of(), "queued") in owner_requests(checkpoints)
+
+
 def test_a_link_after_a_refusal_that_passes_orders_the_head(checkpoints: Checkpoints) -> None:
     switched(checkpoints, facts(**PROTECTED))
     named(checkpoints, creator(checkpoints))
@@ -684,6 +814,135 @@ def test_a_locked_queue_is_audited_as_a_wait_for_the_hub(
     again()
     assert hub_pass(checkpoints) == 1  # the next pass asks again
     assert owner_requests(checkpoints) == [("owner", key_of(), "queued")]
+
+
+DRAFT = facts(**PROTECTED, draft=True)
+"""The finished draft the hub's own pass takes out of draft."""
+
+
+def unlinked_draft(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A merge owner's finished draft without a link (`DRAFT`), whose head the hub's facts and its writer let pass."""
+    monkeypatch.setattr(Fixed, "found", CLEAN)
+    monkeypatch.setattr(readying, "FactsAssessor", Fixed)
+    monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
+    switched(checkpoints, DRAFT)
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+
+
+def readies(checkpoints: Checkpoints, found: dict[str, Any] = DRAFT) -> int:
+    """The hub Readies recorded after another pass on new facts `found`."""
+    on_line(checkpoints)
+    finished(checkpoints, found)
+    again()
+    assert hub_pass(checkpoints) == 0  # a Ready is no hand-over
+    [(count,)] = checkpoints.outbox.desk.rows(
+        "SELECT count(*) FROM hub.core_pull_intent WHERE kind = 'ready' AND mode = 'hub'"
+    )
+    return int(count)
+
+
+def end_ready(checkpoints: Checkpoints, outcome: str) -> None:
+    """The hub's writer ended the newest Ready with `outcome`."""
+    desk = checkpoints.outbox.desk
+    [(org, key), *_older] = desk.rows(
+        "SELECT org_id, key FROM hub.core_pull_intent WHERE kind = 'ready' ORDER BY recorded_at DESC, id DESC"
+    )
+    for found in ("claimed", outcome):
+        desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            str(uuid7()),
+            org,
+            key,
+            found,
+            desk.hub.clock(),
+        )
+
+
+def drafted(checkpoints: Checkpoints, to: str) -> None:
+    """The reader recorded that the pull request's draft state changed to `to`, a second after what came before."""
+    desk = checkpoints.outbox.desk
+    desk.hub.clock.advance(1)
+    repo, _number = pull_of(checkpoints)
+    desk.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " VALUES (%s, %s, %s, %s, %s, 'draft', %s, %s, 'read')",
+        str(uuid7()),
+        desk.org,
+        str(repo),
+        NUMBER,
+        desk.hub.clock(),
+        "false" if to == "true" else "true",
+        to,
+    )
+
+
+def test_a_ready_without_a_link_waits_longer_after_each_failure_that_passes(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub fails for a while and no link's state marks the head readied: each pass, also one on new facts, leaves the
+    Ready that waits alone, and after a failure that passes by itself the next one follows only after
+    `plan.unsent_wait`, beyond `MAX_ATTEMPTS` too; one that was written is the last while the reader records no change
+    back to draft. Red before: every pass recorded another Ready of the draft."""
+    unlinked_draft(checkpoints, monkeypatch)
+    clock = checkpoints.outbox.desk.hub.clock
+    outage = 2 * readying.MAX_ATTEMPTS
+    for attempt in range(1, outage + 1):
+        assert readies(checkpoints) == attempt
+        assert readies(checkpoints) == attempt  # it still waits for the hub's writer
+        end_ready(checkpoints, "refused:github_502")
+        clock.advance(plan.unsent_wait(attempt).total_seconds() - 1)
+        assert readies(checkpoints) == attempt
+        clock.advance(1)
+    assert readies(checkpoints) == outage + 1
+    end_ready(checkpoints, "done")
+    clock.advance(3600)
+    assert readies(checkpoints) == outage + 1
+
+
+def test_a_written_ready_without_a_link_is_repeated_once_the_head_is_a_draft_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub readied a head, another head was pushed and the pull request became a draft again: back at the first
+    head it gets one more Ready, which waits, passes and is final as the first one, at most `MAX_ATTEMPTS` in all. Red
+    before: the first written Ready held every later one of the head for good."""
+    unlinked_draft(checkpoints, monkeypatch)
+    clock = checkpoints.outbox.desk.hub.clock
+    other = {**DRAFT, "head_key": NEW_HEAD, "facts_key": OTHER_FACTS}  # no proven push: this path leaves it alone
+    for attempt in range(1, readying.MAX_ATTEMPTS + 1):
+        assert readies(checkpoints) == attempt
+        assert readies(checkpoints) == attempt  # it waits for the hub's writer, whatever was written before
+        end_ready(checkpoints, "done")
+        drafted(checkpoints, "false")
+        assert readies(checkpoints) == attempt  # out of draft is no way back
+        assert readies(checkpoints, other) == attempt
+        drafted(checkpoints, "true")
+    assert readies(checkpoints) == readying.MAX_ATTEMPTS  # bounded: no loop
+    clock.advance(3600)
+    assert readies(checkpoints) == readying.MAX_ATTEMPTS
+
+
+def test_a_failed_ready_after_a_written_one_is_repeated_as_the_first(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the change back to draft the newer Ready is judged on its own: one that failed for a reason that passes
+    waits `plan.unsent_wait` and is then repeated, though an older one of the head was written; a person's draft hold
+    still ends it all."""
+    unlinked_draft(checkpoints, monkeypatch)
+    clock = checkpoints.outbox.desk.hub.clock
+    assert readies(checkpoints) == 1
+    end_ready(checkpoints, "done")
+    drafted(checkpoints, "false")
+    drafted(checkpoints, "true")
+    assert readies(checkpoints) == 2
+    end_ready(checkpoints, "refused:github_502")
+    clock.advance(plan.unsent_wait(1).total_seconds() - 1)
+    assert readies(checkpoints) == 2
+    clock.advance(1)
+    monkeypatch.setattr(Fixed, "found", replace(CLEAN, ready_hold="held"))
+    assert readies(checkpoints) == 2
+    monkeypatch.setattr(Fixed, "found", CLEAN)
+    assert readies(checkpoints) == 3
 
 
 WAITING = 11

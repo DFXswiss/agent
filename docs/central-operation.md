@@ -683,6 +683,7 @@ keep arriving after your sign-in has expired; to answer, you sign in.
   allowed base once every condition of ADR-695 §3 holds on its head; a person still merges every release pull request
   into a production branch and every protected path, and an agent the one into `staging`
   ([the A38 method](a38.md#ready-and-who-merges)).
+  A pull request that changes a rules document it merges only on an admin's release of exactly its head ([Rules documents](a38.md#rules-documents)).
   This legacy client itself never merges.
 - Opening a port on a device.
 - A function that exists in only one front end.

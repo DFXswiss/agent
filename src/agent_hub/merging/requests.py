@@ -18,7 +18,8 @@ when the hub's own records (ADR-1137, no GitHub read) show:
 `idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
 first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
 request of an organization exists per pull request (`409 conflict` `duplicate`; the unique index `merge_request_live`
-decides, also between two concurrent requests).
+decides, also between two concurrent requests). A request of the hub that only waits in the queue makes room for a
+person's (`_end_hub_wait`).
 
 Who may ask (ADR-1905, the owner's decision of 2026-12-21): the person, through the web client, the agent tool, a
 locally connected agent or the person's hosted orchestrator (ADR-1528) on this route; an agent acting as a session is
@@ -53,7 +54,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -67,9 +68,10 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, pages, policy
+from agent_hub.merging import ENDED_SHOWN, REPO_NAME, basewait, freeze, grants, is_release, pages, policy
 from agent_hub.orgs import rights
 from agent_hub.personacts.outcomes import WROTE_NOTHING
+from agent_hub.records import outside as outside_records  # imports nothing of the merging area
 from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
@@ -154,9 +156,49 @@ REASON_TEXTS: dict[str, str] = {
         " for its own facts to show it."
     ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
-    "superseded": (
-        "A cancel stopped this merge while it waited for the hub's facts; the merge of a person's own account took its"
-        " place."
+    "superseded": "This merge only waited; the merge a person asked for took its place.",
+    "base_taking": (
+        "The base changed files this pull request changes too; the hub merges the base into it, and its light checks"
+        " run again before the merge."
+    ),
+    "base_place": (
+        "The hub merges the base into another pull request that changes one of the same files; this one follows. Each"
+        " such place is held for 30 minutes at most."
+    ),
+    "base_session": (
+        "The base changed files this pull request changes too; the hub merges the base into it once the session or the"
+        " conflict order that works on its branch is done."
+    ),
+    "base_unread": "The hub could not read whether the base changed the same files; it reads again every minute.",
+    "base_unconfirmed": (
+        "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes; the hub"
+        " goes on once the pull request or its base moves, for 30 minutes from the order at most."
+    ),
+    "base_rounds": (
+        "The base changed the same files again after the hub merged it into this pull request three times; the merge"
+        " waits for a new push."
+    ),
+    "base_unwritable": (
+        "The base changed files this pull request changes too, and the hub cannot write to its branch; merge the base"
+        " into it."
+    ),
+    "base_unverified": "GitHub did not verify the signature of the hub's merge of the base; the hub does not merge it.",
+    "base_refused": "GitHub refused to merge the base into this pull request.",
+    "base_unknown": (
+        "The hub could not read within 30 minutes whether the base changed the same files; merge the base into the pull"
+        " request."
+    ),
+    "base_occupied": (
+        "A session or a conflict order worked on the branch for 30 minutes, so the hub did not merge the base into it;"
+        " the merge waits for a new push."
+    ),
+    "base_unsent": (
+        "The hub's merge of the base did not reach GitHub within 30 minutes and changed nothing; merge the base into"
+        " the pull request."
+    ),
+    "base_lost": (
+        "The hub ordered the merge of the base into this pull request, but no new head came within 30 minutes; merge"
+        " the base into the pull request."
     ),
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
     "unclear": "GitHub gave no clear answer to the merge; one request waits and tries again at most three times.",
@@ -284,9 +326,7 @@ def pull(
     `OWNER_PULL` for one of origin `OWNER`); None when the organization has no such pull request. A request of origin
     `OUTSIDE` has none once the organization lists the repository, coordinated or for the overview (`OUTSIDE_PULL`), so
     `PULL` and `OUTSIDE_PULL` never both answer for one repository."""
-    from agent_hub.records import outside as records_outside  # noqa: PLC0415 - the records area imports this module
-
-    if outside and records_outside.listed(connection, org, repo) is not None:
+    if outside and outside_records.listed(connection, org, repo) is not None:
         return None
     statement = OUTSIDE_PULL if outside else OWNER_PULL if owner else PULL
     row = connection.execute(statement, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
@@ -493,23 +533,30 @@ def _insert(
     # the live request first, so no settlement ends it between this decision and the insert
     live = None if act is None else connection.execute(_LIVE_LOCK, (org, repo, number)).fetchone()
     proven = None if act is None else _end_proven(connection, org, repo, number, now=now)
+    if merged is not None and live is not None and live[1] == head and (proven is None or proven[0] != live[0]):
+        # a live request of this head the facts do not let end now (a worker runs it): it is the one candidate for the
+        # record, so the rollout waits for its end instead of writing a second one (`merge_request_live` does not hold a
+        # `merged` row back) - also where an older `merged` record of the head exists, which `_MERGED_AT` would answer
+        # while the live request still ends `merged` beside it (follow-up of #4614 and #4730, point 1)
+        raise HubError("conflict", detail={"reason": "duplicate"})
     if proven is None and act is not None:  # a settlement that committed before the lock recorded the merge already
         proven = connection.execute(_MERGED_AT, (org, repo, number, head)).fetchone()
     if proven is not None:  # the hub's facts already prove the live request merged: exactly one record of it
         if merged is not None and proven[6] == head:
             return proven
         raise HubError("conflict", detail={"reason": "not_open"})
-    if merged is not None and live is not None and live[1] == head:
-        # a live request of this head the facts do not let end now (a worker runs it): it is the one candidate for the
-        # record, so the rollout waits for its end instead of writing a second one (`merge_request_live` does not hold a
-        # `merged` row back)
-        raise HubError("conflict", detail={"reason": "duplicate"})
     # the person's next own merge never waits for the facts of one before it that GitHub refused (`_end_refused`)
     hides = None if act is None else _end_refused(connection, org, repo, number, now=now, actor=actor)
     row = connection.execute(_INSERT, values).fetchone()
     if row is None and act is not None and _end_stopped(connection, org, repo, number, now=now, actor=actor):
         hides = now
         row = connection.execute(_INSERT, values).fetchone()  # the person's own merge takes the freed place
+    if row is None and act is None and actor is not None:  # a person's merge never waits behind one the hub asked for
+        tried = _end_hub_wait(connection, org, repo, number, now=now, actor=actor)
+        if tried is not None:
+            row = connection.execute(_INSERT, values).fetchone()
+        if tried and row is not None:  # the ended one may have merged: the executor reads GitHub before it writes
+            row = connection.execute(_TRIED, (row[0],)).fetchone()
     if row is None:  # a live request of the organization holds the pull request (`merge_request_live`)
         raise HubError("conflict", detail={"reason": "duplicate"})
     if hides is not None and row[14] == "queued":  # it may hide the merge of the request it replaced
@@ -526,7 +573,13 @@ _INSERT = (
 )
 SUPERSEDED = "superseded"
 """The reason of a request a cancel stopped while it waited for the hub's facts, ended for the merge of a person's own
-account (`_end_stopped`)."""
+account (`_end_stopped`), and of a queued request of the hub ended for the merge a person asked for
+(`_end_hub_wait`)."""
+GAVE_WAY: LiteralString = "((m.state = 'cancelled' AND m.reason = 'superseded' AND NOT m.cancel_requested) IS TRUE)"
+"""The request `m` of the hub only gave way to the merge a person asked for (`SUPERSEDED`, `_end_hub_wait`): it says
+nothing about its head, so the hub may ask for the same head again once that request ended without the merge. One a
+person had cancelled before (`cancel_requested`, `_end_stopped`) is no such end: a person's cancel stops the head as
+ever."""
 _STOPPED_WAITING = (
     "m.person_act IS NULL AND m.cancel_requested AND m.enqueued_at IS NULL"
     " AND m.reason IN ('merge_unconfirmed', 'merge_unconfirmed_workflows')"
@@ -541,6 +594,27 @@ _STOPPED_END = (
 """End the live request of a pull request that a cancel stopped while it waits for the hub's facts
 (`_STOPPED_WAITING`): the unique key `merge_request_live`, at most one row. A running one (the executor settles it
 right now) and every other live request stay."""
+BASE_WAITS = frozenset({"base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"})
+"""The reasons a request of the hub waits with before its merge write because of its base (`merging.basetake`)."""
+BASE_ENDS = frozenset(
+    {
+        *("base_rounds", "base_unwritable", "base_unverified", "base_refused"),
+        *("base_unknown", "base_occupied", "base_unsent", "base_lost"),
+    }
+)
+"""The reasons a request of the hub ends `refused` with because of its base (`merging.basetake`): each refuses exactly
+the head (`automerge.store.HEAD_REFUSALS`)."""
+_HUB_WAIT_END = (
+    f"UPDATE hub.merge_request SET state = 'cancelled', reason = '{SUPERSEDED}', waits_for = NULL, updated_at = %s,"
+    " ended_at = %s WHERE org_id = %s AND repo = %s AND number = %s AND state = 'queued' AND actor_id IS NULL"
+    " AND enqueued_at IS NULL AND COALESCE(reason, '') NOT IN ('merge_unconfirmed', 'merge_unconfirmed_workflows')"
+    f" RETURNING {COLUMNS}"
+)
+"""End the queued request the hub itself asked for (`_end_hub_wait`): not a running one, one in the merge queue of
+GitHub, or one after a refusal that may hide a merge. The unique key `merge_request_live`, at most one row."""
+_TRIED = f"UPDATE hub.merge_request SET attempts = 1 WHERE id = %s RETURNING {COLUMNS}"
+"""The person's request in place of one with an attempt: `executor._retried` first reads whether GitHub merged the head;
+the primary key."""
 _WROTE_NOTHING = ", ".join(f"'{outcome}'" for outcome in sorted(WROTE_NOTHING))
 _PERSON_WAITING = (
     f"m.unconfirmed_at IS NOT NULL AND (a.outcome IN ({_WROTE_NOTHING})"
@@ -662,6 +736,19 @@ def _end_stopped(
         return False
     audit(connection, cast(tuple[Any, ...], done), "cancelled", now=now, actor=actor, result="denied")
     return True
+
+
+def _end_hub_wait(
+    connection: Connection, org: UUID, repo: str, number: int, *, now: datetime, actor: UUID
+) -> int | None:
+    """Make room for a person's own request where a request of the hub waits in the queue, whatever it waits for
+    (ADR-1660 section 4): the hub's wait never holds a person's merge. The hub's request ends `cancelled` with the
+    reason `superseded`, audited with the person. The attempts it had, None where it freed no place."""
+    done = connection.execute(_HUB_WAIT_END, (now, now, org, repo, number)).fetchone()
+    if done is None:
+        return None
+    audit(connection, cast(tuple[Any, ...], done), "cancelled", now=now, actor=actor, result="denied")
+    return int(done[17])
 
 
 def _end_refused(
@@ -833,16 +920,71 @@ def off_at(alias: str, repo: str, number: str) -> str:
     )
 
 
+_OFF_LINK = (
+    " JOIN hub.pr_link_auto_merge fs ON fs.wg_id = {key}.wg_id AND fs.epoch = {key}.epoch AND fs.tag = {key}.tag"
+    " AND fs.setting = 'off'"
+)
+_UNNAMED_OFF = (
+    _OFF_LINK.format(key="fl")
+    + " AND fs.repo_id IS NULL WHERE fl.outcome IS DISTINCT FROM 'merged' AND NOT EXISTS (SELECT 1"
+    " FROM hub.pr_link_pull fx WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag)"
+)
+"""The link `fl` is set `off`, not `merged`, and nothing says which pull request it is: no name and no task link."""
+_NAMED = (
+    "hub.pr_link_pull fn JOIN hub.pr_link fm ON fm.wg_id = fn.wg_id AND fm.epoch = fn.epoch AND fm.tag = fn.tag"
+    " AND fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id"
+)
+"""The links `fm` named as the pull request `p`: one range of `pr_link_pull_number`."""
+OUTSIDE_OFF = (
+    # a link named as the pull request
+    "(EXISTS (SELECT 1 FROM hub.pr_link_pull fn"
+    + _OFF_LINK.format(key="fn")
+    + " JOIN hub.pr_link fl ON fl.wg_id = fn.wg_id AND fl.epoch = fn.epoch AND fl.tag = fn.tag"
+    " AND fl.outcome IS DISTINCT FROM 'merged'"
+    " WHERE fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id)"
+    # an unnamed link counts only while the organization does not list the repository: a core pull request has its own
+    # rows
+    " OR (" + outside_records.UNLISTED_PULL + " AND ("
+    # an unnamed link marked as the same pull request
+    "EXISTS (SELECT 1 FROM "
+    + _NAMED
+    + " JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND (coalesce(fl.same_epoch, fl.epoch), coalesce(fl.same_tag,"
+    " fl.tag)) = (coalesce(fm.same_epoch, fm.epoch), coalesce(fm.same_tag, fm.tag))" + _UNNAMED_OFF + ")"
+    # an unnamed link of a task that worked on it: the row's, a named link's, one that wrote to a named link's pull
+    # request, one that gave a record of it
+    " OR EXISTS (SELECT 1 FROM (SELECT p.task_id UNION SELECT fm.task_id FROM "
+    + _NAMED
+    + " UNION SELECT fi.task_id FROM "
+    + _NAMED
+    + " JOIN hub.pr_involvement fi ON fi.wg_id = fm.wg_id AND fi.epoch = fm.epoch AND fi.tag = fm.tag"
+    " AND fi.role IN ('created', 'adopted', 'pushed', 'rebased')"
+    " UNION "
+    + outside_records.RECORDED_BY
+    + ") ft(task_id) JOIN hub.pr_link fl ON fl.task_id = ft.task_id"
+    + _UNNAMED_OFF
+    + "))))"
+)
+"""Whether a link of the pull request `p` outside the core repositories (its row of `hub.pull_record_pull`) is set `off`
+and not `merged`: of every session, task and workgroup, under every key epoch. The setting row of such a link keeps no
+pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link), so the links are found by their names
+(`hub.pr_link_pull`, `agent_hub.pulls.linked`). A link without a name may be this pull request's as well - one made
+before its device named pull requests, or under an older key epoch -, so an `off` of it holds too while it is marked
+same as a named link (`pr_link_root`) or belongs to a task the hub knows worked on the pull request (`pr_link_task`):
+the row's, a named link's, one that created, adopted, pushed or rebased it under a named link (`pr_involvement_pull`) or
+one that gave a record of it (`pull_record_outside_by_pull`). In doubt the hub does not merge, a person still can. A
+name (`agent-platform pr name`) ends that doubt. Once the organization lists the repository only the named links count
+here: the row is a leftover then, and the core pull request has its own (`off_at`)."""
 PULL_OFF = (
-    "EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
+    "(EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
     + off_at("p", "r.id", "%(number)s")
-    + ")"
+    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.repo = %(repo)s"
+    " AND p.number = %(number)s AND " + OUTSIDE_OFF + "))"
 )
 """Whether any link the hub keeps for the pull request `repo` (its full name as the hub keeps it) `number` of the
 organization `org` is set `off`: of every session and task, under every key epoch it was tagged with (a key rotation
 never re-tags a link) - an opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22:
 DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while the newest one was
-`off`)."""
+`off`). A pull request outside the core repositories is found by its row (`pull_record_pull_key`, `OUTSIDE_OFF`)."""
 OPT_OUT = (
     f"SELECT {PULL_OFF}"
     " OR EXISTS (SELECT 1 FROM hub.pr_link_auto_merge WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s"
@@ -1220,8 +1362,7 @@ def enqueue_automatic(
     return view(row)
 
 
-EXECUTE_JOB = "merging.execute"
-"""The job of the merge executor (`merging.jobs`), woken by whoever gave it something to do (`agent_hub.jobs.wake`)."""
+EXECUTE_JOB = basewait.EXECUTE_JOB
 _FACTS_KEPT = (
     "UPDATE hub.merge_request SET looked_at = NULL WHERE id IN (SELECT m.id FROM hub.merge_request m"
     " WHERE m.org_id = %s AND m.repo = %s AND m.number = %s AND m.state = 'queued' AND m.enqueued_at IS NULL"

@@ -17,6 +17,7 @@ import yaml
 from agent_monitoring import assets, sample
 from agent_monitoring import rules as agent_rules
 
+from agent_hub.coordinator import standstill
 from agent_hub.health import restarts
 from agent_hub.http import timing
 from agent_runner import threads
@@ -186,6 +187,7 @@ SPEC_RULES = {
     "agent-hub-pulls-read-slow": "10m",  # ADR-1137 section 7: the p95 of a read route above 100 ms
     "agent-hub-pulls-read-failing": "15m",  # ADR-1316 P5: more than 5 failed reads of the pull reader in 15 minutes
     "agent-hub-pull-facts-late": "0m",  # follow-up of #2576: the reader measures the wait itself, one is enough
+    "agent-hub-coordinator-standstill": "5m",  # ADR-1417: the hub counts 2 and 15 minutes itself; passes may repair it
     "agent-hub-mirror-projector-late": "2m",  # ADR-4716: the projector runs every second
     "agent-hub-mirror-reconciliation-late": "2m",  # ADR-4716: the mirror accepts at most 120 s
     "agent-hub-github-reports-unfolded": "2m",  # ADR-4716: no report waits longer than a minute
@@ -217,6 +219,7 @@ SPEC_RULES = {
     "agent-runner-hub-unreachable": "0m",  # c92f3ca0: the runner counts the seconds itself
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
     "agent-hub-device-prompts-late": "2m",  # 2026-12-26: a delayed runner on a free machine
+    "agent-hub-device-operations-waiting": "5m",  # 2026-12-31: operations over 2 minutes without a reported start
     "agent-hub-restarts-unclean": "0m",  # task 01a29f27: the hub counts the 24 hours of its starts itself
     "agent-hub-github-budget-low": "0m",  # ADR-1051: the hub's view across the executors
     # ADR-1914: every wait for a GitHub quota is a defect, one is enough (replaces agent-hub-github-budget-person-held)
@@ -511,6 +514,15 @@ def test_the_restart_rule_reads_what_the_hub_writes() -> None:
     assert 'agent_hub_unclean_starts{window="24h"} 1' in restarts.prom_lines(state, now)
 
 
+def test_the_standstill_rule_reads_what_the_hub_writes() -> None:
+    """ADR-1417: one led pull request that waits without a reason or starts late is an error, by cause."""
+    found = rules(alert_doc())["agent-hub-coordinator-standstill"]["data"]
+    expr = " ".join(found[0]["model"]["expr"].split())
+    assert expr == f"max by (server, cause) ({standstill.NAME})"
+    assert found[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
+    assert f'{standstill.NAME}{{cause="silent"}} 1' in standstill.lines({"silent": 1})
+
+
 def test_the_task_wipe_rule_fires_on_a_failed_wipe_of_the_last_two_hours() -> None:
     """ADR-776: the rule `agent-runner-task-wipe-failed` and its threshold."""
     found = rules(alert_doc())["agent-runner-task-wipe-failed"]["data"]
@@ -636,6 +648,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-task-wipe-failed",
         "agent-hub-device-start-failing",
         "agent-hub-device-prompts-late",
+        "agent-hub-device-operations-waiting",
         "agent-hub-restarts-unclean",
         "agent-hub-github-budget-low",
         "agent-hub-github-quota-wait",

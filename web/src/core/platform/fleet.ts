@@ -39,6 +39,7 @@ import {
   isCapacity,
 } from '../org/capacity';
 import { type DeviceFeatureDifference, isDeviceFeatureDifference } from '../org/feature-difference';
+import { type DeviceOperationsWaiting, isDeviceOperationsWaiting } from '../org/operations-waiting';
 import { countedTotal, LIMIT, type ListPage, pageTotal, PREVIEW } from '../org/pages';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
@@ -122,6 +123,8 @@ export interface FleetDevice extends CapacityFigures {
   /** The start failures the hub counted and whether they take the device out of the placement (rule E-78 point 6,
    *  task 01a29cae); null or absent when an older hub sent none or the value is malformed. */
   readonly start_failures?: DeviceStartFailures | null;
+  /** The operations that wait for their start; null or absent when an older hub sent none or the value is malformed. */
+  readonly operations_waiting?: DeviceOperationsWaiting | null;
   /** The one state of the device with its reasons (`fleet-status.ts`, the hub's `status`); null or absent from an older
    *  hub ("not known", never a state of the page's own). */
   readonly status?: DeviceStatus | null;
@@ -570,6 +573,7 @@ function device(item: unknown): FleetDevice | null {
     runner_version: isDeviceRunnerVersion(item.runner_version) ? item.runner_version : null,
     vm_queue: fleetQueueOf(item.vm_queue),
     start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
+    operations_waiting: isDeviceOperationsWaiting(item.operations_waiting) ? item.operations_waiting : null,
     status: statusOf(item.status),
     load_use: loadUseOf(item.load_use),
     free_shares: freeSharesOf(item.free_shares),

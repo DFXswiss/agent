@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
 from agent_hub.prflow import facts, jobs, live, plan, start, store
+from agent_hub.prflow.events import View
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
@@ -63,6 +65,30 @@ def test_light_follows_the_gate_s_facts_not_every_check() -> None:
     # only the verdict on A38 is red: no light check failed, so nothing is re-run
     assert facts.assessment_of(replace(CLASSED, checks="failure", red_checks=False), NOW).light == "pending"
     assert facts.assessment_of(replace(CLASSED, checks="none"), NOW).light == "pending"
+
+
+@pytest.mark.parametrize(
+    ("triage", "planned", "named"),
+    [
+        ({"rerun": [[50, 1], [51, 2]], "going": False}, ["ci_rerun"], (50, 51)),
+        ({"rerun": [], "going": False}, ["fix_checks"], ()),  # cancelled by a person, a gate, or not all read
+        ({"rerun": [], "going": True}, [], ()),  # neither before the red run ended
+        (None, ["fix_checks"], ()),  # facts without a triage prove nothing
+        ({"rerun": [[50, 1], ["51", 1]], "going": False}, ["fix_checks"], ()),  # nor does one out of form
+        ({"rerun": [[50, 1], []], "going": False}, ["fix_checks"], ()),
+    ],
+)
+def test_only_a_run_the_triage_names_is_re_run(triage: object, planned: list[str], named: tuple[int, ...]) -> None:
+    """Red before: every red run counted as one the hub may re-run, also one a person had cancelled."""
+    red = replace(CLASSED, checks="failure", red_checks=True, draft=True)
+    kept = {checks.ROWS: "success", **({} if triage is None else {"triage": triage})}
+    found = facts.assessment_of(red, NOW, kept)
+    view = View("o/r", 7, HEAD, "develop", "feature", "open", draft=True, fork=False, labels=(), at=NOW)
+    chain = Chain.of(("develop", "staging", "main"))
+    intents = plan.plan(view, found, chain, plan.Done(), now=NOW, budget=10).intents
+    assert [intent.kind for intent in intents if intent.kind in ("ci_rerun", "fix_checks")] == planned
+    # the same right before the write, which names these runs alone
+    assert (live.RECHECK["ci_rerun"](found), found.light_reruns) == (bool(named), named)
 
 
 @pytest.mark.parametrize(
@@ -257,9 +283,10 @@ def test_the_assessor_reads_fresh_facts_of_exactly_the_head(owner: psycopg.Conne
 def test_the_facts_of_a_quiet_head_prove_more_with_every_build_and_renewal(
     owner: psycopg.Connection[Any], records: bool
 ) -> None:
-    """The row of the pull request does not change, so its time stands still; the build's own time and, after a renewal,
-    the time the mirror is proven for count, less what a lost delivery hides. A renewal the mirror proves nothing newer
-    for adds nothing. Red with the time of the row, whatever was built or renewed."""
+    """The row of the pull request does not change, so its time stands still; what the build proves counts and, after a
+    renewal, what the mirror proves by then, however much later the build was taken: a walk of the ledger over several
+    passes leaves any distance between them. A renewal the mirror proves nothing newer for adds nothing, and facts that
+    name no such time prove nothing. Red before: a fixed time before the build, longer or shorter than the walk."""
     pull, minute = _seed(owner, built_ago=timedelta(minutes=1)), timedelta(minutes=1)
     row = owner.execute(
         "SELECT now(), GREATEST(read_at, changed_at) FROM hub.core_pull WHERE repo_id = %s", (pull.repo_id,)
@@ -274,18 +301,24 @@ def test_the_facts_of_a_quiet_head_prove_more_with_every_build_and_renewal(
         assert found is not None
         return found.proven_at
 
-    for later in (timedelta(), 5 * minute):
-        assert hubfacts.keep(owner, ORG, due, at + later, built=built, failure=None)
-        assert proven() == at + later - facts.UNSEEN
+    assert proven() is None  # facts a hub from before the column kept
+    for later, proof in ((timedelta(), at - 30 * minute), (5 * minute, at - 4 * minute)):
+        assert hubfacts.keep(owner, ORG, due, at + later, built=built, failure=None, proven_at=proof)
+        assert proven() == proof
     stood: Any = None
-    seen = unchanged.Seen(
-        "", "", HEAD, None, None, True, (), "develop", stood, at + 5 * minute, at + 5 * minute, finished=False
-    )
-    for mirror, kept in ((at, at + 5 * minute), (at + 7 * minute, at + 7 * minute)):
+    taken = at + 5 * minute
+    seen = unchanged.Seen("", "", HEAD, None, None, True, (), "develop", stood, taken, taken, finished=False)
+    for mirror, kept, proof in (
+        (at - 5 * minute, taken, at - 4 * minute),
+        (at + minute, taken, at + minute),
+        (at + 7 * minute, at + 7 * minute, at + 7 * minute),
+    ):
         done = unchanged.renew(
             owner, (pull.repo_id, 7), seen, at + 9 * minute, read, proven_at=mirror, aged_s=hubfacts.REBUILD_S
         )
-        assert (done, proven()) == (kept, kept - facts.UNSEEN)
+        assert (done, proven()) == (kept, proof)
+    assert hubfacts.keep(owner, ORG, due, at + 10 * minute, built=built, failure=None)
+    assert proven() is None
 
 
 @pytest.mark.parametrize("records", [False, True])
@@ -583,14 +616,26 @@ def _record_only(owner: psycopg.Connection[Any]) -> tuple[store.Pull, store.Pull
 
 def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
-    switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
+    switch, but for the columns both statements got since (`last`); only with it on the same statement with the review
+    columns (`review_columns.COLUMNS`, `NAMED`)."""
+    asked: list[str] = []
+
+    def execute(statement: str, _values: object) -> Any:
+        asked.append(statement)
+        return SimpleNamespace(fetchone=lambda: None)
+
+    connection = SimpleNamespace(execute=execute)
+    for records in (False, True):
+        assert facts.FactsAssessor(records=records).read(connection, UUID(int=1), 7, "develop") is None
+    assert asked == [facts._FACTS, facts._FACTS_RECORDED]
     columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
     assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
-    unchanged = f", {coordinator.UNCHANGED}, r.full_name"  # the repository's name last (`facts._REPO`)
-    assert columns.endswith(unchanged)
-    columns = columns.removesuffix(unchanged) + ", " + review_columns.COLUMNS
+    # the time of the proof and the repository's name last, read from the end of both (`facts._PROVEN`, `facts._REPO`)
+    last = f", {coordinator.UNCHANGED}, f.proven_at, r.full_name"
+    assert columns.endswith(last)
+    columns = columns.removesuffix(last) + ", " + review_columns.COLUMNS
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
-    assert columns + scope + unchanged + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
+    assert columns + scope + last + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.replace(holds.FACTS, "").split(" FROM ", 1)[0]
     assert (

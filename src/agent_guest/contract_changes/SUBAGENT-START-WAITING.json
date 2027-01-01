@@ -1,0 +1,6 @@
+{
+  "summary": "The waiting of a pending operation answer knows the reason subagent_start: the subagent the operation asked for does not run yet.",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

@@ -1549,11 +1549,17 @@ def unread(context: Any) -> set[str]:
     return cast(set[str], found)
 
 
+def passing(exc: Exception) -> bool:
+    """The hub was not reached or could not answer now; any other refusal, and a record that does not verify, would fail
+    again."""
+    if isinstance(exc, HubRefusal):
+        return exc.status >= 500 or exc.status == 429
+    return isinstance(exc, HubTransportError)
+
+
 def read_failed(context: Any, owner: str, exc: Exception) -> bool:
-    """Note the owner in `unread` when the hub was not reached or could not answer now (True); any other refusal, and a
-    record that does not verify, would fail again."""
-    passing = isinstance(exc, HubRefusal) and (exc.status >= 500 or exc.status == 429)
-    if isinstance(exc, HubTransportError) or passing:
+    """Note the owner in `unread` when the failure passes (`passing`; True)."""
+    if passing(exc):
         unread(context).add(owner)
         return True
     return False

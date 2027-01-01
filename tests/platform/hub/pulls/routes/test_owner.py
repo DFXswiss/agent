@@ -183,6 +183,7 @@ def test_each_open_pull_request_counts_once_by_the_first_state_that_holds(desk: 
     seed.pull(one, 6, draft=True)
     seed.pull(one, 7, head="develop", base="staging", counted=False, release=True)
     seed.pull(one, 8, state="closed", closed_at=seed.now)
+    seed.judge(one)
     found = get(desk)
     assert found["repos"][0]["pulls"] == {
         "open": 6,

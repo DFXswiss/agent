@@ -6,7 +6,9 @@
   the reader for the pull request: the subscriber puts it into the reader's dirty queue (`queue.QUEUE`, reason
   `review`, through `handoff.enqueue`), and the central reader reads it and builds its facts again (E-93: the reader
   alone reads GitHub). In memory only, no statement and no call: the request that recorded answers as before, and a
-  full queue refuses the key as for a delivery (the reconciliation reads it).
+  full queue refuses the key as for a delivery (the reconciliation reads it). It also names the pull request to the job
+  of the stored decisions (`agent_hub.evaluation.decide.again`), whose next pass begins at once and stores what the
+  page says of the reviews, so no request has to combine them (KONZEPT E-101).
 """
 
 from __future__ import annotations
@@ -26,8 +28,13 @@ REASON = "review"
 
 
 def on_recorded(_name: str, ids: Mapping[str, Any]) -> None:
-    """`pulls.recorded`: the pull request `repo_id`/`number` into the reader's dirty queue (module docstring)."""
-    handoff.enqueue([handoff.Read(Key.pull(UUID(str(ids["repo_id"])), int(ids["number"])), REASON)])
+    """`pulls.recorded`: the pull request `repo_id`/`number` into the reader's dirty queue and to the next pass of the
+    stored decisions (module docstring)."""
+    from agent_hub.evaluation import decide  # noqa: PLC0415 - its imports lead back to this area
+
+    repo_id, number = UUID(str(ids["repo_id"])), int(ids["number"])
+    handoff.enqueue([handoff.Read(Key.pull(repo_id, number), REASON)])
+    decide.again(repo_id, number)
 
 
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {RECORDED: [on_recorded]}

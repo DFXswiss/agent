@@ -4,6 +4,7 @@ planned."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -200,6 +201,16 @@ def test_green_checks_bring_no_ready_and_no_merge(
     assert _kinds(owner, scene) <= {"status"}
 
 
+def _red_facts(owner: psycopg.Connection[Any], scene: Scene) -> None:
+    """The kept facts of a head whose light run (`_red_run`) failed, with the triage a build gives it."""
+    _facts(owner, scene, **RED)
+    triage = {"stale": 0, "red": True, "checks": "failure", "rerun": [[1, 1]], "going": False}
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
+        (json.dumps({"triage": triage}), scene.repo),
+    )
+
+
 def _red_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """The mirror holds one failed run of the light workflow the repository's trusted file names."""
     writes._kept(monkeypatch, writes._run(1, "completed", "failure", workflow_file=LIGHT[0]))
@@ -212,7 +223,7 @@ def test_its_red_light_checks_are_re_run_without_a_review(
     now = datetime.now(UTC)
     scene = _scene(writer, owner, APP)
     lead(owner, scene)
-    _facts(owner, scene, **RED)
+    _red_facts(owner, scene)
     _run(owner, scene)
     _red_run(monkeypatch)
     recording = writes.Recording()
@@ -224,6 +235,25 @@ def test_its_red_light_checks_are_re_run_without_a_review(
         live.sweep(context)
     assert [(write.kind, write.runs) for write in recording.writes if write.kind != "status"] == [("ci_rerun", (1,))]
     assert _kinds(owner, scene) == {"ci_rerun", "status"}
+
+
+def test_a_failure_of_an_older_head_is_not_re_run_beside_a_plain_one(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The triage names the plain run 1 and leaves out the stale run 2 of the same light workflow. Red before: the
+    write took every red first attempt the mirror holds, so both went out (ADR-1467 section 2)."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, APP)
+    lead(owner, scene)
+    _red_facts(owner, scene)
+    _run(owner, scene)
+    plain, stale = (writes._run(ident, "completed", "failure", workflow_file=LIGHT[0]) for ident in (1, 2))
+    writes._kept(monkeypatch, plain, stale)
+    writes._intent(owner, scene.repo, "ci_rerun", now, org=scene.org)
+    recording = writes.Recording()
+    writers = live.OrgWriters({scene.org: recording})
+    assert live.run_pass(hub_pool, now, writers, FactsAssessor(records=True)) == {"done": 1}
+    assert [(write.kind, write.runs) for write in recording.writes] == [("ci_rerun", (1,))]
 
 
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
@@ -244,7 +274,7 @@ def test_a_recorded_write_of_the_light_checks_needs_a_review_of_every_other_pull
     now = datetime.now(UTC)
     scene = _scene(writer, owner, APP)
     lead(owner, scene)
-    _facts(owner, scene, **(RED if kind == "ci_rerun" else {}))
+    (_red_facts if kind == "ci_rerun" else _facts)(owner, scene)
     if whose != "none":
         _run(owner, scene, **RUN_OF[whose])
     _red_run(monkeypatch)

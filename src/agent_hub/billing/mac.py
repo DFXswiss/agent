@@ -9,15 +9,17 @@ The Mac's price comes from the price list in force and is never a second number 
 - `minimum_hours`: the hours a booking is charged at least - the list's `mac_minimum_hours`, never fewer than
   `LICENCE_MINIMUM_HOURS`, the leasing minimum of Apple's macOS licence (section 3A(ii): "each lease period must be for
   a minimum period of twenty-four (24) consecutive hours"), which holds also while a list names none.
-- `mac_charge`: micro-USD of a runtime of the Mac, rounded once, half-even.
+- `mac_charge`: micro-USD of a runtime of the Mac, rounded once, half-even; of an item with ticks once per tick.
 
 A booking is charged at least its minimum period, whoever of the workgroup holds the Mac and whether anyone holds it.
 The charge of the minimum period is booked once, when the booking starts (`agent_hub.macbooking.outbox`). The runtime
-items of the Mac (`vm_kind` `mac`, the runner's meter) inside the minimum period are covered by it: `uncovered_ms`
-gives the part of an item after the minimum period, which `charged_as_booking` charges at the Mac hour on the booking's
+items of the Mac (`vm_kind` `mac`, the runner's meter) inside the minimum period are covered by it: what each tick of an
+item has after the minimum period (`_Booking.uncovered`) `charged_as_booking` charges at the Mac hour on the booking's
 organization - for the runtime handler (`agent_hub.billing.outbox.book_runtime`), before its own pricing, so a Mac of a
-booking is priced here and every other VM there. The part inside is still recorded for the USD equivalent
-(`agent_hub.consumption.outbox`), so the consumption shows the time the Mac was held.
+booking is priced here and every other VM there, both by the list in force while it ran, also when one comes into force
+within an item (`agent_hub.billing.prices.priced`), and both tick by tick (`agent_hub.billing.ticks`). The part inside
+is still recorded for the USD equivalent (`agent_hub.consumption.outbox`), so the consumption shows the time the Mac was
+held.
 
 Which booking an item belongs to (`booking_of`), decided per item: an item the runner metered towards a hub of
 `billing.api >= 4` says so (`names_booking`) and names the booking of a booked Mac (`booking_id`), so only the item of
@@ -41,13 +43,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
-from typing import Any
+from functools import partial
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.billing import prices
-from agent_hub.crypto.encoding import parse_time
+from agent_hub.billing.ticks import Tick
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import RuntimeBody
 
@@ -111,70 +114,103 @@ def uncovered_ms(
     device (rounded in favour of the customer), and that booking; `(runtime_ms, None)` when no booking overlaps the
     item: then it is charged as before. With `named` (`booking_of`) of an item the runner marked, only the named booking
     counts, and an item that names none is no booking's."""
+    booking = _booking(connection, wg_id, device_id, start=start, end=end, named=named)
+    if booking is None:
+        return runtime_ms, None
+    return booking.uncovered(Tick(start, end, runtime_ms)), booking.id
+
+
+class _Booking(NamedTuple):
+    id: UUID
+    created: datetime
+    minimum_until: datetime
+    ends: datetime
+
+    def holds(self, tick: Tick) -> bool:
+        """The tick overlaps the booking, as an item of its own would (`_OVERLAP`)."""
+        return self.created < tick.end and self.ends > tick.begin
+
+    def uncovered(self, tick: Tick) -> int:
+        """The milliseconds of the tick outside the minimum period, rounded in favour of the customer."""
+        whole = (tick.end - tick.begin) // MICROSECOND
+        covered = max((min(tick.end, self.minimum_until) - max(tick.begin, self.created)) // MICROSECOND, 0)
+        if whole <= 0:
+            return 0  # an empty interval carries no runtime (`runtime_ms` <= its length)
+        return tick.runtime_ms - (tick.runtime_ms * covered + whole - 1) // whole
+
+
+def _booking(
+    connection: Connection,
+    wg_id: UUID,
+    device_id: UUID,
+    *,
+    start: datetime,
+    end: datetime,
+    named: tuple[bool, UUID | None],
+) -> _Booking | None:
+    """The booking an item of `[start, end)` belongs to (`uncovered_ms`)."""
     strict, booking_id = named
     if strict and booking_id is None:
-        return runtime_ms, None
+        return None
     if strict:
         row = connection.execute(
-            "SELECT id, created_at, minimum_until FROM hub.mac_booking WHERE id = %s AND wg_id = %s AND device_id = %s"
-            + _OVERLAP,
+            "SELECT id, created_at, minimum_until, ends_at FROM hub.mac_booking WHERE id = %s AND wg_id = %s"
+            " AND device_id = %s" + _OVERLAP,
             (booking_id, wg_id, device_id, end, start),
         ).fetchone()
     else:
         row = connection.execute(
-            "SELECT id, created_at, minimum_until FROM hub.mac_booking WHERE wg_id = %s AND device_id = %s" + _OVERLAP,
+            "SELECT id, created_at, minimum_until, ends_at FROM hub.mac_booking WHERE wg_id = %s AND device_id = %s"
+            + _OVERLAP,
             (wg_id, device_id, end, start),
         ).fetchone()
-    if row is None:
-        return runtime_ms, None
-    booking_id, created, minimum_until = row
-    whole = (end - start) // MICROSECOND
-    covered = max((min(end, minimum_until) - max(start, created)) // MICROSECOND, 0)
-    if whole <= 0:
-        return 0, booking_id  # an empty interval carries no runtime (`runtime_ms` <= its length)
-    return runtime_ms - (runtime_ms * covered + whole - 1) // whole, booking_id
+    return None if row is None else _Booking(*row)
 
 
-def charged_as_booking(item: ItemContext, ids: tuple[UUID, UUID, UUID, UUID], body: RuntimeBody) -> bool:
-    """Charge a runtime item of a Mac of a workgroup's booking (module docstring); False for every other item, which
-    the runtime handler prices as before. `ids` are the item's checked organization, workgroup, task and session."""
-    if body.vm_kind != MAC:
-        return False
+def charged_as_booking(
+    item: ItemContext, ids: tuple[UUID, UUID, UUID, UUID], body: RuntimeBody, measured: list[Tick]
+) -> tuple[list[Tick], int]:
+    """Charge the ticks `measured` of a Mac's item on a platform device that a workgroup's booking holds (module
+    docstring): those outside the minimum period, each rounded by itself. The ticks of no booking, which the runtime
+    handler prices as before, and the number of price parts the charge took. `ids` are the item's checked organization,
+    workgroup, task and session."""
     from agent_hub.billing import outbox as billing  # noqa: PLC0415 - the runtime handler imports this module
 
-    start, end = parse_time(body.from_), parse_time(body.to)
-    runtime_ms, booking = uncovered_ms(
+    booking = _booking(
         item.connection,
         ids[1],
         item.device,
-        start=start,
-        end=end,
-        runtime_ms=body.runtime_ms,
+        start=measured[0].begin,
+        end=measured[-1].end,
         named=booking_of(body),
     )
     if booking is None:
-        return False
-    if runtime_ms == 0 or not billing.platform_device(item):
-        return True
-    at = min(end, item.now)
-    version = prices.in_force(item.connection, at)
-    if version is None:
-        return True
-    billing.book(
-        item,
-        ids,
-        kind="runtime",
-        at=at,
-        amount=mac_charge(version.prices, runtime_ms),
-        version=version.version,
-        quantity={
-            "runtime_ms": runtime_ms,
-            "vm_kind": MAC,
-            "size": MAC,
-            "vm_id": body.vm_id,
-            "booking_id": str(booking),
-        },
-        count=runtime_ms,
-        triggered_by=body.triggered_by,
-    )
-    return True
+        return measured, 0
+    ours = [tick for tick in measured if booking.holds(tick)]
+    others = [tick for tick in measured if not booking.holds(tick)]
+    if not any(booking.uncovered(tick) for tick in ours):
+        return others, 0
+    parts = prices.priced_alone(item.connection, ours, item.now)
+    for number, priced in enumerate(parts):
+        runtimes = [left for tick in priced.ticks if (left := booking.uncovered(tick)) > 0]
+        if not runtimes:
+            continue
+        billing.book(
+            item,
+            ids,
+            kind="runtime",
+            at=min(priced.end, item.now),
+            amount=prices.ticks_charge(partial(mac_charge, priced.version.prices), runtimes),
+            version=priced.version.version,
+            quantity={
+                "runtime_ms": sum(runtimes),
+                "vm_kind": MAC,
+                "size": MAC,
+                "vm_id": body.vm_id,
+                "booking_id": str(booking.id),
+            },
+            count=sum(runtimes),
+            part=2 * number,  # part 1: the minimum of a booking the item starts (`agent_hub.macbooking.outbox`)
+            triggered_by=body.triggered_by,
+        )
+    return others, len(parts)

@@ -24,7 +24,9 @@ while it is open (attached for the session, detached at its end).
   `MAX_FRAME_BYTES` (or a list would have more than `MAX_LIST_ITEMS`), several complete heartbeat frames follow each
   other, each with the same capacity and its share of `sessions` and `vms` (`split_heartbeat`; the hub uses every
   frame on its own). Only the first of them carries the load measurement (`LOAD_KEYS`), so the hub stores one
-  measurement per heartbeat, not one per frame. `beat_soon()` sends the next one at once (the VM area calls it on
+  measurement per heartbeat, not one per frame. When the sessions cannot be read, `sessions` is null, "unknown", and
+  never an empty list: an empty one says that the device has none, and the hub's watchdog would end sessions at work
+  for it (ADR-371). `beat_soon()` sends the next one at once (the VM area calls it on
   every VM state change, so the hub's start estimate, which depends on `pool_ready`, is not up to 15 s old). An early
   frame waits `EARLY_BEAT_S` (the outbox push spacing) first, so a burst of VM changes (pool refill) coalesces into
   one frame.
@@ -215,6 +217,7 @@ FEATURES = (
     "subscriptions.own_words",
     "child.refusal",
     "idle.live",
+    "rerun.heavy",
     "ci.central_build",
     "ci.placed_check",
     "ci.measuring",
@@ -348,6 +351,8 @@ contracts/changes/CHILD-REFUSED.md), so the hub names why it refused a `subagent
 only to such a device;
 `idle.live` - it takes new idle times of sessions and session VMs without a restart (`decisions.READ_AT_USE`,
 contracts/changes/IDLE-LIVE.md), so the hub shortens them while sessions wait for room only for such a device;
+`rerun.heavy` - it reads the reason `heavy_workflow` of a refused `github.rerun` (`github.rerun_facts`,
+contracts/changes/RERUN-HEAVY.md), so the hub names it only to such a device;
 `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
 places (`DEVICE_WORK`)."""
 DEVICE_FLOW = "github.device_flow"
@@ -602,15 +607,22 @@ MAX_LIST_ITEMS = 1000
 SPLIT_LISTS = ("sessions", "vms")
 LOAD_KEYS = ("cpu_use_pct", "memory_use_pct")
 """The load measurement in a heartbeat's capacity (`vm.hostload`, ADR-819 section 2; the hub's
-`agent_hub.scheduler.core.LOAD_KEYS`): one measurement per heartbeat, so only its first frame carries it."""
+`agent_hub.scheduler.core.LOAD_KEYS`): one measurement per heartbeat, so only its first frame carries it. The hub's
+watchdog relies on that: a frame with the measurement proves to it that every frame of the regular heartbeat before
+arrived (`agent_hub.stream.presence.BACK`), and a measurement in a later frame would let it end sessions at work."""
+UNKNOWN_WHEN_FAILED = frozenset({"sessions"})
+"""The fields of a heartbeat that are null when their section fails (`WsClient.heartbeat_frame`). The hub does not use
+the list of VMs, so that one stays empty."""
 
 
 def split_heartbeat(frame: Mapping[str, object]) -> list[str]:
     """The heartbeat as one or more complete frames (module docstring): each carries the same capacity and its share of
     `sessions` and `vms`, in order, at most `MAX_FRAME_BYTES` bytes and `MAX_LIST_ITEMS` items per list. The load
     measurement of the capacity (`LOAD_KEYS`) is in the first frame only: the hub stores a measurement for every frame
-    that carries one."""
-    base = {**frame, **{name: [] for name in SPLIT_LISTS}}
+    that carries one, and takes the heartbeat before for complete with it. A list that is unknown (null) is null in
+    every frame."""
+    unknown = [name for name in SPLIT_LISTS if name in frame and frame[name] is None]
+    base = {**frame, **{name: [] for name in SPLIT_LISTS}, **dict.fromkeys(unknown)}
     capacity = base.get("capacity")
     later = dict(base)
     if isinstance(capacity, Mapping):
@@ -630,7 +642,9 @@ def split_heartbeat(frame: Mapping[str, object]) -> list[str]:
             current[name].append(item)
             size += added
     frames.append(current)
-    return [_dumps({**(later if index else base), **share}) for index, share in enumerate(frames)]
+    return [
+        _dumps({**(later if index else base), **share, **dict.fromkeys(unknown)}) for index, share in enumerate(frames)
+    ]
 
 
 def _dumps(value: object) -> str:
@@ -756,7 +770,8 @@ class WsClient:
 
     async def heartbeat_frame(self, regular: bool = True) -> dict[str, object]:
         """The heartbeat from the registered sections. `regular`: it is the heartbeat of the 15 s period, not an early
-        one (`beat_soon`); a section marked `timed` is told, the others are asked as always."""
+        one (`beat_soon`); a section marked `timed` is told, the others are asked as always. A section that fails leaves
+        its field as it is without one, or null where the hub acts on it (`UNKNOWN_WHEN_FAILED`)."""
         frame: dict[str, object] = {"type": "heartbeat", "capacity": dict(EMPTY_CAPACITY), "sessions": [], "vms": []}
         for name, section in sorted(self.sections.items()):
             try:
@@ -766,6 +781,8 @@ class WsClient:
                     frame[name] = await section.provide(self.context)
             except Exception as exc:
                 self.line(f"heartbeat_section_failed field={name} error={type(exc).__name__}")
+                if name in UNKNOWN_WHEN_FAILED:
+                    frame[name] = None
         return frame
 
     async def _heartbeats(self, socket: Socket) -> None:

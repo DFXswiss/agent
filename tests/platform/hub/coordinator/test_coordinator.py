@@ -24,7 +24,7 @@ from agent_hub import features
 from agent_hub.audit.chain import append_audits
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import hubfacts, reads
-from agent_hub.coordinator import carry, jobs, light, machine, noted, store, texts
+from agent_hub.coordinator import carry, failing, jobs, light, machine, noted, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
@@ -993,7 +993,7 @@ def test_the_wake_leaves_a_held_or_closed_task(ops: Ops) -> None:
         row = lock_task(connection, task)
         assert row is not None
         online = ops.hub.app.state.hub.config.device_online_seconds
-        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects(), "leads": False}
         kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # a closed task: nothing starts
     assert len(_main_sessions(ops, task)) == 1
@@ -1026,7 +1026,7 @@ def test_the_wake_reads_the_session_again_under_its_locks(ops: Ops) -> None:
         row = lock_task(connection, task)
         assert row is not None
         online = ops.hub.app.state.hub.config.device_online_seconds
-        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects(), "leads": False}
         kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # the person's session is the newest: nothing starts
     assert [found[0] for found in _main_sessions(ops, task)] == [session, newer]
@@ -1342,7 +1342,9 @@ def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing
     )
     with transaction(ops.hub.pool) as connection:
         newest = cast(tuple[machine.Facts, Any], store.facts(connection, UUID(task), switches, now))[0]
-        [found] = store.others(connection, UUID(task), switches, now, newest)
+        newest_key = store.key_of(newest.repo, newest.number)
+        [read] = store.others(connection, UUID(task), switches, now, newest_key).values()
+        found = read()[0]
     # what a kept state holds still counts (`carry_on`, `scope_on`); no new judgement is waited for
     assert (found.number, found.carry_on, found.scope_on, found.carriable, found.scopable) == (
         NUMBER,
@@ -1379,8 +1381,63 @@ def test_a_reopened_older_pull_request_starts_over_however_long_it_was_closed(op
     _set(ops, repo, state="open")
     _sweep(ops, now + timedelta(minutes=1))
     older = machine.State.of(_driver(ops, task)[store.OTHERS][key])
+    first, closing = _state(ops, task).order, older.order
+    assert first is not None
+    assert closing is not None
+    assert (closing.kind, older.closed_head) == ("closing", True)  # the head is closed with the order of its job
+    _post(ops, str(first.id), session, covers=[str(first.id), str(closing.id)])
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=3))
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][key])
     assert older.order is not None
-    assert (older.order.kind, older.closed_head) == ("closing", False)
+    assert (older.step, older.order.id, older.closed_head) == ("done", closing.id, True)  # no second closing job
+
+
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
+@pytest.mark.parametrize("read", [False, True], ids=["before its state is read", "after its state was read"])
+def test_an_older_pull_request_reopened_during_a_step_keeps_its_state_for_the_next(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, read: bool
+) -> None:
+    """It is closed when the step reads the open pull requests and open again before or after the step reads the state
+    of the kept ones (`store._states_of`). The next step gives it its closing job together with the closing record.
+    Red before: after that read it got the job without the record, before it its state was dropped, so the next step saw
+    it for the first time and ended it without a closing job."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest pull request
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    key = store.key_of(REPO, NUMBER)
+    first = cast(machine.Order, _state(ops, task).order)
+    older = cast(machine.Order, machine.State.of(_driver(ops, task)[store.OTHERS][key]).order)
+    _post(ops, str(first.id), session, covers=[str(first.id), str(older.id)])
+    _turn(ops, session)
+    _review(ops, repo, 1, "no_defect", comment=990, at=now + timedelta(minutes=2))
+    _review(ops, repo, 2, "no_defect", comment=991, at=now + timedelta(minutes=2))
+    _checks(ops, repo, "success", built=now + timedelta(minutes=2))
+    kept = _driver(ops, task)[store.OTHERS][key]
+    _set(ops, repo, state="closed")
+    plain = store._states_of
+
+    def reopened(*args: Any) -> dict[str, str]:
+        found = plain(*args) if read else None
+        _set(ops, repo, state="open")
+        return plain(*args) if found is None else found
+
+    def records() -> list[Any]:
+        return cast(list[Any], ops.desk.rows("SELECT number, head_sha FROM hub.pull_record WHERE kind = 'closing'"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_states_of", reopened)
+        _sweep(ops, now + timedelta(minutes=3))
+    assert _driver(ops, task)[store.OTHERS][key] == kept
+    assert records() == []
+    _sweep(ops, now + timedelta(minutes=4))
+    closing = machine.State.of(_driver(ops, task)[store.OTHERS][key]).order
+    assert closing is not None
+    assert closing.kind == "closing"
+    assert records() == [(NUMBER, HEAD)]
 
 
 def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_decided(
@@ -2905,7 +2962,7 @@ def test_the_hub_s_state_stays_at_the_hub(ops: Ops) -> None:
 
 
 def test_one_task_s_failure_never_stops_the_sweep(ops: Ops) -> None:
-    """A task whose stored state cannot be read is logged and left; the pass decides the other tasks."""
+    """A task whose stored state cannot be read is logged, counted and left; the pass decides the other tasks."""
     now = _now(ops)
     broken, _one = _on(ops)
     good, session = _on(ops)
@@ -2918,6 +2975,9 @@ def test_one_task_s_failure_never_stops_the_sweep(ops: Ops) -> None:
     jobs._after[0] = store.FIRST
     assert _sweep(ops, now) == 1  # the good task got its job
     assert _state(ops, good).step == "review_1"
+    left = _driver(ops, broken)
+    assert left["step"] == "woken"
+    assert left[failing.FAILED][failing.NEWEST]["count"] == 1  # the hub keeps no pull request of it (`test_failing.py`)
 
 
 def test_the_sweep_takes_every_task_in_turn(ops: Ops) -> None:

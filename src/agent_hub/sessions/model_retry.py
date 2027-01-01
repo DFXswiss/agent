@@ -46,8 +46,8 @@ the scheduler's worker and never in the request of the write.
   writes none, so none of them continues a task that already waits.
 - The worker and the job mark a row done once no task remains after its cursor, no task it remembers as raised waits
   for a retry and no write came during their pass (`writes`); the row is never deleted (KONZEPT E-66).
-- All take the advisory lock of the owner (`lock_owner`) before any task lock, so a credential written in the same
-  moment as the failure is seen by one of them.
+- All take the advisory lock of the owner (`lock_owner`) behind the audit lock and before any task lock, so
+  a credential written in the same moment as the failure is seen by one of them.
 - `planned(connection, task, session_id, reason, now)` runs in the transaction that stores the failure: a credential
   that serves the session, stored after the failed session was created (it arrived while the start ran) gets its
   attempt at once; otherwise the next credential write creates it. Every change of the record's `updated_at` counts
@@ -69,6 +69,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.scheduler.core import RETRY_SIGNAL
@@ -124,7 +125,17 @@ OWNER_LOCK = 742180110
 
 def lock_owner(connection: Connection, owner: UUID) -> None:
     """Serialise a credential write and a model-access failure of one owner (taken before any task lock), so that one
-    of the two always sees the other committed: no attempt is lost when both happen at the same moment."""
+    of the two always sees the other committed: no attempt is lost when both happen at the same moment.
+
+    The global audit lock comes first: every caller takes it next with the task's row, and a part of an outbox push
+    holds it already when a session's failure asks for the owner (`agent_hub.outbox.process`, rule 2a). Waiting for it
+    behind the owner's lock would close a circle with that part."""
+    wait_audit_lock(connection)
+    _lock_mark(connection, owner)
+
+
+def _lock_mark(connection: Connection, owner: UUID) -> None:
+    """The owner's lock alone, for a transaction that writes only the owner's mark and takes no other lock."""
     connection.execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(%s, pg_catalog.hashtext(%s::text))", (OWNER_LOCK, str(owner))
     )
@@ -482,7 +493,7 @@ def _walk(context: Any, owner: UUID, written: dict[str, datetime], writes: int, 
     more = len(found) > RETRY_BATCH
     last_id, _session, last_at, _created, _facts = batch[-1] if batch else (None,) * 5
     with transaction(context.pool) as connection:
-        lock_owner(connection, owner)
+        _lock_mark(connection, owner)
         now = context.clock()
         row = connection.execute(
             WALKED_SQL,
@@ -526,7 +537,7 @@ def _retry(context: Any, owner: UUID, mark: tuple[Any, ...], found: list[Any]) -
     else:
         rounds = 0
     with transaction(context.pool) as connection:
-        lock_owner(connection, owner)
+        _lock_mark(connection, owner)
         updated = connection.execute(
             RETRIED_SQL,
             {"taken": list(taken), "keep": keep, "failures": rounds, "due": due, "owner": owner, "writes": writes},
