@@ -2937,6 +2937,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `merge_by` and `refused_by` text (CHECK `person` or `hub`): who can merge the held build, and who after a write GitHub or the hub's writer refused, judged when each is kept.
     `hold_moved_at` timestamptz: the start of the transaction that changed the hold last, by which its writer finds the rows to announce (partial index `pull_record_pull_hold_moved`).
     The history trigger keeps no version for a change of these six alone.
+  - Since migration `20270101005000_pull_record_pull_opt_out` (#4791): partial index `pull_record_pull_opt_out` (`org_id`, `id`) of the open rows held for a link set `off` (`merge_failure` `held:opt_out`), by which a person's setting and the job `records.outside_merge` end the holds no `off` holds any more (`agent_hub.merging.requests.RELEASE`).
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
   - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)
