@@ -120,7 +120,7 @@ def shown(
         result = {**result, "waiting_for": WAITING[str(step)]}
     if not paged:
         return result  # no page in this answer: nothing to hand over
-    page = {"address": address} if code is None else {"address": address, "code": code}
+    page = {"address": str(address)} if code is None else {"address": str(address), "code": str(code)}
     plain = {name: value for name, value in result.items() if name not in PAGE_FIELDS}
     named = "`address`" if code is None else "`address` and `code`"
     if asked.out is not None:

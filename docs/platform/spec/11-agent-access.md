@@ -808,7 +808,8 @@ commands and options as `agent-platform <group> --help` lists them):
     so a caller goes on instead of adding a second subscription (§8.3); every root says `extended: true`; `add-many` checks every entry, starts all logins, then follows them (one result per subscription, each with its `provider`, `claude` or `openai`);
     `check` writes the newest picture of a check for humans (`verify`) and sends a **person's** click (only when the tool signs as the user) or `relay`;
     an agent's click is not sent and never dropped without a word (ADR-4749 D15): the answer is `not_done` with the entry `click` (`device_request_failed`, `reason` `provider_asks_human`), the state of the login and the closest ways, since the provider's check asks for a human (ADR-4749 section 6);
-    `add`, `login`, `github connect`, `claude login` and `program login` answer the page of the sign-in to an agent that asks for it (`agent_platform.signinpage`): `--show-page` as the fields `address` and `code` (`secret_fields`), `--out FILE` in a file of mode 0600, both without a browser or a text that carries them; a session's answer carries neither unless asked for, and `waiting_for` names what an open step waits for;
+    `add`, `login`, `github connect`, `claude login` and `program login` answer the page of the sign-in to an agent that asks for it (`agent_platform.signinpage`): `--show-page` as the fields `address` and `code` (`secret_fields`), `--out FILE` in a file of mode 0600, both without a browser or a text that carries them;
+    a session's answer carries neither unless asked for, and `waiting_for` names what an open step waits for;
     `mailbox --check` sends `mailbox.check {subscription_id}`.
     `mailbox --from-kas` (only the user's own identity, else `invalid_argument` `owner_only`, and never in a session;
     the KAS login of `credentials set-kas`, else `invalid_argument` `kas_missing`, on the organization's path `org_kas_login_missing`;

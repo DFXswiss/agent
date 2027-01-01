@@ -11,11 +11,12 @@ import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_platform import cli, creds, relay, signinpage
+from agent_platform.account import Account
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 
 ADDRESS = "https://provider.example/device?state=s3cr3t-state"
@@ -65,7 +66,8 @@ class Scene:
         self.step = self.step or STEPS[command]
         args = cli.build_parser().parse_args([*command.split(), *argv])
         work = {"github connect": creds.github_connect, "claude login": creds.claude_login}
-        return dict(work.get(command, creds.program_login)(SimpleNamespace(), args, CONTEXT))
+        account = cast(Account, SimpleNamespace())  # every call that would use it is replaced above
+        return dict(work.get(command, creds.program_login)(account, args, CONTEXT))
 
 
 @pytest.fixture
