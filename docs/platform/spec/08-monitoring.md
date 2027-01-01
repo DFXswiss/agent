@@ -1650,7 +1650,7 @@ A migration, a configuration file or a test of the repository never names a real
 | `hub_env` | state and colour of the worst stored result of a registered hub environment (§6.4) | `result`, which one decided, unless all are green | as long as that result; all green: until the first of them ends |
 | `live_tests` | state and colour of the stored result of registered live tests (§6.4) | - | as long as that result |
 | `alert` | `firing`, one item per firing series of an alert rule (§6.5): critical red, warning yellow | `since`, `labels`, `device_name`, `more` where more series fire than the hub lists | 150 s after the evaluation |
-| `alerts` | the evaluation of the alert rules: `ok` green while every rule the hub measures was judged and nothing fires; `not_judged` and `unknown` grey | `elsewhere`; `not_judged` and `rules` in the state `not_judged` | 150 s after the evaluation |
+| `alerts` | evaluation: `ok` green while every rule the hub measures was judged and nothing fires; `not_judged`, `unknown` grey | `elsewhere`; `not_judged` and `rules` in the state `not_judged` | 150 s after the evaluation |
 
 `not_measured` is a source the hub is not configured for.
 A database that does not answer stores nothing, so every item turns grey when its time ends.
