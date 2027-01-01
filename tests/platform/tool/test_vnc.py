@@ -924,17 +924,39 @@ def test_a_handshake_the_devices_end_cuts_off_is_named(
     assert capsys.readouterr().err.count("its handshake failed (step password, ended)\n") == 1
 
 
-def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(capsys: pytest.CaptureFixture[str]) -> None:
-    """The viewer already waits for its person's password when the upgrade fails: the command keeps that error."""
+@pytest.mark.parametrize(
+    ("button", "messages"),
+    [(False, -1), (False, 0), (False, 2), (True, 4)],
+    ids=["bridge-at-the-upgrade", "bridge-before-the-device-joined", "bridge", "hand_over"],
+)
+def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(
+    button: bool, messages: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The viewer already waits for its person's password when the network fails, at the upgrade (-1) or after the
+    device's first `messages`: the command keeps that error."""
     at_the_password = asyncio.Event()
 
-    class Refused:
-        async def __aenter__(self) -> Any:
-            await at_the_password.wait()
-            raise ConnectionRefusedError("the upgrade failed")
+    async def fails() -> None:
+        await at_the_password.wait()
+        raise OSError("the network is down")
 
-        async def __aexit__(self, *error: object) -> None:
-            return None
+    @contextlib.asynccontextmanager
+    async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
+        if messages < 0:
+            await fails()
+        async with Device().connect(url, headers) as inner:
+
+            class Socket:
+                received = 0
+                send = inner.send
+
+                async def recv(self) -> Any:
+                    self.received += 1
+                    if self.received > messages:
+                        await fails()
+                    return await inner.recv()
+
+            yield Socket()
 
     def opener(port: int) -> str:
         async def view() -> None:
@@ -948,8 +970,8 @@ def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(capsys:
         VIEWS.append(asyncio.ensure_future(view()))
         return "viewer-double"
 
-    with pytest.raises(ConnectionRefusedError, match="the upgrade failed"):
-        _bridged(lambda url, headers: Refused(), opener)
+    with pytest.raises(OSError, match="the network is down"):
+        _both_ends(connect, opener, button, accept_seconds=60)
     assert capsys.readouterr().err.count("its handshake failed (step password, ended)\n") == 1
 
 
