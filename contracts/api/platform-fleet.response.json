@@ -1086,7 +1086,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/STORAGE-NOTICE.md: what the device's disk holds that nobody uses, and a disk that takes no further VM start; null for a device with neither; absent from an older hub"
+          "description": "contracts/changes/STORAGE-NOTICE.md: what the device's disk holds that nobody uses, and a disk that takes no further VM start or, on a device the hub places image builds on, not the build of the next image; null for a device with neither; absent from an older hub"
         },
         "capacity": {
           "$ref": "../common.json#/$defs/capacity_served"

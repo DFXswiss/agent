@@ -600,6 +600,11 @@ one part of `_devices`. The last column counts the organizations of a device whi
 counts them (KONZEPT E-101)."""
 
 
+BUILDS = "takes_builds"
+"""The key under which `device_rows` tells `assemble` whether the hub places image builds on a device
+(`agent_hub.vmswitch.held.takes_builds`, from the features the read already has); it is left out of the answer."""
+
+
 def _devices(
     connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
@@ -664,6 +669,7 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 "operations_waiting": backlog.state_json(late.get(row[0])),
                 # the features by which the device differs from the other platform devices; None: it does not
                 "feature_difference": apart.get(row[0]),
+                BUILDS: held.takes_builds(row[1], row[18]),
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 # ADR-3033: the host name of a platform device, its own name (absent while none is known)
@@ -1639,12 +1645,14 @@ def assemble(
         mine[vm["device_id"]].append(vm)
     devices = [
         {
-            **device,
+            **{key: value for key, value in device.items() if key != BUILDS},
             "group_counts": counts[device["device_id"]],
             "active": active_of(mine[device["device_id"]]),
             "work_starts": waits.get(device["device_id"]),
             "vm_queue": queues.get(device["device_id"]),
-            "storage_notice": held.notice(device["capacity"], device["vm_class"], stopped[device["device_id"]], now),
+            "storage_notice": held.notice(
+                device["capacity"], device["vm_class"], stopped[device["device_id"]], now, builds=device[BUILDS]
+            ),
             "name_number": number,
         }
         for device, number in zip(devices, name_numbers(devices), strict=True)

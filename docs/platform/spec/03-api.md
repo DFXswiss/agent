@@ -4850,6 +4850,7 @@ row a reader does not see.
     `held_vms` names the stopped outdated VMs a cause of ADR-093 §1 has held for longer than `after_seconds` (one day): `count`, their `bytes` by their newest samples, and per cause the VMs and the oldest `since`.
     `low_disk` `{need,free_bytes,needed_bytes}` names a disk whose room beside its reserve is below the larger of two needs, by the rules of the placements (ADR-2928).
     `need` is the one not met: `start`, one more VM start, or `build`, the build of the next image where a start still fits; a build counts with the whole disk of its VM of the default size, at least the clone base the device reports.
+    `build` is named only for a device the hub places image builds on: a platform device that announced `vm.image_build`, while the switch `central_images` is on; on every other device the start alone decides, and `agent-runner doctor` judges the room of a golden the device builds by itself.
     The notice is computed with the stored answer, is no `status` and no reason of one, and deletes nothing.
     Every read is bounded (ADR-086 §2).
     Assignments (contracts/changes/FLEET-ASSIGNMENT.md): a work, CI or test VM names its session's `task_id` (an ID) and its `assignment`; an agent or pool VM names neither.

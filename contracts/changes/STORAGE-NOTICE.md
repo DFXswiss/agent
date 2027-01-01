@@ -9,6 +9,7 @@ Until this change nothing said that such VMs had been held for days, nor that a 
   `low_disk` names a disk that does not hold the larger of two needs: `need` is `start` for one more VM start, or `build` for the build of the next image where a start still fits.
   Beside it stand the free bytes of the volume that binds and the bytes that need takes of it, its reserve included.
   Both needs are figures the hub places by already: the charge of a start (`diskroom.START_MIB`), and the whole disk of a build VM of the default size, at least the clone base the device reports.
+  `build` counts only on a device the hub places image builds on: a platform device that announced `vm.image_build`, while the switch `central_images` is on.
   An answer stored before `need` came has no `need` and names a start.
 - `api/platform-fleet.response.json`: optional `storage_notice` per device, null for a device with neither; an older hub does not send it.
 - `api/device-state.response.json`: optional `decisions.vm_held_warn_s`, the hub's bound for a hold (`agent_hub.vmswitch.held.HELD_SECONDS`, one day), the same for every device.

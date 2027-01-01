@@ -12,13 +12,14 @@ Both figures are computed while the background pass builds the overview; no requ
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub import vm_size
 from agent_hub.crypto.encoding import format_time
-from agent_hub.scheduler import diskroom
+from agent_hub.images.store import DEVICE_FEATURE
+from agent_hub.scheduler import diskroom, occupancy
 
 HELD_SECONDS = 86_400
 """How long a cause may hold a stopped outdated VM before the device is named: a day, far above the time a child
@@ -64,28 +65,37 @@ def held_vms(vms: Iterable[Held], now: datetime) -> dict[str, Any] | None:
     }
 
 
+def takes_builds(kind: str, features: Collection[str] | None) -> bool:
+    """Whether the hub ever places the build of an image on a device of `kind` that announced `features`: a platform
+    device with `agent_hub.images.store.DEVICE_FEATURE` (`agent_hub.centralbuilds.store.ANNOUNCED`), while the hub
+    places builds (`agent_hub.scheduler.occupancy.counting_images`, the switch `central_images`). A golden a device
+    builds by itself is not the hub's to place: `agent-runner doctor` judges its room (`disk_room`)."""
+    return occupancy.counting_images() and kind == "platform" and DEVICE_FEATURE in (features or ())
+
+
 def build_mib(figures: Mapping[str, Any], vm_class: str | None) -> int:
     """The disk in MiB the build of an image takes on a device of `vm_class`, by the rule that places one there
     (`agent_hub.centralbuilds.store.ranked_device` with the default size of an order, `agent_hub.images.store`): the
     whole disk of a VM of `vm_size.DEFAULT_CPUS` cores and at least the clone base the device reports, never only what a
-    start is charged. 0 for a device without a class or of one that offers no such VM: no build is placed there."""
+    start is charged. 0 for a device without a class or of one that offers no such VM: no build is placed there. Which
+    devices take builds at all says `takes_builds`."""
     if vm_size.default_cpus(vm_class) is None:
         return 0
     return max(vm_size.disk_gib(vm_size.DEFAULT_CPUS, str(vm_class)) * 1024, int(figures.get(diskroom.BASE, 0)))
 
 
-def low_disk(figures: Mapping[str, Any], vm_class: str | None) -> dict[str, Any] | None:
+def low_disk(figures: Mapping[str, Any], vm_class: str | None, *, builds: bool) -> dict[str, Any] | None:
     """The volume of a device's `capacity` whose free space beside its reserve no longer holds the larger of two needs:
-    one more VM start (`agent_hub.scheduler.diskroom`: the rule every placement and the device's own last check use) and
-    the build of the next image (`build_mib`). Its free bytes, the need that is not met - `start`, or `build` where a
-    start still fits - and the free bytes that need takes. None while both fit, and for a device that reports no
-    measured figures."""
+    one more VM start (`agent_hub.scheduler.diskroom`: the rule every placement and the device's own last check use)
+    and, on a device that takes `builds` (`takes_builds`), the build of the next image (`build_mib`). Its free bytes,
+    the need that is not met - `start`, or `build` where a start still fits - and the free bytes that need takes. None
+    while every need fits, and for a device that reports no measured figures."""
     rooms = diskroom.volume_rooms(figures, work=True)
     if rooms is None:
         return None
     volume = min(rooms, key=lambda name: rooms[name])
     room = rooms[volume]
-    needs = {"start": diskroom.START_MIB, "build": build_mib(figures, vm_class)}
+    needs = {"start": diskroom.START_MIB, "build": build_mib(figures, vm_class) if builds else 0}
     need = next((name for name, size in needs.items() if room < size), None)
     if need is None:
         return None
@@ -94,8 +104,9 @@ def low_disk(figures: Mapping[str, Any], vm_class: str | None) -> dict[str, Any]
 
 
 def notice(
-    figures: Mapping[str, Any], vm_class: str | None, vms: Iterable[Held], now: datetime
+    figures: Mapping[str, Any], vm_class: str | None, vms: Iterable[Held], now: datetime, *, builds: bool
 ) -> dict[str, Any] | None:
-    """`storage_notice` of one device of `vm_class`: `held_vms` and `low_disk`, None when neither is there."""
-    held, low = held_vms(vms, now), low_disk(figures, vm_class)
+    """`storage_notice` of one device of `vm_class` that takes `builds` or not (`takes_builds`): `held_vms` and
+    `low_disk`, None when neither is there."""
+    held, low = held_vms(vms, now), low_disk(figures, vm_class, builds=builds)
     return None if held is None and low is None else {"held_vms": held, "low_disk": low}
