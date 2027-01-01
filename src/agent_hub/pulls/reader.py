@@ -197,7 +197,7 @@ class Answer:
     give (none and None before the first one). `awaited` are the stored runs a read was ordered for, until one answer
     settles all of them (`_awaiting`, `_left`), `missed` the answers since the last of them came that left one out or
     gave another CI than the stored one, `at` when the read of the answer began, `ended` the check runs it lists with
-    the time of their end (`_taken_back`)."""
+    a result (`_taken_back`)."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
@@ -227,14 +227,15 @@ def _settles(check: Check, run: derive.CheckRow) -> bool:
 
 
 def _ended_last(run: derive.CheckRow, known: derive.CheckRow) -> derive.CheckRow:
-    """The `run` with the result of `known`, another row of it, where its own is none or the one of an earlier end. A
-    run has an earlier result or none again in an outdated row or answer, and none also once it was opened again: then
-    the result of its next end counts. Without both times the result of `run` counts."""
+    """The `run` with the result of `known`, another row of it, unless its own is the one of a later end. A run has an
+    earlier result or none again in an outdated row or answer, and none also once it was opened again: then the result
+    of its next end counts. Of two results whose ends have no order, at the same time or without one, the known one
+    stays: an answer that names the other one settles nothing, so the run is read until an answer confirms it."""
     ended, before = run.completed_at, known.completed_at
-    earlier = ended is not None and before is not None and ended < before
-    if known.conclusion is not None and (run.conclusion is None or earlier):
-        return run._replace(conclusion=known.conclusion, completed_at=known.completed_at)
-    return run
+    later = run.conclusion is not None and ended is not None and before is not None and ended > before
+    if known.conclusion is None or later or (run.conclusion == known.conclusion and before is None):
+        return run
+    return run._replace(conclusion=known.conclusion, completed_at=known.completed_at)
 
 
 def _awaiting(awaited: frozenset[derive.CheckRow], news: Collection[derive.CheckRow]) -> frozenset[derive.CheckRow]:
@@ -264,8 +265,9 @@ def _named(run: derive.CheckRow, checks: Collection[Check]) -> derive.CheckRow:
 
 
 def _taken_back(ended: frozenset[derive.CheckRow], checks: Collection[Check]) -> list[derive.CheckRow]:
-    """The runs `ended` of the answer before that an answer with `checks` names with another result of an earlier end:
-    it is outdated, and their later result is to be awaited again, also where the answer before had settled them."""
+    """The runs `ended` of the answer before that an answer with `checks` names with another result of no later end
+    (`_ended_last`): it may be outdated, and the result before is to be awaited again, also where that answer had
+    settled them."""
     listed = {check.github_id: _row(check) for check in checks if check.kind == "check_run"}
     return [
         run
@@ -835,8 +837,8 @@ class Reader:
         them as stored; an awaited run orders reads also when its row is gone. After `TRIES` answers without one, and
         after the one that settled the last, a read is ordered once the newest answer is `AGAIN_SECONDS` old, so no
         answer keeps a wrong CI for good. A green CI is judged only while a run that failed is awaited: an outdated
-        answer named the result of an earlier end (`_taken_back`), and GitHub's rollup, red by the heavy check, does not
-        show it."""
+        answer named another result of no later end (`_taken_back`), and GitHub's rollup, red by the heavy check, does
+        not show it."""
         if stored is None:
             return stored
         last = self._last(key, stored.head_sha)
@@ -862,12 +864,12 @@ class Reader:
         elif ci is not None:
             last = self._last(key, pull.head_sha)
             given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
-            before = _awaiting(last.awaited, _taken_back(last.ended, pull.checks))
-            awaited = _left(before, pull.checks)
-            missed = (last.missed if before == last.awaited else 0) + (bool(awaited) or given != ci)
+            back = _taken_back(last.ended, pull.checks)
+            awaited = _left(_awaiting(last.awaited, back), pull.checks)
+            missed = (0 if back else last.missed) + (bool(awaited) or given != ci)
             checks = frozenset(map(_said, pull.checks))
             ended = frozenset(
-                _row(check) for check in pull.checks if check.kind == "check_run" and check.completed_at is not None
+                _row(check) for check in pull.checks if check.kind == "check_run" and check.conclusion is not None
             )
             self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began, ended)
 

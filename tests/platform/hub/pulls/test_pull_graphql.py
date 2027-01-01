@@ -798,6 +798,46 @@ def test_the_result_of_an_earlier_end_replaces_no_later_one(first: bool) -> None
     assert reader._awaiting(awaited, [again]) == {again}
 
 
+@pytest.mark.parametrize(
+    ("end", "outdated"), [(2, 2), (2, None), (None, 1), (None, None)], ids=["same", "answer", "pass", "neither"]
+)
+@pytest.mark.parametrize("settled", [False, True], ids=["awaited", "settled"])
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_a_result_whose_end_has_no_order_replaces_no_known_one(
+    first: bool, settled: bool, end: int | None, outdated: int | None
+) -> None:
+    """Review 2 of #5078: the pass of re-run 22 is known, and two outdated answers name its failure with the same end
+    time, or one of the two results has no time. The first answer replaced the awaited pass, the second one settled the
+    failure, and the CI stayed red for good. Also where an answer had `settled` the pass before."""
+    found = reader.Reader(None)
+    failure, last = run_of(22, "CI", "failure", ended=outdated), run_of(22, "CI", "success", ended=end)
+    try:
+        model = Model([(run_of(21, "CI", "failure"), first)])
+        model.remember(found)
+        model.write([run_of(22, "", "success", ended=end)])
+        if settled:
+            model.answer([(last, first)])
+            assert model.reconcile(found)
+            assert not found.answers[KEY].awaited
+            # a delivery orders the read of the next answer
+            model.answer([(failure, first)])
+            model.read()
+            model.remember(found)
+        model.answer([(failure, first)])
+        for _ in range(1 if settled else 2):
+            assert model.reconcile(found)
+            assert model.ci == "failure"
+            assert found.answers[KEY].awaited == {row_of(last)}
+        model.answer([(last, first)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+    awaited = frozenset({row_of(last)})
+    assert reader._awaiting(awaited, [row_of(failure)]) == awaited, "nor does a row"
+
+
 @pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
 def test_a_run_that_passed_was_opened_again_and_failed_ends_red(first: bool) -> None:
     """Review 1 of #5078: re-run 22 passed, was opened again and failed. Two answers do not list it yet, one names its
@@ -858,7 +898,8 @@ def test_an_outdated_pass_leaves_no_failed_run_green(first: bool, missing: int, 
         else:
             row = stored(ci="success")
             pull = found._judged(KEY, row, AT + timedelta(seconds=reader.AGAIN_SECONDS))
-            assert pull is not None and pull.miscounted, "once the newest answer is old"
+            assert pull is not None
+            assert pull.miscounted, "once the newest answer is old"
             model.read()
             model.remember(found)
         assert model.ci == "failure"
@@ -874,7 +915,8 @@ def test_a_green_ci_is_read_again_only_for_a_failed_run_an_outdated_answer_took_
     assert not reader._taken_back(known, [last])
     assert not reader._taken_back(known, [run_of(22, "CI", "success", ended=3)]), "a later end"
     assert not reader._taken_back(known, [run_of(22, "CI", None)]), "opened again"
-    assert not reader._taken_back(known, [run_of(22, "CI", "success")]), "no time to compare"
+    for ended in (2, None):
+        assert reader._taken_back(known, [run_of(22, "CI", "success", ended=ended)]), "ends without an order"
     assert not reader._taken_back(known, [run_of(23, "CI", "success", ended=1)]), "another run"
     found = reader.Reader(None)
     green = stored(ci="success")
