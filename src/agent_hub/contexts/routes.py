@@ -20,6 +20,7 @@
 | `GET /v1/device/core-repos` (ADR-1137 section 6, ADR-1316 D-2, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
 | `GET /v1/device/core-pulls/{owner}/{name}/{number}` (ADR-1417 addendum, `agent_hub.pulls.device_pull`) | `device:wg` |
 | `GET /v1/device/core-reviews/{owner}/{name}/{head}` (records, `agent_hub.pulls.device_reviews`) | `device:wg` |
+| `GET /v1/device/core-writer/{owner}/{name}` (HOT-33 addendum, `agent_hub.pulls.device_writer`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
 | `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
@@ -73,7 +74,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import core_repos, device_pull, device_reviews, linked, tasks
+from agent_hub.pulls import core_repos, device_pull, device_reviews, device_writer, linked, tasks
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.records import contained, device_local_ci, outside
@@ -936,14 +937,18 @@ async def post_pr_links(
 
 
 def _same(context: HubContext, user: UUID, wg: UUID, places: list[tuple[int, str]], now: datetime) -> int:
+    effects = Effects()
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         actor = same.Actor("user", user, store.org_of(connection, wg))
         online = context.config.device_online_seconds
         changed = same.mark(connection, wg, actor, places, now=now, online_seconds=online)
-        if not changed:
+        if changed:
+            linkstates.tell(connection, wg, effects)
+        else:
             unchanged()
-        return changed
+    effects.flush()
+    return changed
 
 
 @router.post("/v1/workgroups/{wg}/pr-links/same", auth="browser", right="wg:write")
@@ -967,6 +972,7 @@ def _unlink(context: HubContext, user: UUID, link: tuple[UUID, int, str], now: d
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         online = context.config.device_online_seconds
         store.unlink(connection, user, wg, epoch=epoch, tag=tag, now=now, effects=effects, online_seconds=online)
+        linkstates.tell(connection, wg, effects)
     effects.flush()
 
 
@@ -984,10 +990,11 @@ def _assign(
     context: HubContext, user: UUID, link: tuple[UUID, int, str], assignee: UUID | None, now: datetime
 ) -> dict[str, Any]:
     wg, epoch, tag = link
+    effects = Effects()
     with transaction(context.pool) as connection:
         # the right a task's person is changed with (`PUT /v1/tasks/{task}/fields`): `task:write` in its workgroup
         rights.require(connection, user, rights.TASK_WRITE, wg_id=wg, write=True)
-        return store.set_assignee(
+        answer = store.set_assignee(
             connection,
             user,
             wg,
@@ -997,7 +1004,10 @@ def _assign(
             now=now,
             by_person=_by_person(context),
             online_seconds=context.config.device_online_seconds,
+            effects=effects,
         )
+    effects.flush()
+    return answer
 
 
 @router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee", auth="browser", right="task:write")
@@ -1208,6 +1218,77 @@ async def get_core_pull(
 
 
 @router.get(
+    "/v1/device/core-writer/{owner}/{name}",
+    auth="device",
+    right="device:wg",
+    read_resource="device.core_writer",
+)
+async def get_core_writer(
+    context: Context,
+    principal: ActiveDevice,
+    *,
+    owner: str,
+    name: str,
+    session: str | None = None,
+    act: str | None = None,
+    branch: str | None = None,
+    number: str | None = None,
+    fork: str | None = None,
+    here: str | None = None,
+    chosen: str | None = None,
+    login: str | None = None,
+    opened: str | None = None,
+    passed: str | None = None,
+) -> dict[str, Any]:
+    """The company account that writes a repository in place of the acting account of the device's session
+    `session`, which may only read it (`pulls.device_writer`, HOT-33 addendum of 2026-12-31): a malformed owner or name
+    names nothing (`404 not_found`), as for the device's pull route. `act` is `branch`, `pull` or `change`; `pull` needs
+    `branch` and `change` needs `number`. `fork`, `here` and `chosen` are absent or `1`, `login` is a GitHub login,
+    `opened` and `passed` are the ID of a record. Anything else is `400 request_invalid` with its pointer."""
+    if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
+        raise HubError("not_found")
+    named, numbered = act != device_writer.PULL, act != device_writer.CHANGE
+    if branch is not None:
+        named = 1 <= len(branch.encode()) <= device_writer.BRANCH_MAX
+    if number is not None:
+        numbered = pull_routes.NUMBER_RE.fullmatch(number) is not None and int(number) <= pull_routes.NUMBER_MAX
+    checks = {
+        "/session": session is not None and UUID7_RE.fullmatch(session) is not None,
+        "/act": act in device_writer.ACTS,
+        "/branch": named,
+        "/number": numbered,
+        "/fork": fork in (None, "1"),
+        "/here": here in (None, "1"),
+        "/chosen": chosen in (None, "1"),
+        "/login": login is None or device_writer.LOGIN_RE.fullmatch(login) is not None,
+        "/opened": opened is None or UUID7_RE.fullmatch(opened) is not None,
+        "/passed": passed is None or UUID7_RE.fullmatch(passed) is not None,
+    }
+    wrong = [pointer for pointer, valid in checks.items() if not valid]
+    if wrong:
+        raise HubError("request_invalid", detail={"pointers": wrong})
+    asked = device_writer.Asked(
+        session=UUID(str(session)),
+        act=str(act),
+        branch=branch,
+        number=None if number is None else int(number),
+        fork=fork is not None,
+        here=here is not None,
+        chosen=chosen is not None,
+        login=login,
+        opened=None if opened is None else UUID(opened),
+        passed=None if passed is None else UUID(passed),
+    )
+    return await _device_read(
+        context,
+        principal,
+        lambda connection, view, device: device_writer.device_writer(
+            connection, view, device, f"{owner}/{name}", asked=asked
+        ),
+    )
+
+
+@router.get(
     "/v1/device/core-reviews/{owner}/{name}/{head}",
     auth="device",
     right="device:wg",
@@ -1297,7 +1378,7 @@ async def get_pr_involvement(
 def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datetime) -> tuple[bool, dict[str, Any]]:
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        return involvement.ask(
+        created, row = involvement.ask(
             connection,
             user,
             wg,
@@ -1309,6 +1390,9 @@ def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datet
             role=body.role,
             now=now,
         )
+    if created:
+        linkstates.wake()  # after the commit: the asked task may watch the link of a closed task from now on
+    return created, row
 
 
 @router.post("/v1/workgroups/{wg}/pr-involvement", auth="browser", right="wg:write")

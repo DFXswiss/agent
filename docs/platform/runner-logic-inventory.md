@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 94 | 24 | 93 | 211 |
 | total | 426 | 69 | 111 | 606 |
 
-606 items in 1086 modules; 564 modules decide nothing (their line in the module table names why).
+606 items in 1089 modules; 566 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -127,8 +127,8 @@ On 2026-12-30 #4550 added the module line of `src/agent_runner/ci/check_runs.py`
 On 2026-12-31 #4629 added the module line of `src/agent_runner/ci/reports.py` (ADR-4550), which names no item: 605 items, 1078 module lines, of which 558 name no item.
 On 2026-12-31 #4670 moved to the hub when the controller may repeat a creation of a check run (`agent_hub.ghmirror.cireports`; ADR-4550, amendment 2), and when a report goes out as a commit status in its place (amendment 3), which no item had named; no line is added or removed.
 On 2026-12-31 #4674 added the module line of `src/agent_runner/runplace/relay.py` (ADR-4674), which names WV-51: 605 items, 1079 module lines, of which 558 name no item.
-On 2027-01-01 #4977 added the item GB-51 (which maximum and which header of a generated list a merge keeps, in `src/agent_runner/github/merge_lists.py`, which the inventory had missed) with the verdict "moves" to WP-27; its line numbers refer to a70c4708, and the module line names it.
-It also added the module line of `src/agent_runner/operations/rules_release.py` (ADR-4767), which names no item, and counted the module table again, with module lines no count above included: 606 items, 1086 module lines, of which 564 name no item.
+On 2027-01-01 #4989 added the item GB-51 (which maximum and which header of a generated list a merge keeps, in `src/agent_runner/github/merge_lists.py`, which the inventory had missed) with the verdict "moves" to WP-27; its line numbers refer to a70c4708, and the module line names it.
+It also added the module line of `src/agent_runner/operations/rules_release.py` (ADR-4767), which names no item, and counted the module table again, with module lines no count above included: 606 items, 1089 module lines, of which 566 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -2032,9 +2032,11 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (54), `_stays` (77), `changes_here` (104)
-  - Decides: whether a write goes to the repository or to a fork (`branch_home.writes_here`: the repository while any record of the task writes it, except for a branch already in the task's fork), which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
-    A pull request that record opened is changed with it (`branch_home.changes_here`).
+  - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (71), `changes_here` (100), `_place` (127)
+  - Decides: that a write goes through a fork once the hub named no account that writes the repository.
+    `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
+    Also which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+    A pull request is changed with the account the hub names for it (`branch_home.changes_here`).
   - Package: WP-27
 - ID: GA-39
   - Risk: medium
@@ -3237,7 +3239,7 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: measure-decide, threshold
-  - Where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
+  - Where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/storage.py`; `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
   - Decides: nothing the daemon acts on: it measures the host, store, images, open files and what of a credential function is left (`hardware_only`), and prints the result to the person at the terminal.
   - Package: -
 - ID: MI-41
@@ -5667,6 +5669,8 @@ covers that.
   - Items: MI-40, MI-41, RV-05
 - Module: `src/agent_runner/doctor/cli.py`
   - Items: MI-40, MI-41
+- Module: `src/agent_runner/doctor/storage.py`
+  - Items: MI-40
 - Module: `src/agent_runner/encoding.py`
   - Items: none - base64url coding only
 - Module: `src/agent_runner/enroll/__init__.py`
@@ -6317,8 +6321,12 @@ covers that.
   - Items: MI-17
 - Module: `src/agent_runner/pings/reconcile.py`
   - Items: none - stores hub's pings (the scope filter to own live sessions is carrying out)
+- Module: `src/agent_runner/pings/same_end.py`
+  - Items: none - keeps one ping for an end the hub names with an ID of its own
 - Module: `src/agent_runner/pings/send.py`
   - Items: MI-17
+- Module: `src/agent_runner/pings/session_state.py`
+  - Items: none - records the delivery of a ping whose wake prompt the guest accepted
 - Module: `src/agent_runner/pings/subagent_finished.py`
   - Items: MI-17
 - Module: `src/agent_runner/pings/wake.py`

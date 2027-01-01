@@ -468,7 +468,8 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
   join_vm_id:code
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
-  delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code
+  delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
+step_wake_cursor: notifications | id:number looked_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid ready_since:time
 session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
