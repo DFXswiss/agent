@@ -2829,7 +2829,7 @@ class Seeder:
             )
 
     def platform_invites(self, count: int) -> None:
-        """Open platform invitations at the list cap (one platform-log append)."""
+        """Open platform invitations at the list cap, appended to the platform log in batches of 500."""
         expires = format_time(now() + EXPIRES)
         bodies = []
         for _ in range(count):
