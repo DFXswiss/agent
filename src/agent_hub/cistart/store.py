@@ -134,7 +134,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.pulls import leftovers, review_source
+from agent_hub.pulls import leftovers, result_rows, review_source
 from agent_hub.records import outside
 
 from .age import TAKEN
@@ -239,7 +239,7 @@ PULL = {
     + ", EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = r.id AND ct.number = p.number)"
     + ", (SELECT t.wg_id FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = r.id"
     " AND ct.number = p.number ORDER BY ct.role = 'created' DESC, t.id LIMIT 1)"
-    + f", CASE WHEN f.head_sha = p.head_sha THEN f.facts -> '{leftovers.KEY}' END"
+    + f", CASE WHEN f.head_sha = p.head_sha THEN f.facts -> '{leftovers.KEY}' END, {result_rows.KEPT}"
     + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -250,7 +250,8 @@ PULL = {
 reads them, with the head's Review 1 and whether a review row of the source the switch `records_decide` names holds it
 (`review_source.held`: a review record while on, a comment while off) and whether it is a release (`RELEASE`)
 and linked to a task of any workgroup, the workgroup of such a task, first of one that created it, and the heavy checks
-the facts of exactly this head name (`leftovers.KEY`): no row for a repository of another organization, one the hub
+the facts of exactly this head name (`leftovers.KEY`), and whether its whole change is result rows of test runs, which
+owe no Review 1 (`result_rows.KEPT`): no row for a repository of another organization, one the hub
 reads only for the overview (`coordinated` false) or an unknown number."""
 PULL_OUTSIDE = {
     records: f"SELECT {OUTSIDE_STATE}, q.head_sha, "
@@ -408,6 +409,9 @@ class Pull:
     heavy: frozenset[str] = frozenset()
     """The contexts `agent/<name>` of the checks the kept facts of the head name heavy (`leftovers.KEY`); empty while
     the hub does not know them, and always outside the core repositories."""
+    rows_only: bool = False
+    """Whether the whole change of the head is result rows of test runs, which owe no Review 1 (`result_rows.KEPT`);
+    always false outside the core repositories."""
     creator_known: bool = True
     """False only outside the core repositories while no device named the session that created the pull request: `wg`
     is then the workgroup of the row's task, which the hub only takes for the one that bears the checks (`_borne`)."""
@@ -465,7 +469,7 @@ def pull(
     if row is not None:
         linked, held, release, led = (bool(fact) for fact in row[4:8])
         heavy = leftovers.of_facts({leftovers.KEY: row[9]})
-        return Pull(str(row[0]), str(row[1]), row[2], row[3], linked, held, release, led, row[8], heavy)
+        return Pull(str(row[0]), str(row[1]), row[2], row[3], linked, held, release, led, row[8], heavy, bool(row[10]))
     kept = connection.execute(PULL_OUTSIDE[records], asked).fetchone() if beyond else None
     if kept is None:
         return None
@@ -714,7 +718,7 @@ def create(
     if found.head_sha != head_sha:
         raise refuse("not_the_head")
     held = found.review1_held and found.review1_result == "no_defect" and found.review1_head_sha == head_sha
-    missing = not (held or found.release or rerun)
+    missing = not (held or found.release or found.rows_only or rerun)
     if missing and not past_review:
         raise refuse("review1_missing")
     contexts = {f"{leftovers.PREFIX}{check}" for check in names}
