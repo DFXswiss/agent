@@ -30,6 +30,8 @@ _PUSH = "push to the same branch"
 _REVIEWS = {machine.REVIEW_1: 1, machine.REVIEW_2: 2}
 _STOPPED = "The coordinator stopped at this head: "
 _HELD = "one thing keeps it from its merge: "
+_UNFIT = "This head cannot be merged as it is: "
+"""How the job for migrations begins that comes before a review of the head (ADR-4700)."""
 
 
 @dataclass(frozen=True)
@@ -97,8 +99,13 @@ _ASKED: Mapping[str, tuple[str, ...]] = {
 
 def _asked(order: machine.Order) -> tuple[str, ...]:
     """The words the job `ask` needs so that the session takes the step of its reason."""
-    named = (f"{_STOPPED}review run {order.run} gave",) if order.reason == machine.NO_VERDICT else ()
-    return (*named, *_ASKED.get(order.reason or "", ()))
+    words = _ASKED.get(order.reason or "", ())
+    if order.reason == machine.NO_VERDICT:
+        return (f"{_STOPPED}review run {order.run} gave", *words)
+    if order.reason == machine.MIGRATIONS and order.run is not None:
+        later = f"orders Review {order.run} only for the new head"
+        return (_UNFIT, later, *(one for one in words if one != _HELD))
+    return words
 
 
 def _action(order: machine.Order, repo: str, number: int) -> tuple[str, ...]:
