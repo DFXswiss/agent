@@ -41,6 +41,11 @@ export const searchText = (typed: string): string =>
     .slice(0, TEXT_MAX)
     .join('');
 
+/** Whether an answer names its next page as a view does (`agent_hub.events.views`): by a text of the hub, handed back
+ *  unchanged and never read. */
+export const isViewCursor = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9_-]{40,256}$/.test(value);
+
 /** Whether the view leaves rows out. */
 export const isNarrowed = (view: HubView): boolean => view.text !== '' || Object.keys(view.filters).length > 0;
 

@@ -731,6 +731,8 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   The bound is the most the ledger's own design sends: 120 passes an hour, each with at most 13 pages and 4 redeliveries, which are 1 560 pages and 480 redeliveries.
   Of the 5 000 requests an hour assumed for the App's JWT, it leaves 2 960 to the token mints and the providers' verification; no answer of GitHub confirmed the 5 000 so far.
   At the bound the ledger stops as below the floor (`throttled`, the reason `list_failed`) and goes on as the hour rolls; the count begins anew with the hub process.
+  Amended on 2026-12-31 (ADR-4716): the mirror process and the hub may take the job from each other, each with a count of its own, so the job begins a pass of a hook only 29 seconds after the end of the last one, whichever process ran it (`REST_SECONDS`, read from the hook's row).
+  Any 60 minutes therefore meet at most 125 passes, `HANDED_PER_HOUR` = 2 125 requests, 85 more than the bound of one process and 2 875 below the assumed 5 000, however often the job changes hands.
   With a reading nothing changes, and `budget_unknown` is only recorded on the hook's row: it is no reason of an unhealthy hook.
   A rate limit answer to the ledger's own request holds only the ledger.
 - The import until S3: above 2 000 missing deliveries of one walk (`failed` and `unstored` gaps), above 2 000 open `signature` gaps once a delivery is accepted again, or after three days without a complete walk, the job records the import and closes those gaps `import`.

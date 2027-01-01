@@ -128,8 +128,8 @@ The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails 
 The alert rule `agent-hub-pull-facts-late` fires as soon as an open head waits longer than 120 seconds for its facts of
 auto-merge (`agent_hub_pull_facts_wait_seconds`, `agent_hub.automerge.hubfacts.LATE_S`, the follow-up of #2576).
 The alert rule `agent-hub-coordinator-standstill` fires once the count of the pull requests the hub leads that wait
-without a named reason, or whose review or light checks start late, stays above 0 for 5 minutes (one statement on the
-kept states, `coordinator.standstill`).
+without a named reason, whose review or light checks start late, or whose decision failed three times in a row, stays
+above 0 for 5 minutes (one statement on the kept states, `coordinator.standstill`).
 
 The alert rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget`
 fire per route, and per statement shape and owner of a request, while the longest of the last 15 minutes is above

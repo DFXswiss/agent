@@ -767,6 +767,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_branch_head": ("record", "one per head of a listed branch the hub saw, kept (E-66, ADR-4679)"),
+        "core_branch_red": ("record", "one per red phase of a listed branch, at most one open (E-66, ADR-4679)"),
+        "core_branch_red_cause": (
+            "record",
+            "one per cause of a red phase, at most one open per kind, at most 200 rows, checks and pull requests each"
+            " (E-66, ADR-4679)",
+        ),
+        "core_branch_rule": (
+            "entity",
+            "at most one per org and repository and one for every org: what its check names mean (ADR-4679)",
+        ),
         "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
         "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
         "core_skip_read": ("entity", "at most one per core repository (ADR-3234)"),
@@ -797,6 +808,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "per organization with an overview setting at most one per scope (the setting, a workgroup, a person in"
             " it), age, kind and figure (ADR-1516 section 13)",
+        ),
+        "core_pull_person_figure": (
+            "entity",
+            "per organization with an overview setting and set of workgroups its members read, of those with an open"
+            " pull request, at most one per person, age, kind and figure (ADR-1516 section 16)",
         ),
         "core_pull_open_window": (
             "entity",
@@ -958,6 +974,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "report_scope_wg": ("entity", "one per topic or sprint and workgroup of its tasks (WM-12)"),
         "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
         "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
+        "step_wake_cursor": ("latest", "one row: how far the job notifications.wake_steps looked at the subagents"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
             "entity",

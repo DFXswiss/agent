@@ -283,6 +283,10 @@
     "agent_runner.github.merge": {
       "LOCK_POLL_S": "transport"
     },
+    "agent_runner.github.merge_lists": {
+      "_fixed": "format",
+      "merge": "format"
+    },
     "agent_runner.github.person_act": {
       "AGAIN_S": "transport",
       "READ_WAIT_S": "transport",

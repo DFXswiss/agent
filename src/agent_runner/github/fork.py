@@ -41,7 +41,7 @@ result of a write through a fork names it (`fork`), so the session knows where i
 (`fork_notice`, `notice`).
 
 The way through a fork is the last one (HOT-33 addendum of 2026-12-31): `branch_home.writes_here` runs before `route`
-and `pull_route` and takes the repository itself while any account of the task may write it.
+and `pull_route`, and the repository itself is taken while the hub names an account of the task that writes it.
 """
 
 from __future__ import annotations
@@ -96,12 +96,12 @@ MESSAGES = {
         " was made in {repo} itself: its push would go to a fork of {login} and never reach the pull request."
     ),
     "branch_here": (
-        "The GitHub account {login} may only read {repo} (its rights there: {rights}): the branch would go to a fork"
-        " of {login}, and the platform starts no light checks for a pull request from a fork, so it could never be"
+        "The GitHub account that acts here may only read {repo} (its rights there: {rights}): the branch would go to"
+        " its fork, and the platform starts no light checks for a pull request from a fork, so it could never be"
         " finished."
     ),
     "author_here": (
-        "The GitHub account {login} may only read {repo} (its rights there: {rights}), and {author} opened pull"
+        "The GitHub account that acts here may only read {repo} (its rights there: {rights}), and {author} opened pull"
         " request #{number}: GitHub lets only its author or an account that may write {repo} change it."
     ),
     "lookup_failed": (

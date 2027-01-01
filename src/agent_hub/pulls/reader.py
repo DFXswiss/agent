@@ -30,6 +30,8 @@ pass at a time. A pass:
    before were lost with a restart or failed), whose current head has a valid Review 2 row whose model was never read
    (`store.Stored.unmodelled`, once per pull request after migration `20261221172108_core_review_model`), whose runs
    were counted under another Review 2 model than the policy names for its base now (`store.Stored.review2_model`),
+   whose red CI rests on runs superseded by one that GitHub's last answer did not list, or whose last answer is ten
+   minutes old (`Reader._judged`),
    and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
    `reconcile`);
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
@@ -61,6 +63,16 @@ written once every page was answered and every pull request it queued was read a
 nothing queued at once, else after the last of those reads, also in a later pass. `read_at`, written with the facts
 after the first page, is no such mark. A hold, a failed read of one of them, a repository error or a newer
 reconciliation of the repository drops the waiting mark, so a pass ended by a hold or a failure never sets it.
+
+A read is ordered by when it asked GitHub, not by when GitHub answered (follow-up of #4731 and #4777): a reconciliation
+whose first page finds the repository's row held by a read that began later writes nothing more and is no
+reconciliation (`store.superseded`), and a read of a pull request whose row a `pull_request` delivery wrote after
+the read began writes nothing and is read again before its reconciliation counts it (`store.Written.refused`; a read
+that is no reconciliation's is queued again as `pull_request`). A listed branch is compared by what the hub knew of it
+before it asked (`store.tips`), not by a time: when a push or another read moved it meanwhile and the answer names
+another head or no branch (`store.BranchWritten.older`), the branch is queued again, the blob IDs of its lists the same
+answer named are not kept, and the reconciliation is not marked. A check of the branch's head is no such move, so
+continuous checks refuse no reconciliation, also after a push whose delivery is late or lost.
 
 A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
 rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any
@@ -123,6 +135,7 @@ from agent_hub.pulls.graphql import (
     variables,
 )
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.records import contained
 
 LOG = logging.getLogger("agent_hub.pulls")
@@ -136,6 +149,11 @@ MERGEABLE_DELAYS = (2.0, 4.0, 8.0, 16.0, 30.0)
 TAKE = 100
 HOLDING = frozenset({"throttled", "rate_limited"})
 ANSWERED = frozenset({"MERGEABLE", "CONFLICTING"})
+TRIES = 3
+"""The answers that may leave out a superseding run before each reconciliation stops asking for it alone; from then on
+one is asked every `AGAIN_SECONDS` (`Reader._judged`)."""
+AGAIN_SECONDS = 600.0
+"""How old GitHub's last answer may grow while the stored CI rests on superseded runs alone (`Reader._judged`)."""
 OWN = "SELECT pg_try_advisory_lock(hashtextextended('core_pull_read:' || %s::text, 0))"
 DISOWN = "SELECT pg_advisory_unlock(hashtextextended('core_pull_read:' || %s::text, 0))"
 """The ownership of the read of one pull request beside another reader (`Reader._owned`): a session lock on a
@@ -164,6 +182,32 @@ class Reconciling:
 
     started: datetime
     keys: set[Key]
+
+
+@dataclass(frozen=True)
+class Answer:
+    """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
+    give (none and None before the first one). `awaited` is the newest stored run a read was ordered for that no answer
+    listed yet, `missed` the answers since then that settled nothing, `at` when the read of the answer began."""
+
+    head: str
+    checks: frozenset[derive.CheckState] = frozenset()
+    ci: str | None = None
+    awaited: derive.CheckRow | None = None
+    missed: int = 0
+    at: datetime | None = None
+
+
+def _said(check: Check | derive.CheckRow) -> derive.CheckState:
+    return check.kind, check.github_id, check.conclusion
+
+
+def _settles(check: Check, run: derive.CheckRow) -> bool:
+    """Whether the listed `check` answers what the stored `run` is: it is that run, as stored or further on, or the
+    newer one of its workflow and name, beside which GitHub's answer holds no older one."""
+    if (check.kind, check.github_id) == (run.kind, run.github_id):
+        return run.conclusion in (None, check.conclusion)
+    return (check.kind, check.workflow, check.name) == run[:3] and check.github_id > run.github_id
 
 
 @dataclass(frozen=True)
@@ -248,6 +292,8 @@ class Reader:
     queue: DirtyQueue = QUEUE
     entries: Mapping[str, core_repos.CoreRepo] = field(default_factory=dict)
     due: dict[UUID, float] = field(default_factory=dict)
+    before: dict[UUID, float] = field(default_factory=dict)
+    """When each repository was due before this process lost the job and took it back (`Reconciler.taken_back`)."""
     guard_read: dict[UUID, float] = field(default_factory=dict)
     retries: dict[Key, int] = field(default_factory=dict)
     reconciling: dict[UUID, Reconciling] = field(default_factory=dict)
@@ -276,6 +322,11 @@ class Reader:
     """The repositories whose dropped reconciliation is repeated (`_judge_dropped`)."""
     asked: dict[Key, datetime] = field(default_factory=dict)
     """When this reader last asked for each pull request whose merge state it asks again (`_retry_mergeable`)."""
+    overtaken: set[Key] = field(default_factory=set)
+    """The pull requests whose last read wrote nothing because a delivery wrote the row after it began
+    (`store.Written.refused`): queued again, and no reconciliation counts that read (`_read_owned`)."""
+    answers: dict[Key, Answer] = field(default_factory=dict)
+    """GitHub's last answer on each open pull request (`_judged`, `_answer`)."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -297,6 +348,8 @@ class Reader:
             heads.expire(connection, now)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
+        if changed:  # a throttled reader makes the kept facts of its repositories undecidable
+            told.outdated()
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
@@ -401,8 +454,7 @@ class Reader:
             # after a hold every repository is read at once, before any queued read (ADR-1137 section 3)
             self.due = {repo.id: at for repo in repos}
             self.was_held = False
-        for index, repo in enumerate(repos):
-            self.due.setdefault(repo.id, at + index * period / len(repos))
+        self._first_due(context, repos, at, period)
         self._judge_dropped(context, at)
         for repo in repos:
             if self.due[repo.id] > at:
@@ -410,6 +462,27 @@ class Reader:
             self.due[repo.id] = max(self.due[repo.id] + period, at)
             self.dropped.pop(repo.id, None)  # this one reads what the dropped one would have
             await self._guarded(context, partial(self.reconcile, context, repo), repo, changed)
+
+    def _first_due(self, context: Any, repos: list[store.Repo], at: float, period: float) -> None:
+        """When each repository this reader does not know yet is due: one period after its last complete reconciliation,
+        whichever process made it (`hub.core_repo.reconciled_at`, ADR-4716 section 3), so a takeover lets none grow
+        older than a period; those never reconciled are spread over the first period. None is due sooner than it was
+        before this process lost the job (`before`)."""
+        new = [repo.id for repo in repos if repo.id not in self.due]
+        if not new:
+            return
+        with transaction(context.pool) as connection:
+            last = store.last_reconciled(connection, new)
+        for index, repo in enumerate(repos):
+            if repo.id in self.due:
+                continue
+            due = self.before.pop(repo.id, None)
+            if repo.id in last:
+                due = max(min(last[repo.id].timestamp(), at) + period, at if due is None else due)
+            elif due is None:
+                due = at + index * period / len(repos)
+            # overdue: now and not earlier, or the pass after it would read the repository a second time
+            self.due[repo.id] = max(due, at)
 
     async def _guarded(
         self, context: Any, work: Callable[[datetime], Awaitable[bool]], repo: store.Repo, changed: set[UUID]
@@ -422,6 +495,7 @@ class Reader:
         try:
             if await work(began):
                 changed.add(repo.org_id)
+                told.outdated()  # also a read error, which no pull request's own announcement names
             return True
         except GitHubAppError as error:
             self.reconciling.pop(repo.id, None)
@@ -468,18 +542,21 @@ class Reader:
         )
         with transaction(context.pool) as connection:
             store.set_read_failure(connection, repo, failure, now, began=began)
+        told.outdated()
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
     def _stored(
         self, context: Any, repo: store.Repo, now: datetime, *, records: bool
-    ) -> tuple[dict[int, store.Stored], Any]:
-        """The stored rows of the repository's pull requests, and what the first page asks GitHub about the default
+    ) -> tuple[dict[int, store.Stored], Any, dict[str, tuple[Any, ...]]]:
+        """The stored rows of the repository's pull requests, what the first page asks GitHub about the default
         branch: the kept tip and the heads the merge owner's proofs rest on whose time has come at `now`
-        (`heads.wanted`, ADR-695 addendum of 2026-12-30), read before the reconciliation asks."""
+        (`heads.wanted`, ADR-695 addendum of 2026-12-30), and what the hub knows of the listed branches
+        (`store.tips`), all read before the reconciliation asks."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         with transaction(context.pool) as connection:
-            return store.stored_pulls(connection, repo, records=records), heads.wanted(connection, repo.id, now=now)
+            stored = store.stored_pulls(connection, repo, records=records)
+            return stored, heads.wanted(connection, repo.id, now=now), store.tips(connection, repo)
 
     async def _page(
         self, repo: store.Repo, request: Any, *, first: bool, bases: tuple[str, ...]
@@ -510,7 +587,7 @@ class Reader:
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
-        stored, ask = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
+        stored, ask, tips = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
         bases = () if self.compare_rest else ask.asked
         files = lists.specs(repo.full_name, repo.branches)
         branches, production = _listed(repo, files), _production(files)
@@ -518,7 +595,7 @@ class Reader:
         queued: set[Key] = set()
         cursor: str | None = None
         counting_base: str | None = None
-        changed = False
+        changed = refused = False
         outdated: frozenset[int] = frozenset()
         known: dict[str, str | None] = {}
 
@@ -556,17 +633,23 @@ class Reader:
             page = self._parsed(context, repo, answer, now, ask=ask, page=asked)
             if first:
                 answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
-                written = self._write_first(context, repo, page, now, ask=ask, answers=answers)
+                written = self._write_first(context, repo, page, now, ask=ask, answers=answers, tips=tips)
                 if written is None:
                     return False  # a reconciliation that began later has read all of this, and more recently
-                changed, outdated, default_branch = written
+                changed, outdated, default_branch, refused = written
                 counting_base = derive.counting_base(repo.branches, default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
                 # `stored` was read before the first page moved a base (`outdated`), so it does not show that by itself
                 row, moved = stored.get(listed.number), listed.number in outdated
                 differs = partial(
-                    _differs, listed=listed, counting_base=counting_base, model_of=models, records=records
+                    self._differs,
+                    Key.pull(repo.id, listed.number),
+                    now=now,
+                    listed=listed,
+                    counting_base=counting_base,
+                    model_of=models,
+                    records=records,
                 )
                 if moved or differs(row):
                     # without any stored row the hub reads the repository for the first time: no event is missing
@@ -575,18 +658,82 @@ class Reader:
             if page.cursor is None:
                 break
             cursor = page.cursor
-        gone = [number for number, row in stored.items() if row.state == "open" and number not in seen]
-        queued.update(self._find(repo, number, Found(_open, records, unsaid=True)) for number in gone)
-        self._listed_all(context, repo, now, queued)
+        queued.update(
+            self._find(repo, number, Found(_open, records, unsaid=True))
+            for number, row in stored.items()
+            if row.state == "open" and number not in seen
+        )
+        # a branch that moved while GitHub was asked was queued again, and its read completes the reconciliation
+        if not refused:
+            self._listed_all(context, repo, now, queued, seen)
         return changed
 
-    def _listed_all(self, context: Any, repo: store.Repo, started: datetime, queued: set[Key]) -> None:
+    def _listed_all(self, context: Any, repo: store.Repo, started: datetime, queued: set[Key], seen: set[int]) -> None:
         """Every page of the reconciliation is answered: it is complete now, or once every pull request it `queued` is
-        written (`_written`)."""
+        written (`_written`). The answers on pull requests GitHub no longer lists (`seen`) are forgotten."""
+        self.answers = {key: last for key, last in self.answers.items() if key.repo_id != repo.id or key.number in seen}
         if queued:
             self.reconciling[repo.id] = Reconciling(started, queued)
         else:
             self._complete(context, repo, started)
+
+    def _differs(
+        self,
+        key: Key,
+        stored: store.Stored | None,
+        *,
+        now: datetime,
+        listed: Listed,
+        counting_base: str | None,
+        model_of: Callable[[str], str | None],
+        records: bool,
+    ) -> bool:
+        """`_differs` of the stored row as this reader judges it (`_judged`) in the reconciliation begun at `now`, also
+        when it looks again whether another reader's read has answered what it found (`_answered`): a CI that still
+        waits for a superseding run differs."""
+        return _differs(self._judged(key, stored, now), listed, counting_base, model_of, records=records)
+
+    def _last(self, key: Key, head_sha: str) -> Answer:
+        last = self.answers.get(key)
+        return last if last is not None and last.head == head_sha else Answer(head_sha)
+
+    def _judged(self, key: Key, stored: store.Stored | None, now: datetime) -> store.Stored | None:
+        """The stored pull request as `_differs` judges it at `now`: `miscounted` says whether a red CI beside the
+        status of a heavy check orders a read. Where no row gives the CI (`Stored.miscounted`) it always does: an answer
+        may have named a failed run beside the one that replaced it, and the next one names the newer one alone. For a
+        superseding run (`Stored.superseded_by`) it does until an answer gave this CI and listed that run as stored; the
+        awaited run orders reads also when its row is gone. After `TRIES` answers without it, and after one that settled
+        it, a read is ordered once that answer is `AGAIN_SECONDS` old, so no answer keeps a wrong CI for good."""
+        if stored is None or not stored.judged:
+            return stored
+        last = self._last(key, stored.head_sha)
+        awaited = last.awaited
+        newer = ("check_run", stored.superseded_by)
+        run = frozenset(row for row in stored.judged if (row.kind, row.github_id) == newer)
+        shown = run or (stored.judged if stored.miscounted else run)
+        runs = (row for row in shown if row.kind == "check_run" and _said(row) not in last.checks)
+        newest = max(runs, key=lambda row: row.github_id, default=None)
+        if newest and newest != awaited and (awaited is None or newest.github_id >= awaited.github_id):
+            last = self.answers[key] = replace(last, awaited=newest, missed=0)
+        open_run = last.awaited is not None or (bool(run) and last.ci != stored.ci)
+        old = last.at is not None and now - last.at >= timedelta(seconds=AGAIN_SECONDS)
+        ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(run)))
+        return replace(stored, miscounted=stored.miscounted or ordered)
+
+    def _answer(self, key: Key, pull: Pull, ci: str | None, began: datetime) -> None:
+        """Remember GitHub's answer `pull`, whose read began at `began`, once it is written with the stored CI `ci`;
+        None: nothing was written."""
+        if pull.state != "open":
+            self.answers.pop(key, None)
+        elif ci is not None:
+            last = self._last(key, pull.head_sha)
+            given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
+            awaited = last.awaited
+            if awaited and any(_settles(check, awaited) for check in pull.checks):
+                awaited = None
+            missed = last.missed + (awaited is not None or given != ci)
+            checks = frozenset(map(_said, pull.checks))
+            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began)
 
     def _find(self, repo: store.Repo, number: int, found: Found) -> Key:
         """Queue a pull request the reconciliation found, due at once: the pass that found it reads it."""
@@ -802,7 +949,8 @@ class Reader:
         *,
         ask: Any,
         answers: Mapping[str, bool | None],
-    ) -> tuple[bool, frozenset[int], str | None] | None:
+        tips: Mapping[str, tuple[Any, ...]] | None = None,
+    ) -> tuple[bool, frozenset[int], str | None, bool] | None:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
         branch's ancestry for `ask` (`heads.answered`, which orders its reads itself); `now` is the hub's time before
         the read asked GitHub. None, and nothing of the page written, when a reconciliation that began later wrote the
@@ -811,7 +959,10 @@ class Reader:
         under its lock (`store.write_repo`): an error never writes NULL over the branch the hub knows, nor a branch this
         read saw before over one another reader stored since (follow-up of #4589). Else whether an answer changed,
         the open pull requests into a branch found at another head (`store.write_branch`), which this reconciliation
-        reads again, and the default branch the row has now, which the reconciliation counts with."""
+        reads again, and the default branch the row has now, which the reconciliation counts with. Last, whether a
+        listed branch moved since `tips`, read before GitHub was asked, and this answer names another head or none
+        (`store.BranchWritten.older`): that branch is queued again, the blob IDs of its lists this answer named are not
+        kept, and this reconciliation is not marked."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
@@ -820,6 +971,8 @@ class Reader:
             if store.superseded(connection, repo, now):
                 LOG.info("pulls.read repo=%s a later reconciliation has written: this page is dropped", repo.id)
                 self._drop(context, repo, now)
+                if began:  # what the chain kept in its own transaction stands (`_chain`)
+                    heads.decide_again(repo.id)
                 return None
             changed, default_branch = store.write_repo(
                 connection,
@@ -833,20 +986,29 @@ class Reader:
                 default_read=page.default_read,
             )
             outdated: frozenset[int] = frozenset()
+            refused: set[str] = set()
             store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
-                wrote, moved = store.write_branch(connection, repo, branch, now, written=context.clock())
+                wrote, moved, older = store.write_branch(
+                    connection, repo, branch, now, written=context.clock(), known=tips
+                )
                 changed, outdated = wrote or changed, outdated | moved
+                if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
+                    refused.add(branch.name)
+                    self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
                 if moved and self.beside and self.reconciles:  # the hub's reader comes here by an event alone
                     pushed = store.pushed_sha(connection, repo.id, branch.name)
                     if pushed != branch.head_sha:  # else its delivery came and did not start at the stored head
                         self.moves[repo.id, branch.name] = Moved(pushed, context.clock())
-            files = lists.specs(repo.full_name, repo.branches)
-            unnamed = _production(files).keys() - page.production.keys()  # GitHub failed on their values of production
+            every = lists.specs(repo.full_name, repo.branches)
+            unnamed = _production(every).keys() - page.production.keys()  # GitHub failed on their values of production
+            # the blob IDs GitHub named with a refused branch's older head stay unwritten, so `lists_sha` and the lists
+            # stay of the same answer: the branch's next read keeps them (`store.write_branch`)
+            files = tuple(file for file in every if file.branch not in refused)
             objects = {
-                files[index]: (blob, page.entries[index], page.production.get(index))
+                every[index]: (blob, page.entries[index], page.production.get(index))
                 for index, blob in page.lists.items()
-                if index in page.entries and index not in unnamed
+                if index in page.entries and index not in unnamed and every[index].branch not in refused
             }
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
@@ -860,7 +1022,9 @@ class Reader:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
-        return changed or seen, outdated, default_branch
+        if changed or seen:
+            red_told.announce([repo.id])
+        return changed or seen, outdated, default_branch, bool(refused)
 
     async def _read_lists(self, context: Any, repos: list[store.Repo], changed: set[UUID]) -> None:
         """Read the changed lists of each repository `lists.reserve` lets the hub ask for, at most every `LISTS_SECONDS`
@@ -917,6 +1081,7 @@ class Reader:
                 continue
             with transaction(context.pool) as connection:
                 lists.write(connection, repo, item, rows, context.clock())
+            red_told.announce([repo.id])
         return True
 
     async def _read_queue(self, context: Any, repos: Mapping[UUID, store.Repo], changed: set[UUID]) -> None:
@@ -946,7 +1111,9 @@ class Reader:
                 read = self._answered(context, repo, item)
                 if not read:
                     read = await self._guarded(context, partial(self._read, context, repo, item), repo, changed)
-                if read and item.key.kind == "pull":
+                overtaken = item.key in self.overtaken
+                self.overtaken.discard(item.key)
+                if read and not overtaken and item.key.kind == "pull":
                     self._written(context, repo, item.key)
         return mine
 
@@ -1064,7 +1231,13 @@ class Reader:
             written = store.write_pull(
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
             )
+        if written.refused:  # a delivery wrote the row after this read began: read it again, a reconciliation's read
+            # as `reconcile`, any other as `pull_request`
+            self.overtaken.add(Key.pull(repo.id, number))
+            self.queue.enqueue(Key.pull(repo.id, number), "reconcile" if by_reconcile else "pull_request")
+            return False
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
+        self._answer(Key.pull(repo.id, number), whole, written.ci, now)
         if self.beside and written.pending:
             self.asked[Key.pull(repo.id, number)] = now
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
@@ -1072,6 +1245,10 @@ class Reader:
             found = self.found.get(Key.pull(repo.id, number))
             if found is not None and found.unsaid:
                 self._recovered(repo, whole, now)
+        if written.moved:  # an opening or an end no delivery said: the stored states of its links follow at once
+            from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
+
+            linkstates.wake()
         return written.changed
 
     def _recovered(self, repo: store.Repo, pull: Pull, began: datetime) -> None:

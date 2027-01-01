@@ -656,14 +656,15 @@ def test_the_result_shapes_are_the_contract_s() -> None:
 OTHER_TASK = "01930009-0000-7000-8000-0000000000aa"
 
 
-def remote_result(kit_: OKit, seq: int, outcome: dict[str, Any], *, task: str = TASK) -> str:
+def remote_result(kit_: OKit, seq: int, outcome: dict[str, Any], *, task: str = TASK, second: int = 0) -> str:
     """The verified `operation.result` event another device of the workgroup wrote for one of its operations (the
-    signed header names `task`); the operation's ID."""
+    signed header names `task`), signed at `second`; the operation's ID."""
     org = kit_.env.world.orgs[ORG]
     op = uuid7()
     body = {"operation_id": op, **outcome}
+    ts = f"2026-11-21T12:30:{second:02}.000Z"
     kit_.env.world.add_event(
-        WG, seq, seal(org, "rdev", "operation.result", label=f"r{seq}", body=body, ref=op, task=task)
+        WG, seq, seal(org, "rdev", "operation.result", label=f"r{seq}", body=body, ts=ts, ref=op, task=task)
     )
     return op
 
@@ -812,6 +813,62 @@ def test_the_result_of_a_commit_comes_from_this_device_or_from_the_attested_one(
         assert await found("d" * 40) is None
         answer.clear()
         assert await found("a" * 40) is None
+
+    run(rig, body)
+
+
+def push_result(branch: str, where: str, **extra: Any) -> dict[str, Any]:
+    """A `github.push` result of the contract's shape (`result_github_push`) of `branch` in the repository `where`."""
+    return {"branch": branch, "sha": "a" * 40, "url": f"https://github.example/{where}/tree/{branch}", **extra}
+
+
+def test_whether_a_branch_was_pushed_to_a_fork_comes_from_this_device_or_from_the_attested_pushes(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`results.branch_fork`: this device's newest write of the branch without a hub read, else the newest attested
+    push of it on another device to a repository of the same name; None without one and when the hub answers
+    nothing."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        repo = "Example-Org/Example-Repo"
+        forked, here = {"fork": "octo-user/example-repo"}, push_result("work", repo)
+        pushes = [
+            push_result("work", "octo-user/example-repo", **forked),
+            push_result("back", "octo-user/example-repo", **forked),
+            push_result("back", repo, commits=[], before=None, boundaries=None, base=None),
+            push_result("else", "octo-user/other", fork="octo-user/other"),
+        ]
+        remote = [remote_result(kit_, seq, succeeded(made), second=seq) for seq, made in enumerate(pushes, start=1)]
+        await pull(env)
+        answer = [records.Attested(op, "github.push", await event_of(env, op)) for op in remote]
+        asked: list[tuple[str, ...]] = []
+
+        async def hub(_context: Any, _task_id: str, types: Any) -> list[records.Attested]:
+            asked.append(tuple(types))
+            return answer
+
+        monkeypatch.setattr(device_api, "succeeded_operations", hub)
+
+        async def found(branch: str) -> bool | None:
+            key = env.sync.storage_key
+            return await results.branch_fork(None, env.pool, TASK, repo, branch, wg_id=WG, storage_key=key)
+
+        assert await found("work") is True
+        assert asked == [("github.push",)]
+        assert await found("back") is False  # its newest push went to the repository
+        assert await found("else") is None  # a repository of another name
+        assert await found("none") is None
+        answer.clear()
+        assert await found("work") is None  # the hub answers nothing
+        asked.clear()
+        for result, expected in ((here, False), ({**here, **forked}, True)):
+            local = await kit_.request(sid, "github.push", {"repo": repo.lower(), "branch": "work"})
+            async with env.pool.connection() as conn:
+                await records.update(conn, local, state="succeeded", result=result)
+            assert await found("work") is expected
+        assert asked == []  # known here: no hub read
 
     run(rig, body)
 

@@ -16,7 +16,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -34,7 +34,7 @@ from agent_runner.crypto import central as central_crypto
 from agent_runner.crypto.encoding import canonical
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.platform import verify_platform_log
-from agent_runner.doctor import checks
+from agent_runner.doctor import checks, storage
 from agent_runner.doctor import cli as doctor_cli
 from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
@@ -46,6 +46,7 @@ from agent_runner.store.cluster import device_tools, start_store, stop_store
 from agent_runner.store.migrate import migrate
 from agent_runner.sync import outbox
 from agent_runner.vm import capacity as capacity_module
+from agent_runner.vm import diskfit
 from agent_runner.vm import golden as golden_module
 from agent_runner.workvm.records import GRANTED_KEY
 from tests.platform.runner import decided
@@ -96,6 +97,8 @@ class Case:
     wall: float = WALL
     login_timeout: float = checks.LOGIN_VERSION_TIMEOUT_S
     err: str = ""
+    disk: diskfit.Figures | None = field(default_factory=lambda: diskfit.Figures(102_400, 0, None, 0, 204_800))
+    """The measured volumes: 100 GiB free of 200 GiB."""
 
     def cli(self, *argv: str, platform: str = "darwin") -> tuple[int, str, str]:
         captured = self.make_host(self.env, cluster=cluster_tools(self.dsn, self.stops), platform=platform)
@@ -204,6 +207,7 @@ def case(
             limactl=built.limactl,
             login_timeout=built.login_timeout,
             login_extra=lambda: False,
+            disk=lambda _home: built.disk,
         ),
     )
     return built
@@ -219,9 +223,9 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert (code, err) == (0, "")
     found = check_map(out)
     assert list(found) == [
-        "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
-        "login_cli", "program_login_cli", "hardware_only", "hub", "clock", "textfile", "operator_subscriptions",
-        "operator_github",
+        "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk",
+        "stopped_vms", "disk_room", "landlock", "login_cli", "program_login_cli", "hardware_only", "hub", "clock",
+        "textfile", "operator_subscriptions", "operator_github",
         "test_mode",
         "workvm_volume", "workvm_image", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
     ]  # fmt: skip
@@ -233,6 +237,8 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["golden"] == [("ok", "ready", "g1")]
     assert found["guest_stand"] == [("ok", "supported", "0")]
     assert found["golden_disk"] == [("ok", "measured", "0")]
+    assert found["stopped_vms"] == [("ok", "none", None)]
+    assert found["disk_room"] == [("ok", "room", "free_mib=102400,room_mib=81920,needed_mib=16384,build_mib=15360")]
     assert found["landlock"] == [("ok", "abi", "4")]
     assert found["login_cli"] == [("ok", "version", PIN)]
     assert found["program_login_cli"] == [("ok", "version", PROGRAM_PIN)]
@@ -1601,6 +1607,107 @@ def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_gol
     found = check_map(case.cli("doctor")[1])
     assert found["guest_stand"] == [("ok", "supported", "1")]
     assert found["golden_disk"] == [("ok", "measured", "3")]
+
+
+def test_doctor_names_the_stopped_vms_that_fill_the_disk(case: Case, tmp_path: Path) -> None:
+    """The acceptance state: stopped outdated VMs held for days by a child session or by unsaved work keep
+    their disks and retired goldens, the free disk takes no further VM start, and `golden_disk` stays ok. The doctor
+    names their number, bytes and causes by the hub's figure, and the missing room."""
+    case.enroll()
+    case.golden()
+    lima = tmp_path / "lima"
+    case.env["LIMA_HOME"] = str(lima)
+    now = datetime.fromtimestamp(WALL, tz=UTC)
+
+    def blocks(name: str, size: int) -> int:
+        (lima / name).mkdir(parents=True)
+        (lima / name / "disk").write_bytes(b"x" * size)
+        measured = capacity_module.allocated_bytes(lima / name)
+        assert measured is not None
+        assert measured >= size
+        return measured
+
+    def vm(number: int, golden: str, state: str) -> str:
+        vm_id = f"vm-0000000{number}"
+        case.sql(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, wg_id, org_id, state, control_token_hash, cpus,"
+            " memory_mib, created_at) VALUES (%s, %s, %s, %s, %s, %s, 'x', 4, 8192, %s)",
+            vm_id, f"arp-{number}", golden, pid("wg"), pid("org"), state, now,
+        )  # fmt: skip
+        return vm_id
+
+    def hold(vm_id: str, reason: str, since: timedelta) -> None:
+        case.sql(
+            "INSERT INTO runner.golden_switch_hold (vm_id, reason, session_key, since) VALUES (%s, %s, '', %s)",
+            vm_id, reason, now - since,
+        )  # fmt: skip
+
+    for version in ("old1", "old2", "old3"):
+        case.sql(
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, built_at,"
+            " state) VALUES (%s, %s, '2.1.330', '0.12.0', 'sha256:x', %s, 'retired')",
+            version, f"golden-{version}", now - timedelta(days=9),
+        )  # fmt: skip
+    goldens = blocks("golden-old1", 8192) + blocks("golden-old2", 4096)
+    blocks("golden-old3", 4096)
+    sizes = [blocks(f"arp-{number}", 4096 * number) for number in (1, 2, 3)]
+    hold(vm(1, "old1", "stopped"), "subagent", timedelta(days=4))
+    hold(vm(2, "old2", "stopped"), "workspace_incomplete", timedelta(days=7))
+    hold("vm-00000002", "capacity", timedelta(minutes=5))  # a young cause beside the old one is not named
+    hold(vm(3, "old3", "stopped"), "subagent", timedelta(hours=2))  # held, but not for long
+    hold(vm(4, "old3", "running"), "session_active", timedelta(days=5))  # it works: no stopped VM
+    case.disk = diskfit.Figures(30_720, 0, None, 0, 204_800)
+    code, out, err = case.cli("doctor")
+    assert (code, err) == (0, "")
+    found = check_map(out)
+    assert found["golden_disk"][0][:2] == ("ok", "measured")
+    since = [(now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ") for days in (4, 7)]
+    causes = f"subagent=1,subagent_since={since[0]},workspace_incomplete=1,workspace_incomplete_since={since[1]}"
+    value = f"vms=2,bytes={sizes[0] + sizes[1]},after_s=86400,{causes},goldens=2,golden_bytes={goldens}"
+    assert found["stopped_vms"] == [("warn", "held_too_long", value)]
+    assert found["disk_room"] == [("warn", "low", "free_mib=30720,room_mib=10240,needed_mib=16384,build_mib=15360")]
+
+    # the figure is the hub's: with a longer one the same VMs are only held, without one the doctor says so
+    decided.install({"vm_held_warn_s": 30 * 86_400})
+    [(result, detail, shown)] = check_map(case.cli("doctor")[1])["stopped_vms"]
+    assert (result, detail) == ("ok", "held")
+    assert str(shown).startswith("vms=3,")
+    decided.install(None, base={key: value for key, value in decided.PLATFORM.items() if key != "vm_held_warn_s"})
+    [(result, detail, shown)] = check_map(case.cli("doctor")[1])["stopped_vms"]
+    assert (result, detail) == ("warn", "after_unknown")
+    assert ",after_s=unknown," in str(shown)
+
+
+def test_the_disk_room_is_low_when_a_start_fits_but_a_golden_build_does_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The larger need decides: today a start takes more than the disk a build gets, so the build's disk is set above it
+    here. A room that takes the start alone is low, and one that takes both is not."""
+    assert storage.BUILD_MIB == golden_module.BUILD_DISK_GIB * 1024 == 15_360
+    monkeypatch.setattr(storage, "BUILD_MIB", 30_720)
+    start_only = checks.check_disk_room(diskfit.Figures(40_960, 0, None, 0, 204_800))
+    value = "free_mib=40960,room_mib=20480,needed_mib=16384,build_mib=30720"
+    assert start_only == checks.Check("disk_room", checks.WARN, "low", value)
+    both = checks.check_disk_room(diskfit.Figures(51_200, 0, None, 0, 204_800))
+    assert (both.result, both.detail) == (checks.OK, "room")
+
+
+def test_the_storage_checks_say_what_they_cannot_read(tmp_path: Path) -> None:
+    unread = checks.check_stopped_vms(checks.StoreFacts(), 86_400, WALL)
+    assert unread == checks.Check("stopped_vms", checks.WARN, "unknown")
+    assert checks.check_disk_room(None) == checks.Check("disk_room", checks.WARN, "unreadable")
+    # a work volume with a limit of its own binds where it holds less
+    work = checks.check_disk_room(diskfit.Figures(102_400, 0, 30_720, 0, 204_800))
+    assert (work.detail, work.value) == ("low", "free_mib=30720,room_mib=10240,needed_mib=16384,build_mib=15360")
+    # a VM without a readable directory still counts
+    vm = storage.HeldVm("vm-1", "old", (("subagent", datetime(2026, 1, 1, tzinfo=UTC)),), None)
+    assert storage.stopped_vms([vm], [], 3600, datetime(2026, 1, 2, tzinfo=UTC)) == (
+        False,
+        "held_too_long",
+        "vms=1,bytes=unknown,after_s=3600,subagent=1,subagent_since=2026-01-01T00:00:00Z,goldens=0,golden_bytes=0",
+    )
+    # the volume of the nearest directory that exists is measured
+    figures = storage.measure(tmp_path / "not" / "there", mounted=lambda _path: False)
+    assert figures is not None
+    assert (figures.container_free_mib > 0, figures.work_free_mib) == (True, None)
 
 
 def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
