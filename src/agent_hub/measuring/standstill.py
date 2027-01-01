@@ -58,7 +58,7 @@ SETTLES = timedelta(seconds=15)
 """How long the job leaves a movement to the event path, whose work follows the commit on the notification worker: well
 above a pass of `measuring.place`, which may move a run on only then, and `place.RETRY_SECONDS` together."""
 NO_TASK, NO_DEVICE = "no_task", "no_device"
-NOT_STARTED, NOT_PLACED, VM_SILENT = "not_started", "not_placed", "vm_silent"
+NOT_STARTED, NOT_PLACED, VM_SILENT = "not_started", rules.NOT_PLACED, "vm_silent"
 UNKNOWN = "unknown"
 WITHOUT_VMS = {rules.LISTING: "not_planned", rules.PUBLISHING: "not_published"}
 """The reasons of the states in which a run waits for no VM."""

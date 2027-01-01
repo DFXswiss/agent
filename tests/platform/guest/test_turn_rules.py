@@ -141,12 +141,15 @@ def test_only_an_applied_rule_without_a_finding_proves_a_checked_turn() -> None:
     nothing = (None, None)
     assert turn_rules.checked(context, BOTH, SESSION, DONE, nothing) is None
     _working(context, BOTH)
-    assert turn_rules.checked(context, BOTH, SESSION, DONE, nothing) == hub_rule.VERSION
+    assert turn_rules.checked(context, BOTH, SESSION, DONE, nothing) == (hub_rule.VERSION, early_stop.WORK)
     assert turn_rules.checked(context, BOTH, SESSION, None, nothing) is None
     assert turn_rules.checked(context, BOTH, SESSION, QUESTION, nothing) is None  # an early stop is no proof
     assert turn_rules.checked(context, {}, SESSION, DONE, nothing) is None
     assert turn_rules.checked(context, {**BOTH, "identity": {"depth": 1}}, SESSION, DONE, nothing) is None
     assert turn_rules.checked(context, BOTH, SESSION, DONE, (moved_rule.VERSION, None)) is None
+    # a person's mere question: the turn is checked, and the scope says that it ended no work
+    turn_rules.prompt_accepted(context, BOTH, SESSION, "What is the state?", None)
+    assert turn_rules.checked(context, BOTH, SESSION, QUESTION, nothing) == (hub_rule.VERSION, early_stop.ONLY)
 
 
 def test_a_failing_proof_is_none_and_written_to_the_error_output(

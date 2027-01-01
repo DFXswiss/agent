@@ -561,13 +561,17 @@ class Link:
 
 
 PULL_OFF = (
-    "(EXISTS (SELECT 1 FROM ("
+    "EXISTS (SELECT 1 FROM (SELECT 1) one LEFT JOIN ("
     + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
-    + ") mp WHERE "
+    + ") mp ON true WHERE "
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
-    + ") OR EXISTS (SELECT 1 FROM "
-    + merge_requests.LINK_PULL
-    + " p WHERE "
+    # one question of every pull request the link may be: `OFFSET 0` keeps it from being planned for each of the three
+    + " OR EXISTS (SELECT 1 FROM (SELECT u.org_id, u.full_name, mp.number FROM hub.core_repo u"
+    " WHERE u.id = mp.repo_id AND u.unlisted_at IS NOT NULL UNION ALL SELECT gt.org_id, gt.repo, gt.number FROM "
+    + merge_requests.GROUP_TIE
+    + " gt WHERE mp.repo_id IS NULL UNION ALL SELECT np.org_id, np.repo, np.number FROM "
+    + merge_requests.NAMED_PULL
+    + " np OFFSET 0) p(org_id, repo, number) WHERE "
     + merge_requests.LINKS_OFF
     + "))"
 )
@@ -575,13 +579,15 @@ PULL_OFF = (
 the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
 `merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
 keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
-`merging.requests.PULL_OFF`), or, for the pull request the link or the links marked same with it name
-(`merging.requests.LINK_PULL`), a link named as it or an unnamed one marked same with such a link
-(`merging.requests.LINKS_OFF`), which is how the links of a repository outside the core list are found for the merge as
-well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that only shares a task: that one may be
-another pull request's, so no other link shows it); false for a link with neither a core pull request nor a name. An
-opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged
-under a merge order through an older session's link left `inherit` while the newest one was `off`)."""
+`merging.requests.PULL_OFF`), or, for that pull request once the organization took its repository off the list, for the
+one the links marked same with a link without a tie are tied to then (`merging.requests.GROUP_TIE`), or for the one the
+link or the links marked same with it name (`merging.requests.NAMED_PULL`), a link named as it or tied to it or an
+unnamed one marked same with such a link (`merging.requests.LINKS_OFF`), which is how the links of a repository outside
+the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that
+only shares a task: that one may be another pull request's, so no other link shows it); false for a link with neither a
+core pull request nor a name. An opt-out holds for the pull request, the strictest setting wins (incident of
+2026-12-22: DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while
+the newest one was `off`)."""
 _LINKS = (
     "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
@@ -606,6 +612,12 @@ _LINKS = (
     " LEFT JOIN hub.auto_merge_state a ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag"
     " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]))"
 )
+NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', %s)"
+"""JIT off before `_LINKS` (`links`), for the rest of the transaction (true) or, where each statement runs on its own,
+of the session, which the pool resets after its borrower (false). As `contexts.linkstates` has it for its pass: the
+planner counts every branch of `PULL_OFF` for every link, most of which no link takes, so its estimate passes
+`jit_above_cost` from a few links on. The compilation took about 160 ms in every call, the statement itself 2 ms for 50
+links and 6 ms for 200 (#4999, `test_opt_out_timing.py`)."""
 OUTCOME_PENDING = (
     "EXISTS (SELECT 1 FROM hub.auto_merge_state a"
     " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag"
@@ -687,11 +699,13 @@ def _link(row: tuple[Any, ...]) -> Link:
     )
 
 
-def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
-    """The links of `keys` that exist, by `(wg_id as text, epoch, tag)`."""
+def links(connection: Connection, keys: Iterable[Key], *, alone: bool = False) -> dict[Key, Link]:
+    """The links of `keys` that exist, by `(wg_id as text, epoch, tag)`. `alone`: the connection is in autocommit, where
+    a setting of the transaction would end with the statement that makes it (`NO_JIT`); the pool must reset it."""
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
+    connection.execute(NO_JIT, (not alone,))
     rows = connection.execute(
         _LINKS,
         {
@@ -780,8 +794,8 @@ def assignment(link: Link) -> dict[str, Any] | None:
 
 def assignments(connection: Connection, keys: Iterable[Key]) -> dict[Key, dict[str, Any]]:
     """The `auto_merge` of the candidates among `keys` and of the links whose outcome is pending
-    (`GET /v1/device/pr-watch`)."""
-    found = {key: assignment(link) for key, link in links(connection, keys).items()}
+    (`GET /v1/device/pr-watch`, which runs each statement on its own: `links`, `alone`)."""
+    found = {key: assignment(link) for key, link in links(connection, keys, alone=True).items()}
     return {key: value for key, value in found.items() if value is not None}
 
 
@@ -2790,10 +2804,13 @@ _TAKE_BACK_NAMED = (
     + " x),"
     " named AS MATERIALIZED (SELECT nb.wg_id, nb.epoch, nb.tag FROM pull JOIN hub.pr_link_pull nb"
     " ON nb.repo = pull.repo AND nb.number = pull.number AND nb.org_id = pull.org_id AND nb.wg_id = %(wg)s),"
-    # `roots`: the groups marked same of the link and of those named links
+    # `roots`: the groups marked same of the link, of those named links and of the links tied to the pull request
     " roots AS MATERIALIZED (SELECT coalesce(same_epoch, epoch) AS epoch, coalesce(same_tag, tag) AS tag FROM me UNION"
     " SELECT coalesce(nl.same_epoch, nl.epoch), coalesce(nl.same_tag, nl.tag) FROM named"
-    " JOIN hub.pr_link nl USING (wg_id, epoch, tag)),"
+    " JOIN hub.pr_link nl USING (wg_id, epoch, tag)"
+    " UNION SELECT coalesce(tl.same_epoch, tl.epoch), coalesce(tl.same_tag, tl.tag) FROM pull CROSS JOIN LATERAL "
+    + merge_requests.TIED_LINKS.format(pull="pull")
+    + " tl WHERE tl.wg_id = %(wg)s),"
     " members AS MATERIALIZED (SELECT r.epoch AS root_epoch, r.tag AS root_tag, g.epoch, g.tag, n.org_id, n.repo,"
     " n.number FROM roots r CROSS JOIN LATERAL "
     + held.MEMBERS.format(wg="%(wg)s", root="(r.epoch, r.tag)")
@@ -2829,13 +2846,13 @@ _TAKE_BACK_NAMED = (
 """`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list), or
 exactly this one from when the organization listed the repository (`merging.requests.tie_allows`, as it holds): those
 named as the same pull request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it
-agree on (`merging.requests.LINK_PULL`) -, those tied to it from that time, with or without a name
-(`pr_link_auto_merge_off`), and the unnamed ones marked same with the link or with one of those (`pr_link_root`). Where
-the names of a group marked same contradict each other, or the hub's own records tie the group to another pull request
-or to more than one, the word for the link reaches no other pull request: a link without a name then names none, and the
-unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that only shares the task
-keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a person sets that link
-itself, or names it first."""
+agree on, by their names or else by their ties (`merging.requests.LINK_PULL`) -, those tied to it from that time, with
+or without a name (`pr_link_auto_merge_off`), and the unnamed ones marked same with the link or with one of those
+(`pr_link_root`). Where the names of a group marked same contradict each other, or the hub's own records tie the group
+to another pull request or to more than one, the word for the link reaches no other pull request: a link without a name
+then names none, and the unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that
+only shares the task keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a
+person sets that link itself, or names it first."""
 
 
 def _take_back_offs(

@@ -116,8 +116,9 @@ def test_the_use_of_a_new_subscription_is_sealed_once_its_login_is_done(
     [record_id] = state_of(hub).records
     command, use = "agent-platform subscriptions use --id", {"pool": False, "orgs": [acme]}
     if refused:
-        assert (code, added["step"], added["then"]) == (0, "done", f"{command} {record_id} --org {acme}")
+        assert (code, added["step"], added["then"]) == (1, "done", f"{command} {record_id} --org {acme}")
         assert (added["use_failed"]["error"], added["use_failed"]["hub_error"]) == ("hub_refused", "forbidden")
+        assert [(item["step"], item["hub_error"]) for item in added["refused"]] == [("use", "forbidden")]
         entries = json.dumps([program.entry(name="Two", orgs=[acme])])
         many = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "5", stdin=entries)[1]
         [row] = many["subscriptions"]
@@ -359,6 +360,11 @@ def test_add_many_starts_every_login_then_follows_them(
     assert [(row["name"], row.get("error"), row.get("step")) for row in rows["subscriptions"]] == [
         ("Refused", "hub_refused", None),
         ("Failed", None, "failed"),
+    ]
+    assert rows["error"] == "not_done"
+    assert [(item["step"], item["error"], item.get("code")) for item in rows["refused"]] == [
+        ("login", "hub_refused", None),
+        ("login", "device_request_failed", "timeout"),
     ]
     assert not any({"use", "then"} & set(row) for row in rows["subscriptions"])
     # also one whose login never started names its provider (SUB-PROVIDER)
