@@ -2906,6 +2906,7 @@ agent-platform platform fleet                                    # every device 
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform alerts                                   # every alert rule with its state (platform admins)
+agent-platform platform operations [--order kind]                # the state of every item in operation (platform admins)
 agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
 agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
@@ -2977,6 +2978,10 @@ Each device's `storage_notice` is null or names what fills its disk: `held_vms`,
 With `--device` it gives one device's CPU, memory and disk use and its load figure, each with its free counterpart (`free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, `free_pct`).
 A step the hub's background pass has not computed, also one before the oldest measurement where its back-fill stops, says `computed: false`.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
+`platform operations` (ADR-4753) gives the state of every item in operation as the hub stored it: per item its `kind`, `name`, `state`, `colour` (`green`, `yellow`, `red`, `grey`), `measured_at` and `stale_at`, the worst first or with `--order kind` by kind, and in `summary` the number of items per colour (null while the hub holds no current count).
+An item whose measurement is missing or too old is `grey`, never `green`; its `state` is then the last known one.
+A registered operations source (`hub_env`, `live_tests`) is one item with the state of its worst result, which `value.result` names; `platform source list` gives every result.
+A firing alert (`alert`) is one item with its rule in `ref` and its beginning in `value.since`; the item `alerts` says that none fires (`ok`), that this is not known (`unknown`) or how many of the rules the hub measures have no data and were not judged (`not_judged`), with the number of rules the hub does not measure itself in `value.elsewhere`, and `platform alerts` gives every rule.
 `platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.
 A rule with `no_data` names its `reason`, and a row with `stale: true` was not evaluated again in time: its state no longer counts, also an `ok`.
 The hub only shows these states and sends no message about them.

@@ -3,9 +3,9 @@ every single call within 100 ms in the hub's process, and its statement stays wi
 
 Measured as `test_mirror_session_checks_timing` does, over its tables (`VOLUME`: the checks of a large organization's
 other commits and 100,000 deliveries the hub never stored). The commit read has more check runs and statuses of the App
-than one answer names, beside as many of others; the second one has none. The `POST` names 50 creations beside 100,000
-kept ones: heard of, granted, answered again, granted for another report and spent. Marked `timing`: it runs
-only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
+than one answer names, beside as many of others; the second one has none. The `POST` names a report GitHub refused, and
+50 creations beside 100,000 kept ones: heard of, granted, answered again, granted for another report and spent. Marked
+`timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -50,6 +50,22 @@ SELECT gen_random_uuid(), %(org)s, %(device)s, %(repo)s, %(sha)s, 'agent/check-'
 """The creations kept from before: the hub deletes none (E-66)."""
 
 
+def _refused(scene: Reports, timer: Timer) -> list[tuple[str, float]]:
+    """The question about a report GitHub refused, which a controller asks before each further write of the name
+    (#4953); the calls that took too long."""
+    refused, late = {"name": "agent/check-1", "report": "success"}, []
+    for sha, runs in ((HEAD, cireports.RUNS_MAX), (NEXT_HEAD, 0)):
+        for index in range(WARM + CALLS):
+            if index == WARM:
+                gc.collect()
+                del timer.seen[:]
+            told = scene.post(head_sha=sha, refused=refused).json()
+            assert told["refused"] == {**refused, "decision": "status", "reason": "github_refused"}
+        print("timing ci-reports refused", runs, "ms", [round(value, 1) for value in figures(timer.seen)])
+        late += [(sha, value) for value in timer.seen if value >= BOUND_SECONDS]
+    return late
+
+
 @pytest.mark.timing
 def test_the_read_of_a_ci_controller_and_its_statement_stay_below_100_ms(
     scene: Reports, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -77,6 +93,7 @@ def test_the_read_of_a_ci_controller_and_its_statement_stay_below_100_ms(
             assert (len(answer["check_runs"]), answer["current"]) == (runs, current)
         print("timing ci-reports", runs, "ms max/p99/median", [round(value, 1) for value in figures(timer.seen)])
         late += [(sha, value) for value in timer.seen if value >= BOUND_SECONDS]
+    late += _refused(scene, timer)
     # the question with as many creations as one may name: each is new, then granted once more, then answered alone
     device = scene.ops.device.id
     kept = {"org": scene.ops.scene.org, "device": device, "sha": HEAD, "repo": NAME.lower()}
