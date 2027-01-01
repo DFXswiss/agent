@@ -233,6 +233,7 @@ def test_the_facts_and_the_next_step_note_the_pull_request(ops: Ops, monkeypatch
     scene = _finished(ops)
     pull = SimpleNamespace(coordinated=True, changed=True, repo_id=UUID(scene.repo), number=NUMBER)
     monkeypatch.setattr(coordinator_noted, "NOTED", coordinator_noted.Noted())
+    noted.NOTED.take()  # the end of the turn of the scene
     hubfacts._step(cast(Any, SimpleNamespace(pull=pull)), repaired=False)
     assert noted.NOTED.take() == ([_key(scene)], [])
     assert nextstore.run_job(ops.hub.app.state.hub) == 1
@@ -289,14 +290,32 @@ def test_a_held_audit_lock_leaves_the_order_and_the_status_over(ops: Ops) -> Non
     assert attention_jobs.FOLLOWED.left() == {}
 
 
-def test_a_held_audit_lock_leaves_an_order_over(ops: Ops) -> None:
+def test_an_order_under_a_held_audit_lock_is_tried_again_soon(ops: Ops) -> None:
+    """The decision only tries the audit lock (`watch._task_free`): its next try is a deadline, a second later."""
     scene = _finished(ops)
     at = scene.ended + LATER
     told.announce([_key(scene)])
     with held(ops.hub.pool):
-        assert _step(ops, at) == {}
-        assert _sweep(ops, at) == {}
+        assert _step(ops, at) == {"busy": 1}
+        assert _sweep(ops, at) == {"busy": 1}
     assert _kinds(ops, scene) == []
+    assert _due(scene) == at + noted.AGAIN
+    assert _step(ops, at + noted.AGAIN) == {"notice": 1}  # nobody noted anything
+
+
+def test_a_decision_another_lock_refused_comes_first_in_the_next_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = _finished(ops)
+    at = scene.ended + LATER
+    told.announce([_key(scene)])
+
+    def refused(*_args: Any, **_named: Any) -> Any:
+        raise psycopg.errors.LockNotAvailable
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "step", refused)
+        assert _step(ops, at) == {}
     assert list(jobs.NOTED_LEFT.left()) == [_key(scene)]
     assert _step(ops, at) == {"notice": 1}
     assert jobs.NOTED_LEFT.left() == {}

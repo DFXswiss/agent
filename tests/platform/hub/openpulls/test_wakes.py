@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
@@ -999,16 +1000,15 @@ def test_the_guard_holds_no_lock_a_review_waits_for(ops: Ops) -> None:
 
 
 def test_a_held_audit_lock_neither_holds_the_sweep_nor_loses_an_order(ops: Ops) -> None:
-    """ADR-4716 section 7. Red before: the pass waited for the audit lock without a bound."""
+    """ADR-4716 section 7. Red before: the pass waited for the audit lock without a bound. Now it only tries the lock
+    (`watch._task_free`)."""
     scene = _idle(ops)
     _shown(ops, scene, "draft")
     at = scene.ended + LATER
     with held(ops.hub.pool):
-        assert brief(lambda: _sweep(ops, at)) == {}
-    assert jobs.LEFT.left() == {(UUID(scene.repo), NUMBER): 1}
+        assert brief(lambda: _sweep(ops, at)) == {"busy": 1}
     assert _kinds(ops, scene) == []
     assert _sweep(ops, at) == {"notice": 1}
-    assert jobs.LEFT.left() == {}
     assert _kinds(ops, scene) == [("notice", "draft")]
 
 
@@ -1020,10 +1020,17 @@ def test_a_pull_request_left_over_is_decided_although_the_pass_went_on(
     _shown(ops, scene, "draft")
     at = scene.ended + LATER
     monkeypatch.setattr(jobs, "SWEEP_LIMIT", 1)
-    with held(ops.hub.pool):
+
+    def refused(*_args: Any, **_named: Any) -> Any:
+        raise psycopg.errors.LockNotAvailable
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "step", refused)
         assert _sweep(ops, at) == {}
     assert jobs._after[0] == (UUID(scene.repo), NUMBER)
+    assert jobs.LEFT.left() == {(UUID(scene.repo), NUMBER): 1}
     assert _sweep(ops, at) == {"notice": 1}
+    assert jobs.LEFT.left() == {}
 
 
 def test_a_pull_request_that_was_closed_meanwhile_waits_anew(ops: Ops) -> None:

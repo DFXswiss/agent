@@ -18,7 +18,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from agent_hub.openpulls import jobs, noted
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.openpulls.test_openpulls import LATER, _now, _session
+from tests.platform.hub.openpulls.test_openpulls import LATER, _now
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
@@ -96,7 +96,7 @@ def test_what_a_pass_after_an_event_costs(
     everything = [(UUID(repo), number) for number in range(1, PULLS + 1)]
     noted.note_pulls(everything)
     assert step(context) == {"notice": PULLS}  # the orders and the stored next steps of the scene
-    _session(ops, sessions[0], "working", _now(ops))  # the task of the first one works
+    ops.desk.transition(sessions[0], "working")  # the task of the first one works, and its status says so
 
     for what, keys, decided in (
         ("one event of a task at work", everything[:1], {}),
