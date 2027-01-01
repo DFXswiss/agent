@@ -94,7 +94,9 @@ Each intent is carried out at most once:
    (`CYCLE_KINDS`, `_left`): reopened, the pull request gets one of its own. A re-run the coordinator ordered of
    a session is `stale` as well (`_ordered`): a red head is re-run on one path. An assessment of exactly the head that
    refuses makes the intent `stale`; without one (the facts are not fresh, the assessor failed or answered another head)
-   nothing is recorded and the intent is tried again by the next pass, until `LIVE_WINDOW` ends (`deferred`). The write
+   nothing is recorded and the intent is tried again by the next pass, until `LIVE_WINDOW` ends (`deferred`). So is the
+   recovery of a start that brought no run while the newest facts prove less than those it was planned on (`_proves`).
+   The write
    then gets what it names from kept data only (`_filled`): the runs `runs.py`
    picks from the mirror (`agent_hub.ghmirror.runs`). While they are missing or not current the intent is `deferred` as
    well, never guessed. A write that needs the repository's light workflows (`LIGHT_KINDS`) while the hub knows none is
@@ -183,7 +185,7 @@ from agent_hub.jobs import Job
 from . import measured, runs, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
-from .plan import CARRIED, CONTEXT, NO_RUN, RECORDS, TIME_LIMIT, Assessment, IntentKind
+from .plan import CARRIED, CONTEXT, NO_RUN, PROVEN, RECORDS, TIME_LIMIT, Assessment, IntentKind
 
 LOG = logging.getLogger("agent_hub.prflow")
 ORG_REFUSED = "org_not_authorized"
@@ -280,6 +282,19 @@ def without_run(kind: str, detail: Mapping[str, Any]) -> bool:
     """The intent is the recovery of a start that brought no run, in a repository whose retries are a person's
     (`plan.NO_RUN`)."""
     return kind == "ci_recover" and detail.get(NO_RUN) == "true" and detail.get(RECORDS) == "true"
+
+
+def _proves(assessment: Assessment, row: Sequence[Any]) -> bool:
+    """The facts of the assessment prove at least as much as those the pending row was planned on (`plan.PROVEN`);
+    always true but for the recovery of a start that brought no run (`without_run`). A build the mirror answered can
+    replace one that asked GitHub and prove only an earlier time: it may lack a run the plan had seen, and the recovery
+    would start that workflow again. One planned before it kept that time needs facts that prove the time of its
+    record, which is later than any it can have been planned on."""
+    detail = dict(row[6])
+    if not without_run(str(row[4]), detail):
+        return True
+    needed: datetime = datetime.fromisoformat(detail[PROVEN]) if PROVEN in detail else row[7]
+    return assessment.proven_at is not None and assessment.proven_at >= needed
 
 
 RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
@@ -735,9 +750,10 @@ def _allowed(
     """Whether the pending row may still be written, and the runs the assessment that said so names for a re-run
     (`Assessment.light_reruns`), so the write takes what was judged. A status may while it is the newest planned one of
     its head (`NEWEST`), a write decided on the assessment while the assessment allows it (`RECHECK`), any other write
-    always. None without an assessment of exactly the head: the assessor answered none or another head, or failed. The
-    second start after a time limit (`restarts`) only while the reread pull request is still led (`store.Pull.leads`):
-    one planned while the hub led is stale once the setting of the workgroup went off or the pull request lost its
+    always. None without an assessment of exactly the head: the assessor answered none or another head, or failed; and
+    for a recovery the assessment allows on facts that prove less than those it was planned on (`_proves`). The second
+    start after a time limit (`restarts`) only while the reread pull request is still led (`store.Pull.leads`): one
+    planned while the hub led is stale once the setting of the workgroup went off or the pull request lost its
     responsible task."""
     kind, detail = str(row[4]), dict(row[6])
     if kind == "status":
@@ -763,7 +779,10 @@ def _allowed(
         assessment = measured.assessed(assessment)
     elif pull.unled:
         assessment = unled.assessed(pull.view, assessment)
-    return check(assessment), assessment.light_reruns
+    allowed: bool | None = check(assessment)
+    if allowed and not _proves(assessment, row):
+        allowed = None
+    return allowed, assessment.light_reruns
 
 
 def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:

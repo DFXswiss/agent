@@ -356,7 +356,8 @@ def _deciding(row: Sequence[Any]) -> Assessor:
     (`start.StartAssessor`). The second start after a time limit (`live.restarts`) is decided on fresh facts alone:
     kept ones name a run that was seen `pending`, which would spend the start as `stale` without sending it, and those
     of an earlier head name it `missing`. So is the recovery of a start that brought no run (`live.without_run`): one of
-    two workflows may have a run. Without fresh facts it waits for a later pass."""
+    two workflows may have a run. Without fresh facts it waits for a later pass, and so does that recovery while they
+    prove less than those it was planned on (`live._proves`)."""
     fresh = live.restarts(str(row[4]), row[6]) or live.without_run(str(row[4]), row[6])
     return FactsAssessor(records=True) if fresh else StartAssessor()
 

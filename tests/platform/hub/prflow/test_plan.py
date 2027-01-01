@@ -140,7 +140,11 @@ def test_a_lost_start_is_recovered_once_where_retries_are_a_person_s() -> None:
         assert found(early) == []  # such facts prove nothing: wait for the next build
         assert found(early, recovered=True) == []  # nor that the recovery brought no run
     [recover] = found(at + runs.KNOWN_AFTER)
-    assert (recover.kind, recover.detail) == ("ci_recover", {"cycle": "0", "records": "true", planner.NO_RUN: "true"})
+    marks = {"cycle": "0", "records": "true", planner.NO_RUN: "true"}
+    proven = (at + runs.KNOWN_AFTER).isoformat()
+    assert (recover.kind, recover.detail) == ("ci_recover", {**marks, planner.PROVEN: proven})
+    [later] = found(NOW)  # it keeps what its own facts prove, not only what the start asks for
+    assert (later.key, later.detail) == (recover.key, {**marks, planner.PROVEN: NOW.isoformat()})
     assert found(NOW, dispatched_at=at + timedelta(seconds=1)) == []  # the start still has its time
     [asked] = found(at + runs.KNOWN_AFTER, recovered=True)
     assert (asked.kind, asked.detail["reason"]) == ("ask", "ci_lost")

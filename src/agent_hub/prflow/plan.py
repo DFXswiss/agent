@@ -58,7 +58,9 @@ them:
   ends with the first facts whose proof reaches the time of the start plus `runs.KNOWN_AFTER`, not with the next fresh
   build as such: a build that asked GitHub for the workflow runs proves up to its own time, but one the mirror answered
   only as far as the delivery ledger had compared, so while a long comparison goes on several builds may prove too
-  little. Without usable facts (older than `hubfacts.MAX_AGE_S`) nothing is planned. In both cases the job of the
+  little. The recovery keeps the time its facts prove (`PROVEN`), and it is not sent on facts that prove less: a build
+  the mirror answered meanwhile may lack a run an earlier one had seen (`live._proves`).
+  Without usable facts (older than `hubfacts.MAX_AGE_S`) nothing is planned. In both cases the job of the
   coordinator ends the wait of a head the hub leads (`coordinator.machine.LIGHT_WAIT`).
   A run that ended with `startup_failure` ran no job and counts as none
   (`automerge.rules.checks.not_run`).
@@ -228,6 +230,9 @@ its time limit or a proven failure of a runner or of GitHub ended (module docstr
 NO_RUN = "no_run"
 """The detail of a `ci_recover` in a repository whose retries are a person's (`light.manual_retry`): `true`, planned
 only once the facts prove a light workflow without a run after the start (`Assessment.proven_at`)."""
+PROVEN = "proven_at"
+"""The detail of the same `ci_recover`: the time until which the facts it was planned on prove that
+(`Assessment.proven_at`, ISO 8601). It is sent only on facts that prove at least as much (`live._proves`)."""
 TRY = "try"
 """The detail with the number of an attempt after the first (`_standing`), from which the next one counts on once the
 hub no longer reads the first (`Done.tried`)."""
@@ -705,7 +710,8 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
                 kind = None
             elif assessment.proven_at is None or assessment.proven_at < done.dispatched_at + KNOWN_AFTER:
                 return
-            marked[NO_RUN] = "true"
+            else:
+                marked |= {NO_RUN: "true", PROVEN: assessment.proven_at.isoformat()}
     if kind is None or standing_key(view, view.head_sha, kind, attempt, done, marked=done.records) is None:
         # nothing helped, or every attempt of the start or the recovery was lost (`TRIES`): no other one follows
         want("ask", attempt=f"ci_lost{attempt}", reason="ci_lost", cycle=str(view.cycle))
