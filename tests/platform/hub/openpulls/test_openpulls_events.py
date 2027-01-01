@@ -386,6 +386,7 @@ def test_a_pass_takes_one_page_and_the_next_the_rest(
 ) -> None:
     monkeypatch.setattr(jobs, "PASS_LIMIT", 1)
     scene = _finished(ops)
+    noted.NOTED.take()  # the end of the turn of the scene
     other = UUID(int=5)
     told.announce([(other, 1), _key(scene)])
     for task in (UUID(int=6), UUID(int=7)):
