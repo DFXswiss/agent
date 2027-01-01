@@ -39,6 +39,7 @@ import { deepLinkPath, LIST_KEY } from '../../core/pulls/deeplink';
 import { addressWith } from '../../core/calm/query';
 import { conditionsTotal } from '../../core/release/overview';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
+import type { GrantPlace } from '../../core/release/reviews';
 import { mergeRequestsOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Disclosure } from '../calm/Disclosure';
@@ -53,7 +54,7 @@ import { useAppEnv } from '../shell/context';
 import { ApprovalKeys } from './ApprovalKeys';
 import { CanaryStep } from './CanaryStep';
 import { LockedApproval, OpenChecks, ReleaseOverview, RequiredChecks, useDespite } from './ReleaseOverview';
-import type { GrantPlace } from './ReleaseReviews';
+import type { Granted } from './ReleaseReviews';
 import {
   approvalKey,
   ApprovalRow,
@@ -126,25 +127,35 @@ export function useReleasePlaces(
 /** A row without its action (its right is still read, or GitHub refuses the person's own act) takes no space. */
 const hiddenWhileEmpty = (): RowAttributes => ({ className: 'empty:hidden' });
 
+/** The hub's total of the workgroups of the release action: that of the person's grants, null while the hub counts it
+ *  anew or the workgroup of the person's own act is not one of them, because the page adds nothing up itself. */
+export function placesTotal(granted: Granted, own: readonly GrantPlace[]): number | null {
+  const named = new Set(granted.places.map(({ org, wg }) => `${org} ${wg}`));
+  return own.every(({ org, wg }) => named.has(`${org} ${wg}`)) ? granted.total : null;
+}
+
 /** The release action once per workgroup of `useReleasePlaces`: the first `OVERVIEW_LIMIT`, so the page asks for no
- *  more grants than these, then "Show all" to the list of every one, without a number: the hub names no total of them
- *  (module comment). */
+ *  more grants than these, then "Show all" to the list of every one, with the total the hub names (`placesTotal`). */
 export function ReleaseSections({
   pull,
   granted,
   own,
 }: {
   readonly pull: PullRef;
-  readonly granted: readonly GrantPlace[] | null;
+  readonly granted: Granted | null;
   /** The workgroups a release is approved in, where the person may write (`PersonActs.tsx`). */
   readonly own: readonly GrantPlace[];
 }) {
   const { t } = useI18n();
-  const places = useReleasePlaces(pull, granted, own);
-  if (places.length === 0) return null;
+  const places = useReleasePlaces(pull, granted?.places ?? null, own);
+  if (granted === null || places.length === 0) return null;
+  // without a total a full first page may have more behind it
+  const further =
+    granted.total === null ? granted.places.length >= OVERVIEW_LIMIT : granted.total > granted.places.length;
   return (
     <Overview
-      more={places.length > OVERVIEW_LIMIT}
+      total={placesTotal(granted, own)}
+      more={places.length > OVERVIEW_LIMIT || further}
       allTo={`${deepLinkPath(pull)}/all`}
       filters={{ [LIST_KEY]: RELEASE_LIST }}
       testId="release.places.overview"

@@ -1702,6 +1702,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     the one of the bound production target comes first in `start_in`, because a release is approved nowhere else, then those with another live deploy target; the hub's own rows only, nothing asks GitHub; read log `read.org.release_reviews`;
     `can_start` is false while the hub does not know that the head is the repository's own: neither its kept facts say so nor is the head the kept tip of `staging`;
     `404 not_found` for a repository that is no listed and coordinated core repository of the organization and for any other pull request, also one the kept facts call a fork's
+- Endpoint: `GET /v1/me/release-reviews?repo&number&part&before&limit` **(new, contracts/changes/LISTS-RELEASE-REVIEWS.md)**
+  - Right: user
+  - Request → Response: → `{reviews,reviews_total,reviews_next_before,places,places_total,places_next_before}`: the same read over every organization of the caller, with the rights it has in each;
+    `reviews` holds per organization that keeps the release that answer with `org_id`, those where the pull request is open first, then by ID;
+    `places` holds the workgroups of the caller's live grants in all of these organizations as `{org_id,wg_id}`, in the order of `start_in`;
+    each list with its total, at most `limit` entries (1 to 10, default 10); `part` (`reviews` or `places`) answers a page of that list alone as `{part,<part>,total,next_before}`, continued with `before`;
+    a total is stored (`hub.release_total`) and null for the moment in which a change of it waits for the job `release.totals`, which the commit of the change wakes and which then sends the caller the frame `pulls` (§5); no organization keeps the release: empty lists with total 0; read log `read.me.release_reviews`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, a choice of this design) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -6403,6 +6410,9 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Any other value is `400 request_invalid` at `/limit`; without it the answer has no `repos_total`.
   - Query `show` (optional, `uncounted`; contracts/changes/PULLS-UNCOUNTED-REPOS.md): `repos` holds only the repositories `uncounted` counts, in the setting's order and as many as that number, each with `open` null; every other field stays that of the whole setting.
     The job `coordinator.next_steps` stores with each repository whether it is one of them (`hub.core_pull_counted`), so the request selects stored entries and works out nothing.
+    Before that row exists the entries are those the setting's row stores with their mark (`hub.core_pull_overview.unsettled`), written with the names; the request marks none itself.
+    That answer adds `uncounted_named` (boolean): true when the stored state names these repositories, also when there is none; false while the stored row is one a hub from before the mark wrote, whose empty `repos` names nothing.
+    A repository of them is not without any pull request in the figures: a covered one whose read is no longer current still counts the open pull requests the platform created.
     Any other value is `400 request_invalid` at `/show`.
   - The repositories of this answer are more than the setting's ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md), contracts/changes/PULLS-EVERY-REPOSITORY.md).
     After those of the setting, in its order, follow the coordinated core repositories it does not name, then every covered repository: any other one of a GitHub owner with an active webhook into the hub.
@@ -6753,6 +6763,7 @@ A refused client waits the
   - Data: `{org_id}`: the hub's pull reader wrote a change of the stored pull requests of the organization's core repositories, their checks, reviews, branches or reader state (ADR-1137 sections 3 and 7), to the browsers of the organization; content-free, the client reads the pull requests again
     With `measuring` true it says that the standstill of a measuring run began or ended (ADR-2852 point 20), or that other rows of develop need a person (`given_up`, §4.22): the pages of the measuring runs read them again, and the frame says nothing of a pull request.
     The registration of a review record (check H3f of `POST /v1/device/operations`) sends it as well, after its commit, while the switch `records_decide` is on and the record changed the pull request's review columns (`agent_hub.operations.review_records`).
+    The job `release.totals` sends it to single persons, naming one of their organizations, with the commit of its count of the totals of `GET /v1/me/release-reviews` (`agent_hub.release.totals`): their open pages read these again.
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup.
@@ -7867,6 +7878,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A task in the working mode `coordinator` that handed this pull request back counts as a task without the mode here (ADR-1417, addendum "The hand-back").
     The text names the next step the order keeps (`hub.core_pull_order.next_step`, ADR-1517 section 10), where it keeps one.
     An order that keeps one is listed only while the guard would give it now as well: the step is still the open one, no person has it and nothing runs for it; the listing writes nothing, and the guard retires an order that no longer holds (`retired_at`).
+    A retired order has no `session_id` any more (`retired_session` keeps it), so no release of the hub lists it, also not one that serves devices during a deployment.
     Each is one prompt with the hub's text, `id` the order's ID, `covers` that ID and then the mark of each refused row the text names or counts (`hub.core_pull_order.refused`), `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     A wake for the open to-dos of a task whose pull requests all ended (ADR-4681 section 3) is one of this kind too; its text names the to-dos still open, and it is not listed once none is.
@@ -7898,6 +7910,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `kind` `coordinator` (ADR-1417 §5): `delivered` marks each job of `covers` delivered once, in one write (audit `task.mode_driver {mode, step}` per job by the device); `held` and `refused` change nothing.
     A job of another pull request of the task is marked the same way, and its audit row also names its `number` (ADR-1417, addendum "Every open pull request").
     `kind` `pull` (ADR-1517): `delivered` sets the order's `delivered_at` and `delivered_by` once and its `refused` to the marks in `covers`, in any state of the session (it starts its turn with the prompt), audited `pr.unattended` with the step `delivered`; `held` and `refused` change nothing.
+    A `delivered` of an order that was retired after the device fetched it counts as well and gives the order its `session_id` back.
     An order that is not of the session and device, or whose session is no longer its open task's newest main session, is `404`, `covers` that does not begin with `id` `400`; a repeat of a delivered one answers `delivered`.
     A prompt of which no job is a current job of a session the device runs is `404`, `covers` without `id` `400`; a job of `covers` that is no longer current changes nothing beside the others; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
     The same `503` answers a `delivered` that names a job whose state the hub cannot read (ADR-1417, addendum "One failing pull request stops no other"): what it says of the other jobs is kept already, and the device sends the whole report again.
@@ -8038,11 +8051,11 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
 - Endpoint: `GET /v1/device/core-writer/{owner}/{name}?session=<id>&act=<act>` **(HOT-33, addendum of 2026-12-31)**
   - Right: device:wg
   - Request → Response: `act` `branch` (with `branch` a commit or push to it, without it a new branch), `pull` (`branch` is the head) or `change` (`number`), and the device's facts → `{writer:{identity,login,installed}}` or `{writer:null,reason}`.
-    The facts: `fork=1` or `here=1` (the task wrote the branch last in a fork or in the repository), `wrote` (the ID of that write's event, a UUIDv7), `chosen=1`, `login` (the acting account) and `opened` (the record the task opened the pull request with).
+    The facts: `fork=1` or `here=1` (the task wrote the branch last in a fork or in the repository), `wrote` (the ID of that write's event, a UUIDv7), `missing=1` (the device could not read them), `chosen=1`, `named=1` (the operation itself named the chosen account), `login` (the acting account) and `opened` (the record the task opened the pull request with).
     The company account that writes the repository in place of the acting account, which may only read it (`agent_hub.pulls.device_writer`): the platform's own GitHub App, enabled for the session's workgroup, where its installation reaches the repository as the hub keeps it, or for `change` exactly the App of the workgroup that opened the pull request.
     `installed` is always true, and the device takes no account without it.
-    `reason` `session` (another device's or an unknown session), `fork` (the branch is in a fork and stays there), `chosen` (a pull request of a chosen account from a branch of the repository), `author` (no account of the workgroup opened the pull request) or `no_writer`: the acting account goes on as before.
-    `reason` `unread` (the hub does not know whether an App of the workgroup reaches the repository) or `unknown` (nor whether the head of a pull request is in the repository): nothing is decided, and the device refuses the operation as `upstream_error`, as it does with `session`.
+    `reason` `fork` (the branch is in a fork and stays there), `chosen` (a pull request of a chosen account from a branch of the repository, for which no fork is looked for, or a write of one while the hub does not know which App writes), `author` (no account of the workgroup opened the pull request) or `no_writer`: the acting account goes on as before.
+    `reason` `unread` (the hub does not know whether an App of the workgroup reaches the repository), `unknown` (nor whether the head of a pull request is in the repository), `history` (only to `missing`, where an account writes the repository) or `session` (another device's or an unknown session): nothing is decided, and the device refuses the operation as `upstream_error`.
     A branch of a listed core repository is there or gone after its last delivered push or deletion (`hub.core_branch_place`), and unknown after a later push the hub never stored (`hub.gh_delivery_gap`); `here` counts only when `wrote` is not older than the deletion, and always without `wrote`.
     It is unknown as well while the deliveries do not prove whether a push or a deletion of the same second was later (`present` NULL).
     One statement of indexed reads from the database, no request to GitHub (E-93); the device carries the answer out and decides nothing (`agent_runner.github.branch_home`, E-76).

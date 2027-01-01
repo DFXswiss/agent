@@ -1499,6 +1499,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
             " changes are in their own tables (20261229204500_list_totals)",
         ),
+        "release_total": (
+            "3c",
+            "the totals of the reviews and of the grants of each release per person, counted from org_member,"
+            " core_repo, core_pull, core_pull_facts, wg, wg_access and merge_grant by the job release.totals"
+            " (20270101203000_release_total)",
+        ),
+        "release_total_due": (
+            "3c",
+            "the marks of the totals of the releases a change moved, removed by the job release.totals with its"
+            " count; the changes are in their own tables (20270101203000_release_total)",
+        ),
         "session_figure_delta": (
             "3c",
             "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"

@@ -5315,6 +5315,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/release-reviews",
+      "name": "me-release-reviews",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-release-reviews.request.json",
+      "response": "api/me-release-reviews.response.json",
+      "read_resource": "me.release_reviews",
+      "streaming": false,
+      "owner": "LISTS-RELEASE-REVIEWS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/tasks/counts",
       "name": "me-tasks-counts",
       "section": "4.6",

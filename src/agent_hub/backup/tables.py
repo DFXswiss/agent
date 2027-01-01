@@ -1436,6 +1436,14 @@ EXCLUDED: Mapping[str, str] = {
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
     ),
+    "release_total": (
+        "the totals of the reviews and of the grants of each release per person (KONZEPT E-101, migration"
+        " 20270101203000_release_total), derived from the memberships, the core pull requests and the merge grants: a"
+        " restored hub holds none and its job release.totals counts them"
+    ),
+    "release_total_due": (
+        "the persons and organizations whose totals wait for that job (same migration): a restore's triggers mark them"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore's triggers write them again, and its step counts folds and empties them"
