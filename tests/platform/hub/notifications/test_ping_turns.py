@@ -225,7 +225,7 @@ def test_the_first_turn_of_a_round_lasts_twice_as_long_by_chance(
     _waiting(hub, _session(board.scene, state="idle")[1], "wake", 12)
     monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
     monkeypatch.setattr(pings, "randbelow", lambda _most: longer)
-    lengths = []
+    lengths: list[int] = []
     for _ in range(4):  # a round has three turns
         _page(board, hub, after=sum(lengths))
         stored = _stored(board)
