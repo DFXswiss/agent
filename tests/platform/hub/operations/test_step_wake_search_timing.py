@@ -2,8 +2,9 @@
 in every single run at a volume beyond production's, and neither reads a table that grows with the hub's history.
 
 - `steps._missed_sql`, the search of the job `notifications.wake_steps` for the ends of subagents nobody told, once per
-  pass: row `WORK step_wake.missed`. Measured with the cursor of an ordinary pass, with that of the first pass of a
-  process and with one that is `OUTAGE` old, as after a long stop of the hub.
+  pass: row `WORK step_wake.missed`. Measured with the stored cursor of an ordinary pass, with the look-back of the
+  first pass ever, which has no stored cursor yet (a later process goes on from the stored one), and with a cursor that
+  is `OUTAGE` old, as after a long stop of the hub.
 - `attention.store.read_inputs_all`, which every refresh of a task's record runs, for a main session with `WAKES`
   undelivered pings and for a batch of tasks: row `WORK step_wake.attention`.
 
@@ -250,7 +251,7 @@ def test_the_search_for_missed_ends_at_volume(hub_pool: Pool, seeded: None) -> N
         assert len(expected) == LOST
         passes: dict[str, tuple[timedelta, set[UUID]]] = {
             "an ordinary pass": (timedelta(seconds=30), set()),
-            "the first pass of a process": (steps.MISSED_WINDOW, expected),
+            "the first pass ever, without a cursor": (steps.MISSED_WINDOW, expected),
             "a cursor twelve hours old": (OUTAGE, expected),
         }
         for name, (age, children) in passes.items():

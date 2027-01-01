@@ -45,10 +45,13 @@ describe('the alert rules of the platform', () => {
   it('count from the oldest evaluation among them', () => {
     const older = { evaluated_at: '2026-12-31T08:00:00.000Z', stale_at: '2026-12-31T08:02:30.000Z' };
     const newer = { evaluated_at: '2026-12-31T09:00:00.000Z', stale_at: '2026-12-31T09:02:30.000Z' };
-    expect(parseAlerts({ alerts: [row(newer), row(older)] }).evaluated).toEqual({
+    const { alerts, evaluated } = parseAlerts({ alerts: [row(newer), row(older)] });
+    expect(evaluated).toEqual({
       evaluatedAt: Date.parse(older.evaluated_at),
       staleAt: Date.parse(older.stale_at),
     });
+    // and each of them until its own end
+    expect(alerts.map(({ staleAt }) => staleAt)).toEqual([newer, older].map(({ stale_at }) => Date.parse(stale_at)));
     expect(parseAlerts({ alerts: [] })).toEqual({ alerts: [], evaluated: null });
   });
 

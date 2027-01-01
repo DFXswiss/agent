@@ -10,8 +10,9 @@ never waits for that job's pass over every pull request.
 After its commit it always tells the browsers of the organization (the frame `pulls`): a member who now has the set of
 another one gets figures that are stored already, so nothing was written and their page still has to read them.
 
-An organization whose figures another writer holds is asked for again after `AGAIN_SECONDS`. After a failure that wait
-doubles with each further failed pass, at most to `INTERVAL_SECONDS`, so an outage is not tried without a pause. What is
+An organization whose figures another writer holds is asked for again after `AGAIN_SECONDS`. One whose count failed has
+a wait of its own, which doubles with each further failure, at most to `INTERVAL_SECONDS`: an outage is not tried
+without a pause, whatever the pass does for the others meanwhile. Only a new entry of its log counts it sooner. What is
 asked for lives in this process only. One lost with a restart is counted by the next pass of `coordinator.next_steps`,
 the safety net, which logs it as a lost event (`agent_hub.pulls.persons.keep`)."""
 
@@ -20,6 +21,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Iterable
+from time import monotonic
 from typing import Any
 from uuid import UUID
 
@@ -34,27 +36,44 @@ NAME = "coordinator.readers"
 INTERVAL_SECONDS = 60.0
 """A pass without a wake finds nothing asked for, unless a wake was lost."""
 AGAIN_SECONDS = 0.2
-_failed = [0]
-"""How many passes in a row met a failure; only the job's one running pass uses it."""
 
 
 class Asked:
-    """The organizations asked for since the last pass, and those the present one counts."""
+    """The organizations asked for since the last pass, those the present one counts, and those whose count failed."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._orgs: set[UUID] = set()
         self._taken: set[UUID] = set()
+        self._failed: dict[UUID, tuple[int, float]] = {}
+        """How often in a row the count of an organization failed, and when (`monotonic`) it is tried again."""
 
     def add(self, orgs: Iterable[UUID]) -> None:
         with self._lock:
             self._orgs.update(orgs)
 
     def take(self) -> list[UUID]:
-        """Every organization asked for, which the pass counts now."""
+        """Every organization asked for and every failed one whose wait is over, which the pass counts now."""
+        now = monotonic()
         with self._lock:
-            self._taken, self._orgs = self._orgs, set()
+            self._taken = self._orgs | {org for org, (_, at) in self._failed.items() if at <= now}
+            self._orgs = set()
             return sorted(self._taken)
+
+    def failed(self, org: UUID) -> float:
+        """The count of the organization failed once more: the wait until its next one (module docstring)."""
+        now = monotonic()
+        with self._lock:
+            times, _ = self._failed.get(org, (0, 0.0))
+            # the exponent has a bound of its own: far beyond the longest wait, and never too large a number for a float
+            wait: float = min(AGAIN_SECONDS * 2 ** min(times, 16), INTERVAL_SECONDS)
+            self._failed[org] = (times + 1, now + wait)
+            return wait
+
+    def worked(self, org: UUID) -> None:
+        """The count of the organization met no failure."""
+        with self._lock:
+            self._failed.pop(org, None)
 
     def end(self) -> None:
         """The pass that took them ended."""
@@ -64,7 +83,7 @@ class Asked:
     def open(self, org: UUID) -> bool:
         """Whether a change of its access is noted and not counted yet."""
         with self._lock:
-            return org in self._orgs or org in self._taken
+            return org in self._orgs or org in self._taken or org in self._failed
 
 
 ASKED = Asked()
@@ -91,12 +110,10 @@ def _count(context: Any, org: UUID) -> str:
     return COUNTED
 
 
-def _after_failure() -> float:
-    """The wait after one more failed pass (module docstring)."""
-    # the exponent has a bound of its own: far beyond the longest wait, and never a number too large for a float
-    wait: float = min(AGAIN_SECONDS * 2 ** min(_failed[0], 16), INTERVAL_SECONDS)
-    _failed[0] += 1
-    return wait
+def _later(orgs: Iterable[UUID]) -> None:
+    """Try each of these, whose count failed, again after the wait of its own."""
+    for wait in sorted({ASKED.failed(org) for org in orgs}):
+        wake(NAME, after=wait)
 
 
 def run_job(context: Any) -> int:
@@ -115,20 +132,18 @@ def _pass(context: Any, asked: Iterable[UUID]) -> int:
         with transaction(context.pool) as connection:
             paged = {row[0] for row in connection.execute(nextstore.ORGS).fetchall()}
     except Exception:
-        ASKED.add(asked)
-        wake(NAME, after=_after_failure())
+        _later(asked)
         raise
-    found = {org: _count(context, org) for org in asked if org in paged}
+    found = {org: _count(context, org) if org in paged else None for org in asked}
     counted = [org for org, how in found.items() if how == COUNTED]
-    frames.send(counted)
-    waits = [AGAIN_SECONDS] if HELD in found.values() else []
-    if FAILED in found.values():
-        waits.append(_after_failure())
-    else:
-        _failed[0] = 0
-    if waits:
-        ASKED.add(org for org, how in found.items() if how != COUNTED)
-        wake(NAME, after=min(waits))
+    frames.counted(counted)
+    for org, how in found.items():
+        if how != FAILED:
+            ASKED.worked(org)
+    if HELD in found.values():
+        ASKED.add(org for org, how in found.items() if how == HELD)
+        wake(NAME, after=AGAIN_SECONDS)
+    _later(org for org, how in found.items() if how == FAILED)
     return len(counted)
 
 

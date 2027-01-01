@@ -68,7 +68,7 @@ BOUND = (
 """After how many sweeps at most a pull request that turned ready or whose attempt ended is decided, counted from the
 sweep in which it turned, that one included: for the most due ahead of it 38 + 1 + 4 + 1, and two sweeps more - the
 one that finds a new pull request and the one the write of sweep 25 overtakes: 46."""
-MEMORY = ("WAITING", "TRIED", "TRIED_PULLS", "_DUE", "_LIVE", "_FINISHED_AFTER", "_UNLINKED_AFTER")
+MEMORY = ("WAITING", "TRIED", "TRIED_PULLS", "_DUE", "_LIVE", "_FINISHED_AFTER", "_UNLINKED_AFTER", "_UNLINKED_FIRST")
 """The memory of the process in every version of the module: a restart begins with all of it empty."""
 
 PULLS = f"""

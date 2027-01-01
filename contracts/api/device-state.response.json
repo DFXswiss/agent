@@ -1362,6 +1362,35 @@
                   ],
                   "additionalProperties": false
                 },
+                "within_s": {
+                  "type": "object",
+                  "description": "how many seconds after the first refusal the platform goes on, per error class over the same rows of refusals as attempts, the largest value over all of them; neither a wait nor a time the provider names puts a try behind such an end. Absent (an older hub): attempts alone bound the continuations",
+                  "properties": {
+                    "rate_limit": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "overloaded": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "server_error": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "authentication_failed": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "rate_limit",
+                    "overloaded",
+                    "server_error",
+                    "authentication_failed"
+                  ],
+                  "additionalProperties": false
+                },
                 "worked_s": {
                   "type": "integer",
                   "minimum": 0,
@@ -1927,6 +1956,11 @@
           "type": "boolean",
           "const": true,
           "description": "this hub takes null for agent_version and model_id of a session_transition: the session has none any more, while a field left out keeps the reported one; a runner sends null only to a hub that sends this one"
+        },
+        "starts_ahead": {
+          "type": "boolean",
+          "const": true,
+          "description": "this hub takes the steps of a session's start (vm_assigning, vm_ready) before the older items of the device's outbox, in a push of their own with ahead (POST /v1/device/outbox, ADR-048); a runner sends such a push only to a hub that sends this one"
         },
         "agent_profiles": {
           "type": "object",

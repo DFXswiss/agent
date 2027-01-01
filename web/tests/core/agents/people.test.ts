@@ -244,6 +244,12 @@ describe('main agents', () => {
     answer = () => ({ items: [agentItem(t, 'b', 2)], next_before: null });
     expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, false, 'held')).toBe(1);
     expect(agents(t)).toMatchObject({ ids: ['b'], status: 'ready' });
+    // a word of a newer hub is no malformed answer: that agent reads "Not known" (ADR-4759)
+    const newer = { ...record('c'), category: 'later', agent_state: 'later' };
+    answer = () => ({ items: [agentItem(t, 'b', 2), agentItem(t, 'c', 1, newer)], next_before: null });
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, false, 'held')).toBe(2);
+    expect(agents(t)).toMatchObject({ ids: ['b', 'c'], status: 'ready' });
+    expect(t.store.getState().mainAgents.attention.c).toMatchObject({ category: 'unknown', agent_state: 'unknown' });
   });
 
   it('write nothing after a sign-out', async () => {

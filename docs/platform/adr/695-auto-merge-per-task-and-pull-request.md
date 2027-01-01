@@ -891,6 +891,7 @@ Fresh facts of the head, read by its key, a listed repository and the filter abo
 For each it asks first whether a link auto-merge would take is open, which ends the question for the usual pull request; each question is one probe by the keys of the pull request, and it runs without JIT compilation and with a plan of its own values on every call.
 So no read grows with the number of finished pull requests, and the first call of a new connection with every cache empty stays within 100 ms.
 The cursor moves past a window once the pass has gone through it, but never past a pull request of this path the pass did not decide (`hubdecide._UNLINKED_AFTER`).
+A pass decides the newest builds first, but before them the one the cursor stopped at in the pass before (`hubdecide._UNLINKED_FIRST`), so newer builds that keep coming never hold it back (follow-up of Review 2 of #5035).
 A short window ends the round, and the next round begins at the start, so no pull request of the owner is hidden behind those of others.
 A facts build that names the pull request decides it at once in any case.
 The selections are written out on their own, apart from the link path's, so a change of either path's parameters leaves the other alone.
@@ -1298,6 +1299,10 @@ A skipped run in general stays no pass.
   Where one is another commit or does not read, or the default branch is another one, the build is dropped and the head is held until the next build, which judges the new commit.
   Nothing is judged a second time in the same build: a push can bring the workflow back, name it in the configuration or change what the pull request adds, and one comparison of the tips covers all three.
   The dropped build is tried again after 0, 4, 15 and 60 seconds (`told.AGAIN_S`), so a base that moves every few minutes holds no finished head for long.
+- **A base that moves after the build:** the facts keep the base's tip of point 8 as `base_tip` in every repository, and the merge executor writes no merge while the hub knows another head of a listed base (`hubfacts.at_tip`).
+  So a second push that brings the workflow back holds the merge until the next build also where the merge state was not current and the push made no facts due.
+  Facts of a build that left no run out name no tip outside the repositories whose light checks the platform runs, and nothing is compared for them, as before.
+  The tip of a default branch that is not the base is compared only during the build; after it the age of the facts ends them (`MAX_AGE_S`).
 - **No push is needed:** the push that deletes the workflow makes the facts of the open pull requests of the base due at once where their merge state was current.
   Otherwise the facts of a finished pull request are due five minutes after their last build (`REBUILD_S`), and a remembered build never outlives a moved base.
 - **The entries of a deleted workflow** in `ignored_workflows` may go with it, as long as its runs on older branches are skipped.

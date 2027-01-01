@@ -135,7 +135,13 @@ def test_a_creator_names_the_hubs_figures_never_counted_here(tool: Tool, hub: Hu
     shown = tool.run("session", "starts", "--org", world.org)[1]
     top = shown["nodes"][0]
     assert (top["kind"], top["started"]) == ("creator", 2)
-    assert top["groups"] == {"waiting": 0, "running": 1, "noagent": 0, "finished": 1}
+    none = {"waiting": 0, "running": 0, "pending": 0, "unknown": 0, "noagent": 0, "finished": 0}
+    assert top["groups"] == none | {"running": 1, "finished": 1}
+    # a task that goes on by itself and an unknown one are no task without an agent
+    starts(hub).groups |= {first: "pending", second: "unknown"}
+    waiting = tool.run("session", "starts", "--org", world.org)[1]
+    assert waiting["nodes"][0]["groups"] == none | {"pending": 1, "unknown": 1}
+    assert waiting["unverified"] == 0
     # both main sessions stay nodes of the tree
     assert len([node for node in shown["nodes"] if node.get("task_id") == first]) == 2
     # a cut read and an older hub: no figure
@@ -158,6 +164,7 @@ def test_a_creator_names_the_hubs_figures_never_counted_here(tool: Tool, hub: Hu
         [{"creator": person, "tasks": 1, "groups": groups | {"running": -1}}],
         [{"creator": person, "tasks": 1, "groups": {"waiting": 1}}],
         [{"creator": person, "tasks": 1, "groups": "x"}],
+        [{"creator": person, "tasks": 1, "groups": groups, "state_groups": groups}],
     ):
         answer = {
             "generated_at": "2026-12-07T12:00:00.000Z",

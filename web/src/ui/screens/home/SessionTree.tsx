@@ -22,6 +22,7 @@ import { pullOnce } from '../../../core/tasks/pull';
 import { sendErrorCode } from '../../../core/tasks/send';
 import '../../../core/i18n/lazy/mainagent';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { shownState } from '../../../core/sessions/shown';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -61,6 +62,7 @@ function NodeRow({ item }: RowProps<AgentNode>) {
   const session = node.entry.row;
   const origin = originOf(node.entry);
   const identity = ownIdentity(node, row.github_identity ?? null);
+  const shown = shownState(session);
   return (
     <div
       className={`flex flex-wrap items-center gap-2 text-sm ${INDENT[indentLevel(node.depth)]}`}
@@ -73,9 +75,9 @@ function NodeRow({ item }: RowProps<AgentNode>) {
       <span
         className="rounded bg-gray-100 px-2 text-xs text-gray-800"
         data-testid="attention.tree.state"
-        data-state={session.state}
+        data-state={shown}
       >
-        {t(`task.state.${session.state}`)}
+        {t(`task.state.${shown}`)}
       </span>
       <RoleBadge session={session.session_id} />
       <TriggeredBy org={row.org_id} user={session.triggered_by} testId="attention.tree.triggered-by" />

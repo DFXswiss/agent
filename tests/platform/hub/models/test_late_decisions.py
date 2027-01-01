@@ -9,8 +9,10 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.alerts.rules import RULES
 from agent_hub.models import access, pending, pending_figures
 from agent_hub.models.pending_figures import Progress
+from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import first_start, start_figures
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.start_figures import ALARM_SECONDS, ORDER, PLACEMENT, State
@@ -25,18 +27,48 @@ def _later(seconds: float) -> datetime:
     return AT + timedelta(seconds=seconds)
 
 
+def _values(state: State, seconds: float) -> dict[str, float]:
+    """What the textfile names `seconds` after `AT`: the kinds, and the age of the measurement as `age`."""
+    found = [line.rsplit(" ", 1) for line in start_figures.lines(state, _later(seconds)) if not line.startswith("#")]
+    names = {"agent_hub_start_measured_age_seconds": "age"}
+    names |= {f'agent_hub_start_undecided_seconds{{kind="{kind}"}}': kind for kind in start_figures.KINDS}
+    return {names[name]: float(value) for name, value in found}
+
+
 def test_the_longest_wait_of_the_last_minutes_is_named() -> None:
     """A start that was repaired between two writes of the textfile still reaches the alert rule."""
     state = State()
-    assert state.worst(AT) == {ORDER: 0.0, PLACEMENT: 0.0}
     state.keep(AT, {ORDER: _later(-12), PLACEMENT: None})
     state.keep(_later(5), {ORDER: None, PLACEMENT: _later(3)})
     assert state.worst(_later(60)) == {ORDER: 12.0, PLACEMENT: 2.0}
-    assert start_figures.lines(state, _later(60))[2:] == [
-        'agent_hub_start_undecided_seconds{kind="order"} 12.0',
-        'agent_hub_start_undecided_seconds{kind="placement"} 2.0',
-    ]
+    assert _values(state, 60) == {"order": 12.0, "placement": 2.0, "age": 55.0}
+    state.keep(_later(ALARM_SECONDS + 6), {ORDER: None, PLACEMENT: None})
     assert state.worst(_later(ALARM_SECONDS + 6)) == {ORDER: 0.0, PLACEMENT: 0.0}
+
+
+def test_a_hub_that_does_not_measure_names_no_0_but_the_age_of_its_newest_measurement() -> None:
+    """#5159: nobody knows of the waits of a hub whose job stands still, so it names none. A wait somebody decided
+    lately is still named, and it is no measurement."""
+    state = State()
+    assert _values(state, 0) == {}
+    state.keep(AT, {ORDER: None, PLACEMENT: None})
+    assert _values(state, ALARM_SECONDS) == {"order": 0.0, "placement": 0.0, "age": float(ALARM_SECONDS)}
+    assert _values(state, ALARM_SECONDS + 1) == {"age": ALARM_SECONDS + 1.0}
+    state.decided(PLACEMENT, _later(ALARM_SECONDS), _later(ALARM_SECONDS + 15))
+    assert _values(state, ALARM_SECONDS + 15) == {"placement": 15.0, "age": ALARM_SECONDS + 15.0}
+    [rule] = [found for found in RULES if found.id == "agent-hub-start-unmeasured"]
+    assert rule.threshold < ALARM_SECONDS  # it fires while the kinds are still named
+
+
+def test_a_wait_that_ends_between_two_looks_is_named_with_its_whole_length() -> None:
+    """#5159: the job looks every 5 s, so a start that waited 11 s was seen at 4 s and at 9 s."""
+    state = State()
+    for look in (4, 9, 14):
+        state.keep(_later(look), {ORDER: None, PLACEMENT: AT if look < 11 else None})
+        if look == 9:
+            assert state.worst(_later(look)) == {ORDER: 0.0, PLACEMENT: 9.0}
+            state.decided(PLACEMENT, AT, _later(11))
+    assert state.worst(_later(60)) == {ORDER: 0.0, PLACEMENT: 11.0}
 
 
 def test_the_queue_stands_still_while_rows_are_due_and_none_is_closed() -> None:
@@ -76,6 +108,19 @@ def test_a_main_session_nobody_judged_counts_and_one_with_a_reason_does_not(
     _waiting(keys, reason)
     first_start.run(keys.hub)
     assert start_figures.STATE.worst(keys.hub.clock()) == {ORDER: 0.0, PLACEMENT: waited}
+
+
+def test_the_scheduler_names_the_whole_wait_of_a_start_it_decides(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5159: also when no look of the job fell on the start, and once: a session that names why it waits is decided."""
+    monkeypatch.setattr(start_figures, "STATE", State())
+    first_start.run(keys.hub)
+    session = _waiting(keys, None)
+    [(wg,)] = keys.rows("SELECT wg_id FROM hub.session WHERE id = %s", session)
+    reschedule(keys.hub.app.state.hub, [wg])
+    assert start_figures.STATE.worst(keys.hub.clock()) == {ORDER: 0.0, PLACEMENT: 20.0}
+    keys.hub.clock.advance(10)
+    reschedule(keys.hub.app.state.hub, [wg])
+    assert start_figures.STATE.worst(keys.hub.clock()) == {ORDER: 0.0, PLACEMENT: 20.0}
 
 
 def test_a_drain_tells_that_the_queue_moves(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

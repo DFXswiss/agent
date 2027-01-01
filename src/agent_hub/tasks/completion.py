@@ -54,15 +54,14 @@ locks, with the work every task needs done once for all of them - ADR-1191): the
 2. it opened at least one pull request (a link with a session) and every one of them is `merged` or `closed`
    (`pulls_open` otherwise);
 3. no agent works on it: its attention record is `done` or `blocked` - the overview's "No agent"
-   (`agent_hub.attention.derive.OVERVIEW`) -, or a question recorded before ADR-2911, no session of it is in a
-   running state (`RUNNING`) and no instruction waits for a subagent of it (ADR-4686); and nothing of it waits
-   (`waits_sent`, ADR-4681 section 6): no prompt waits for its delivery, no operation is under way, no session waits for
-   the model provider or for quota, and no device of a live session is silent; nor is an early stop of it unsettled,
-   of its last turn or an earlier one (`EARLY`, ADR-4681 section 7), nor did its last turn leave a result its agent has
-   not read (`UNREAD`, section 2), nor may the close lose files or an open terminal's text (`pending.unsaved_sql`,
-   section 8); `agent` otherwise.
-   `blocked/model_retry` holds the task too: the platform continues its refused turn by itself (ADR-4686). A task whose
-   refused turn nothing continues (`needs_decision/model_refused`) waits for a person and is not booked either;
+   (`agent_hub.attention.derive.OVERVIEW`), but no wait that ends by itself (`QUIET_WAITS` there) -, or a
+   question recorded before ADR-2911, no session of it is in a running state (`RUNNING`) and no instruction waits
+   for a subagent of it (ADR-4686); and nothing of it waits (`waits_sent`, ADR-4681 section 6): no prompt waits for its
+   delivery, no operation is under way, no session waits for the model provider or for quota, and no device of a live
+   session is silent; nor is an early stop of it unsettled, of its last turn or an earlier one (`EARLY`, ADR-4681
+   section 7), nor did its last turn leave a result its agent has not read (`UNREAD`, section 2), nor may the close
+   lose files or an open terminal's text (`pending.unsaved_sql`, section 8); `agent` otherwise. A task whose refused
+   turn nothing continues (`needs_decision/model_refused`) waits for a person and is not booked either;
 4. nobody reopened it since its last outcome arrived: a task reopened (a transition out of `closed`, by a prompt or its
    status) at or after the newest `outcome_seen_at` stays open until a pull request ends again (`reopened`).
 
@@ -527,19 +526,24 @@ _REOPENED = (
 task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both are
 read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with itself let
 the planner scan every task's `closed` transitions)."""
-_OLD_QUESTION = "reason IN ('question', 'approval')"
-"""The attention record of a question or an approval recorded before ADR-2911: nobody waits for its answer."""
+_NOT_ASKED = "reason IN ('question', 'approval', 'model_refused')"
+"""The attention records no answer of a person is needed for to finish the task: a question or an approval recorded
+before ADR-2911, and a turn the model provider refused (ADR-4581), whose pull requests may end all the same."""
+_WAITING_SQL = "('pending', 'unknown')"
+"""The task states of a task that goes on by itself or whose device does not answer (`agent_hub.sessions.derive`)."""
 _QUIET = ", ".join(f"'{reason}'" for _category, reason in sorted(QUIET_WAITS))
 _NOT_AWAITED = f"reason NOT IN ({_QUIET})"
 """The record is no wait that ends by itself (`attention.derive.QUIET_WAITS`): the agent is being woken for the end of a
-step (ADR-4685), or a continuation of a refused turn is due (ADR-4686). A wait is no end (KONZEPT E-106), and the agent
-goes on by itself, so the task is not closed meanwhile (the rule's step 3)."""
+step (ADR-4685) or a continuation of a refused turn is due (ADR-4686); a wait for GitHub's quota is a state of the task
+(`_WAITING_SQL`). A wait is no end (KONZEPT E-106), and the task goes on by itself, so it is not closed meanwhile (the
+rule's step 3)."""
 _CALM = (
     "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
-    f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_OLD_QUESTION})"
+    f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_NOT_ASKED})"
+    f" AND NOT EXISTS (SELECT 1 FROM hub.task w WHERE w.id = task_id AND w.state IN {_WAITING_SQL})"
 )
-"""The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`); none
-that waits for something that comes by itself (`_NOT_AWAITED`)."""
+"""The tasks whose attention record is one of the overview's \"No agent\" or no question (`_busy_all`), and of which
+no part waits: a task that goes on by itself is never finished (ADR-4759); not one whose agent is being woken."""
 _INSTRUCTED = (
     "(SELECT true FROM hub.operation o WHERE o.task_id = {task} AND o.state IN ('accepted', 'executing')"
     f" AND o.type = '{INSTRUCT}' AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id"
@@ -1260,14 +1264,14 @@ def settle_watched(
 RECONCILE_MAX = 200
 """The tasks one pass of `pulls_ended` names at most (the rest in the next pass, `contexts.pulls_done`)."""
 _ENDED = (
-    "SELECT c.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed'"
+    f"SELECT c.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed' AND t.state NOT IN {_WAITING_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL)"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
     " AND (l.outcome IS NULL OR l.outcome <> ALL(%(final)s)))"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
     f" AND NOT ({_INSTRUCTED.format(task='t.id')})"
     " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id"
-    f" AND ((a.category = ANY(%(calm)s) AND a.{_NOT_AWAITED}) OR a.{_OLD_QUESTION}))"
+    f" AND ((a.category = ANY(%(calm)s) AND a.{_NOT_AWAITED}) OR a.{_NOT_ASKED}))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
     f" AND NOT {obligations.facts_pending('t.id')}"
     " ORDER BY t.id OFFSET 0) c"
@@ -1296,6 +1300,49 @@ key of `hub.task_transition`: as one more anti join the statement read the trans
 call inventory)."""
 _ENDED_TODOS = _ENDED.replace(" ORDER BY t.id", " AND t.open_todos = 0 ORDER BY t.id")
 """`_ENDED` while an open to-do keeps a task open (`bind`): a task with one is no candidate either."""
+
+
+CLOSES_LINKS = 50
+"""How many of a task's pull requests `closes_sql` looks at, each time the newest ended and the oldest open ones."""
+
+
+def closes_sql() -> str:
+    """SQL, a boolean over a row `t` of `hub.task` that is idle: the hub books it as finished within its next passes
+    (`agent_hub.attention.derive.Inputs.closes`, ADR-4783) - every pull request the task opened ended or was read as
+    merged (`settle_watched` books that), and no other step of the rule holds it open, as `_ENDED` asks them, at
+    `%(now)s`. The booking decides again; a record is at most one pass behind it. What waits, an early stop, an unread
+    result and what a close may lose (`agent_hub.tasks.pending`) are asked last, of a task everything else lets close.
+
+    Every lookup asks for rows in the order of an index that leads with the task (`pr_link_task_ended`,
+    `pr_link_task_open`), as the other reads of the attention record do (ADR-1191). A report of the task's agent
+    (`agent_done`) needs no look here: it is booked in the transaction that ends its turn."""
+    own = "FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
+    ended = f"(SELECT l.outcome_seen_at {own} AND l.outcome IS NOT NULL ORDER BY l.outcome_seen_at DESC LIMIT 1)"
+    opened = f"(SELECT true {own} AND l.outcome IS NULL ORDER BY l.created_at LIMIT 1)"
+    unread = (
+        f"(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag {own} AND l.outcome IS NULL ORDER BY l.created_at"
+        f" LIMIT {CLOSES_LINKS}) l WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = l.wg_id"
+        " AND w.epoch = l.epoch AND w.tag = l.tag AND w.state = 'merged') LIMIT 1)"
+    )
+    facts = (
+        f"(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag, l.session_id, l.outcome {own} AND l.outcome IS NOT NULL"
+        f" ORDER BY l.outcome_seen_at DESC LIMIT {CLOSES_LINKS}) l WHERE {obligations.FACTS_UNREAD} LIMIT 1)"
+    )
+    reopened = (
+        "(SELECT true FROM hub.task_transition r JOIN hub.task_transition p ON p.task_id = r.task_id"
+        " AND p.seq = r.seq - 1 WHERE r.task_id = t.id AND p.state = 'closed' AND r.state <> 'closed'"
+        f" AND r.at >= {ended} LIMIT 1)"
+    )
+    held = (
+        f"{waits_sql('t.id')} IS NULL AND NOT {ended_early_sql('t.id')}"
+        f" AND NOT {unread_sql('t.id', '%(now)s::timestamptz')} AND {unsaved_sql('t.id')} IS NULL"
+    )
+    todos = "t.open_todos = 0 AND " if todos_held() else ""
+    return (
+        f"CASE WHEN COALESCE({todos}({ended} IS NOT NULL OR {opened}) AND {unread} IS NULL AND {facts} IS NULL"
+        f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
+        f" AND {reopened} IS NULL, false) THEN COALESCE({held}, false) ELSE false END"
+    )
 
 
 def pulls_ended(connection: Connection, now: datetime, limit: int = RECONCILE_MAX) -> list[UUID]:

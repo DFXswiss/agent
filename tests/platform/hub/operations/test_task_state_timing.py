@@ -2,8 +2,9 @@
 measured in every single run at a volume, and its statements read no table that grows with the hub's history by a
 sequential scan.
 
-- `jobs.LAGGING_SQL`, the search of the comparison of the job `operations.expire`, once per pass: row
-  `WORK taskstate.lagging`.
+- The search of the comparison of the job `operations.expire` (`jobs._lagging`), once per pass over the tasks that
+  work, wait or are unknown and those with a running operation, in pages of `jobs.PAGE`: each statement of a page
+  (`jobs.ACTIVE_SQL`, then the derivation of its tasks, `taskstate.outdated`), row `WORK taskstate.lagging`.
 - `sessions.signals.DEVICE_TASKS`, the read of the subscriber of `device.presence` and `device.retired`: row
   `WORK taskstate.device_tasks`.
 - The time a batch of ten tasks holds the global audit lock while their states are derived again (`settle_all`, ten
@@ -15,8 +16,8 @@ of a resting session on one device, `LAGGING` of them stored `idle` against the 
 tasks without one, the sessions of `WOKEN` of them on the device and being woken for the end of a step; `HISTORY` ended
 sessions that were once placed on the same device; `ROWS` ended operations; `PINGS` pings that are over.
 
-Both statements start from the running operations (the partial index `operation_task_running`), the read of a device
-also from the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub,
+The statements read the running operations by the partial index `operation_task_running`, the read of a device
+also the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub,
 and the read of a device with a history never walks the sessions the device ever had (`session_device`).
 
 The rows are written by the database's superuser with `session_replication_role = replica`, so no trigger runs for
@@ -27,6 +28,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -38,7 +40,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.operations import jobs
 from agent_hub.sessions import signals as session_signals
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, settle_all
+from agent_hub.sessions.taskstate import HUB, outdated, settle_all
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.measured import measured as figure
@@ -110,7 +112,7 @@ _RUNNING = (
     "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
     " decided_at)"
     " SELECT md5('run-' || n)::uuid, md5('task-' || n)::uuid, md5('main-' || n)::uuid, %(org)s, %(wg)s, %(device)s,"
-    " %(owner)s, 'github.comment', CASE WHEN n %% 2 = 0 THEN 'executing' ELSE 'accepted' END,"
+    " %(owner)s, 'github.comment', 'executing',"
     " %(now)s - make_interval(secs => n), %(now)s - make_interval(secs => n) FROM generate_series(1, %(running)s) AS n"
 )
 _HISTORY = (
@@ -193,12 +195,25 @@ def _slowest(call: Callable[[], object]) -> float:
     return slowest
 
 
-def _lagging(connection: psycopg.Connection[Any], *, prepare: bool = False) -> list[UUID]:
-    return [row[0] for row in connection.execute(jobs.LAGGING_SQL, (jobs.BATCH,), prepare=prepare).fetchall()]
+FIRST_PAGE = {"after": None, "page": jobs.PAGE}
+
+
+def _page(connection: psycopg.Connection[Any], *, prepare: bool = False) -> list[UUID]:
+    """The first page of the tasks the comparison derives."""
+    return [row[0] for row in connection.execute(jobs.ACTIVE_SQL, FIRST_PAGE, prepare=prepare).fetchall()]
+
+
+def _outdated(connection: psycopg.Connection[Any], page: list[UUID]) -> list[UUID]:
+    return list(outdated(connection, page, FIXED_NOW))
+
+
+def _lagging(pool: Pool) -> list[UUID]:
+    """What the whole search of a pass finds."""
+    return list(jobs._lagging(SimpleNamespace(pool=pool), FIXED_NOW))
 
 
 def _device_tasks(connection: psycopg.Connection[Any], device: UUID, *, prepare: bool = False) -> list[UUID]:
-    found = connection.execute(session_signals.DEVICE_TASKS, (device,), prepare=prepare).fetchall()
+    found = connection.execute(session_signals.DEVICE_TASKS, {"device": device}, prepare=prepare).fetchall()
     return [row[0] for row in found]
 
 
@@ -232,51 +247,45 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
     with hub_pool.connection() as connection:
         connection.autocommit = True
         plans = {
-            "LAGGING_SQL": _plan(connection, jobs.LAGGING_SQL, (jobs.BATCH,)),
-            "DEVICE_TASKS": _plan(connection, session_signals.DEVICE_TASKS, (device,)),
-            "DEVICE_TASKS (no session)": _plan(connection, session_signals.DEVICE_TASKS, (other,)),
+            "ACTIVE_SQL": _plan(connection, jobs.ACTIVE_SQL, FIRST_PAGE),
+            "DEVICE_TASKS": _plan(connection, session_signals.DEVICE_TASKS, {"device": device}),
+            "DEVICE_TASKS (no session)": _plan(connection, session_signals.DEVICE_TASKS, {"device": other}),
         }
         for name, plan in plans.items():
             assert not [scan for scan in SCANNED if scan in plan], plan
             assert "operation_task_running" in plan, plan  # it starts from the running operations
             # and the read of a device from the open wakes, never from the pings of the hub's history
-            assert name == "LAGGING_SQL" or "session_ping_due" in plan, plan
+            assert name == "ACTIVE_SQL" or "session_ping_due" in plan, plan
             # never from the sessions the device ever had; a device without a session has none to walk, and there the
             # planner may read the empty range of `session_device` first
-            assert name.endswith("(no session)") or "session_device" not in plan, plan
+            assert name.endswith("(no session)") or "session_device " not in plan, plan
         # what the statements find
-        found = _lagging(connection)
-        assert len(found) == jobs.BATCH
+        found = _lagging(hub_pool)
+        assert len(found) == LAGGING
         assert found == sorted(found)
+        page = _page(connection)
+        assert len(page) == jobs.PAGE
         assert len(_device_tasks(connection, device)) == RUNNING + WOKEN
         assert _device_tasks(connection, other) == []
-        lagging["a full batch lags"] = _slowest(partial(_lagging, connection))
+        lagging["a page"] = _slowest(partial(_page, connection))
+        lagging["the derivation of a page"] = _slowest(partial(_outdated, connection, page))
         of_device["the device"] = _slowest(partial(_device_tasks, connection, device))
         of_device["a device without a session"] = _slowest(partial(_device_tasks, connection, other))
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
-            lagging["a full batch lags, generic"] = _slowest(partial(_lagging, connection, prepare=True))
+            lagging["a page, generic"] = _slowest(partial(_page, connection, prepare=True))
+            lagging["the derivation of a page, generic"] = _slowest(partial(_outdated, connection, page))
             of_device["the device, generic"] = _slowest(partial(_device_tasks, connection, device, prepare=True))
         finally:
             connection.execute("RESET plan_cache_mode")
         # the batches of the comparison, each under the audit lock, until nothing lags any more
         stored = "SELECT count(*) FROM hub.task WHERE state = 'working'"
         assert connection.execute(stored).fetchall() == [(RUNNING - LAGGING,)]
-        for _ in range(LAGGING // jobs.BATCH):
-            batch = _lagging(connection)
-            assert len(batch) == jobs.BATCH
-            holds.append(_hold(hub_pool, batch))
-        assert _lagging(connection) == []
+        for start in range(0, LAGGING, jobs.BATCH):
+            holds.append(_hold(hub_pool, found[start : start + jobs.BATCH]))
+        assert _lagging(hub_pool) == []
         assert connection.execute(stored).fetchall() == [(RUNNING,)]
-        # the pass that finds nothing evaluates the derivation of every task with a running operation: its worst case
-        plan = _plan(connection, jobs.LAGGING_SQL, (jobs.BATCH,))
-        assert not [scan for scan in SCANNED if scan in plan], plan
-        lagging["nothing lags"] = _slowest(partial(_lagging, connection))
-        connection.execute("SET plan_cache_mode = force_generic_plan")
-        try:
-            lagging["nothing lags, generic"] = _slowest(partial(_lagging, connection, prepare=True))
-        finally:
-            connection.execute("RESET plan_cache_mode")
+        lagging["the derivation of a page, nothing lags"] = _slowest(partial(_outdated, connection, page))
     # the rows `WORK taskstate.…` take the slowest figure each; no test judges them
     for name, seconds in lagging.items():
         figure(LAGGING_WORK, seconds, name)

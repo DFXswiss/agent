@@ -180,8 +180,9 @@ def test_a_value_the_database_refuses_in_the_pipeline_rejects_its_item_alone(
         (4, "rejected", "not_found"),
         (5, "ok", None),
     ]
-    # three parts: four items, two, item 2 alone; the three behind it, item 3 alone and refused; the last two
-    assert sent.runs == [WHOLE, (2, ()), (1, ()), WHOLE, (1, ()), (1, (3,)), WHOLE]
+    # three parts: four items, two, item 2 alone; the three behind it, item 3 alone and refused; the last two. Each
+    # part holds item 4, which its handler refuses: it runs once without savepoints and then again with them (#5136)
+    assert sent.runs == [WHOLE, WHOLE, (2, ()), (1, ()), WHOLE, WHOLE, (1, ()), (1, (3,)), WHOLE, WHOLE]
     assert outbox.desk.rows(f"SELECT requests FROM hub.{table} WHERE session_id = %s", session) == [(FULL + 4,)]
     # the rejected item left nothing in the other tables either, and each rejection its one audit row
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", other) == [(3,)]
@@ -389,7 +390,7 @@ def test_a_usage_item_with_an_impossible_date_is_refused_alone(
     impossible["body"]["at"] = "2026-02-31T00:00:00.000Z"
     items = [outbox.usage(1, session), impossible, outbox.usage(3, session)]
     assert outbox.statuses(*items) == [(1, "ok", None), (2, "rejected", "request_invalid"), (3, "ok", None)]
-    assert sent.runs == [WHOLE]
+    assert sent.runs == [WHOLE, WHOLE]  # without savepoints, then with them for the refused item (#5136)
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(2,)]
     assert outbox.rejected_audit() == [{"origin_seq": 2, "item_kind": kind, "code": "request_invalid"}]
     assert outbox.statuses(*items) == [(seq, "replayed", None) for seq in (1, 2, 3)]
@@ -435,6 +436,53 @@ def test_a_deadlock_inside_the_pipeline_runs_the_push_once_more(
     assert outbox.position() == 2
 
 
+def test_an_item_found_at_fault_before_the_turn_is_refused_in_it_without_a_run_of_its_handlers(
+    outbox: Outbox, sent: Sent
+) -> None:
+    """Rule 2d: the push goes on in its turn with what the part's runs before found."""
+    _good, full = _full(outbox)
+    sent.runs.clear()
+    answers: list[Any] = []
+    pushing = threading.Thread(target=lambda: answers.append(outbox.statuses(outbox.usage(3, full, requests=6))))
+    with outbox.hub.pool.connection() as other, other.transaction():
+        other.execute(HOLD_AUDIT, (AUDIT_LOCK,))
+        pushing.start()
+        until_waiting(outbox.hub.pool, what="the push in its turn (for the audit lock)")
+    pushing.join(30)
+    assert answers == [[(3, "rejected", "request_invalid")]]
+    assert sent.runs == [WHOLE, (1, (3,)), (1, (3,))]
+    assert _requests(outbox, full) == FULL
+
+
+def test_a_part_runs_again_after_a_deadlock_once_also_across_the_turn(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [outbox.usage(1, outbox.session()[1]), outbox.usage(2, new_id())]
+    calls: list[bool] = []
+    answers: list[Any] = []
+    third = threading.Event()
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs["turn"])
+        if len(calls) == 4:
+            third.set()
+        if len(calls) in (1, 4):
+            raise psycopg.errors.DeadlockDetected("a deadlock")
+        return process.process(*args, **kwargs)
+
+    monkeypatch.setattr(routes, "process", run)
+    pushing = threading.Thread(target=lambda: answers.append(outbox.push(*items)))
+    with outbox.hub.pool.connection() as other, other.transaction():
+        other.execute(HOLD_AUDIT, (AUDIT_LOCK,))
+        pushing.start()
+        assert third.wait(30), calls
+    pushing.join(30)  # the audit row of the failed write needs the lock
+    assert answers[0].status_code == 503
+    # the deadlock, the refused item without savepoints, the same behind the held lock, the second deadlock
+    assert calls == [False, False, False, True]
+    assert outbox.position() == 0
+
+
 def test_any_other_failure_inside_the_pipeline_fails_the_push_and_stores_nothing(
     outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -443,7 +491,7 @@ def test_any_other_failure_inside_the_pipeline_fails_the_push_and_stores_nothing
     with monkeypatch.context() as patch:
         _failing(patch, "23503", 1)  # a foreign key: the hub's own state, never an item's content
         assert outbox.push(*items).status_code >= 500
-    assert sent.runs == [WHOLE]
+    assert sent.runs == [WHOLE, WHOLE]  # the refused item ended the run without savepoints; the second one failed
     assert (outbox.position(), outbox.receipts(), outbox.rejected_audit()) == (0, [], [])
     assert outbox.desk.rows("SELECT count(*) FROM hub.usage_counter WHERE session_id = %s", session) == [(0,)]
     # the connection went back to the pool usable, and the retry stores the items

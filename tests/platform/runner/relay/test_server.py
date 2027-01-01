@@ -356,6 +356,39 @@ def test_an_unknown_or_missing_grant_is_refused(rig: Rig, provider: tuple[Provid
     assert "relay.refused session_id=- status=401 reason=grant_unknown" in rig.lines
 
 
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [
+        (MESSAGES, {"type": "error", "error": {"type": "api_error"}}),
+        ("/relay/v1/openai-responses/v1/responses", {"error": {"type": "api_error"}}),
+    ],
+)
+def test_a_token_is_not_judged_while_the_book_is_not_loaded(rig: Rig, path: str, error: dict[str, Any]) -> None:
+    """A client takes `401` as final and tries `503` again: after a start the grant may well be known. The answer has
+    the error shape of the wire, and it is no observation of the session's access."""
+
+    def answered() -> tuple[int, Any]:
+        status, _headers, body = rig.post(path, BODY)
+        return status, json.loads(body)
+
+    def not_loaded() -> None:
+        status, said = answered()
+        assert status == 503
+        assert "not_loaded" in said["error"].pop("message")
+        assert said.get("type") == error.get("type")
+        assert said["error"]["type"] == error["error"]["type"]
+
+    not_loaded()
+    assert rig.post(path, BODY, bearer=None)[0] == 401  # no token: nothing a loaded book could say of it
+    rig.book.replace({}, {}, complete=False)  # a pass that could not read every grant
+    not_loaded()
+    rig.book.replace({}, {})
+    assert answered()[0] == 401
+    rig.book.unload()
+    not_loaded()
+    assert reports_of(rig, settle=0.1) == []
+
+
 def test_an_ended_grant_is_refused(rig: Rig, provider: tuple[Provider, str]) -> None:
     double, upstream = provider
     # the hub lists another grant for the session now
@@ -487,6 +520,7 @@ def refused_at_once(port: int) -> bool:
 def test_connections_over_the_cap_are_refused_at_once() -> None:
     """Defect fixed in review: the internet-facing socket started a thread per connection without bound."""
     book, reports = books.Book(), books.Reports()
+    book.replace({}, {})
     entered, release = threading.Event(), threading.Event()
 
     class Holding(server.Relay):
@@ -554,7 +588,9 @@ def test_a_failure_to_start_a_handler_frees_its_slot(monkeypatch: pytest.MonkeyP
 
 def test_a_stalled_client_frees_its_slot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "HANDLER_TIMEOUT", 2.0)
-    found = server.Server(server.Relay(books.Book(), books.Reports()), "127.0.0.1", 0, limit=1)
+    book = books.Book()
+    book.replace({}, {})
+    found = server.Server(server.Relay(book, books.Reports()), "127.0.0.1", 0, limit=1)
     found.start()
     try:
         stalled = socket.create_connection(("127.0.0.1", found.port), timeout=10)
@@ -587,6 +623,8 @@ def test_an_https_upstream_uses_tls(rig: Rig, monkeypatch: pytest.MonkeyPatch) -
 
 def test_the_book_of_the_relay() -> None:
     book = books.Book()
+    assert (book.find(TOKEN), book.find(None)) == (books.NOT_LOADED, books.GRANT_UNKNOWN)
+    book.replace({}, {})
     assert book.find(TOKEN) == books.GRANT_UNKNOWN
     book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(None)})
     assert book.sessions() == [SESSION]

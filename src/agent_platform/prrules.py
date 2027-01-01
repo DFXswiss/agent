@@ -25,7 +25,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from agent_platform import mergerequests, personacts, prmerge, pulls
+from agent_platform import mergerequests, personacts, prmerge, pulls, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -64,8 +64,9 @@ TEXTS = {
 
 
 def _blocked(ref: str, code: str, head: str | None) -> dict[str, Any]:
+    """The answer of a release that did not come about, which is no success of the command (`personacts.named`)."""
     text = TEXTS[code]
-    return {
+    result = {
         "pull": ref,
         "outcome": "blocked",
         "head_sha": head,
@@ -73,6 +74,7 @@ def _blocked(ref: str, code: str, head: str | None) -> dict[str, Any]:
         "blockers": [{"code": code, "text": text}],
         "lines": [f"blocked: {ref}", f"  - {code}: {text}"],
     }
+    return personacts.named(result, "rules_release")
 
 
 def _ask(account: Account, path: str, head: str) -> dict[str, Any] | str:
@@ -83,6 +85,7 @@ def _ask(account: Account, path: str, head: str) -> dict[str, Any] | str:
         reason = error.detail.get("reason") or error.fields.get("reason") or error.fields.get("hub_error")
         if error.code != "hub_refused" or reason not in TEXTS:
             raise
+        refusals.settled(error)  # the blocked release names it (`_blocked`), or it is asked once more (`_release`)
         return str(reason)
     if not isinstance(found, dict) or found.get("head_sha") != head or not isinstance(found.get("released_at"), str):
         raise unverified("response_invalid")

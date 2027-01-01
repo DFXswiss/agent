@@ -58,7 +58,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any, cast
 
-from agent_platform import eventio, hostchrome, hostgate
+from agent_platform import eventio, hostchrome, hostgate, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError, unanswered
@@ -856,6 +856,7 @@ def hub_holds_on(account: Account, *, once: bool = False, sleep: Callable[[float
     return False
 
 
+@refusals.apart()  # the session of each request learns how it ended
 def serve(
     account: Account,
     environ: Mapping[str, str],
@@ -1041,7 +1042,7 @@ def register(tree: Tree) -> None:
         _release,
         "release the laptop bridge to a workgroup of your private organization where you alone write",
         example="agent-platform host release --wg <wg_id>",
-        words="freigeben freigabe release " + words,
+        words="laptop freigeben freigabe release " + words,
         then="agent-platform host status",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID")
