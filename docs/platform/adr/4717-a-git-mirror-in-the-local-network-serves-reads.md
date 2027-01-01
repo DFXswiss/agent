@@ -57,8 +57,8 @@ The service has its own verifier and imports nothing of the hub; one test holds 
 - Covered are the coordinated repositories the hub knows, their aliases, and the setting `AGENT_HUB_GIT_MIRROR_REPOS`.
 - The ticket needs no database statement and no request of its own.
   The hub signs it after the commit of the registration, so no lock and no connection waits for it, and a repeated registration gets a fresh one.
-  One signature takes 0.014 ms in the median, 0.018 ms at the 99th percentile and 1.743 ms at most over 5,000 (test VM with 2 cores, 2026-12-31).
-  The run under [Measured cost](#measured-cost) confirmed the median.
+  In a run of its own on 2026-12-31 (test VM with 2 cores) one signature took 0.014 ms in the median, 0.018 ms at the 99th percentile and 1.743 ms at most over 5,000.
+  The run under [Measured cost](#measured-cost), of the same day, gave the same median and 0.035 ms at the 99th percentile.
 
 `limits.git_mirror` of the device state is true for a platform device while a mirror is configured.
 A runner names a repository only then, so nothing is named in plaintext where nothing follows from it.
@@ -192,7 +192,8 @@ Per case one round to warm up and five that count, the cases in turn; median and
   This is far less than the table in the context suggests: that one times a transfer alone, without the service, the ticket and the runner's check.
 - A mirror that is down costs nothing that stands out from the variation of GitHub.
   One that stalls costs the 15 s to the first byte, once per operation.
-- One ticket signature takes 14 µs in the median and 35 µs at the 99th percentile of 5,000.
+- In this run one ticket signature took 14 µs in the median and 35 µs at the 99th percentile of 5,000.
+  The separate run of the same day under [Ticket](#ticket) gave the same median and 18 µs at the 99th percentile.
 - The service with its git processes used at most 1,384 MiB of memory while it filled itself and 435 MiB while it served, sampled every 0.2 s.
   At most 346 MiB and 243 MiB were memory of its own; the rest is mapped files, which the system can drop.
 - The two repositories take 1,102 MB and 267 MB on disk.
