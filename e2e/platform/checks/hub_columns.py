@@ -1009,7 +1009,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
   owner_exempt:flag unconfirmed_at:time waits_for:uuid facts_since:time base_since:time
-  review2_follows:flag
+  review2_follows:flag written_at:time
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number

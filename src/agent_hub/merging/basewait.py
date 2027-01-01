@@ -9,8 +9,9 @@ Whatever may end the wait says `moved` after its commit: the end of an operation
 (`agent_hub.automerge.hubfacts`), the merge commit the mirror stored (`agent_hub.automerge.mergestore`) and the executor
 itself where it frees a place. Only while a request waits does that begin the executor's next pass now; otherwise it
 costs a comparison in memory, no statement and no pass. It decides nothing: what is due is read from the database.
-That pass looks at every request that waits for the hub's facts, also one looked at a moment ago (`news`, KONZEPT
-E-105); without an event it does so only after `executor.FACTS_RECHECK_SECONDS`.
+That pass looks at the requests that wait for the hub's facts, also at one looked at a moment ago (`news`, KONZEPT
+E-105), within the bounds of a pass (note 17 there: `executor.BASES_PER_PASS`, `executor.WAITING_PER_BASE`); without an
+event it does so only after `executor.FACTS_RECHECK_SECONDS`.
 
 While a request waits, each pass of the executor asks the database whether one still does (`asks`, `learn`), and only
 then for waits that ran out while a freeze or a missing writer keeps it from claiming them (`executor._settle_overdue`).

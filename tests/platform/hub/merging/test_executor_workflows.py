@@ -550,6 +550,39 @@ def test_one_pass_ends_every_request_of_a_base_whose_merge_is_known(checkpoints:
     assert (off.reads, off.calls) == ([], [])
 
 
+def test_a_claim_looks_at_the_waiting_requests_in_short_transactions(
+    checkpoints: Checkpoints, woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up of #5291: a base holds more waiting requests than one transaction looks at (`executor.LOOKS`), and only
+    the youngest one's merge is known. One claim reaches it over several transactions, each of which holds no more rows
+    than its bound, so a cancel waits for a few looks and not for all of them. Red before: one transaction looked at
+    every one."""
+    monkeypatch.setattr(executor, "LOOKS", 2)
+    engine = Engine()
+    idents: list[str] = []
+    for number in range(161, 166):
+        idents.append(waiting(checkpoints, number, engine)[0])
+        later(checkpoints, 0.001)
+    merged_in_facts(checkpoints, 165, commit="e" * 40)
+    told.announce(())
+    later(checkpoints, 0.001)
+    looked: list[tuple[str, str]] = []
+    waits = executor._unconfirmed_waits
+
+    def seen(connection: Any, row: tuple[Any, ...], now: datetime) -> bool:
+        [(held,)] = connection.execute("SELECT pg_current_xact_id()::text").fetchall()
+        looked.append((held, str(row[executor.ID])))
+        return waits(connection, row, now)
+
+    monkeypatch.setattr(executor, "_unconfirmed_waits", seen)
+    off = Counted(on=False)
+    assert run(checkpoints, engine, off) == 1
+    assert merge_sha(checkpoints, idents[-1]) == "e" * 40
+    assert [ident for _held, ident in looked] == idents  # each once, the oldest first
+    holders = [held for held, _ident in looked]
+    assert [holders.count(held) for held in dict.fromkeys(holders)] == [2, 2, 1]
+
+
 def test_a_proof_right_after_the_first_look_at_the_facts_begins_a_pass(
     checkpoints: Checkpoints, woken: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
