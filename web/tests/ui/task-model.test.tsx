@@ -196,7 +196,7 @@ describe('the field "Model" of a new task', () => {
     expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('model_id');
   });
 
-  it('drops the chosen model when the next organization lists it without an access', async () => {
+  it('says that the chosen model cannot be used when the next organization lists it without an access', async () => {
     const t = await taskWorld();
     const OTHER = '0190f000-0000-7000-8000-0000000000f2';
     const [opus, ...rest] = MODELS.models;
@@ -221,10 +221,15 @@ describe('the field "Model" of a new task', () => {
     await waitFor(() =>
       expect(screen.getByTestId('composer.model').querySelector('option[value="claude-opus-5-5"]')).toBeDisabled(),
     );
-    // not kept: the default is chosen, and the picker shows it
+    // not sent: the picker shows the default, and the form says so and holds the start (never a silent drop)
     expect(screen.getByTestId('composer.model')).toHaveValue('');
+    expect(screen.getByTestId('composer.model.lost')).toHaveTextContent('The model “Opus 5.5” you chose cannot be used');
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Build' } });
+    expect(screen.getByTestId('composer.send')).toBeDisabled();
     // a model the next organization offers stays chosen
     fireEvent.change(screen.getByTestId('composer.model'), { target: { value: 'claude-fable-5-2' } });
+    expect(screen.queryByTestId('composer.model.lost')).toBeNull();
+    expect(screen.getByTestId('composer.send')).toBeEnabled();
     await act(() => router.navigate(`/o/${t.org}`));
     await waitFor(() => expect(screen.getByTestId('composer.model')).toHaveValue('claude-fable-5-2'));
   });
