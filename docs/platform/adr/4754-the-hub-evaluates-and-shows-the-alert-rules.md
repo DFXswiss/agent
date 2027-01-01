@@ -54,6 +54,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 10. **A connection is judged with its event, a sampled figure with its sample.**
     The rule `agent-runner-hub-disconnected` is the one whose input changes by an event the hub sees itself: a device is certified, connects, loses its connection or leaves.
     E-105 therefore applies to it: the signal of that event wakes the job `alerts.connections`, which judges this rule alone and stores and tells the change within a second.
+    Two of its passes begin at least 0.2 seconds apart, so the events of many devices at once are few passes and few frames.
     It also wakes itself at the moment a pending row has lasted the rule's `for`.
     The pass once a minute stays: it samples the figures of all other rules, and for the connections it is the safety net only.
     A device that came, left or changed its connection and that it finds 15 s or more later is one no event told, and is logged as a defect (`agent_alert_connection_missed_total`).

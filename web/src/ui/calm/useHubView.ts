@@ -22,7 +22,7 @@ export const SEARCH_REST_MS = 300;
 const NONE: readonly FilterDef[] = [];
 
 /** The search text once it stayed the same for a moment; the one of the opened address at once. */
-function useRested(text: string): string {
+export function useRested(text: string): string {
   const [rested, setRested] = useState(text);
   useEffect(() => {
     if (text === rested) return;
