@@ -148,6 +148,18 @@ def test_taken_back_while_the_token_is_fetched_nothing_more_is_sent(
     assert request_row(checkpoints) == TAKEN_BACK
 
 
+def test_a_pull_request_replaced_while_the_token_is_fetched_is_not_merged(checkpoints: Checkpoints) -> None:
+    """Another pull request got the number, which the release was never given to."""
+    handed(checkpoints, "pull")
+
+    def replaced() -> None:
+        checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET node_id = 'PR_new', author = 'somebody-else'")
+
+    github = GitHub(str(checkpoints.scene.org), [], during=replaced)
+    run(checkpoints, Follows(), github.writer())
+    assert (github.during, github.sent, request_row(checkpoints)) == (None, [], TAKEN_BACK)
+
+
 @pytest.mark.parametrize("taken", [True, False])
 @pytest.mark.parametrize("level", LEVELS)
 def test_taken_back_in_the_merge_queue_the_request_leaves_it(checkpoints: Checkpoints, level: str, taken: bool) -> None:

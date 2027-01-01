@@ -1336,7 +1336,7 @@ def test_a_prompt_that_runs_again_after_a_restart_keeps_its_sender_line(
     launcher = started(manager, context)
     running, held = manager._codex[SESSION], threading.Event()
 
-    def accepted(*_args: Any) -> None:
+    def accepted(*_args: Any, **_options: Any) -> None:
         held.set()
         running.stop.wait(5)
 

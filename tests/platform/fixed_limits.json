@@ -1628,15 +1628,15 @@
    "MAX_HOURS": "time",
    "MAX_LISTED": "page"
   },
-  "src/agent_hub/platform/log.py": {
-   "MAX_DETAIL_DEVICES": "answer"
-  },
   "src/agent_hub/platform/pause.py": {
    "REASON_MAX": "size"
   },
   "src/agent_hub/platform/routes.py": {
    "DEFAULT_LOG_LIMIT": "page",
    "MAX_LOG_ENTRIES": "page"
+  },
+  "src/agent_hub/platform/rules.py": {
+   "MAX_DETAIL_DEVICES": "answer"
   },
   "src/agent_hub/platformkey/routes.py": {
    "MAX_WRAPS": "answer"

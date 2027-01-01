@@ -206,6 +206,52 @@ def test_a_person_leaving_support_owes_a_rotation(desk: Desk, roots: Roots, worl
     assert (f"joined:{leaving.id}", None) in kinds(desk, scene.admin, "support.people")
 
 
+def test_several_people_joining_and_leaving_in_one_batch(desk: Desk, roots: Roots, world: Any) -> None:
+    """One row per person and admin, in the order of the orgs, the changes and the admins."""
+    leaving, back, new = world.user(), world.user(), world.user()
+    for person in (leaving, back):
+        roots.support(person)
+    scene = desk.scene
+    assert release(desk, scene.admin, "read", [leaving, back]).status_code == 200
+    roots.leave(back)
+    desk.execute("DELETE FROM hub.notification")
+    response = roots.post(
+        {"type": "role_revoke", "subject": leaving.id, "role": "support"},
+        {"type": "role_grant", "subject": back.id, "role": "support"},
+        {"type": "user_certify", "user": new.id, "pub": new.pub},
+        {"type": "role_grant", "subject": new.id, "role": "support"},
+    )
+    assert response.status_code == 200, response.text
+    people = dict(desk.rows("SELECT user_id::text, active FROM hub.support_person"))
+    assert people == {leaving.id: False, back.id: True, new.id: True}
+    joined = [f"joined:{user}" for user in sorted([back.id, new.id])]
+    assert sorted(ref for ref, _wg in kinds(desk, scene.admin, "support.people")) == [*joined, f"left:{leaving.id}"]
+    org, first, second = new_id(), *sorted([new_id(), new_id()])
+    at = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for admin in (second, first):
+            connection.execute(
+                "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+                " VALUES (%s, %s, 'user', 'admin', 1)",
+                (org, admin),
+            )
+        assert notify.people_notices(connection, [], [], at) == []
+        connection.execute("DELETE FROM hub.support_release")
+        assert notify.people_notices(connection, [new.id], [], at) == []
+        connection.execute(
+            "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+            " VALUES (%s, %s, 'read', 1, %s)",
+            (new_id(), org, at),
+        )
+        told = notify.people_notices(connection, [new.id], [leaving.id], at)
+    assert [(str(item.recipient_id), item.ref) for item in told] == [
+        (first, f"joined:{new.id}"),
+        (second, f"joined:{new.id}"),
+        (first, f"left:{leaving.id}"),
+        (second, f"left:{leaving.id}"),
+    ]
+
+
 def test_a_release_row_without_its_org_is_skipped(desk: Desk, roots: Roots, world: Any) -> None:
     person = world.user()
     roots.support(person)
