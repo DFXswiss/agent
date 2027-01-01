@@ -192,11 +192,11 @@ class Pass:
         **named: Any,
     ) -> None:
         """One change in a transaction of its own, None from it says there was nothing to do; nothing while another
-        pass makes its changes, which `held_up` keeps, and nothing once the pull request `of` moved on since this pass read it. A `new` head
-        or start is taken, and a head without a Review 1 let go, only while the hub still leads (`lead.holds`): a
-        device's controller may have come back since this pass began. A failure is logged and never stops the other
-        heads. Once it is committed the pages of the heads `waiting`, whose waiting checks it changed, are told at once:
-        what comes later in the pass may fail."""
+        pass makes its changes, which `held_up` keeps, and nothing once the pull request `of` moved on since this pass
+        read it. A `new` head or start is taken, and a head without a Review 1 let go, only while the hub still leads
+        (`lead.holds`): a device's controller may have come back since this pass began. A failure is logged and never
+        stops the other heads. Once it is committed the pages of the heads `waiting`, whose waiting checks it changed,
+        are told at once: what comes later in the pass may fail."""
         try:
             with transaction(self.context.pool) as connection:
                 if not store.locked(connection):
