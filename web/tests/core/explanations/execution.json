@@ -187,6 +187,7 @@
     "ci.starts.all.off": "state",
     "ci.tail.note": "state",
     "ci.unreadable": "error",
+    "ci.waits.all.empty": "empty",
     "combination.composer.hint": "warning",
     "combination.composer.load-failed": "error",
     "combination.composer.none": "state",

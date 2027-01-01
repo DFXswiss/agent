@@ -880,7 +880,7 @@ def test_light_checks_whose_start_and_recovery_were_lost_get_a_job_at_once(ops: 
     assert (runs.step, runs.order, runs.wait_reason) == ("checks", None, "checks_pending")
 
 
-def test_a_lost_start_the_flow_noted_gets_its_job_without_a_sweep(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_step_alone_orders_the_job_of_a_noted_lost_start(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """What the flow does after it recorded `ci_lost` (`prflow.jobs.sweep`): it notes the pull request, and the job
     `coordinator.step` alone orders the job. No build and no pass of `coordinator.sweep` comes after the question."""
     task, session = ops.session()
