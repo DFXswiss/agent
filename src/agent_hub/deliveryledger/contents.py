@@ -10,9 +10,9 @@ and gives it to this module, which closes the gap:
   replay guard. The relay and the projector then hand it on like any other stored delivery. One the hub stored
   meanwhile (`held`) closes the gap the same way.
 - **Refused** (`settled`): a refusal the route would repeat (`store.SETTLED`), counted as the route counts it. One for
-  the owner of a delivery whose repository the mirror holds (`askstore.ours`) settles nothing, since the hub reads that
-  repository: the gap closes `expired` with the reason it had, is a loss for every reader (`ghmirror.losses` leaves the
-  reason `owner` out), and its repository is read once more as below.
+  the owner of a delivery whose repository the mirror holds, or that names none (`askstore.ours`), settles nothing,
+  since the hub reads that repository or may read it: the gap closes `expired` with the reason it had, is a loss for
+  every reader (`ghmirror.losses` leaves the reason `owner` out), and its repository is read once more as below.
 - **No content** (`expired`): GitHub does not know the attempt any more (`404`, `410`) or answers without a payload
   (`gone`), or the answer or its headers name another delivery or event than the gap's (`mismatch`). An answer that
   cannot be read never comes here: it is asked again (`redelivery`, step 7). What the delivery said is then read at
