@@ -98,7 +98,7 @@ told. A session the hub started counts as before, since it ran. A device that ha
 it delivered all the same, and it counts from then on. An order belongs to the task it was made for: a pass judges the
 orders of the responsible task alone, and what it orders next asks only what that task and its sessions were given. When
 another task becomes responsible at the same head, the pass retires the orders nobody took yet of the former one, also
-while the new one works, and records each on the former task (`_retire_former`).
+while the new one works and for a pull request of any author, and records each on the former task (`_retire_former`).
 
 **Told again** (rule E-105; `_told_again`). A notice may be kept back for a moment when its device asks after the hint
 of the order (`wakes.WITHHELD`), and the end of that moment makes no new order. So each decision that finds the notice
@@ -851,10 +851,9 @@ def _retire(
 
 
 def _retire_former(connection: Connection, pull: Pull, now: datetime) -> None:
-    """Retire the orders of an own pull request made for a task that is responsible for it no longer (module docstring,
-    "Retired"), whatever the responsible one does now. The other task is only read: its row takes no lock."""
-    if not pull.own:
-        return
+    """Retire the orders made for a task that is responsible for the pull request no longer (module docstring,
+    "Retired"), whoever its author is and whatever the responsible task does now: what that one is ordered next asks
+    nothing of them, so both would get the same work. The other task is only read: its row takes no lock."""
     place = (list(ENDED), pull.repo_id, pull.number, pull.head_sha, pull.task_id)
     former = connection.execute(_FORMER, place).fetchall()
     if not former:

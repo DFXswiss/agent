@@ -1408,6 +1408,30 @@ def test_the_start_of_a_formerly_responsible_task_is_not_the_one_of_the_next(ops
     assert _audited(ops) == [(step, of, True, True) for step, of in places]
 
 
+def test_the_start_of_a_formerly_responsible_task_ends_for_a_pull_request_of_another_author(ops: Ops) -> None:
+    """Red before: only the orders of an own pull request were taken back, so the session started for the former task
+    was handed the same work as the one of the task that is responsible now."""
+    ended = _now(ops)
+    former, session = ops.session()
+    scene = Scene(former, session, _pull(ops, former, role=None), ended)
+    _session(ops, session, "stopped", ended)
+    at = ended + LATER
+    assert _sweep(ops, at) == {"start": 1}
+    assert _own(ops, scene.repo) is False
+    started = _main_sessions(ops, former)[-1][0]
+    task, adopting = _adopted(ops, scene)
+    _session(ops, adopting, "stopped", ended)
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"start": 1}
+    for one in (former, task):
+        new = _main_sessions(ops, one)[-1][0]
+        ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, new)
+        _session(ops, new, "idle", at)
+    assert [notice["session_id"] for notice in _notices(ops)] == [_main_sessions(ops, task)[-1][0]]
+    assert _steps(ops, former) == ["start", "retired"]
+    assert _steps(ops, task) == ["start"]
+    assert _audited(ops)[1] == ("retired", started, True, True)
+
+
 def _row_told_to_another_task(ops: Ops) -> tuple[Scene, str, datetime]:
     """Two tasks at one unchanged head. The session the hub started for the first one ended again, then another task
     adopted the head and was told of a refused row. The first task, the other one and the time. Any author's pull

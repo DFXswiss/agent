@@ -191,6 +191,7 @@ Nobody saw that these wakes changed nothing.
   An older runner forgets it once the order is no longer listed, and goes on working with this hub: the minimum runner version stays.
   An order is taken back and recorded by the task it was made for (#5303).
   When another task becomes responsible for the pull request at the same head, the next pass retires the orders nobody took yet of the former one, also while the new one works or the pull request waits for a person, and audits them on the former task.
+  This holds for the pull requests of every author, since otherwise both tasks get the same work.
   What the guard orders next asks only what the responsible task was given: the starts, the refused rows (section 9) and the model of a new Review 2 (section 7) told to another task do not count for it.
   `gave_up`, `waits` and `no_task` stay once per head, and so does the lead of the head between guard and supervision (section 5).
   While the stored step is outdated, or the end of the work waits again after a push to the base, an order of that end is only kept back: the same step follows, so a busy base does not replace it each time.
