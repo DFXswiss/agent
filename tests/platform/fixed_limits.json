@@ -3877,6 +3877,9 @@
   }
  },
  "sql": {
+  "src/agent_hub/attention/store.py": {
+   "LIMIT 50": "answer"
+  },
   "src/agent_hub/autofix/delivery.py": {
    "LIMIT 100": "page"
   },

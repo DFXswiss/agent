@@ -2613,6 +2613,9 @@ persons.
 - Step: action:person-acts
   - Way without a person: `merge request`, `workflow-run rerun` (in a repository the hub keeps, the hub merges by a merge grant and re-runs under the platform's conditions; an act past them, or in any other repository, is the person's own on GitHub and needs their passkey, ADR-3819)
   - Kind: outside
+- Step: next:task_needs_person
+  - Way without a person: `task show --task` names the reason, and `task prompt --task --text` answers the task or has it go on (an agent that may write in the workgroup does both with its own key; a step at a third party, such as a sign-in of a model subscription, has its own row here)
+  - Kind: built
 - Step: next:not_paired
   - Way without a person: `register --own-account`, `recover --hub`
   - Kind: built
