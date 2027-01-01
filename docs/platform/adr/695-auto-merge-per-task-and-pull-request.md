@@ -880,6 +880,8 @@ The hub's own pass (`automerge.hub_decide`) takes it with the same facts, condit
 A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
 A request GitHub gave no answer (`merging.requests.PASSING_ENDS`) is none of the three: the next one follows at the pace of the executor's growing waits.
+A request of the hub that gave way to the merge a person asked for (`superseded`, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4) is none of the three either and stops nothing.
+Once the person's request ended without the merge for a reason that says nothing about the head, for example a grant that ended, the next pass asks again.
 A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), before their limit, so pull requests that wait hide no finished older one.
 A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
@@ -891,6 +893,7 @@ A short window ends the round, and the next round begins at the start, so no pul
 A facts build that names the pull request decides it at once in any case.
 The selections are written out on their own, apart from the link path's, so a change of either path's parameters leaves the other alone.
 Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason.
+A draft the hub marks ready no more by itself names `draft_hold`, `attempts_exhausted` or `ready_final` and waits for a person (ADR-1939).
 This path covers the core repositories only: outside them, a pull request without a platform task has no row of the hub (see "Whose pull request").
 
 **After the release**: a link that waits `protected_path`, `not_admin` or `not_eligible` today is decided again by the hub's sweep with the new fact, without a new event.
@@ -1002,7 +1005,8 @@ Cost for the owner's pull requests: none for one whose branch carries only the o
 These heal with the owner's task's next push, because its own commits are passed over: a lost report of the task's own earlier push (the late report heals it too), a push repeated after a restart of the runner, and a push of a runner from before this change.
 So do an operation that ended `failed` after GitHub moved the branch and a pull request open at the rollout, whose task's commits the hub's attested results name.
 A pull request of such a person open at the rollout that is not pushed again keeps the rules of everybody else: no record of the hub names its head (parameters and results are sealed, the migration fills nothing).
-These stay without proof for good, as long as the branch carries the commit: a commit no task of the owner made (a member's, one made directly on GitHub, one of the hub's write path for employees) and GitHub's "Update branch" merge commit, whose content the hub cannot prove to be only the default branch.
+These stay without proof for good, as long as the branch carries the commit: a commit no task of the owner made (a member's, one made directly on GitHub, one of the hub's write path for employees) and a merge commit somebody makes with GitHub's "Update branch".
+The hub's own merge of the base is the one exception (addendum of 2026-12-31 below).
 No case fails open: whatever the runner cannot walk or name gives no proof.
 
 **Without a link** (`unlinked`, `merging.requests.owner_hold`).
@@ -1191,6 +1195,30 @@ It now counts a link only while the hub can act on it (contracts/changes/PULLS-L
 The filter `auto=waiting` of the list holds exactly these links.
 No decision about a merge reads the figure, and no condition changes.
 
+## Addendum of 2026-12-31: the hub's own merge of the base keeps the exemption
+
+The hub merges the base into a finished pull request that is behind in a file it changes ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in", #4680).
+No session publishes that commit, so no device names its boundaries, and a merge owner's pull request on a protected path would lose its exemption by the hub's own act.
+So the hub keeps the row of `hub.core_head_write` a push of the owner's task that merged the base would have left (`agent_hub.automerge.takenin`).
+Its task is the one of the head before, its one boundary is that head, its `base_sha` is the merged commit of the base, and its `operation_id` is the ID of the row of `hub.base_take`.
+
+The row is written only if all of this holds:
+
+- the hub sent a base merge for exactly the first parent, and that call proved no other head yet;
+- the first parent has a row with boundaries of a merge owner's task;
+- the commit has exactly two parents, and the second one is on the base;
+- GitHub verified the signature of the commit;
+- the author of the commit is the bot account of the platform's own App;
+- the content of the commit is the automatic merge of its two parents and nothing else ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), `review_carry.automatic`), also in the CSV lists that record otherwise takes by lines.
+
+The last two keep somebody else's commit out: a merge with the same parents that a session pushed, or a conflict solved in GitHub's editor, is signed as well and can hold any content.
+`hub.core_head_chain` judges the row like every other one: the first parent has to be proven itself, and an answer of GitHub has to name the second parent contained in the default branch.
+So the proof itself is not weaker.
+
+Whatever does not read leaves the head without proof, and the next build of the facts asks again.
+GitHub's documentation does not say whom it names as the author of an `update-branch` commit of an App.
+Where it names somebody else, the head stays without proof, waits with the reason it had before this addendum, and the owner's task's next push heals it.
+
 ## Addendum of 2026-12-31: a skipped run of a workflow the base deleted holds no head
 
 DFXswiss/app#2688 and #2705 deleted six canceller workflows and their entries in `lifecycle.ignored_workflows`.
@@ -1201,6 +1229,7 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 
 1. The run is completed and GitHub concluded it `skipped`.
 2. Its workflow file is not in the tree of the base branch at the commit the branch points to now, the tip, and that read succeeded.
+   Where the default branch is another branch than the base, the same holds at the tip of the default branch: a workflow it still has is not deleted.
 3. The comparison of exactly that commit with the head does not name the path, also not as the old path of a rename, and is complete and in form.
    It is complete when it names as many files, added and deleted lines as GitHub counts for the pull request; the same function judges it for the build's own list of files (`hubfacts._file_facts`).
    GitHub's file list of the pull request does not say which commit of the base it was made against, so it proves nothing here.
@@ -1211,6 +1240,7 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 5. Every listed check run of the suite is completed and skipped, there is at least one, and each is proven to be a job of a workflow run of the suite (`hubfacts._jobs_alone`).
    GitHub adds a check run a workflow creates with its token to any suite of GitHub Actions on the commit ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)), so a failed, cancelled, running or skipped one of a workflow that still exists may stand in the suite of a skipped run.
    The proof is GitHub's list of the jobs of exactly that run and attempt: it names the ID of the check run with the address of a job, `https://github.com/{repo}/actions/runs/{run}/job/{id}`, and every entry of the list is a skipped job in that form.
+   Where the suite has several workflow runs, the list of each one must read in that form, so a valid one never hides what another did not say.
    The ID alone proves nothing, since GitHub lists a check run written with a token among those jobs too, but with the address `https://github.com/{repo}/runs/{id}`.
    Read on 2026-12-31 at commit `00b6a912` of DFXswiss/agent, the trial of ADR-2111: 159388083975 is a job of run 51570587480, and 159388167555 a check run which that job wrote and GitHub lists under run 51566923268.
    The writer chooses the `details_url`, never this address (`html_url`): it is no parameter of the API, and in that trial it named the check run although a `details_url` was set.
@@ -1228,10 +1258,14 @@ The head stays held, is built again after 0, 4, 15 and 60 seconds and then at it
 A head whose merge base moved without a push to it, so that the comparison and GitHub's figures differ, stays held until they agree again.
 A listing counts as read only when each entry names a file of its own by its bare name and by the path of exactly that name.
 A path of the comparison, the listing or a run counts only in the one form GitHub writes it: relative, without an empty, `.` or `..` part, a backslash or a control character (`hubfacts._is_path`).
+The path of a run may have a space in its file name, and only printable ASCII without `%`, since another way to write the name would make a file of the listing look deleted.
 An ID counts only as a whole number above zero (`hubfacts._github_id`), so a check run and a workflow run never meet at a value that names no suite, and a workflow run without a known suite leaves nothing out.
 A check suite that is there but out of form is never taken for an absent one (`hubfacts.ODD_SUITE`): only a check run GitHub names no suite of reaches the older exception for the cancellers' skipped job `nothing to run`, any other stays a check.
+The mirror of the deliveries refuses a check run with such a suite instead of keeping it without one, so its commit stays unknown and GitHub is asked.
 A run whose own ID does not read has no place in an order by ID, so it neither replaces another run of its name nor is replaced by one (`rules.checks.undisplaced`), and of workflow runs the same holds within one second (`rules.checks.latest`).
-Each such run is judged beside the newest one with an ID, and the worst result counts.
+A workflow run whose `created_at` is missing or out of form has no place in the order by time either.
+Each such run is judged beside the newest one that has a place, and the worst result counts.
+The light-check rule of every merge (`rules.light`, `rules.gate`) and the required checks of a release (`mergepolicy.inputs`) judge such a run in the same way.
 A list of jobs that does not read or does not prove point 5 is asked again by each later build, like the comparison.
 A skipped run in general stays no pass.
 
@@ -1242,7 +1276,7 @@ A skipped run in general stays no pass.
   That row is synchronized apart from the facts, and a failed check suite keeps its name on the page.
 - **Reads:** the hub asks for the tip of the base and the listing of `.github/workflows` at that commit only for a head with a skipped run that may be left out, and for the comparison and the configuration only where the workflow is gone.
   All are read at the commit and not by the branch's name, whose answer may be up to 30 seconds old.
-  At a commit they never change, so all pull requests of the base share one read of the listing and of the configuration per commit, and each head costs one comparison per commit, one more for each build while it proves nothing.
+  At a commit they never change, so all pull requests of the base share one read of the listing and of the configuration per commit, one listing more per commit of a default branch that is not the base, and each head costs one comparison per commit, one more for each build while it proves nothing.
   The jobs of point 5 are read last, only where all else holds: one request per workflow run and attempt, kept once it proves them.
   The hub's own rows of the check runs hold no address, so the list of the jobs serves both ways to read a head.
 - **A base that moves during the build:** the end of a build that left such a run out reads the tips of point 8 again (`hubfacts._still`).

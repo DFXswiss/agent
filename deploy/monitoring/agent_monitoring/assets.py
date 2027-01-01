@@ -39,6 +39,7 @@ RULE_UIDS = (
     "agent-hub-pulls-read-slow",
     "agent-hub-pulls-read-failing",
     "agent-hub-pull-facts-late",
+    "agent-hub-coordinator-standstill",
     "agent-hub-mirror-projector-late",
     "agent-hub-mirror-reconciliation-late",
     "agent-hub-github-reports-unfolded",

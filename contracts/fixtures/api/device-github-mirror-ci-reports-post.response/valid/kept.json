@@ -1,0 +1,39 @@
+{
+  "kept": true,
+  "current": true,
+  "check_runs": [
+    {
+      "id": 12,
+      "name": "agent/lint",
+      "status": "in_progress",
+      "conclusion": null,
+      "as_of": "2026-12-31T02:00:05.000Z"
+    }
+  ],
+  "statuses": [
+    {
+      "context": "agent/lint",
+      "state": "pending"
+    }
+  ],
+  "settled": true,
+  "creations": [
+    {
+      "id": "01940000-0000-7000-8000-000000000002",
+      "attempts": 1,
+      "decision": "adopt",
+      "run": 12,
+      "reason": null,
+      "report": null
+    },
+    {
+      "id": "01940000-0000-7000-8000-000000000003",
+      "attempts": 2,
+      "decision": "create",
+      "run": null,
+      "reason": "absent",
+      "report": "in_progress"
+    }
+  ],
+  "refused": null
+}

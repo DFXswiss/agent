@@ -52,10 +52,13 @@ class Lane:
         return 0.0 if since is None else max(0.0, self._timer() - since)
 
     def begin(self) -> None:
-        """Let the passes run from now on; the first one begins at once, or right after the pass that still runs."""
+        """Let the passes run from now on; the first one begins at once, or right after the pass that still runs. The
+        job hears of it before (`Job.on_duty`): another process may have run it since this one's last pass."""
         with self._changed:
             if self._ended:
                 return
+            if not self._on and self.job.on_duty is not None:
+                self.job.on_duty()
             self._on = True
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, name=THREAD_PREFIX + self.job.name, daemon=True)

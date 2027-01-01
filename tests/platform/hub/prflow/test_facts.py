@@ -68,15 +68,17 @@ def test_light_follows_the_gate_s_facts_not_every_check() -> None:
 
 
 @pytest.mark.parametrize(
-    ("triage", "planned", "sent"),
+    ("triage", "planned", "named"),
     [
-        ({"rerun": [[50, 1]], "going": False}, ["ci_rerun"], True),
-        ({"rerun": [], "going": False}, ["fix_checks"], False),  # cancelled by a person, a gate, or not all read
-        ({"rerun": [], "going": True}, [], False),  # neither before the red run ended
-        (None, ["fix_checks"], False),  # facts without a triage prove nothing
+        ({"rerun": [[50, 1], [51, 2]], "going": False}, ["ci_rerun"], (50, 51)),
+        ({"rerun": [], "going": False}, ["fix_checks"], ()),  # cancelled by a person, a gate, or not all read
+        ({"rerun": [], "going": True}, [], ()),  # neither before the red run ended
+        (None, ["fix_checks"], ()),  # facts without a triage prove nothing
+        ({"rerun": [[50, 1], ["51", 1]], "going": False}, ["fix_checks"], ()),  # nor does one out of form
+        ({"rerun": [[50, 1], []], "going": False}, ["fix_checks"], ()),
     ],
 )
-def test_only_a_run_the_triage_names_is_re_run(triage: object, planned: list[str], sent: bool) -> None:
+def test_only_a_run_the_triage_names_is_re_run(triage: object, planned: list[str], named: tuple[int, ...]) -> None:
     """Red before: every red run counted as one the hub may re-run, also one a person had cancelled."""
     red = replace(CLASSED, checks="failure", red_checks=True, draft=True)
     kept = {checks.ROWS: "success", **({} if triage is None else {"triage": triage})}
@@ -85,7 +87,8 @@ def test_only_a_run_the_triage_names_is_re_run(triage: object, planned: list[str
     chain = Chain.of(("develop", "staging", "main"))
     intents = plan.plan(view, found, chain, plan.Done(), now=NOW, budget=10).intents
     assert [intent.kind for intent in intents if intent.kind in ("ci_rerun", "fix_checks")] == planned
-    assert live.RECHECK["ci_rerun"](found) is sent  # the same right before the write
+    # the same right before the write, which names these runs alone
+    assert (live.RECHECK["ci_rerun"](found), found.light_reruns) == (bool(named), named)
 
 
 @pytest.mark.parametrize(

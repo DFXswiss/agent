@@ -1,3 +1,0 @@
-0c2f65a9,2026-12-29T15:45:11.064Z,17.2,,GET /v1/workgroups/{wg}/release-approvals
-0c2f65a9,2026-12-29T15:43:28.124Z,115.0,,POST /v1/device/outbox
-0c2f65a9,2026-12-29T15:44:57.496Z,72.7,,POST /v1/device/pr-watch
