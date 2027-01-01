@@ -51,7 +51,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    - The merges of the organization are frozen, the executor cannot pass the merge constraints of the workgroup, or it cannot write for the organization.
      These three count for a pull request that is out of draft; the hub still makes a draft Ready.
 
-   Since 2026-12-31 it also stands in the step `checks` for the head of a fork whose light checks nobody started within 15 minutes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
+   Since 2026-12-31 it also stands in the step `checks` for the head of a fork of which at least one required light workflow still has no run after 15 minutes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 5. **An earlier pull request of the line `Merge order` that is still open** is the wait `earlier_open`.
    The hub reads its state in every pass and goes on when it is merged or closed.
    Amended by #4711: pull requests that name each other, or a longer ring, would wait for ever.
