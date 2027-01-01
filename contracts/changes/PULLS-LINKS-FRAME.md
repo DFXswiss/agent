@@ -44,8 +44,8 @@ These events begin a pass at once, after their own commit:
 - a merge obligation opened, moved on or settled, by a device's report or by the hub;
 - an outcome the hub books itself;
 - a merge order given or ended;
-- a delivery of GitHub that opened, closed or reopened a pull request, of a listed repository or of one a link names;
-- a read of the hub's reader that found a pull request new, ended or open again;
+- a delivery of GitHub that opened, closed or reopened a pull request, of a listed repository or of one a link names, or gave it a title that names a task;
+- a read of the hub's reader that found a pull request new, ended or open again, or with a new title that names a task;
 - the hub's own read of a named pull request that says anything new or whose failure appeared, changed or went away, and the jobs that settle or audit a conflict watch;
 - a decision of the hub after which the auto-merge of a link shows another state or reason.
 

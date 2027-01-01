@@ -1123,10 +1123,14 @@ def test_a_clean_session_that_never_worked_hides_no_files_of_an_earlier_one(
 
 
 @pytest.fixture
-def published() -> Iterator[publish.MemoryPublisher]:
+def published(ops: Ops) -> Iterator[publish.MemoryPublisher]:
+    """What the hub publishes, with the worker that follows its signals."""
     recorder = publish.MemoryPublisher()
     previous = publish.set_publisher(recorder)
+    worker.bind(ops.hub.app.state.hub)
     yield recorder
+    worker.wait()
+    worker.bind(None)
     publish.set_publisher(previous)
 
 

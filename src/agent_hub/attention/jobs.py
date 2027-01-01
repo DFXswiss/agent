@@ -13,7 +13,8 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 record only a hub before ADR-4759 stored (`derive.BEFORE_4759`, or active subagents of a task that does not work;
 none is left after the first passes) - and of the tasks whose
 record is `blocked/model_retry` with a `wait_until` that has passed (ADR-4686: the time of a continued turn is read
-when the record is derived, and nothing is written to the task when it passes). Every other wait whose time has passed
+when the record is derived, and no writer of the task runs when it passes, so the state of such a task is settled with
+its record, `signals.settle`). Every other wait whose time has passed
 is no matter of this job: the task state itself follows (`agent_hub.operations.jobs.settle_lagging`), and the record
 with it. It also looks at every other open record whose next step a device decides (ADR-4783): one that goes on by
 itself or whose device is silent. A task that waits for model quota or is held by the urgency rule is not among them:
@@ -229,7 +230,7 @@ def recheck(context: Any) -> int:
         for start in range(0, len(found), BATCH):
             due += _due(connection, found[start : start + BATCH], context, lacking)
         before = _reasons(connection, due)
-        changed = _refreshed(context, connection, RECORDS, due, lacking)
+        changed = _refreshed(context, connection, RECORDS, due, lacking, timed=set(timed) - set(lacking))
         late_or_ripened = late | _ripened(before, _reasons(connection, changed))
     corrected = [task_id for task_id in changed if task_id not in late_or_ripened]
     if corrected:
@@ -279,10 +280,17 @@ def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID
 
 
 def _refreshed(
-    context: Any, connection: Any, left: Turns[UUID], tasks: Sequence[UUID], known: Mapping[UUID, str]
+    context: Any,
+    connection: Any,
+    left: Turns[UUID],
+    tasks: Sequence[UUID],
+    known: Mapping[UUID, str],
+    *,
+    timed: Collection[UUID] = (),
 ) -> list[UUID]:
     """Derive the records of `tasks` anew, each in a transaction of its own with bounded waits (module docstring); those
-    that changed. One that fails is logged and stops no other."""
+    that changed. One that fails is logged and stops no other. `timed`: the tasks whose wait passed its time, each
+    settled with its state in the same step, as the job of the times does (`signals.settle`)."""
     changed: list[UUID] = []
     with left.round() as pass_:
         for task_id in pass_.turns(tasks):
@@ -291,7 +299,10 @@ def _refreshed(
                 try:
                     with connection.transaction():
                         bound(connection, wait_ms)
-                        written = store.refresh(connection, task_id, context.clock(), effects, pull_known=known)
+                        if task_id in timed:
+                            written = signals.settle(connection, task_id, context.clock(), effects)
+                        else:
+                            written = store.refresh(connection, task_id, context.clock(), effects, pull_known=known)
                     if written:
                         changed.append(task_id)
                     effects.flush()
