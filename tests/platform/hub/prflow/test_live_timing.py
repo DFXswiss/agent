@@ -20,7 +20,8 @@ the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed
 of that chain (`agent_hub.pulls.handoff.LINEAR`) and what orders the reads of a branch (`_branch_order`), the view the
 revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
-switch `records_decide`) and the workgroup of the merge handoff
+switch `records_decide`), the kept facts a marked start chooses its workflows by (`live.LIFECYCLE`, and `live.DETAILS`
+of the second start after a time limit) and the workgroup of the merge handoff
 (`handoff._WORKGROUP`, of a pull request whose oldest link alone is one auto-merge would take, behind `CLOSED` ones).
 
 The test marked `timing` measures; the test of every run holds the same answers and plans at the volumes `PLANNED`
@@ -29,6 +30,7 @@ without a clock.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import time
@@ -78,6 +80,22 @@ PLANNED = {
 same indexes. The pending intents stay `PENDING`, more than two pages of them."""
 BRANCH = "release/1000"
 ORG = UUID("01930000-0000-7000-8000-000000000005")
+KEPT = {
+    "fork": False,
+    "heavy_rows_v2": "success",
+    "lifecycle_open": {
+        "read": True,
+        "missing": [".github/workflows/c.yml"],
+        "running": [],
+        "ran": [".github/workflows/a.yml"],
+    },
+    "check_details": {
+        "time_limit": [41],
+        "passed": [".github/workflows/a.yml"],
+        "running": [".github/workflows/b.yml"],
+    },
+}
+"""The kept facts of each head, with what a marked start chooses its workflows by (`live.LIFECYCLE`, `live.DETAILS`)."""
 SEEDED = (
     "hub.core_repo",
     "hub.core_pull",
@@ -113,9 +131,8 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'develop',"
-        ' \'{"fork": false, "heavy_rows_v2": "success"}\', true, %s, %s'
-        " FROM generate_series(1, %s::integer) AS n",
-        (repo, ORG, now, now, PULLS),
+        " %s::jsonb, true, %s, %s FROM generate_series(1, %s::integer) AS n",
+        (repo, ORG, json.dumps(KEPT), now, now, PULLS),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
@@ -372,6 +389,12 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     # the same statement with the review columns, read while the switch `records_decide` is on
     assert writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone() is not None
     _each_call("facts with records", lambda: writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone())
+    # what a marked start chooses its workflows by, for the first start and for the second one after a time limit
+    exact = (repo, middle, f"{middle:040x}")
+    assert live._ran(writer.execute(live.LIFECYCLE, exact).fetchone()) == ("a.yml",)
+    _each_call("workflows that ran", lambda: writer.execute(live.LIFECYCLE, exact).fetchone())
+    assert live._kept_going(writer.execute(live.DETAILS, exact).fetchone()) == ("a.yml", "b.yml")
+    _each_call("workflows that passed or still run", lambda: writer.execute(live.DETAILS, exact).fetchone())
     newest = (repo, middle, f"{middle:040x}", ORG)
     assert writer.execute(live.NEWEST, newest).fetchone() is not None
     _each_call("newest status", lambda: writer.execute(live.NEWEST, newest).fetchone())

@@ -903,7 +903,8 @@ def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_
     rules: Rules, message: str
 ) -> None:
     """Red before: the facts named none, so the second start of the light checks repeated a workflow that had passed.
-    Named is one whose newest run that was not skipped succeeded, and none of whose check runs is the ended one."""
+    Named is one whose newest run that was not skipped succeeded, and none of whose check runs is the ended one. Where
+    a run without a readable time, or one of the same second without an ID, may be the newest, it has to succeed too."""
     read = world()
     read.answers[f"/repos/{REPO}/actions/runs"] = {
         "workflow_runs": [
@@ -918,6 +919,10 @@ def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_
             _ended("lenient.yml", "success", 9),  # it succeeded although a job of it was ended
             _ended("unsure.yml", "success", 10),
             {**_ended("unsure.yml", "failure", 11), "created_at": None},  # it may be the newest one
+            _ended("tied.yml", "success", 12),
+            {**_ended("tied.yml", "failure", 13), "id": None},  # of the same second, so it may be as well
+            _ended("older.yml", "success", 14, hour=11),
+            {**_ended("older.yml", "failure", 15), "id": None},  # its time says that it is not
         ]
     }
     read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
@@ -926,7 +931,7 @@ def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_
     for ident in (21, 22):
         read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
     details = build(read).facts["check_details"]
-    assert details["passed"] == [".github/workflows/green.yml"]
+    assert details["passed"] == [".github/workflows/green.yml", ".github/workflows/older.yml"]
     assert (details["running"], details["first_loss"]) == ([".github/workflows/again.yml"], True)
     # without such a run no start follows that needs the names, so the facts stay as they were
     for ident in (21, 22):
