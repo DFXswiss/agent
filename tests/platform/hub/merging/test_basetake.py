@@ -1628,19 +1628,24 @@ def _waits_for_the_next_build(world: World, second: str) -> None:
     assert len(world.writer.calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("before", "after"), [(executor.UNCLEAR, executor.UNCLEAR), ("lease_expired", basetake.UNSENT)]
+)
 def test_an_unclear_merge_counts_after_its_retry_found_no_writer(
-    world_: World, monkeypatch: pytest.MonkeyPatch
+    world_: World, monkeypatch: pytest.MonkeyPatch, before: str, after: str
 ) -> None:
-    """The retry did not even read GitHub: which repositories the writer reaches was not known then."""
+    """The retry did not even read GitHub: which repositories the writer reaches was not known then. The reason of an
+    unclear answer stays, every other one becomes `UNSENT` (`executor._unwritten`), and the merge counts with both."""
 
     def unknown(_request: Any) -> str | None:
         raise WriterError(SCOPE_UNKNOWN)
 
     monkeypatch.setattr(world_.writer, "merged_at", unknown)
     first, second = _unclear_merge(world_)
+    world_.desk.execute("UPDATE hub.merge_request SET reason = %s WHERE id = %s", before, first)
     world_.desk.execute("UPDATE hub.merge_request SET looked_at = %s WHERE id = %s", world_.hub.clock(), second)
     world_.step(executor.RECHECK_SECONDS, build=False)
-    assert state(world_.checkpoints, first)[:3] == ("queued", basetake.UNSENT, 1)
+    assert state(world_.checkpoints, first)[:3] == ("queued", after, 1)
     _waits_for_the_next_build(world_, second)
 
 
