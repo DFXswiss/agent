@@ -1270,11 +1270,23 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
     head. The end keeps the reason the request waited with (the claim leaves it) where that says only that GitHub did
     not answer (`requests.PASSING_ENDS`): `UNCLEAR` after its last write, `READ_FAILED` where the reads before this one
     failed, so the automatic merge counts neither against the head. Else it is `attempts_exhausted`: a merge queue that
-    dropped it, or workers that stopped."""
-    reason = str(row[REASON]) if row[REASON] in requests.PASSING_ENDS else "attempts_exhausted"
+    dropped it, or workers that stopped. The last counted attempt alone names the end: two drops of the merge queue and
+    then one failed read (`_unread`) end `read_failed` and are not counted, although GitHub dropped the head twice.
+    The cancel is read from the request as it stands now (`_fresh`), not from the claim, as in `_unread`: one that came
+    while that read ran stops the request, which waits for the hub's facts (`_unsettled_end`: `merged` with them,
+    `cancelled` after `CONFIRM_SECONDS`) - before, it ended `failed` with a reason the automatic merge does not count,
+    which ordered the cancelled head again (Review 2 of #4825)."""
     with pool.connection() as connection, connection.transaction():
-        ended = _end(connection, row, "failed", reason, clock())
-    return reason if ended else "lost"
+        now = clock()
+        fresh = _fresh(connection, row)
+        if fresh is None:
+            return "lost"
+        if fresh[CANCEL]:
+            ended = _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+        else:
+            ended = str(fresh[REASON]) if fresh[REASON] in requests.PASSING_ENDS else "attempts_exhausted"
+            _end(connection, fresh, "failed", ended, now)
+    return _proven(pool, clock, row, ended)
 
 
 def _wait_in_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
@@ -1365,13 +1377,18 @@ def _scope_end(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
 
 
 def _unwritten(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
-    """Back to `queued` without an attempt, looked at again after `RECHECK_SECONDS` (`_back`, `UNWRITTEN`); a request a
-    cancel marked after an attempt waits for the hub's facts instead, and their proof ends it `merged` (`_proven`)."""
+    """A retried request whose read could not begin (`_retried`, `SCOPE_UNKNOWN`): back to `queued` without an attempt,
+    looked at again after `RECHECK_SECONDS` (`_back`, `UNWRITTEN`). A reason that says GitHub did not answer
+    (`requests.PASSING_ENDS`) stays, with its longer wait (`_LONGER`): nothing was learned since, and at the third
+    attempt the next read ends the request with it (`_exhausted`), where `UNWRITTEN` made it `attempts_exhausted` and
+    counted a restart of the hub during an outage against the head. A request a cancel marked after an attempt waits for
+    the hub's facts instead, and their proof ends it `merged` (`_proven`)."""
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        ended = _back(connection, fresh, Written(UNWRITTEN), clock())
+        reason = str(fresh[REASON]) if fresh[REASON] in requests.PASSING_ENDS else UNWRITTEN
+        ended = _back(connection, fresh, Written(UNWRITTEN), clock(), unwritten=reason)
     return _proven(pool, clock, row, ended)
 
 
@@ -1894,9 +1911,12 @@ def _proven(
     return _confirmed(pool, clock, row, told=told, begins=True) if ended == PROVEN else ended
 
 
-def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now: datetime) -> str:
+def _back(
+    connection: Connection, fresh: tuple[Any, ...], written: Written, now: datetime, *, unwritten: str = UNWRITTEN
+) -> str:
     """Back to `queued` after a write that merged nothing yet (`_record`): enqueued - also an enqueue GitHub may have
-    taken (`code` `unclear`), looked at again -, not begun (`UNWRITTEN`, no attempt) or unclear (one more attempt). An
+    taken (`code` `unclear`), looked at again -, not begun (`UNWRITTEN`, no attempt, with the reason `unwritten`, which
+    a read that could not begin keeps, `_unwritten`) or unclear (one more attempt). An
     unclear answer to a request a cancel marked while it ran is no retry: its write may have merged, so it counts the
     attempt and waits for the hub's facts as a cancel after an attempt makes it (`_unsettled_end`; follow-up of #4452,
     point 2) - `PROVEN` where they prove the merge, which the caller ends `merged` (`_proven`). So does a retry a
@@ -1921,10 +1941,10 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
             connection,
             fresh,
             "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
-            (UNWRITTEN, now, now),
+            (unwritten, now, now),
         )
         requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
-        return UNWRITTEN
+        return unwritten
     if fresh[CANCEL]:  # a cancel marked it while it ran, and the write just sent may have merged: it waits for facts
         stopped = _update(connection, fresh, "attempts = least(attempts + 1, 10)", ())
         return _unsettled_end(connection, cast(tuple[Any, ...], stopped), now, MERGE_UNCONFIRMED, told=said(written))

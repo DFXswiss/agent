@@ -90,34 +90,39 @@ INVOLVED: LiteralString = (
     "WITH part AS MATERIALIZED (SELECT i.created_at, i.id, i.wg_id, i.epoch, i.tag, i.at, i.session_id"
     " FROM hub.pr_involvement i WHERE i.role IN ('created', 'adopted') AND (i.created_at, i.id) > (%(at)s, %(id)s)"
     " ORDER BY i.created_at, i.id LIMIT %(limit)s)"
-    " SELECT p.created_at, p.id, n.org_id, n.repo, n.number, p.at FROM part p LEFT JOIN hub.pr_link_pull n"
+    " SELECT p.created_at, p.id, n.org_id, n.repo, n.number, p.at, p.at FROM part p LEFT JOIN hub.pr_link_pull n"
     " ON n.wg_id = p.wg_id AND n.epoch = p.epoch AND n.tag = p.tag AND n.source = 'device' AND p.session_id IS NOT NULL"
     " ORDER BY p.created_at, p.id"
 )
 """One batch of the registrations of a creation after a place (index `pr_involvement_created`), each with the pull
-request its tag names, null without one."""
+request its tag names, null without one; the last column is the time the registration is of (`KNOWN`)."""
 REGISTERED: LiteralString = (
-    "WITH part AS MATERIALIZED (SELECT q.id, q.org_id, q.repo, q.number, q.noted_by, q.created_at"
+    "WITH part AS MATERIALIZED (SELECT q.id, q.org_id, q.repo, q.number, q.noted_by, q.created_at,"
+    " COALESCE(q.registered_at, q.head_at) AS head_at"
     " FROM hub.pull_record_pull q WHERE q.id > %(id)s ORDER BY q.id LIMIT %(limit)s)"
     " SELECT p.created_at, p.id, CASE WHEN EXISTS (SELECT 1 FROM hub.pr_involvement n JOIN hub.pr_involvement i"
     " ON i.wg_id = n.wg_id AND i.epoch = n.epoch AND i.tag = n.tag AND i.role IN ('created', 'adopted')"
-    " AND i.session_id IS NOT NULL WHERE n.id = p.noted_by) THEN p.org_id END, p.repo, p.number, p.created_at"
-    " FROM part p ORDER BY p.id"
+    " AND i.session_id IS NOT NULL WHERE n.id = p.noted_by) THEN p.org_id END, p.repo, p.number, p.created_at,"
+    " p.head_at FROM part p ORDER BY p.id"
 )
 """One batch of the pull requests registered with their head, without an organization where no creation is known: the
-newest registration may be a push, so the creation is looked up by its tag."""
+newest registration may be a push, so the creation is looked up by its tag. The last column is the time of the newest
+registration of the row, the time it is of (`KNOWN`): `head_at`, or `registered_at` while a session's read alone names
+the head and `head_at` is 1970 (`agent_hub.records.outside`)."""
 _ROWS: LiteralString = (
     "jsonb_to_recordset(%(rows)s) AS v(id uuid, org_id uuid, repo text, name text, head text, number integer,"
 )
 KNOWN: LiteralString = (
     "SELECT v.org_id, v.repo, coalesce(m.full_name, v.repo), v.number, v.at FROM "
     + _ROWS
-    + " at timestamptz) LEFT JOIN hub.covered_repo o ON o.org_id = v.org_id AND o.full_name = v.repo"
+    + " at timestamptz, fresh timestamptz)"
+    " LEFT JOIN hub.covered_repo o ON o.org_id = v.org_id AND o.full_name = v.repo"
     " LEFT JOIN LATERAL (SELECT n.full_name FROM hub.covered_repo n WHERE o.state = 'retired' AND n.org_id = o.org_id"
     " AND n.github_id = o.github_id AND n.state <> 'retired' ORDER BY n.full_name LIMIT 1) m ON true"
     " LEFT JOIN hub.covered_repo c ON c.org_id = v.org_id AND c.full_name = coalesce(m.full_name, v.repo)"
     " LEFT JOIN hub.covered_pull p ON p.repo_id = c.id AND p.number = v.number"
     " WHERE (p.id IS NULL OR NOT p.platform OR (p.state = 'open' AND c.state = 'retired'))"
+    " AND v.fresh >= coalesce(o.name_taken_at, '-infinity')"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = v.org_id AND r.unlisted_at IS NULL"
     " AND (r.full_name = v.repo OR r.github_id = o.github_id))"
     " AND NOT coalesce((SELECT bool_and(l.outcome IS NOT NULL OR coalesce(e.state IN ('merged', 'closed'), false))"
@@ -126,21 +131,73 @@ KNOWN: LiteralString = (
 )
 """Those of a batch the hub still has to take in, each with the present name of its repository: not the ones it has, not
 those of a listed core repository, whose reader keeps them, and not those the platform knows as ended, which are the
-ones with a link and none that goes on."""
-KEEP_REPO: LiteralString = (
+ones with a link and none that goes on.
+
+Nor a registration that is older than its repository under that name (`fresh`, the time the registration is of,
+against `covered_repo.name_taken_at`): GitHub gave the name to another repository since, by its ID, and the
+registration is of the pull request with that number in the repository before (`store.OTHER`, which took `platform`
+from that row). Without this the walk after every start of the hub, and the one that stays `OVERLAP` behind, would
+make the new repository's pull request of the same number one the platform created. A registration from then on is of
+the repository that has the name. One the platform made in the new repository before the hub learned of the new ID is
+older than that time too and is not taken in: the hub cannot tell it from one of the repository before."""
+_STATE: LiteralString = (
+    "CASE WHEN coalesce({v}.org_id = %(home)s::uuid, true) AND EXISTS (SELECT 1"
+    " FROM hub.installation_reach i WHERE i.org_id = {v}.org_id AND {v}.{name} = ANY(i.repos)) THEN 'covered'"
+    " ELSE 'not_installed' END"
+)
+_UNHOOKED: LiteralString = (
+    "NOT EXISTS (SELECT 1 FROM hub.github_hook h WHERE h.kind = 'owner' AND h.owner = split_part({v}.{name}, '/', 1)"
+    " AND (h.retired_at IS NULL OR h.retired_at > %(now)s))"
+)
+_NEW_REPO: LiteralString = (
     "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, state, only_created, due_at, first_seen_at)"
-    " SELECT v.id, v.org_id, v.name, CASE WHEN coalesce(v.org_id = %(home)s::uuid, true) AND EXISTS (SELECT 1"
-    " FROM hub.installation_reach i WHERE i.org_id = v.org_id AND v.name = ANY(i.repos)) THEN 'covered'"
-    " ELSE 'not_installed' END,"
-    " NOT EXISTS (SELECT 1 FROM hub.github_hook h WHERE h.kind = 'owner' AND h.owner = split_part(v.name, '/', 1)"
-    " AND (h.retired_at IS NULL OR h.retired_at > %(now)s)), %(now)s, %(now)s FROM "
+    " SELECT v.id, v.org_id, v.name, "
+    + _STATE.format(v="v", name="name")
+    + ", "
+    + _UNHOOKED.format(v="v", name="name")
+    + ", %(now)s, %(now)s FROM "
     + _ROWS
-    + " at timestamptz) ORDER BY v.org_id, v.name ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE"
-    " SET state = EXCLUDED.state, only_created = EXCLUDED.only_created, due_at = EXCLUDED.due_at, reconciled_at = NULL,"
-    " incomplete_since = NULL, read_error = NULL, read_failure = NULL WHERE c.state = 'retired'"
+    + " at timestamptz)"
+)
+_ANEW: LiteralString = (
+    "due_at = %(now)s, reconciled_at = NULL, incomplete_since = NULL, read_error = NULL, read_failure = NULL"
+)
+KEEP_REPO: LiteralString = (
+    _NEW_REPO + " ORDER BY v.org_id, v.name ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE"
+    " SET state = EXCLUDED.state, only_created = EXCLUDED.only_created, " + _ANEW + " WHERE c.state = 'retired'"
 )
 """The repository of a new row; one that is no longer retired starts anew, and any other keeps its state. `home` is the
 organization the reader reads for (`agent_hub.github_access.scope_of`): in any other one nothing is ever read."""
+KEEP_NEW_REPO: LiteralString = (
+    _NEW_REPO + " WHERE NOT EXISTS (SELECT 1 FROM hub.covered_repo x WHERE x.org_id = v.org_id"
+    " AND x.full_name = v.name) ORDER BY v.org_id, v.name ON CONFLICT ON CONSTRAINT covered_repo_name DO NOTHING"
+)
+"""The same for a request (`keep`, `POST /v1/device/pr-involvement` of a release pull request), which must wait for no
+job (ADR-1191): it adds the row of a repository the hub has none of and takes no lock of a row that exists. The
+reader and the job `pulls.covered_repos` hold the row of a repository for a whole write transaction (`store.hold`,
+`repos.KEPT_IDS`), and `KEEP_REPO` would wait behind each of them. A retired repository that got such a pull request is
+brought back by the job, which the request wakes (`REVIVED`)."""
+KEPT_WINDOW = timedelta(hours=1)
+"""How long after a request kept a pull request in a retired repository the job brings that repository back."""
+REVIVED: LiteralString = (
+    "UPDATE hub.covered_repo c SET state = "
+    + _STATE.format(v="c", name="full_name")
+    + ", only_created = "
+    + _UNHOOKED.format(v="c", name="full_name")
+    + ", "
+    + _ANEW
+    + " WHERE c.state = 'retired' AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id"
+    " AND p.repo_id = c.id AND p.platform AND p.state = 'open' AND p.read_at IS NULL AND p.asked_at IS NULL"
+    " AND p.created_at > %(since)s)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = c.org_id AND r.unlisted_at IS NULL"
+    " AND (r.full_name = c.full_name OR r.github_id = c.github_id))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.covered_repo n WHERE n.org_id = c.org_id AND n.github_id = c.github_id"
+    " AND n.state <> 'retired') RETURNING c.id"
+)
+"""A retired repository in which a request kept a pull request within `KEPT_WINDOW` that GitHub was never asked for
+(`KEEP_NEW_REPO`) starts anew, as `KEEP_REPO` makes it for the job's own walks: with the state and the flag of a new
+row. Not a listed core repository, whose reader keeps its rows, and not the old name of a renamed one, as in `KNOWN`.
+The window and the first ask end it: a row another job retires again is not brought back for ever."""
 KEEP_PULL: LiteralString = (
     "INSERT INTO hub.covered_pull AS p (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
     " created_at, updated_at, changed_at, due_at, platform) SELECT v.id, v.org_id, c.id, v.number, %(title)s,"
@@ -166,12 +223,15 @@ ENDED: LiteralString = (
     " FROM (SELECT p.id, e.outcome, e.at FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id"
     " CROSS JOIN LATERAL (SELECT l.outcome, coalesce(l.outcome_at, %(now)s) AS at FROM hub.pr_link_pull n"
     " JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch AND l.tag = n.tag WHERE n.repo = c.full_name"
-    " AND n.number = p.number AND n.org_id = p.org_id"
-    " ORDER BY l.outcome IS NULL DESC, l.outcome = 'merged' DESC, l.outcome_at DESC LIMIT 1) e"
+    " AND n.number = p.number AND n.org_id = p.org_id AND n.named_at >= "
+    + store.SINCE
+    + " ORDER BY l.outcome IS NULL DESC, l.outcome = 'merged' DESC, l.outcome_at DESC LIMIT 1) e"
     " WHERE p.platform AND p.state = 'open' AND c.state <> 'covered' AND e.outcome IS NOT NULL) f"
     " WHERE u.id = f.id AND u.state = 'open' RETURNING u.id"
 )
-"""A link that goes on comes first, so it keeps its pull request open."""
+"""A link that goes on comes first, so it keeps its pull request open. A link that got the repository's name before
+another repository took it is one of the pull request of that number there, and its outcome ends nothing here
+(`store.SINCE`)."""
 RETIRED: LiteralString = (
     "UPDATE hub.covered_repo c SET state = 'retired' WHERE c.only_created AND c.state <> 'retired' AND NOT EXISTS"
     " (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform"
@@ -229,24 +289,29 @@ def wake_kept() -> None:
 
 def keep(connection: Any, org_id: UUID, pull: tuple[str, int], head: str, *, now: datetime, home: str | None) -> bool:
     """Keep the release pull request `pull` (`owner/name`, number) at `head`, which no operation's registration names
-    (module docstring); False when the hub keeps it already, a listed core repository's reader included."""
-    return bool(_take(connection, [(org_id, pull[0].lower(), pull[1], now)], now, home, head=head))
+    (module docstring); False when the hub keeps it already, a listed core repository's reader included. On the path
+    of a request: it takes no lock of a repository's row that exists (`KEEP_NEW_REPO`)."""
+    return bool(_take(connection, [(org_id, pull[0].lower(), pull[1], now, now)], now, home, head=head))
 
 
 def _take(
     connection: Any,
-    found: Collection[tuple[UUID, str, int, datetime]],
+    found: Collection[tuple[UUID, str, int, datetime, datetime]],
     now: datetime,
     home: str | None,
     *,
     head: str | None = None,
 ) -> list[UUID]:
-    """Take the pull requests `found` (organization, repository, number and time of the registration) in; their rows.
-    `home` as in `KEEP_REPO`; `head` is that of the one pull request of `keep`."""
-    once = {(org, repo, number): at for org, repo, number, at in found}
+    """Take the pull requests `found` in; their rows. Each is its organization, repository, number, the time of the
+    registration the new row shows, and the time the registration is of (`KNOWN`, `fresh`). `home` as in `KEEP_REPO`;
+    `head` is that of the one pull request of `keep`."""
+    once: dict[tuple[UUID, str, int], tuple[datetime, datetime]] = {}
+    for org, repo, number, at, fresh in found:  # several registrations of one pull request: the newest one decides
+        known = once.get((org, repo, number))
+        once[org, repo, number] = (at, fresh if known is None else max(fresh, known[1]))
     asked = [
-        {"org_id": str(org), "repo": repo, "number": number, "at": at.isoformat()}
-        for (org, repo, number), at in once.items()
+        {"org_id": str(org), "repo": repo, "number": number, "at": at.isoformat(), "fresh": fresh.isoformat()}
+        for (org, repo, number), (at, fresh) in once.items()
     ]
     missing = connection.execute(KNOWN, {"rows": Jsonb(asked)}).fetchall() if asked else []
     if not missing:
@@ -260,7 +325,9 @@ def _take(
     ]
     pulls = [{**pull, "head": head} for pull in named]
     names = {(pull["org_id"], pull["name"]): {**pull, "id": new_id(now)} for pull in pulls}
-    connection.execute(KEEP_REPO, {"rows": Jsonb(list(names.values())), "now": now, "home": home})
+    # a request (`keep`, the only caller with a head) waits for no holder of a repository's row
+    repo_rows = KEEP_REPO if head is None else KEEP_NEW_REPO
+    connection.execute(repo_rows, {"rows": Jsonb(list(names.values())), "now": now, "home": home})
     values = {"rows": Jsonb(pulls), "title": UNREAD_TITLE, "unread": UNREAD, "epoch": EPOCH, "now": now}
     ids = [cast(UUID, row[0]) for row in connection.execute(KEEP_PULL, values).fetchall()]
     if ids:
@@ -303,14 +370,17 @@ def run_job(context: Any) -> int:
             STATE.walks = tuple(walks)
             if not more:
                 break
-    if taken:
-        wake_job(READ_JOB)
     with transaction(context.pool) as connection:
         connection.execute(UNREADY, {"now": now, "stale": STALE_SECONDS})
         ended = [cast(UUID, row[0]) for row in connection.execute(ENDED, {"now": now}).fetchall()]
+    # a transaction of its own: none holds the row of a pull request while it takes that of a repository (`store`)
+    with transaction(context.pool) as connection:
+        back = connection.execute(REVIVED, {"now": now, "home": home, "since": now - KEPT_WINDOW}).fetchall()
         connection.execute(RETIRED)
         if home is not None:
             connection.execute(READERLESS, {"home": home})
+    if taken or back:
+        wake_job(READ_JOB)
     late += ended if all(start.caught_up for start in starts) else []
     if late and STATE.wakes == STATE.seen:
         LOG.warning(
@@ -494,12 +564,17 @@ JOINED: LiteralString = (
 keeps its state and is the platform's from now on, and the one under the old name is so no longer."""
 
 
-def settle(connection: Any, org_id: UUID, active: Collection[str], moved: Mapping[str, str], now: datetime) -> None:
+def settle(connection: Any, org_id: UUID, active: Collection[str], now: datetime) -> None:
     """What the job `pulls.covered_repos` settles of these repositories after it wrote its rows: `only_created` follows
-    the owners of the active webhooks (`active`), and the rows of a repository GitHub renamed follow its new name
-    (`moved`, by the old one)."""
+    the owners of the active webhooks (`active`). It writes rows of repositories alone, so it runs before the job
+    writes a row of a pull request (`store`, "The order of the rows"); it reads no pull request."""
+    connection.execute(FLAG, {"org": org_id, "active": sorted(active), "now": now})
+
+
+def settle_moved(connection: Any, org_id: UUID, moved: Mapping[str, str], now: datetime) -> None:
+    """The rows of the pull requests of a repository GitHub renamed follow its new name (`moved`, by the old one),
+    after every row of a repository of the pass is written."""
     if moved:
         rows = [{"old": old, "new": new} for old, new in sorted(moved.items())]
         connection.execute(JOINED, {"org": org_id, "rows": Jsonb(rows)})
         connection.execute(MOVED, {"org": org_id, "rows": Jsonb(rows), "now": now})
-    connection.execute(FLAG, {"org": org_id, "active": sorted(active), "now": now})

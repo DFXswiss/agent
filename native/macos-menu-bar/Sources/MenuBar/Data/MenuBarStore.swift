@@ -64,6 +64,10 @@ final class MenuBarStore: ObservableObject {
     private var notifier: Notifier?
     private var running = false
     private var refresh: Task<Void, Never>?
+    /// The check of that refresh failed, so it only ends its reads.
+    private var ending = false
+    /// Counts the refreshes, so one that ends late leaves the next one alone.
+    private var begun = 0
     /// The question for the pairing, while it is on its way.
     private var check: Check?
     private var timer: Timer?
@@ -139,10 +143,7 @@ final class MenuBarStore: ObservableObject {
     func start() {
         guard available, demo == nil, !running else { return }
         running = true
-        Task {
-            if let previous = refresh, previous.isCancelled { await previous.value }
-            if running { await refreshAll() }
-        }
+        Task { if running { await refreshAll() } }
     }
 
     func stop() {
@@ -215,14 +216,24 @@ final class MenuBarStore: ObservableObject {
     }
 
     /// Starts a refresh, unless one runs. `stop` ends it with its check, also before either of them began.
+    ///
+    /// One that failed or was stopped only ends its reads and shows nothing more. The next one begins all the same, so
+    /// a page that opens now waits for its check, but it asks only after the last of these reads ended.
     private func beginRefresh() -> Task<Void, Never>? {
         checkAvailability()
-        guard available, demo == nil, refresh == nil else { return nil }
+        let previous = refresh
+        guard available, demo == nil, previous == nil || ending || previous?.isCancelled == true else { return nil }
+        ending = false
+        begun += 1
         timer?.invalidate()
-        let known = self.known
-        let check = Task { await checkPairing() }
+        let number = begun
+        let check = Task {
+            await previous?.value
+            return await checkPairing(of: number)
+        }
         let job = Task {
-            defer { refresh = nil }
+            defer { if number == begun { refresh = nil } }
+            await previous?.value
             await read(beside: check, of: known)
         }
         self.check = check
@@ -266,8 +277,8 @@ final class MenuBarStore: ObservableObject {
     /// Every refresh asks whose pairing it reads with: the tool can have been paired anew since the last read, without
     /// any error. Without that answer nothing is shown. That the pairing ended or is another one counts also after a
     /// stop, so nothing of the former one stays.
-    private func checkPairing() async -> Result<Checked, Error> {
-        defer { check = nil }
+    private func checkPairing(of number: Int) async -> Result<Checked, Error> {
+        defer { if number == begun { check = nil } }
         switch await result(client.fetchPairing) {
         case .success(let agent):
             // Also when none was known: what was read until now may belong to another one.
@@ -275,6 +286,7 @@ final class MenuBarStore: ObservableObject {
             self.agent = agent
             return .success(Checked(agent: agent, pairing: pairing))
         case .failure(let error):
+            if number == begun { ending = true }
             note(error)
             if !Task.isCancelled {
                 summary.update(.failure(error), now: now())

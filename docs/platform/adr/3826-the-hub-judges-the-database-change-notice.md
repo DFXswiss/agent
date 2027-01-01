@@ -306,8 +306,9 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
      A base that moved under all three puts the pull request back into the queue without a delay, so other reads go on.
      The waits of 2 to 30 seconds stay for the one case they were made for: GitHub answers `UNKNOWN` because it still computes.
    - **A late page takes no move back.**
-     The reconciliation notes the number before its first page too, and leaves out every listed branch that moved since, with its lists: the page may name the head the branch had before.
-     What moved it wrote the head or queued its read, and the next reconciliation compares it again.
+     The reconciliation notes the number before its first page too.
+     Where a listed branch moved since and the page names another head than the row or none, the page may be the one of before: the row keeps its head, the branch is read again, its lists of that page are not kept and the reconciliation is not marked (`store.BranchWritten.older`, #4838).
+     The number replaces the comparison of the branch's head, last push and chain that #4838 made for this, because it also tells a branch that two reads moved away and back.
    - **A reopened or retargeted pull request.**
      A push outdates the open pull requests into the branch alone, so nothing marked the state of one that was closed or stood on another base.
      A reopen therefore makes the merge state not current, as a new head or base does, and an answer `UNKNOWN` keeps the last state current only for a pull request that was open on the same base before.

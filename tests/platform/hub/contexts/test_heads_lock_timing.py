@@ -211,8 +211,7 @@ class Bench:
         def hold() -> None:
             written = self.reader._write_first(self.context, repo, page, now, ask=ask, answers={}, mark=mark)
             assert written is not None, "a later reconciliation wrote the repository before this one"
-            _changed, outdated, _base = written
-            assert len(outdated) == OPEN
+            assert len(written[1]) == OPEN
 
         return hold
 

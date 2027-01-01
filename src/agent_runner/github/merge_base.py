@@ -220,7 +220,8 @@ async def _named(request: PrecheckRequest, github: GitHubClient, method: str, pa
     try:
         yield
     except GitHubError as error:
-        if error.kind in PASS_ON or error.sso or error.moved is not None:
+        # a repository GitHub does not show an App's token: its client asks for the installation (`ops.app_client`)
+        if error.kind in PASS_ON or error.sso or error.moved is not None or error.missing is not None:
             raise
         if reach.forbidden(github, request.params.get("repo"), error) is not None:
             raise
