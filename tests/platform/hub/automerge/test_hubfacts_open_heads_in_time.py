@@ -857,7 +857,7 @@ def _an_hour_after_the_change(scene: Scene) -> datetime:
     _row(scene, support.NUMBER, draft=False, ci="success", mergeable="clean")
     [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
     clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 3600)
-    return clock()
+    return cast(datetime, clock())
 
 
 def test_what_was_observed_of_a_repository_that_left_the_scope_is_forgotten(scene: Scene) -> None:
