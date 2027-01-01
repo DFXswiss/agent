@@ -84,6 +84,8 @@ def _in_a_turn(ops: Ops, *, conflict: bool = False) -> tuple[str, str, datetime]
     now = _now(ops)
     # the link is of the hub's clock: one of the database's time, which is later, would be a sign of work
     repo = _pull(ops, task, repo=_tied(ops, task, now), **({"mergeable": "conflict"} if conflict else {}))
+    # the session pushed the head then: its turn is one on this pull request (`store.Touches.on`), else no job is parked
+    _wrote(ops, task, session, repo, number=NUMBER, at=now)
     _review(ops, repo, 1, "defects", comment=None, at=now, record=(task, session))
     _ended(ops, session, "working", now)
     _online(ops, now)
