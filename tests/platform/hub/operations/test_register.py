@@ -473,6 +473,9 @@ CORE_PULL_TABLES = (
     # ADR-1516 section 13, KONZEPT E-101 (migration `20261229140500_pull_figures`): what a list shows of an open pull
     # request and selects it by, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_shown",
+    # ADR-1517 section 10 (migration `20261231071500_core_pull_order_limit`): what the next step of an open pull request
+    # waits for and since when, by its row of `hub.core_pull` (`org_id` set)
+    "core_pull_wait",
     # ADR-3726, KONZEPT E-101 (migration `20261228164000_person_offers`): what a person may do on a pull request, as its
     # page shows it, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_acts",
@@ -493,6 +496,9 @@ CORE_PULL_TABLES = (
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_acts", "core_pull_ignore", "core_pull_next", "core_pull_shown"})
 """The tables of `CORE_PULL_TABLES` that reference `hub.core_pull` instead of `hub.core_repo`."""
+NAMES_PULL = frozenset({"core_pull_wait"})
+"""The tables of `CORE_PULL_TABLES` that name their row of `hub.core_pull` without a foreign key, whose check would lock
+that row (migration `20261231233500_core_pull_wait_reference`)."""
 CORE_REPO_REFERRERS = (
     # ADR-1153 (migration `20261214132141_merge_obligation`): the obligation a merge without complete and clean reviews
     # opens names the core pull request `(repo_id, number)` it was opened for, bound to a listed core repository
@@ -851,7 +857,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
     )
     # a table may reference it twice (`task_todo_item`: the pull request of origin and the one that did it)
     assert sorted({name for (name,) in bound}) == sorted(
-        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL)
+        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL - NAMES_PULL)
         | set(CORE_REPO_REFERRERS)
         | set(LINK_PULLS)
         | {"core_list", "core_skip_read"}
@@ -861,6 +867,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_pull'::regclass"
     )
     assert {name for (name,) in by_pull} >= BOUND_BY_PULL
+    assert not {name for (name,) in by_pull} & NAMES_PULL
     owned = ops.desk.rows(HUB_COLUMNS + " AND c.relname LIKE 'core\\_%%' AND a.attname = 'org_id' AND a.attnotnull")
     assert sorted(name for (name, _) in owned) == every
     referrers_owned = ops.desk.rows(

@@ -537,6 +537,9 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    # the base merges the hub ordered for a finished pull request (ADR-1660 section 4, 20261231040500_base_take), after
+    # their pull request (foreign key)
+    TableRule("base_take", "org_id = %(org)s"),
     # the starts of checks as a platform action (20261223180000_ci_start)
     TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the starts and re-runs of workflows a user asked the hub for (20261226100904_workflow_run_request)
@@ -605,6 +608,9 @@ RULES: tuple[TableRule, ...] = (
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
+    # the releases of pull requests that change rules documents (20261231140500_rules_release, ADR-4767), after the
+    # repository (foreign key); append-only by grant
+    TableRule("rules_release", "org_id = %(org)s", append_only=True),
     # the line of each core repository's default branch of before (ADR-695, addendum of 2026-12-29,
     # 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Since
     # 20261230100000_core_default_ancestry no proof counts against it (GitHub's answers in `hub.core_default_answer`
@@ -971,6 +977,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
     ),
+    "core_pull_wait": (
+        "what the next step of an open pull request waits for and since when the guard sees it (migration"
+        " 20261231071500_core_pull_order_limit), derived: the first pass of the restored hub's job openpulls.sweep"
+        " dates the present wait again"
+    ),
     "covered_pull_shown": (
         "core_pull_shown for the pull requests of the covered repositories (migration 20261230120622_covered_pulls),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
@@ -1321,6 +1332,14 @@ EXCLUDED: Mapping[str, str] = {
         "the figures of a person's subscriptions a small view shows (ADR-4570, migration"
         " 20261230190000_subscription_overview), derived from the subscriptions, their readings and their use: a"
         " restored hub holds none and its job subscriptions.overview computes them"
+    ),
+    "alert_state": (
+        "the states of the platform's alert rules (ADR-4754), derived from the hub's own figures and the devices'"
+        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute"
+    ),
+    "alert_input": (
+        "the measured values the windows of the alert rules read (ADR-4754): a restored hub measures again, and a rule"
+        " without its past values has no data until then"
     ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"

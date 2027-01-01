@@ -47,6 +47,8 @@
 //   outage; without a known release: "… for an unknown time") | `{until}` |
 // | `deploy.attention` | "A production deploy in workgroup X waits for your approval" (ADR-849 section 7; the target is
 //   the approval page `/deploy/<target>/<request ID>`) | `{target, request}` |
+// | `measuring.standstill` | "A measuring run of X makes no progress – its page says since when and why" (ADR-2852; the
+//   target is the page of the measuring runs) | `{run}` |
 // | the kinds of the hub's registry of notification kinds (`task.assigned`, `task.status`, `task.changed`,
 //   `task.mentioned`, `task.due`, `sprint.state`, `pr.conflict_unfixable`; ADR-906 section 9) | the sentence of the
 //   kind's entry in `core/notifications/work-kinds.ts`, the extension point a later package adds its kind to | |
@@ -143,6 +145,10 @@ export const ACCESS_NONE_KIND = 'model.access_none';
 /** An open deploy request waits for the recipient's approval (ADR-849 section 7); the hub's detail is
  *  `{target, request}` and its target the approval page (`deploy`). */
 export const DEPLOY_ATTENTION_KIND = 'deploy.attention';
+
+/** A measuring run under way stands still (ADR-2852); the hub's detail is `{run}` and its target the page of the runs
+ *  (`measuring`). */
+export const MEASURING_STANDSTILL_KIND = 'measuring.standstill';
 
 /** The release a `model.access_none` row names (its detail), null without one. */
 export function accessNoneUntil(row: Pick<NotificationRow, 'detail'>): number | null {
@@ -305,6 +311,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case DEPLOY_ATTENTION_KIND:
       return { key: 'notifications.text.deploy.attention', params: { org, wg } };
+    case MEASURING_STANDSTILL_KIND:
+      return { key: 'notifications.text.measuring.standstill', params: { org } };
     case ACCESS_NONE_KIND: {
       const until = accessNoneUntil(row);
       if (until === null) return { key: 'notifications.text.model.access_none', params: { org } };
@@ -389,6 +397,9 @@ export function notificationTarget(row: NotificationRow, member = true): string 
     case 'deploy':
       // the approval page of the open deploy request (ADR-849 section 7)
       return approvalPath(target.deploy_target!, target.request!);
+    case 'measuring':
+      // the page of the measuring runs (ADR-2852); no quote inside the template, so the one-place check reads the path
+      return `/o/${encodeURIComponent(target.org!)}/repos/measuring`;
     default:
       return `/o/${id('org')}`;
   }

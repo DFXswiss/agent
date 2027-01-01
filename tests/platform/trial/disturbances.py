@@ -17,8 +17,7 @@ from dataclasses import dataclass, replace
 
 import httpx
 
-from agent_hub.coordinator import machine
-from tests.platform.trial.actors import Crew, Explained, Plan, Session, Task, Work, body_of
+from tests.platform.trial.actors import NO_ORDER, Crew, Explained, Plan, Session, Task, Work, body_of
 from tests.platform.trial.driver import IN_PASS
 from tests.platform.trial.github import DEFAULT, OUTSIDE, Repo, Run, Write
 
@@ -34,7 +33,6 @@ MOVED_AFTER = 10.0
 that a restart or a pass that found a row locked has room."""
 STRANGER = "dev-two"
 """The person who acts on GitHub beside the sessions."""
-NO_ORDER = "- Merge order: none - it can merge at any time"
 WINDOWS: dict[str, tuple[tuple[float, float], tuple[float, float]]] = {
     "github_down": ((20, 25), (22, 27)),
     "github_down_long": ((25, 145), (65, 185)),
@@ -552,40 +550,19 @@ def _side_by_side(place: int, plan: Plan) -> Plan:
     return replace(plan, at_once=place % 5 in (3, 4))
 
 
-def _wait_for_each_other(crew: Crew, works: list[Work]) -> bool:
-    """Whether the hub itself says now of each of the open pull requests that it waits for an earlier one."""
-    named = {state.number: state.wait_reason for state in crew.states(works[0].task)}
-    return all(work.open and named.get(work.number) == machine.EARLIER_OPEN for work in works)
-
-
 def _mutual_order(crew: Crew, _alone: bool) -> None:
-    """Two pull requests of the first task name each other in their merge order. A person takes the order out of one of
-    them two hours after the start or later, once the hub says of both that they wait for an earlier one
-    (`machine.EARLIER_OPEN`); when it never does, both stay open and the trial fails."""
-
-    def works() -> list[Work]:
-        return _task(crew, 0).works[:2]
+    """Two pull requests of the first task name each other in their merge order. No person helps: the hub must find the
+    ring and give a session the job to correct the text (`machine.MERGE_RING`, `Crew.unordered`); when it never does,
+    both stay open and the trial fails."""
 
     def name() -> bool:
-        found = works()
+        found = _task(crew, 0).works[:2]
         if len(found) < 2 or not all(work.open for work in found) or crew.away():
             return False
         for work, other in (found, found[::-1]):
             text = body_of(work.name).replace(NO_ORDER, f"- Merge order: after #{other.number}")
             crew.github.edit(crew.repo, crew.repo.pulls[work.number], text)
             crew.note(work, f"names #{other.number} as the earlier one")
-        _when(crew, max(0.0, 120 - crew.driver.clock.elapsed() / MINUTE), "order", free)
-        return True
-
-    def free() -> bool:
-        found = works()
-        waited = _wait_for_each_other(crew, found)
-        if crew.away() or (all(work.open for work in found) and not waited):
-            return False
-        crew.effects["two pull requests waited for each other"] += waited
-        if found[0].open:
-            crew.github.edit(crew.repo, crew.repo.pulls[found[0].number], body_of(found[0].name))
-            crew.note(found[0], "a person took the merge order out")
         return True
 
     _when(crew, 8, "order", name)
@@ -723,7 +700,7 @@ DISTURBANCES: dict[str, Disturbance] = {
         ("a run of a pull request failed for the red base", "the run of the base failed"), begin=_red_base
     ),
     "runner_failure": Disturbance(("a run lost its runner",), begin=_runner_failure),
-    "mutual_order": Disturbance(("two pull requests waited for each other",), begin=_mutual_order),
+    "mutual_order": Disturbance(("a job ended the ring of merge orders",), begin=_mutual_order),
     "outside": Disturbance(("a pull request outside has the number of one inside",), begin=_outside),
     "person": Disturbance(
         (

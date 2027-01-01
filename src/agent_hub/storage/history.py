@@ -838,6 +838,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "merge_grant": (Kept(WG, ("id",)),),
         # a look at a request in the merge queue moves only `looked_at` (20261219035921_merge_request_enqueued)
         "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
+        # the hub's merge of the base into a finished pull request (ADR-1660 section 4, 20261231040500_base_take): its
+        # answer is written once, a call that never left the hub is ordered again on the same row
+        "base_take": (Kept(ORG, ("id",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # a start of checks as a platform action (20261223180000_ci_start): ended once, never deleted
         "ci_start": (Kept(WG, ("id",)),),
@@ -1005,7 +1008,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # (`read_at`, 20261224101011_pull_record_pull_hub) or of the time it names for the next one (`read_due_at`,
         # 20261224111500_pull_record_pull_light), nor one of the hub's build of its facts of auto-merge or of the head
         # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none,
-        # nor one of the times of the newest reads that named the kept head (20261229161742_pull_record_pull_head_read)
+        # nor one of the times of the newest reads that named the kept head (20261229161742_pull_record_pull_head_read),
+        # nor the hold the page shows, which its trigger derives from the others, and who can merge
+        # (20261231183000_pull_record_pull_hold)
         "pull_record_pull": (
             Kept(
                 ORG,
@@ -1022,6 +1027,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "merge_asked",
                     "head_read_at",
                     "head_confirmed_at",
+                    "hold",
+                    "hold_at",
+                    "hold_by",
+                    "merge_by",
+                    "refused_by",
+                    "hold_moved_at",
                 ),
             ),
         ),
@@ -1407,6 +1418,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
             " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
         ),
+        "alert_state": (
+            "3c",
+            "the states of the alert rules, computed by the job alerts.evaluate from the hub's own figures and the"
+            " devices' samples (ADR-4754)",
+        ),
+        "alert_input": (
+            "3c",
+            "measured values the job alerts.evaluate keeps while a window of an alert rule reads them (ADR-4754)",
+        ),
         "list_total": (
             "3c",
             "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
@@ -1470,6 +1490,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "what a list shows of an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (pulls.shown, 20261229140500_pull_figures); derived from tables that keep their own history",
+        ),
+        "core_pull_wait": (
+            "3c",
+            "what the next step of an open pull request waits for now, replaced when the job openpulls.sweep sees"
+            " another wait (openpulls.wakes, 20261231071500_core_pull_order_limit); every order the guard made for it"
+            " is in core_pull_order with its step",
         ),
         "covered_pull_shown": (
             "3c",
@@ -1805,6 +1831,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
             " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
         ),
+        "rules_release": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per release of a pull request that changes"
+            " rules documents, which counts for its head alone (ADR-4767, personacts/rules.py)",
+        ),
         "core_default_head": (
             "kept",
             "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"
@@ -1946,14 +1977,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_hook_health": (
             "cursor",
             "one row per compared GitHub webhook, replaced by each pass of the ledger job: how far its list of"
-            " deliveries was compared, its walk, its lease and its open gap counts; what it compared stays in"
+            " deliveries was compared, its walk, its lease, its open gap counts and which hook signed it in GitHub's"
+            " three days (20261231181500_github_hook_signing); what it compared stays in"
             " gh_delivery_gap and github_delivery_raw (ADR-2032 S1, 20261222182000_github_delivery_ledger)",
         ),
         "gh_delivery_gap": (
             "kept",
             "never deleted; a gap is appended once and closed_at and closed_by set once (ADR-2032 S1,"
             " 20261222182000_github_delivery_ledger); asks, asked_at, ask_at and ask_pending are the redelivery's"
-            " cursor, every answer kept in gh_redelivery (ADR-2032 S1c, 20261223202833_github_delivery_redelivery)",
+            " cursor, every answer kept in gh_redelivery (ADR-2032 S1c, 20261223202833_github_delivery_redelivery);"
+            " reason changes at most once, with the closing, to that of a refusal"
+            " (20261231101500_github_delivery_gap_reason)",
         ),
         "gh_redelivery": (
             "kept",

@@ -1524,6 +1524,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["operation_id"],
     },
+    "measuring_run.standstill": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "not_planned",
+                        "not_published",
+                        "no_task",
+                        "no_device",
+                        "not_started",
+                        "not_placed",
+                        "vm_silent",
+                        "unknown",
+                    ],
+                }
+            ],
+            "told": [{"type": "boolean"}],
+        },
+        "required": ["reason", "told"],
+    },
+    "measuring_run.standstill_over": {"properties": {}, "required": []},
     "measuring_run.start": {"properties": {}, "required": []},
     "measuring_run.stop": {"properties": {}, "required": []},
     "measuring_setting.set": {
@@ -3246,6 +3268,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "pr_text",
                         "merge_criteria",
                         "protected_path",
+                        "rules_mixed",
+                        "rules_release",
                         "merge_method",
                         "approvals",
                         "named_checks",
@@ -3512,6 +3536,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
+            "head_sha": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "base_tip": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "base_round": [{"type": "integer", "minimum": 1, "maximum": 3}],
         },
         "required": ["event", "origin", "state", "reason", "attempts"],
     },
@@ -3630,6 +3657,31 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "outcome",
         ],
     },
+    "pr.rules_release": {
+        "properties": {
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "role": [{"type": "string", "enum": ["admin"]}],
+            "role_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+            ],
+            "agent_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["pull", "head", "role", "role_read_at", "agent_id", "session_id"],
+    },
     "pr.release_approval": {
         "properties": {
             "event": [
@@ -3709,7 +3761,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "step": [{"type": "string", "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task"]}],
+            "step": [
+                {
+                    "type": "string",
+                    "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task", "limit", "unheard"],
+                }
+            ],
+            "next_step": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
         },
         "required": ["pull_id", "number", "step"],
     },
@@ -3943,6 +4001,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.workflow_runs": {"properties": {}, "required": []},
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
+    "read.platform.alerts": {"properties": {}, "required": []},
     "read.platform.build_rules": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
     "read.platform.central_secrets": {"properties": {}, "required": []},

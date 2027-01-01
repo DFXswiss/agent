@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.rules_release.json",
+  "title": "audit detail pr.rules_release",
+  "description": "detail of audit rows with action pr.rules_release: an admin of a repository released exactly one pull request that changes rules documents alone (ADR-4767): pull and head name what was released, role and role_read_at the right GitHub gave the person's account in the repository and when the hub read it, agent_id and session_id the agent that passed the release on and the session it belongs to (null for the person's own browser, session_id also for an agent outside the platform). The person is the actor, the repository's row target_id (target_kind repo). Metadata only (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "pull": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "head": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "admin"
+      ]
+    },
+    "role_read_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "agent_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "pull",
+    "head",
+    "role",
+    "role_read_at",
+    "agent_id",
+    "session_id"
+  ],
+  "additionalProperties": false
+}
