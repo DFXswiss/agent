@@ -990,7 +990,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/pulls/{pull}/notes` | `records/routes.py:547` | head, task and workgroup of a note, text sealed | Row, Task |
 | `GET /orgs/{org}/merge-rules` | `automerge/routes.py:158` | rules, and the names of all coordinated repositories | Row |
 | `GET /orgs/{org}/pr-intents` | `merging/routes.py:328` | repository, number, head, planned step | Row |
-| `GET /orgs/{org}/release-reviews` | `release/routes.py:112` | releases with number, head and review state | Row, Task |
+| `GET /orgs/{org}/release-reviews` | `release/routes.py:128` | releases with number, head and review state | Row, Task |
 | `GET /orgs/{org}/measuring-runs` | `measuring/routes.py:137` | repository, head, number, list of measured ones, names of the rows that need a person | Row |
 | `GET /orgs/{org}/workflow-runs` | `workflowruns/routes.py:98` | workflows, runs, branches | Row |
 | `GET /orgs/{org}/workflow-run-requests/{request}` | `workflowruns/routes.py:85` | repository, workflow, branch, result | Row |
@@ -1073,6 +1073,7 @@ The routes of tasks, counters, attention and boards in this and the two tables a
 | `GET /me/tasks/counts` | `tasks/routes.py:965` | counts of tasks waiting for a merge | Count |
 | `GET /me/attention/summary` | `attention/routes.py:151` | the counts of all organizations | Count |
 | `GET /me/open-steps` | `attention/routes.py:165` | open steps with reasons | Task |
+| `GET /me/release-reviews` | `release/routes.py:141` | releases with number, head and review state | Row, Task |
 | `GET /me/audit` | `audit/routes.py:160` | own actions with repository and number | Row |
 | `GET /me/pr-involvement` | `contexts/routes.py:1250` | involvement across workgroups | Task |
 | `POST /me/pr-involvement` | `contexts/routes.py:1266` | the same page for more tags than an address carries, it writes nothing | Task |

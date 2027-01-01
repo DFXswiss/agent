@@ -1,6 +1,7 @@
 """The two review buttons of a release pull request `staging` -> `main` (docs/platform/pull-request-records.md, "How a
-release is recorded"): `view` answers `GET /v1/orgs/{org}/release-reviews`, `start` makes the new task of a
-`POST /v1/tasks` with `release_review` one review, in the task's transaction.
+release is recorded"): `view` answers `GET /v1/orgs/{org}/release-reviews`, `across` answers
+`GET /v1/me/release-reviews` for every organization of the person, and `start` makes the new task of a `POST /v1/tasks`
+with `release_review` one review, in the task's transaction.
 
 **The state of a review** is the one of exactly the pull request's present head. While the newest review of the type the
 pull request has at that head has no result, it is shown: running or unfinished. Else the finished review that decides
@@ -48,7 +49,9 @@ commit; the pull request, whose reader takes no such lock, has its row held (`_P
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import itertools
+import json
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -57,8 +60,11 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, append_audits
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.events.paging import CURSOR_MAX
+from agent_hub.events.routes import parse_count
 from agent_hub.features import Switches
 from agent_hub.merging import grants
 from agent_hub.orgs import rights
@@ -86,39 +92,61 @@ IDLE = timedelta(minutes=15)
 START_IN_MAX = 10
 """The most workgroups the answer names where the person may start one."""
 
-_PULL = (
-    "SELECT p.repo_id, r.full_name, p.number, p.state = 'open', p.head_sha,"
+PART_REVIEWS, PART_PLACES = "reviews", "places"
+PARTS = (PART_REVIEWS, PART_PLACES)
+"""The lists of `across`, each read on by itself."""
+PAGE_MAX = 10
+"""The most entries of a page of `across`, so the work of one answer is that of ten organizations."""
+
+_FACTS = (
+    "p.repo_id, r.full_name, p.number, p.state = 'open', p.head_sha,"
     " coalesce(b.head_sha, CASE WHEN p.mergeable_current THEN p.mergeable_base_sha END),"
     " coalesce(f.facts ->> 'fork' = 'false', false) OR coalesce(o.head_sha = p.head_sha, false)"
-    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s AND p.org_id = r.org_id"
+)
+_RELEASE = (
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s AND p.org_id = r.org_id"
     " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = p.base AND b.unlisted_at IS NULL"
     " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
-    " WHERE r.org_id = %(org)s AND r.full_name = lower(%(repo)s) AND r.unlisted_at IS NULL AND r.coordinated"
+    " WHERE r.full_name = lower(%(repo)s) AND r.unlisted_at IS NULL AND r.coordinated"
     " AND p.release AND p.head = 'staging' AND p.base = 'main' AND f.facts ->> 'fork' IS DISTINCT FROM 'true'"
 )
+_PULL = f"SELECT {_FACTS} FROM hub.core_repo r{_RELEASE} AND r.org_id = %(org)s"
 """The release pull request by the repository's name and its number (`core_repo_listed_name`,
 `core_pull_repo_id_number_key`) with the tip of its base and whether its head is known to be the repository's own; none
 for a fork's (module docstring)."""
 _PULL_HELD = _PULL + " FOR NO KEY UPDATE OF p"
+_MEMBER = " AND m.principal_id = %(person)s AND m.removed_seq IS NULL AND m.role IN ('admin', 'member')"
+"""The organizations of the person (`rights.ORG_MEMBER`)."""
+_KEPT = (
+    f"WITH kept AS MATERIALIZED (SELECT (p.state <> 'open')::int AS rank, r.org_id, {_FACTS}"
+    f" FROM hub.org_member m JOIN hub.core_repo r ON r.org_id = m.org_id{_RELEASE}{_MEMBER}),"
+    " page AS (SELECT * FROM kept WHERE (rank, org_id) > (%(rank)s, %(id)s) ORDER BY rank, org_id LIMIT %(limit)s)"
+    " SELECT counted.total, page.* FROM (SELECT count(*) AS total FROM kept) counted LEFT JOIN page ON true"
+    " ORDER BY page.rank, page.org_id"
+)
+"""`_PULL` in every organization of the person that keeps the release (`org_member_principal`, then the indexes of
+`_PULL` per organization): their number and a page behind the cursor, those where it is open first."""
 _COLUMNS = "v.task_id, v.wg_id, v.state, v.findings, v.record_id, v.head_sha, v.created_at, v.updated_at"
 _NEWEST = (
-    f"SELECT {_COLUMNS} FROM hub.release_review_run v WHERE v.repo_id = %(repo)s AND v.number = %(number)s"
+    f"SELECT {_COLUMNS} FROM hub.release_review_run v WHERE v.repo_id = q.repo AND v.number = q.number"
     " AND v.type = k.type AND {which} ORDER BY v.created_at DESC, v.task_id DESC LIMIT 1"
 )
 _RUNS = (
-    "SELECT h.*, e.*, d.* FROM unnest(%(types)s::text[]) WITH ORDINALITY AS k(type, place)"
-    f" LEFT JOIN LATERAL ({_NEWEST.format(which='v.head_sha = %(head)s')}) h ON true"
+    "SELECT h.*, e.*, d.* FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(heads)s::text[])"
+    " WITH ORDINALITY AS q(repo, number, head, line)"
+    " CROSS JOIN unnest(%(types)s::text[]) WITH ORDINALITY AS k(type, place)"
+    f" LEFT JOIN LATERAL ({_NEWEST.format(which='v.head_sha = q.head')}) h ON true"
     " LEFT JOIN LATERAL ("
-    + _NEWEST.format(which="v.head_sha <> %(head)s AND v.state IN ('passed', 'failed')")
-    + f") e ON true LEFT JOIN LATERAL (SELECT {_COLUMNS} FROM hub.release_review_run v WHERE v.repo_id = %(repo)s"
-    f" AND v.head_sha = %(head)s AND v.type = k.type AND {DECIDES}) d ON true ORDER BY k.place"
+    + _NEWEST.format(which="v.head_sha <> q.head AND v.state IN ('passed', 'failed')")
+    + f") e ON true LEFT JOIN LATERAL (SELECT {_COLUMNS} FROM hub.release_review_run v WHERE v.repo_id = q.repo"
+    f" AND v.head_sha = q.head AND v.type = k.type AND {DECIDES}) d ON true ORDER BY q.line, k.place"
 )
-"""Per type the pull request's newest review at the head and its newest finished one of another head
+"""Per pull request and type its newest review at the head and its newest finished one of another head
 (`release_review_run_newest`), and the finished one that decides for the commit, of any pull request
 (`release_review_run_head`)."""
 _ALIVE = (
-    "SELECT t.state, m.state,"
+    "SELECT t.id, t.state, m.state,"
     " EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = t.id AND c.state NOT IN ('stopped', 'failed')"
     " AND c.depth > 0 AND c.state NOT IN ('idle', 'suspended')),"
     " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = t.id AND o.state IN ('accepted', 'executing')"
@@ -127,25 +155,40 @@ _ALIVE = (
     " FROM hub.session_transition n WHERE n.session_id = s.id ORDER BY n.seq DESC LIMIT 1) x WHERE s.task_id = t.id),"
     " (SELECT max(o.finished_at) FROM hub.operation o WHERE o.task_id = t.id)"
     " FROM hub.task t LEFT JOIN LATERAL (SELECT s.state FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
-    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1) m ON true WHERE t.id = %s"
+    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1) m ON true WHERE t.id = ANY(%s::uuid[])"
 )
-"""What a review's task does now: its state, its newest main session's, whether a subagent works, whether an operation
-is open, and when a session changed and an operation finished last."""
-_START_IN = (
-    "SELECT w.id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id AND w.org_id = %(org)s"
+"""What the task of each running review does now: its state, its newest main session's, whether a subagent works,
+whether an operation is open, and when a session changed and an operation finished last."""
+_GRANTED = (
+    " FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
     " WHERE a.user_id = %(person)s AND a.access = 'write' AND a.revoked_seq IS NULL AND w.archived_seq IS NULL"
     " AND EXISTS (SELECT 1 FROM hub.merge_grant g WHERE g.wg_id = w.id AND g.person_id = %(person)s"
-    " AND g.repo = %(repo)s AND g.base = 'main' AND g.revoked_at IS NULL AND (g.until IS NULL OR g.until > %(now)s))"
-    " ORDER BY EXISTS (SELECT 1 FROM hub.deploy_target b WHERE b.id = %(bound)s AND b.wg_id = w.id"
-    " AND b.retired_at IS NULL) DESC,"
-    " EXISTS (SELECT 1 FROM hub.deploy_target d WHERE d.wg_id = w.id AND d.retired_at IS NULL) DESC, w.id"
-    " LIMIT %(limit)s"
+    " AND g.repo = lower(%(repo)s) AND g.base = 'main' AND g.revoked_at IS NULL"
+    " AND (g.until IS NULL OR g.until > %(now)s))"
 )
+_BOUND = "EXISTS (SELECT 1 FROM hub.deploy_target b WHERE b.id = %(bound)s AND b.wg_id = w.id AND b.retired_at IS NULL)"
+_TARGET = "EXISTS (SELECT 1 FROM hub.deploy_target d WHERE d.wg_id = w.id AND d.retired_at IS NULL)"
+_START_IN = f"SELECT w.id{_GRANTED} AND w.org_id = %(org)s ORDER BY {_BOUND} DESC, {_TARGET} DESC, w.id LIMIT %(limit)s"
 """The first workgroups the person may write and has a live grant in (`wg_access_user`, `merge_grant_open`): the write
 access before the limit, so a grant in a workgroup the person only reads takes no place. The one of the bound production
 target (`trust`, by its ID) comes first, because a release is approved nowhere else, then those with another live deploy
 target (`deploy_target_wg`): the limit never hides it behind grants that release nothing. `rights.can` stays the rule of
 who writes (`_start_in`)."""
+_PLACES = (
+    "WITH kept AS MATERIALIZED (SELECT r.org_id FROM hub.org_member m"
+    f" JOIN hub.core_repo r ON r.org_id = m.org_id{_RELEASE}{_MEMBER}),"
+    f" granted AS MATERIALIZED (SELECT w.org_id, w.id, CASE WHEN {_BOUND} THEN 0 WHEN {_TARGET} THEN 1 ELSE 2 END"
+    f" AS rank{_GRANTED} AND w.org_id IN (SELECT org_id FROM kept)),"
+    " page AS (SELECT id FROM granted WHERE (rank, id) > (%(rank)s, %(id)s) ORDER BY rank, id LIMIT %(limit)s),"
+    " named AS (SELECT g.*, row_number() OVER (PARTITION BY g.org_id ORDER BY g.rank, g.id) AS place FROM granted g)"
+    " SELECT counted.total, n.rank, n.id, n.org_id, n.id IN (SELECT id FROM page), n.org_id = ANY(%(orgs)s::uuid[])"
+    " AND n.place <= %(most)s FROM (SELECT count(*) AS total FROM granted) counted LEFT JOIN named n"
+    " ON n.id IN (SELECT id FROM page) OR (n.org_id = ANY(%(orgs)s::uuid[]) AND n.place <= %(most)s)"
+    " ORDER BY n.rank, n.id"
+)
+"""The workgroups of `_START_IN` in every organization of the person that keeps the release, in the same order over all
+of them: their number, a page behind the cursor, and the first `START_IN_MAX` of each organization of `orgs` (its
+`start_in`). The membership makes the write access of `wg_access` the right `rights.WG_WRITE`."""
 _ASKED = (
     "SELECT r.full_name, v.number, v.type, v.head_sha, v.base_sha, v.from_sha, v.builds_on"
     " FROM hub.release_review_run v JOIN hub.core_repo r ON r.id = v.repo_id WHERE v.task_id = %s"
@@ -222,9 +265,9 @@ def _pull(connection: Connection, org: UUID, repo: str, number: int, *, held: bo
     return None if row is None else _Pull(*row)
 
 
-def _why(connection: Connection, task: UUID, now: datetime) -> str | None:
-    """Why the running review of `task` is unfinished (module docstring); None while it is at work."""
-    row = connection.execute(_ALIVE, (task,)).fetchone()
+def _why(row: Sequence[Any] | None, now: datetime) -> str | None:
+    """Why a running review is unfinished whose task does `row` (`_ALIVE` without its ID; module docstring); None while
+    it is at work."""
     if row is None or row[0] == CLOSED:
         return TASK_CLOSED
     main, working, open_operation = row[1:4]
@@ -235,17 +278,30 @@ def _why(connection: Connection, task: UUID, now: datetime) -> str | None:
     return "session_idle" if rests and last is not None and last <= now - IDLE else None
 
 
-def _reviews(connection: Connection, pull: _Pull, now: datetime, types: Sequence[str] = TYPES) -> list[_Review]:
-    """The reviews of `types` of the pull request at its present head, in their order."""
-    params = {"types": list(types), "repo": pull.repo, "number": pull.number, "head": pull.head}
-    found = []
+def _reviews(
+    connection: Connection, pulls: Sequence[_Pull], now: datetime, types: Sequence[str] = TYPES
+) -> list[list[_Review]]:
+    """The reviews of `types` of each pull request at its present head, in their order: two statements however many
+    pull requests there are, the second only while a review runs."""
+    params = {
+        "types": list(types),
+        "repos": [pull.repo for pull in pulls],
+        "numbers": [pull.number for pull in pulls],
+        "heads": [pull.head for pull in pulls],
+    }
     width = len(_COLUMNS.split(", "))
-    for kind, row in zip(types, connection.execute(_RUNS, params).fetchall(), strict=True):
+    shown = []
+    for row in connection.execute(_RUNS, params).fetchall():
         parts = [row[at : at + width] for at in (0, width, 2 * width)]
         present, earlier, decides = (None if part[0] is None else _Row(*part) for part in parts)
         if present is None or present.state in (PASSED, FAILED):
             present = decides
-        why = _why(connection, present.task, now) if present is not None and present.state == RUNNING else None
+        shown.append((present, earlier))
+    running = [present.task for present, _earlier in shown if present is not None and present.state == RUNNING]
+    alive = {row[0]: row[1:] for row in connection.execute(_ALIVE, (running,)).fetchall()} if running else {}
+    found = []
+    for (pull, kind), (present, earlier) in zip(itertools.product(pulls, types), shown, strict=True):
+        why = _why(alive.get(present.task), now) if present is not None and present.state == RUNNING else None
         if present is None:
             state = NOT_STARTED if earlier is None else OUTDATED
         else:
@@ -253,7 +309,7 @@ def _reviews(connection: Connection, pull: _Pull, now: datetime, types: Sequence
         built = earlier if kind == SECURITY_REVIEW else None
         start = pull.base_sha if built is None else built.head
         found.append(_Review(kind, state, earlier if present is None else present, start, built, why))
-    return found
+    return [found[at : at + len(types)] for at in range(0, len(found), len(types))]
 
 
 def view(
@@ -267,10 +323,21 @@ def view(
     pull = _pull(connection, org, repo, number)
     if pull is None:
         raise HubError("not_found")
-    found = _reviews(connection, pull, now)
+    [found] = _reviews(connection, [pull], now)
+    readable = _readable(connection, user, found)
+    return _answer(pull, found, _start_in(connection, org, user, pull.full_name, now), readable, switches)
+
+
+def _readable(connection: Connection, user: UUID, found: Iterable[_Review]) -> dict[UUID, UUID]:
+    """Of the workgroups of the reviews those the user reads."""
     named = list({row.wg for item in found for row in (item.shown, item.builds_on) if row is not None})
-    readable = rights.readable_wgs(connection, user, named) if named else {}
-    start_in = _start_in(connection, org, user, pull.full_name, now)
+    return rights.readable_wgs(connection, user, named) if named else {}
+
+
+def _answer(
+    pull: _Pull, found: Sequence[_Review], start_in: list[str], readable: dict[UUID, UUID], switches: Switches
+) -> dict[str, Any]:
+    """What `view` answers of one organization."""
     startable = pull.open and pull.own and pull.base_sha is not None and kinds.stored(switches, "release")
     return {
         "repo": pull.full_name,
@@ -283,18 +350,120 @@ def view(
     }
 
 
-def _start_in(connection: Connection, org: UUID, user: UUID, repo: str, now: datetime) -> list[str]:
+def _granted(user: UUID, repo: str, now: datetime) -> dict[str, Any]:
+    """The parameters of the person's live grants (`_GRANTED`, `_BOUND`)."""
     bound = trust.current()
-    params = {
-        "org": org,
-        "person": user,
-        "repo": repo,
-        "now": now,
-        "bound": None if bound is None else bound.target,
-        "limit": START_IN_MAX,
-    }
+    return {"person": user, "repo": repo, "now": now, "bound": None if bound is None else bound.target}
+
+
+def _start_in(connection: Connection, org: UUID, user: UUID, repo: str, now: datetime) -> list[str]:
+    params = {**_granted(user, repo, now), "org": org, "limit": START_IN_MAX}
     rows = connection.execute(_START_IN, params).fetchall()
     return [str(wg) for (wg,) in rows if rights.can(connection, user, rights.WG_WRITE, wg_id=wg)]
+
+
+Key = tuple[int, UUID]
+"""The place of an entry in a list of `across`: its rank, then the ID of its organization or workgroup."""
+START: Key = (-1, UUID(int=0))
+"""Before every entry."""
+
+
+@dataclass(frozen=True)
+class Page:
+    """What a request of `across` asks: both lists from their beginning (`part` None), or a page of one behind
+    `after`."""
+
+    limit: int = PAGE_MAX
+    part: str | None = None
+    after: Key = START
+
+
+def _cursor(key: Key) -> str:
+    return b64u_encode(canonical({"id": str(key[1]), "rank": key[0]}))
+
+
+def _key(text: str) -> Key:
+    try:
+        if len(text) > CURSOR_MAX:
+            raise ValueError("not a cursor")
+        data = json.loads(b64u_decode(text))
+        key = int(data["rank"]), UUID(data["id"])
+        if not 0 <= key[0] <= 2 or _cursor(key) != text:
+            raise ValueError("not a cursor")
+    except (CryptoError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+    return key
+
+
+def asked_page(part: str | None, before: str | None, limit: str | None) -> Page:
+    """What the parameters of `GET /v1/me/release-reviews` ask for; `400 request_invalid` for a malformed one and for a
+    cursor without its list."""
+    if (part is None and before is not None) or (part is not None and part not in PARTS):
+        raise HubError("request_invalid", detail={"pointers": ["/part"]})
+    if limit is not None and len(limit) > len(str(PAGE_MAX)):  # Python does not convert thousands of digits
+        raise HubError("request_invalid")
+    return Page(parse_count(limit, PAGE_MAX, 1, PAGE_MAX), part, START if before is None else _key(before))
+
+
+def _cut(rows: Sequence[Any], limit: int) -> tuple[Sequence[Any], str | None]:
+    """The page of `limit` rows `(total, rank, id, ...)` and the cursor of the next one, None at the end."""
+    page = rows[:limit]
+    return page, _cursor((page[-1][1], page[-1][2])) if len(rows) > limit else None
+
+
+def across(
+    connection: Connection, user: UUID, *, repo: str, number: int, page: Page, now: datetime, switches: Switches
+) -> dict[str, Any]:
+    """The answer of `GET /v1/me/release-reviews`: what `view` answers in every organization of the person that keeps
+    the release pull request, each with its `org_id`, those where it is open first and then by ID, and the workgroups
+    of the person's live grants in all of them (`_PLACES`); each list at most `page.limit` entries with its total and
+    the cursor of its next page. With `page.part` a page of that list alone. An organization that keeps no such release
+    is no entry, and none at all answers empty lists.
+
+    The rights are those of `view`: only organizations the person is a member of, and a task and a record only where
+    they read its workgroup. At most five statements however many organizations and workgroups there are (one more per
+    workgroup of a review the person's own access does not open, `rights.readable_wgs`): the organizations, the
+    reviews, their running tasks, the workgroups that may be read, and the grants."""
+    asks = {"person": user, "repo": repo, "number": number, "limit": page.limit + 1}
+    rows: Sequence[Any] = []
+    total = 0
+    if page.part != PART_PLACES:
+        rank, org = page.after
+        rows = connection.execute(_KEPT, {**asks, "rank": rank, "id": org}).fetchall()
+        total, rows = rows[0][0], [row for row in rows if row[1] is not None]
+    kept, next_reviews = _cut(rows, page.limit)
+    pulls = [_Pull(*row[3:]) for row in kept]
+    orgs = [row[2] for row in kept]
+    found = _reviews(connection, pulls, now) if pulls else []
+    readable = _readable(connection, user, itertools.chain.from_iterable(found))
+    granted: Sequence[Any] = []
+    if total or page.part == PART_PLACES:
+        rank, wg = page.after if page.part == PART_PLACES else START
+        asks |= {"rank": rank, "id": wg, "orgs": orgs, "most": START_IN_MAX}
+        granted = connection.execute(_PLACES, {**asks, **_granted(user, repo, now)}).fetchall()
+    start_in: dict[UUID, list[str]] = {org: [] for org in orgs}
+    for _total, _rank, wg, org, _paged, starts in granted:
+        if starts:
+            start_in[org].append(str(wg))
+    reviews = [
+        {"org_id": str(org), **_answer(pull, items, start_in[org], readable, switches)}
+        for org, pull, items in zip(orgs, pulls, found, strict=True)
+    ]
+    if page.part == PART_REVIEWS:
+        return {"part": PART_REVIEWS, "reviews": reviews, "total": total, "next_before": next_reviews}
+    listed, next_places = _cut([row for row in granted if row[4]], page.limit)
+    places = [{"org_id": str(row[3]), "wg_id": str(row[2])} for row in listed]
+    places_total = granted[0][0] if granted else 0
+    if page.part == PART_PLACES:
+        return {"part": PART_PLACES, "places": places, "total": places_total, "next_before": next_places}
+    return {
+        "reviews": reviews,
+        "reviews_total": total,
+        "reviews_next_before": next_reviews,
+        "places": places,
+        "places_total": places_total,
+        "places_next_before": next_places,
+    }
 
 
 def _json(review: _Review, *, readable: dict[UUID, UUID], startable: bool, starts: bool) -> dict[str, Any]:
@@ -360,7 +529,7 @@ def start(
     pull = _pull(connection, org, asked.repo, asked.number, held=True)
     if pull is None or not pull.open or not pull.own:
         raise _refuse("not_open")
-    [review] = _reviews(connection, pull, now, (asked.type,))
+    [[review]] = _reviews(connection, [pull], now, (asked.type,))
     built = None if review.builds_on is None else review.builds_on.task
     facts = Asked(pull.full_name, pull.number, asked.type, pull.head, pull.base_sha or "", review.from_sha or "", built)
     if asked.head_sha != pull.head:

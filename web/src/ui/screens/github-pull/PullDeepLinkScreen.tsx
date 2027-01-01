@@ -18,10 +18,10 @@
 //   the person may approve it (`release/ReleaseSection.tsx`, ADR-1821), whether a task links it or not: the first
 //   `OVERVIEW_LIMIT`, then "Show all" to the sub-page with `?list=release` (`AllReleases`).
 // - For an open release pull request `staging` -> `main` the states of its release review and security review with their
-//   start (`release/ReleaseReviews.tsx`), also when no task links it. One read per organization of the user asks for
-//   them, and its answer names the workgroups of the person's grants for the release action; on every other pull request
-//   the hub answers `404`, and nothing of it is shown. The first `OVERVIEW_LIMIT` organizations that keep the release,
-//   then "Show all" to the sub-page with `?list=reviews` (`release/ReleaseReviewsAll.tsx`).
+//   start (`release/ReleaseReviews.tsx`), also when no task links it. One read asks for them over every organization of
+//   the user and names the workgroups of the person's grants for the release action; on every other pull request it finds
+//   nothing, and nothing of it is shown. The first `OVERVIEW_LIMIT` organizations that keep the release, then "Show all"
+//   with their total to the sub-page with `?list=reviews` (`release/ReleaseReviewsAll.tsx`).
 // - Per organization that links it, what the platform's records say of it - the stored decision once served, the
 //   reviews of its head, its tasks with their to-dos, the other records and the earlier heads (`records/
 //   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
@@ -68,11 +68,14 @@ import {
 } from '../../../core/pulls/deeplink';
 import { everythingQuery } from '../../../core/pulls/filters';
 import type { PullBranches } from '../../../core/records/api';
+import type { GrantPlace } from '../../../core/release/reviews';
 import { CARD, CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
+import { asGiven, byText, useWholeList } from '../../calm/orders';
 import { useQueryParam } from '../../calm/useQuery';
+import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { ciStartOn, mergeRequestsOn } from '../../../core/work/features';
 import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
@@ -82,9 +85,10 @@ import { MergeRequestSection } from '../../merges/MergeRequestSection';
 import { PassedAll } from '../../personacts/PassedAll';
 import { PersonActs } from '../../personacts/PersonActs';
 import { useOwnPlaces } from '../../personacts/useOwnPlaces';
-import { type GrantPlace, ReleaseReviews, useGrantPlaces, useOrgIds } from '../../release/ReleaseReviews';
+import { type Granted, ReleaseReviews } from '../../release/ReleaseReviews';
 import { ReleaseReviewsAll } from '../../release/ReleaseReviewsAll';
 import {
+  placesTotal,
   RELEASE_LIST,
   REVIEWS_LIST,
   type ReleasePlace,
@@ -93,6 +97,7 @@ import {
   ReleaseSections,
   useReleasePlaces,
 } from '../../release/ReleaseSection';
+import { useOrgIds, useRelease } from '../../release/useRelease';
 import { PullNotes } from '../../records/PullNotes';
 import { PullRecords } from '../../records/PullRecords';
 import { BlockersAll, FindingsAll, RecordsAll } from '../../records/RecordLists';
@@ -361,7 +366,7 @@ function Found({
   const { t, locale } = useI18n();
   const { hits, tasks } = found;
   const [branches, setBranches] = useState<PullBranches | null>(null);
-  const [granted, setGranted] = useState<readonly GrantPlace[] | null>(null);
+  const [granted, setGranted] = useState<Granted | null>(null);
   const [own, setOwn] = useState<readonly GrantPlace[]>([]);
   return (
     <>
@@ -579,25 +584,38 @@ function usePlaceTexts(places: readonly ReleasePlace[]): ReadonlyMap<string, str
 }
 
 /** The sub-page of every workgroup of the release action in the shared sub-page shell: in the order of the overview, or
- *  by name. Only the rows in the window ask for their grant. It lists nothing until the grants and the workgroups of the
- *  person's own act are read, and says that there is none only when no such read failed. */
+ *  by name. The workgroups of the grants come ten at a time while scrolling; the names are sealed for the hub, so the
+ *  order by name and the search read every further page first. Only the rows in the window ask for their grant. It lists
+ *  nothing until the grants and the workgroups of the person's own act are read, and says that there is none only when
+ *  no such read failed. */
 function AllReleases({ pull }: { readonly pull: PullRef }) {
-  const { t } = useI18n();
-  const grants = useGrantPlaces(pull);
+  const { t, locale } = useI18n();
+  const grants = useRelease(pull, 'places');
   const own = useOwnPlaces(pull, useOrgIds());
-  const loaded = grants.places !== null && own.places !== null;
-  // the warning names no number: the page counts nothing itself (KONZEPT E-101)
-  const failed = grants.failed.length > 0 || own.failed.length > 0;
-  const places = useReleasePlaces(pull, loaded ? grants.places : null, own.places ?? NO_PLACES);
+  const granted = grants.last?.places;
+  const ownPlaces = own.places ?? NO_PLACES;
+  const loaded = grants.done && own.places !== null;
+  const places = useReleasePlaces(pull, loaded ? (granted?.rows ?? NO_PLACES) : null, ownPlaces);
   const texts = usePlaceTexts(places);
   const text = useCallback((place: ReleasePlace) => texts.get(releasePlaceKey(place))!, [texts]);
   const sorts = useMemo<readonly SortDef<ReleasePlace>[]>(
     () => [
-      { id: 'grant', label: t('pulls.deeplink.release.sort.grant'), compare: () => 0 },
-      { id: 'name', label: t('pulls.deeplink.release.sort.name'), compare: (a, b) => text(a).localeCompare(text(b)) },
+      { id: 'grant', label: t('pulls.deeplink.release.sort.grant'), compare: asGiven },
+      { id: 'name', label: t('pulls.deeplink.release.sort.name'), compare: byText(text, locale) },
     ],
-    [t, text],
+    [t, text, locale],
   );
+  const query = useQueryParam(SEARCH_KEY)[0].trim();
+  const [sort] = useQueryParam(SORT_KEY);
+  // nothing of the grants is read on where the page lists none of them
+  const paging = { ...grants.more, hasMore: places.length > 0 && grants.more.hasMore };
+  const searching = query !== '';
+  useWholeList(sorts, paging, searching);
+  // the search says nothing of a list that is not whole
+  const waits = searching && paging.hasMore;
+  // the warning names no number: the page counts nothing itself (KONZEPT E-101)
+  const failed = (grants.done && grants.answer === null) || own.failed.length > 0 || (waits && paging.failed);
+  const total = placesTotal({ places: granted?.rows ?? NO_PLACES, total: granted?.total ?? 0 }, ownPlaces);
   const name = pullLabel(pull);
   return (
     <FullListPage<ReleasePlace>
@@ -611,7 +629,20 @@ function AllReleases({ pull }: { readonly pull: PullRef }) {
       searchLabel={t('pulls.deeplink.release.search')}
       searchPlaceholder={t('pulls.deeplink.release.search')}
       sorts={sorts}
-      ready={loaded && (places.length > 0 || !failed)}
+      byHub={{
+        searched: true,
+        narrowed: searching,
+        asked: JSON.stringify([query, sort]),
+        resting: false,
+        // a list that may miss an organization has no total
+        total: failed ? null : total,
+        exact: true,
+      }}
+      ready={loaded && !waits && (places.length > 0 || !failed)}
+      hasMore={paging.hasMore}
+      loading={paging.loading}
+      failed={paging.failed}
+      onLoadMore={paging.loadMore}
       testId="release.all"
       intro={
         loaded &&
@@ -626,9 +657,9 @@ function AllReleases({ pull }: { readonly pull: PullRef }) {
           <p
             className="text-sm text-gray-700"
             data-testid="release.all.empty"
-            data-status={loaded ? 'ready' : 'loading'}
+            data-status={loaded && !waits ? 'ready' : 'loading'}
           >
-            {t(loaded ? 'pulls.deeplink.release.empty' : 'pulls.deeplink.loading')}
+            {t(loaded && !waits ? 'pulls.deeplink.release.empty' : 'pulls.deeplink.loading')}
           </p>
         )
       }

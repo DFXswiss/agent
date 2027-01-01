@@ -1675,6 +1675,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     the one of the bound production target comes first in `start_in`, because a release is approved nowhere else, then those with another live deploy target; the hub's own rows only, nothing asks GitHub; read log `read.org.release_reviews`;
     `can_start` is false while the hub does not know that the head is the repository's own: neither its kept facts say so nor is the head the kept tip of `staging`;
     `404 not_found` for a repository that is no listed and coordinated core repository of the organization and for any other pull request, also one the kept facts call a fork's
+- Endpoint: `GET /v1/me/release-reviews?repo&number&part&before&limit` **(new, contracts/changes/LISTS-RELEASE-REVIEWS.md)**
+  - Right: user
+  - Request → Response: → `{reviews,reviews_total,reviews_next_before,places,places_total,places_next_before}`: the same read over every organization of the caller, with the rights it has in each;
+    `reviews` holds per organization that keeps the release that answer with `org_id`, those where the pull request is open first, then by ID;
+    `places` holds the workgroups of the caller's live grants in all of these organizations as `{org_id,wg_id}`, in the order of `start_in`;
+    each list with its total, at most `limit` entries (1 to 10, default 10); `part` (`reviews` or `places`) answers a page of that list alone as `{part,<part>,total,next_before}`, continued with `before`;
+    no organization keeps the release: empty lists with total 0; read log `read.me.release_reviews`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task

@@ -352,6 +352,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.me.pr_involvement',
   'read.me.push_subscriptions',
   'read.me.quotas',
+  'read.me.release_reviews',
   'read.me.step_confirmations',
   'read.me.subscriptions',
   'read.me.subscriptions.summary',

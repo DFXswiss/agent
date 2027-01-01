@@ -1923,7 +1923,9 @@
    "MAX_WRITES": "retry"
   },
   "src/agent_hub/release/review_page.py": {
-   "START_IN_MAX": "answer"
+   "PAGE_MAX": "page",
+   "START_IN_MAX": "answer",
+   "limit": "page"
   },
   "src/agent_hub/release/text.py": {
    "MAX_BYTES": "size",
@@ -4829,6 +4831,11 @@
   "contracts/api/me-recovery-begin.response.json": {
    "/properties/options/properties/allowCredentials/maxItems": "answer"
   },
+  "contracts/api/me-release-reviews.response.json": {
+   "/$defs/places/maxItems": "page",
+   "/$defs/reviews/items/properties/number/maximum": "integer",
+   "/$defs/reviews/maxItems": "page"
+  },
   "contracts/api/me-step-confirmations-search.request.json": {
    "/properties/limit/maximum": "page"
   },
@@ -5462,10 +5469,10 @@
    "/properties/branches/anyOf/0/maxItems": "setting"
   },
   "contracts/api/org-release-reviews.response.json": {
-   "/properties/number/maximum": "integer",
-   "/properties/reviews/items/properties/findings/anyOf/0/maximum": "integer",
-   "/properties/reviews/maxItems": "answer",
-   "/properties/start_in/maxItems": "answer"
+   "/$defs/reviews/items/properties/findings/anyOf/0/maximum": "integer",
+   "/$defs/reviews/maxItems": "answer",
+   "/$defs/start_in/maxItems": "answer",
+   "/properties/number/maximum": "integer"
   },
   "contracts/api/org-repairs.response.json": {
    "/properties/repairs/maxItems": "page"

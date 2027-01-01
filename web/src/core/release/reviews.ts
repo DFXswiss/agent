@@ -1,7 +1,8 @@
-// The two reviews of a release pull request `staging` -> `main` as the hub states them: `GET /v1/orgs/{org}/
-// release-reviews?repo=&number=` (members of the organization). The hub derives each state for exactly the present head
-// and decides who may start a review; the page shows its answer and counts nothing. `404` says that the pull request is
-// no release the organization keeps: the page then shows nothing. An answer of another form is refused as a whole
+// The two reviews of a release pull request `staging` -> `main` as the hub states them for every organization of the
+// person that keeps it, and the workgroups of the person's live grants for it: `GET /v1/me/release-reviews?repo=&number=`,
+// each list ten at a time with its total. The hub derives each state for exactly the present head and decides who may
+// start a review; the page shows its answer and counts nothing. Two empty lists say that the pull request is no release
+// an organization of the person keeps: the page then shows nothing. An answer of another form is refused as a whole
 // (`unavailable`), never shown in part. `reviewStart.ts` starts a review; `loadReport` finds the link to its report.
 //
 // No clear field of the hub names a report: the sealed text of the release record does, in one line `Report: <URL>`
@@ -9,6 +10,7 @@
 // the task's workgroup (`records/sealed.ts`); without access, without the line, or with a URL outside GitHub there is
 // no link.
 import { HubError } from '../net/signedFetch';
+import { appendRows, countedTotal, type ListPage, PREVIEW } from '../org/pages';
 import { readRecord } from '../records/api';
 import { isSha, isTime, isUuid, MAX_RELEASE_FINDINGS, RELEASE_TYPES, type ReleaseType } from '../records/model';
 import { readReleaseTexts, type TextContext } from '../records/sealed';
@@ -88,24 +90,99 @@ function isReviews(value: unknown, ref: PullRef): value is ReleaseReviews {
   );
 }
 
-/** The reviews of the pull request `ref` as the hub states them for `org`, in the order of `RELEASE_TYPES`; null for a
- *  pull request that is no release the organization keeps (`404`). */
-export async function loadReviews(
+/** The reviews of one organization that keeps the release. */
+export interface OrgReviews extends ReleaseReviews {
+  readonly org_id: string;
+}
+
+/** A workgroup where the person holds a live release grant for the release. */
+export interface GrantPlace {
+  readonly org: string;
+  readonly wg: string;
+}
+
+/** The organizations that keep the release with their reviews, those where it is open first, and the workgroups of the
+ *  person's grants, the one of the production target first: each as far as it is read, with the hub's total. */
+export interface ReleaseAnswer {
+  readonly reviews: ListPage<OrgReviews>;
+  readonly places: ListPage<GrantPlace>;
+}
+export type ReleasePart = keyof ReleaseAnswer;
+
+const none = { rows: [], nextBefore: null, truncated: false, total: 0 };
+export const NO_RELEASE: ReleaseAnswer = { reviews: none, places: none };
+
+const unavailable = (): HubError => new HubError('unavailable', 200);
+
+/** One page of a list of the answer `body`, whose fields for it start with `prefix`; each row through `row`, which
+ *  answers null for another form. */
+function pageOf<T>(body: unknown, key: ReleasePart, prefix: string, row: (value: unknown) => T | null): ListPage<T> {
+  const given = isRecord(body) ? body : {};
+  const [list, next, total] = [given[key], given[`${prefix}next_before`], countedTotal(given[`${prefix}total`])];
+  if (!Array.isArray(list) || total === null || !(next === null || typeof next === 'string')) throw unavailable();
+  const rows = list.map((value: unknown) => {
+    const found = row(value);
+    if (found === null) throw unavailable();
+    return found;
+  });
+  return { rows, nextBefore: next, truncated: false, total };
+}
+
+const reviewsPage = (body: unknown, prefix: string, ref: PullRef): ListPage<OrgReviews> =>
+  pageOf(body, 'reviews', prefix, (value) => {
+    if (!isRecord(value) || !isUuid(value.org_id) || !isReviews(value, ref)) return null;
+    const { reviews } = value;
+    // in the order of `RELEASE_TYPES`
+    const ordered = RELEASE_TYPES.map((type) => reviews.find((review) => review.type === type)!);
+    return { ...value, org_id: value.org_id, reviews: ordered };
+  });
+
+const placesPage = (body: unknown, prefix: string): ListPage<GrantPlace> =>
+  pageOf(body, 'places', prefix, (value) =>
+    isRecord(value) && isUuid(value.org_id) && isUuid(value.wg_id) ? { org: value.org_id, wg: value.wg_id } : null,
+  );
+
+const ask = (context: Pick<TextContext, 'client'>, ref: PullRef, more: Readonly<Record<string, string>> = {}) => {
+  const query = new URLSearchParams({ repo: ref.repo, number: String(ref.number), limit: String(PREVIEW), ...more });
+  return context.client.request('GET', `/v1/me/release-reviews?${query.toString()}`);
+};
+
+/** `loaded` with its next page behind it. */
+const joined = <T>(loaded: ListPage<T>, next: ListPage<T>, id: (row: T) => string): ListPage<T> => ({
+  ...next,
+  rows: appendRows(loaded.rows, next.rows, id),
+});
+
+/** `answer` with the next page of its list `part`. */
+export async function loadFurther(
   context: Pick<TextContext, 'client'>,
-  org: string,
   ref: PullRef,
-): Promise<ReleaseReviews | null> {
-  const query = new URLSearchParams({ repo: ref.repo, number: String(ref.number) }).toString();
-  let answer: unknown;
-  try {
-    answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/release-reviews?${query}`);
-  } catch (error) {
-    if (error instanceof HubError && error.status === 404) return null;
-    throw error;
-  }
-  if (!isReviews(answer, ref)) throw new HubError('unavailable', 200);
-  const { reviews } = answer;
-  return { ...answer, reviews: RELEASE_TYPES.map((type) => reviews.find((review) => review.type === type)!) };
+  answer: ReleaseAnswer,
+  part: ReleasePart,
+): Promise<ReleaseAnswer> {
+  const before = answer[part].nextBefore;
+  if (before === null) return answer;
+  const body = await ask(context, ref, { part, before });
+  return part === 'reviews'
+    ? { ...answer, reviews: joined(answer.reviews, reviewsPage(body, '', ref), (row) => row.org_id) }
+    : { ...answer, places: joined(answer.places, placesPage(body, ''), (row) => `${row.org} ${row.wg}`) };
+}
+
+/** The release pull request `ref` over every organization of the person; of the list `part` its first `pages` pages. */
+export async function loadRelease(
+  context: Pick<TextContext, 'client'>,
+  ref: PullRef,
+  part: ReleasePart = 'reviews',
+  pages = 1,
+): Promise<ReleaseAnswer> {
+  const body = await ask(context, ref);
+  let answer: ReleaseAnswer = {
+    reviews: reviewsPage(body, 'reviews_', ref),
+    places: placesPage(body, 'places_'),
+  };
+  for (let read = 1; read < pages && answer[part].nextBefore !== null; read += 1)
+    answer = await loadFurther(context, ref, answer, part);
+  return answer;
 }
 
 /** The first URL prefix a report may have: a report is filed in a repository on GitHub. */
