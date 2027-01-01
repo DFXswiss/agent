@@ -18,6 +18,10 @@ HUB = REPO_ROOT / "src" / "agent_hub"
 WEB = REPO_ROOT / "web" / "src"
 TABLES = re.compile(r"\bhub\.(?:passkey|browser_session)\b")
 REVIEWED = {
+    "agents/passkeys.py": (
+        "excludes the person's passkeys and refuses their credential IDs for an agent's own passkey (ADR-5003): an agent"
+        " account has none to exclude"
+    ),
     "agents/store.py": "has_passkey: the one test 'account of a person or of an agent alone'; the gesture session",
     "auth/approval_keys.py": (
         "the active approval keys of a release, sign-in passkeys among them: only a person in the browser approves, an"
@@ -34,6 +38,10 @@ REVIEWED = {
     "auth/recovery.py": "excludes the active passkeys from new options (an empty list for an agent account)",
     "auth/register.py": "inserts the passkey of a person's registration",
     "auth/sessions.py": "ends a browser session (an agent ends its access with agents revoke)",
+    "me/bundle_stage.py": (
+        "locks the person's passkey whose key bundle an agent stages (ADR-5003): an agent account has no such slot and"
+        " writes its recovery slot directly"
+    ),
     "me/passkeys.py": "pages of the caller's own passkeys (an agent account has none: an empty list, total 0)",
     "me/recovery_code.py": "the browser's proof for a code replacement; an agent's signed request is its own proof",
     "me/routes.py": "lists the passkeys in GET /v1/me (an empty list for an agent account)",

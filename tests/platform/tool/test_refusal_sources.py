@@ -69,7 +69,6 @@ ALLOWED: dict[str, dict[str, tuple[int, str]]] = {
             1,
             "raised once every other record was tried; a record that is gone needs nothing",
         ),
-        "mergeafter.shown": (1, "only reads: it gives `of_pull` no setting to write"),
         "ownlogins.into_others": (1, "stored with an address still due, which is raised after the others"),
         "pairing.Pairing._claim": (1, "kept in `failure`, which the wait for the browser raises"),
         "ptyrelay.Relay._in": (1, "what a person types into a terminal passes on unchanged; no effect at the hub"),
