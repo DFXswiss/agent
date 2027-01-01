@@ -9,7 +9,7 @@ condition (`agent_hub.pulls.review_source.held_by`), in every read, count and fi
 
 - `summary`: per listed repository of the organization its facts, its reader state with its details, its listed
   branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6: as the job of the verdicts
-  stored it, `agent_hub.pulls.redbranch.store.block`) and the counts of its open pull requests: `open` (the counted ones),
+  stored it, `redbranch.store.block`) and the counts of its open pull requests: `open` (the counted ones),
   `draft`, `conflict`, `red`, `merge_ready`, `superseded` among the counted ones by class, `release` (the open release
   pull requests, never counted) and `open_issues`; the totals over the repositories and the number of blocked
   repositories. With a `Choice` (contracts/changes/LISTS-REPOSITORIES.md) the

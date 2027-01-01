@@ -134,8 +134,8 @@ class Cause:
 
 @dataclass(frozen=True)
 class Episode:
-    """One open red phase of a branch, with its open causes, the oldest first; `checks_total` is the stored number of its
-    checks."""
+    """One open red phase of a branch, with its open causes, the oldest first; `checks_total` is the stored number of
+    its checks."""
 
     id: UUID
     org_id: UUID
@@ -255,9 +255,8 @@ UNSETTLED: LiteralString = (
     " AND (%(repos)s::uuid[] IS NULL OR r.id = ANY(%(repos)s::uuid[])) AND r.blocked <> " + _BLOCKED + " ORDER BY r.id"
 )
 BLOCK: LiteralString = (
-    "UPDATE hub.core_repo r SET blocked = NOT r.blocked WHERE r.id = %(repo)s AND r.unlisted_at IS NULL AND r.blocked <> "
-    + _BLOCKED
-    + " RETURNING r.org_id"
+    "UPDATE hub.core_repo r SET blocked = NOT r.blocked"
+    " WHERE r.id = %(repo)s AND r.unlisted_at IS NULL AND r.blocked <> " + _BLOCKED + " RETURNING r.org_id"
 )
 
 

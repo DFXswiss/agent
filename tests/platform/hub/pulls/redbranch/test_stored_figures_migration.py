@@ -1,5 +1,5 @@
-"""MIG-01 for migration 20270101073000_core_branch_stored_figures (KONZEPT E-101): it applies on the previous schema with
-data and gives every stored red phase, cause and repository the figure a request worked out before."""
+"""MIG-01 for migration 20270101073000_core_branch_stored_figures (KONZEPT E-101): it applies on the previous schema
+with data and gives every stored red phase, cause and repository the figure a request worked out before."""
 
 from __future__ import annotations
 
@@ -54,8 +54,8 @@ def _estate(writer: psycopg.Connection[Any]) -> UUID:
     for kind, pulls in (("code", [7, 8, 9]), ("infrastructure", []), ("unclear", None)):
         writer.execute(
             "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
-            " last_good_sha, unjudged, pulls, pulls_unnamed) VALUES (%s, %s, %s, %s, 'failed_check', %s, '[]', 0, %s, 0,"
-            " %s, 0)",
+            " last_good_sha, unjudged, pulls, pulls_unnamed)"
+            " VALUES (%s, %s, %s, %s, 'failed_check', %s, '[]', 0, %s, 0, %s, 0)",
             (uuid7(), ORG, red, kind, AT, "b" * 40, pulls),
         )
     return red

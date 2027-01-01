@@ -160,6 +160,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         "pulls",
         # the count of the heads there whose pull request the hub does not know, beside those numbers: it names none
         "pulls_unnamed",
+        # how many those numbers are, kept beside them: it names none (migration
+        # 20270101073000_core_branch_stored_figures)
+        "pulls_total",
         # the index of the acts of a person on GitHub by their pull request, of a listed core repository, whose pull
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)

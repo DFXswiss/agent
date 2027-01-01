@@ -1328,7 +1328,9 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     expect(cause).toHaveTextContent('Infrastructure – a run never ended, since');
     expect(at('repos.verdict.cause.since')).toBe(Date.parse(code!.since));
     expect(screen.queryAllByTestId('repos.evidence')).toEqual([]);
-    expect(screen.getByTestId('repos.evidence.empty')).toHaveTextContent('The branch is red, but the hub names no check');
+    expect(screen.getByTestId('repos.evidence.empty')).toHaveTextContent(
+      'The branch is red, but the hub names no check',
+    );
     first.unmount();
     // also without an open cause the page says that the branch is red and since when
     causes = [];
@@ -1342,14 +1344,12 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     const both = [...branches([rows, code]).slice(0, 1), { ...staging, light: develop!.light }, main];
     serveSummary(t, () => summary([summaryRepo({ branches: both })]));
     const seen = () =>
-      screen
-        .queryAllByTestId('repos.verdict')
-        .map((found) => [
-          found.dataset.branch,
-          ...within(found)
-            .queryAllByTestId('repos.verdict.cause')
-            .map((cause) => cause.dataset.kind),
-        ]);
+      screen.queryAllByTestId('repos.verdict').map((found) => [
+        found.dataset.branch,
+        ...within(found)
+          .queryAllByTestId('repos.verdict.cause')
+          .map((cause) => cause.dataset.kind),
+      ]);
     for (const [query, expected] of [
       [
         '',
