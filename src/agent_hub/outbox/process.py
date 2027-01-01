@@ -59,14 +59,17 @@ to the first part of the push (rule 2); the route calls it again for the next pa
 2c. **No wait for the audit lock behind a shared row.** An item of a part without events may write the limit of an
    access, which other pushes write behind the audit lock (rule 2a). Before an item that may take that lock (`audits`)
    and before a rejection such a part takes the lock without waiting (`behind_shared_row`), which also succeeds when an
-   earlier item took it. While another transaction holds it, the part is rolled back and runs again with the lock before
-   its first item (`AuditFirst`, `audited`), unless another push stored its items meanwhile and only events are left
-   (rule 2b). It happens only when a limit was written, so a part of measurements alone takes no lock of the hub.
+   earlier item took it; so it does before it books a rejection that stood before the item with the limit. While
+   another transaction holds the lock, the part is rolled back and runs again with it before its first item
+   (`AuditFirst`, `audited`), unless another push stored its items meanwhile and only events are left (rule 2b). It
+   happens only when a limit was written, so a part of measurements alone takes no lock of the hub.
 2d. **No wait for the audit lock without a turn.** A push whose items may append an audit row (`audits`) waits for its
    turn before it takes a thread and a connection (`agent_hub.audit.turns`). That an item of any other push is refused
    shows only while it runs: such a push takes the lock for the row `outbox.rejected` without waiting. While another
    transaction holds it, the part is rolled back (`before_refusal`, `TurnFirst`), and the push gives its thread and
-   its connection back and goes on with that part in its turn.
+   its connection back and goes on with that part in its turn, with what the part's runs before found (its limit, its
+   refused item, its one rerun after a deadlock). The lock order stays: also this try comes behind the rows of the
+   organizations and before the scope heads.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
@@ -664,11 +667,12 @@ def store_events(push: PushContext, new: Sequence[Planned], parsed: dict[int, ob
 
 
 def _store_together(push: PushContext, phase: EventPhase, candidates: Candidates) -> list[StoredEvent] | None:
-    """The events stored in one `append_events` call in a savepoint; None when the call refuses one of them."""
+    """The events stored in one `append_events` call in a savepoint; None when the call refuses one of them. A push
+    without a turn takes the audit lock for the rows of the refused ones (rule 2d) where the call would wait for it:
+    behind the organizations' rows, which their writers hold before they take it, and before the scope heads."""
     if not candidates:
         return []
-    if phase.rejected:
-        push.before_refusal()
+    audited = push.audited
     try:
         with push.connection.transaction():
             return append_events(
@@ -679,11 +683,13 @@ def _store_together(push: PushContext, phase: EventPhase, candidates: Candidates
                 root_key=push.root_key,
                 origin_seqs=[seq for seq, _event in candidates],
                 audits=bool(phase.rejected),
+                before_audit=push.before_refusal if phase.rejected else None,
             )
     except HubError as error:
         _content_refusal(error)
     except DATA_REFUSALS:
         pass  # one of the events is refused for its content: the caller finds it
+    push.audited = audited  # the end of the savepoint gave back a lock it took
     return None
 
 
@@ -1162,9 +1168,11 @@ def process(
         lambda: _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged),
     )
     outcome = handled.outcome
-    settled = _settle(push, handled.kept)
     if handled.rejected:
+        # `_book` waits for the audit lock: an item behind the refused one may have written a shared row (rule 2c)
         push.before_refusal()
+        push.behind_shared_row()
+    settled = _settle(push, handled.kept)
     if handled.receipts:
         columns = [list(column) for column in zip(*handled.receipts, strict=True)]
         seqs, ready = ([], None) if checked is None else checked

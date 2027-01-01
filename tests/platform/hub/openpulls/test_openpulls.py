@@ -771,7 +771,8 @@ def test_the_notice_records_and_texts_follow_the_switches(ops: Ops) -> None:
     device = UUID(str(ops.device.id))
     with ops.hub.pool.connection() as connection:
         texts = [
-            pull.listed(connection, device, 10, switches)[0]["text"] for switches in (off, kind_off, stored, decide)
+            pull.listed(connection, device, 10, switches, now + LATER)[0]["text"]
+            for switches in (off, kind_off, stored, decide)
         ]
     plain, recorded = pull.text("notice", REPO, NUMBER, HEAD), pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
     assert texts == [plain, plain, plain, recorded]
@@ -828,8 +829,8 @@ def test_the_switch_off_orders_and_lists_nothing(ops: Ops) -> None:
     assert _sweep(ops, now + LATER) == {"notice": 1}
     assert len(_notices(ops)) == 1
     device = UUID(str(ops.device.id))
-    assert pull.listed(None, device, 10, features.Switches("prd")) == []  # off: nothing is read
-    assert pull.listed(None, device, 0, features.Switches("dev")) == []  # no room left in the answer
+    assert pull.listed(None, device, 10, features.Switches("prd"), now) == []  # off: nothing is read
+    assert pull.listed(None, device, 0, features.Switches("dev"), now) == []  # no room left in the answer
 
 
 def test_a_closed_or_unlisted_pull_request_is_no_candidate(ops: Ops) -> None:

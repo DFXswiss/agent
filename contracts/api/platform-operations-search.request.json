@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-operations-search.request.json",
+  "title": "POST /v1/platform/operations/search request",
+  "description": "the search of GET /v1/platform/operations (LISTS-VIEWS): it reads only, and its text stands in the body so that no address and no log holds it",
+  "type": "object",
+  "properties": {
+    "q": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\u0000-\u001f\u007f-\u009f]*[^\u0000- \u007f-\u009f][^\u0000-\u001f\u007f-\u009f]*$",
+      "description": "only the items whose name, device or alert labels hold this text, whatever its case, and those of the codes below: 1 to 128 characters, not of spaces alone and no control character"
+    },
+    "order": {
+      "type": "string",
+      "enum": [
+        "state",
+        "kind"
+      ],
+      "description": "`state` lists the worst first (the default), `kind` by kind and within it the worst first"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "description": "the most items of the answer, 500 without it"
+    },
+    "kinds": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/code"
+      },
+      "description": "the kinds whose word in the reader's language holds the text"
+    },
+    "states": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/code"
+      },
+      "description": "the states whose word in the reader's language holds the text"
+    },
+    "rules": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,127}$"
+      },
+      "description": "the alert rules whose name in the reader's language holds the text"
+    }
+  },
+  "required": [
+    "q"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    }
+  }
+}

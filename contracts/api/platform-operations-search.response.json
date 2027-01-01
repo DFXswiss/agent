@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-operations-search.response.json",
+  "title": "POST /v1/platform/operations/search response",
+  "description": "The items of the operations page that fit the search, chosen among all stored ones, in the form of GET /v1/platform/operations (03-api.md section 4.17, ADR-4753).",
+  "type": "object",
+  "properties": {
+    "as_of": {
+      "description": "The hub's clock at this answer, so a client knows how long `stale_at` is away whatever its own clock says.",
+      "$ref": "../common.json#/$defs/time"
+    },
+    "summary": {
+      "description": "The number of all items per colour as the hub keeps it, whatever the search; null while there is no item or the kept numbers are too old.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "platform-operations.response.json#/$defs/summary"
+        }
+      ]
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "platform-operations.response.json#/$defs/item"
+      }
+    },
+    "truncated": {
+      "description": "Whether more items fit the search than the answer holds.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "as_of",
+    "summary",
+    "items",
+    "truncated"
+  ],
+  "additionalProperties": false
+}

@@ -8,7 +8,7 @@
   "sort.urgent": "Most urgent first",
   "sort.since": "Newest change first",
   "evaluated": "Checked {time}",
-  "outdated": "The hub last checked the rules on {time}. Their states are not known since.",
+  "outdated": "The hub last checked the rules on {time}. The states in grey are not known since.",
   "loading": "Loading the alerts…",
   "failed": "The alerts could not be loaded: {reason}",
   "empty": "The hub has not checked the alert rules yet.",

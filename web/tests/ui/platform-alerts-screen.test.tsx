@@ -186,6 +186,32 @@ describe('the page of the alert rules', () => {
     expect(t.client.of(GET)).toHaveLength(1);
   });
 
+  it('shows the fresh state of a device beside rules that were not evaluated yet, and ends each by its own', async () => {
+    const t = await world();
+    // the first event of an empty hub: the other rules are stored without data and ended a millisecond later
+    const evaluated = '2026-12-31T10:00:29.000Z';
+    const fresh = { evaluated_at: evaluated, stale_at: '2026-12-31T10:02:59.000Z' };
+    const ended = { evaluated_at: evaluated, stale_at: '2026-12-31T10:00:29.001Z' };
+    t.client.on(GET, () => ({
+      alerts: [
+        { ...FIRING, state: 'pending', ...fresh },
+        row('agent-hub-data-volume-warning', 'no_data', { reason: 'figures_old', ...ended }),
+      ],
+    }));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(states()).toEqual([
+      ['Pending', 'warn'],
+      ['Not known (last: No data)', 'neutral'],
+    ]);
+    // the evaluation as a whole stays unknown
+    expect(screen.getByTestId('platform-alerts.evaluated')).toHaveAttribute('data-stale', 'true');
+    await act(() => vi.advanceTimersByTimeAsync(150_000));
+    expect(states()[0]).toEqual(['Not known (last: Pending)', 'neutral']);
+    expect(t.client.of(GET)).toHaveLength(1);
+  });
+
   it('reads the list again on a change and after a reconnect, and never counts an old list as new', async () => {
     const t = await world();
     let release: () => void = () => undefined;

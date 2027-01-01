@@ -5,7 +5,10 @@ so the job of the hub (`figurestore`) and a trial in a test VM compute the same 
 `compute(tasks, until)` answers per task and for three groups: all tasks, those with the mode and those without it. The
 definitions follow docs/pr-process-measurement.md where that document has one.
 
-- **Pull requests**: those of a task created in the period. One that several tasks share counts once in a group.
+- **Pull requests**: those of a task created in the period. One that several tasks share counts once in a group. With
+  the mode it has the coordinator's rows and the marks of all of them, for each task as for a group (`_joined`), so a
+  group never looks better than its tasks; what is lost or came again on purpose is judged by each task's own rows
+  (`_One.by_task`).
 - **Published**: the arrival of the head the first Review 1 names. It exists with and without the mode.
 - **A fix**: a head no comparison proved to have the same own change as a reviewed one (`Pull.same`), so a head that
   only takes the base branch in, or changes only lists, is none.
@@ -130,6 +133,8 @@ class Step:
     mid: bool = False
     cause: str | None = None
     """What a job `fix_checks` or `write_back` is for (`store._cause`); None for another job and for an older row."""
+    task: str = ""
+    """The task whose row it is, named only in a pull request that several tasks share (`_joined`)."""
 
 
 @dataclass(frozen=True)
@@ -215,6 +220,15 @@ class _One:
     def end(self) -> datetime:
         """Its merge, its closing, or the end of the period."""
         return self.pull.merged or self.pull.closed or self.until
+
+    @cached_property
+    def by_task(self) -> list[tuple[Step, ...]]:
+        """The rows of each task: the coordinator leads a shared pull request in every one by itself, so a row of one
+        task neither follows nor replaces a job of another."""
+        found: dict[str, list[Step]] = {}
+        for step in self.steps:
+            found.setdefault(step.task, []).append(step)
+        return [tuple(steps) for steps in found.values()]
 
     # each finding is computed once, however many groups count the pull request
     @cached_property
@@ -324,8 +338,33 @@ Part = tuple[Task, list[_One]]
 """A task and its pull requests (`_of_task`), computed once for every group."""
 
 
+def _whole(one: _One, sharing: Sequence[_One]) -> _One:
+    """The pull request with the rows and the marks of all tasks `sharing` it, itself among them."""
+    if len(sharing) < 2:
+        return one
+    steps = (replace(step, task=other.task) for other in sharing for step in other.steps)
+    cut, unknown = any(other.pull.cut for other in sharing), any(other.pull.unknown for other in sharing)
+    return replace(
+        one,
+        steps=tuple(sorted(steps, key=lambda step: step.at)),
+        unclear=any(other.unclear for other in sharing),
+        pull=replace(one.pull, cut=cut, unknown=unknown),
+    )
+
+
+def _joined(parts: Sequence[Part]) -> list[Part]:
+    """The parts with each pull request that several tasks with the mode share made whole (`_whole`). A task without the
+    mode has no rows of the coordinator and keeps its own."""
+    shared: dict[str, list[_One]] = {}
+    for task, ones in parts:
+        for one in ones if task.mode else ():
+            shared.setdefault(one.pull.name, []).append(one)
+    return [(task, [_whole(one, shared[one.pull.name]) for one in ones] if task.mode else ones) for task, ones in parts]
+
+
 def _ones(parts: Sequence[Part]) -> list[_One]:
-    """The pull requests of the tasks, each once: one that several tasks share belongs to the first with the mode."""
+    """The pull requests of the tasks, each once: one that several tasks share is named by the first with the mode and
+    holds the rows of all of them (`_joined`)."""
     found: dict[str, _One] = {}
     for _, ones in sorted(parts, key=lambda part: not part[0].mode):
         for one in ones:
@@ -435,14 +474,21 @@ def _again(steps: Sequence[Step], before: int, place: int) -> bool:
 
 
 def _job_marks(one: _One) -> Iterator[Mark]:
-    last: dict[tuple[str, str], int] = {}
-    for place, step in enumerate(one.steps):
-        if step.job is None or step.reason is not None or step.head is None:
-            continue
-        before = last.get((step.job, step.head))
-        if before is not None:
-            yield f"job_{step.job}", step.head, step.at, _again(one.steps, before, place)
-        last[step.job, step.head] = place
+    """The jobs ordered again for a head: within a task on purpose or not (`_again`), by a further task never."""
+    first: dict[tuple[str, str], list[datetime]] = {}
+    for steps in one.by_task:
+        last: dict[tuple[str, str], int] = {}
+        for place, step in enumerate(steps):
+            if step.job is None or step.reason is not None or step.head is None:
+                continue
+            before = last.get((step.job, step.head))
+            if before is None:
+                first.setdefault((step.job, step.head), []).append(step.at)
+            else:
+                yield f"job_{step.job}", step.head, step.at, _again(steps, before, place)
+            last[step.job, step.head] = place
+    for (job, head), times in first.items():
+        yield from ((f"job_{job}", head, at, False) for at in sorted(times)[1:])
 
 
 def _review_marks(one: _One) -> Iterator[Mark]:
@@ -583,23 +629,25 @@ def _lacks(one: _One) -> tuple[list[str], str | None]:
 def _lost(one: _One) -> list[Step]:
     """The jobs nothing followed (`LOST`): neither a delivery nor another step or job. A row with a reason follows none:
     before the delivery nobody took the job, whatever the hub names, and after it the delivery followed. A job whose
-    time is over only with the period is none: what followed at that moment is no part of it."""
-    followers = [step.at for step in one.steps if step.reason is None]
+    time is over only with the period is none: what followed at that moment is no part of it. Only a row of the same
+    task follows a job (`_One.by_task`)."""
     found = []
-    for step in _jobs(one):
-        late, place = step.at + LOST, bisect_right(followers, step.at)
-        followed = place < len(followers) and followers[place] <= late
-        over = late < one.until and one.end >= late
-        if not followed and over and step.head in (None, _at_head(one, late)):
-            found.append(step)
+    for steps in one.by_task:
+        followers = [step.at for step in steps if step.reason is None]
+        for step in (step for step in steps if step.job is not None and step.reason is None):
+            late, place = step.at + LOST, bisect_right(followers, step.at)
+            followed = place < len(followers) and followers[place] <= late
+            over = late < one.until and one.end >= late
+            if not followed and over and step.head in (None, _at_head(one, late)):
+                found.append(step)
     return found
 
 
 def _together(ones: Sequence[_One]) -> int:
-    """The most jobs that ran at the same time: a job runs until the next step or job of its pull request."""
+    """The most jobs that ran at the same time: a job runs until the next step or job of its task's pull request."""
     moves: list[tuple[datetime, int]] = []
-    for one in ones:
-        ordered = [step for step in one.steps if not step.delivery and step.reason is None]
+    for one, steps in ((each, steps) for each in ones for steps in each.by_task):
+        ordered = [step for step in steps if not step.delivery and step.reason is None]
         for step, after in pairwise((*ordered, None)):
             end = one.end if after is None else after.at
             if step is not None and step.job is not None and end > step.at:
@@ -758,6 +806,11 @@ def _item(one: _One, kind: str, at: datetime, **more: Any) -> dict[str, Any]:
     return {"kind": kind, "task": one.task, "pull": one.pull.name, "at": format_time(at), **blank, **more}
 
 
+def _task_of(one: _One, what: str, at: datetime) -> str:
+    """The task whose job `what` was ordered at `at`; for every other finding the one that names the pull request."""
+    return next((step.task for step in one.steps if step.at == at and f"job_{step.job}" == what), "") or one.task
+
+
 def _items(ones: Sequence[_One]) -> list[dict[str, Any]]:
     """Every finding by itself: the skipped, doubled and lost steps, the waits, the longest first, then what was done
     again on purpose and what a rule permits."""
@@ -770,9 +823,15 @@ def _items(ones: Sequence[_One]) -> list[dict[str, Any]]:
             more = {"head": one.pull.head, "missing": missing}
             lacking[verdict].append(_item(one, verdict, one.pull.merged, what="merge", **more))
         for kind, found in zip(again, one.repeats, strict=True):
-            again[kind] += [_item(one, kind, at, what=what, head=sha, count=count) for what, sha, count, at in found]
+            again[kind] += [
+                _item(one, kind, at, what=what, head=sha, count=count, task=_task_of(one, what, at))
+                for what, sha, count, at in found
+            ]
         if one.mode:
-            lost += [_item(one, "lost", step.at, what=f"job_{step.job}", head=step.head) for step in one.lost]
+            lost += [
+                _item(one, "lost", step.at, what=f"job_{step.job}", head=step.head, task=step.task or one.task)
+                for step in one.lost
+            ]
     waits = sorted(((seconds, at, one) for one in ones for at, seconds in one.waits), key=lambda wait: -wait[0])
     waited = [_item(one, "wait", at, seconds=seconds) for seconds, at, one in waits]
     return [*lacking[SKIPPED], *again["doubled"], *lost, *waited, *again["repeated"], *lacking[PERMITTED]]
@@ -796,7 +855,7 @@ def hub_waits(count: int, longest: int | None) -> dict[str, Any]:
 def compute(tasks: Sequence[Task], until: datetime, hub: Mapping[str, Any]) -> dict[str, Any]:
     """The figures of `tasks` (module docstring) before `until`, the end of the period or the present if that is
     earlier, beside those of the hub's load (`hub`), which are of no task."""
-    parts = [(task, _of_task(task, until)) for task in tasks]
+    parts = _joined([(task, _of_task(task, until)) for task in tasks])
     split = {"mode": [part for part in parts if part[0].mode], "no_mode": [part for part in parts if not part[0].mode]}
     total, ones = _group(parts, until)
     items = _items(ones)
@@ -805,7 +864,7 @@ def compute(tasks: Sequence[Task], until: datetime, hub: Mapping[str, Any]) -> d
             "task": task.id,
             "mode": task.mode,
             "outside": len(task.outside),
-            "cut": sorted({*task.cut, *(["pulls"] if any(pull.cut for pull in task.pulls) else [])}),
+            "cut": sorted({*task.cut, *(["pulls"] if any(one.pull.cut for one in own) else [])}),
             **{name: value for name, value in _group([(task, own)], until)[0].items() if name != "tasks"},
         }
         for task, own in parts
