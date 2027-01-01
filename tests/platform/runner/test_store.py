@@ -988,8 +988,9 @@ def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str
 
 def test_the_creation_migration_keeps_what_older_operations_may_have_sent(runner_dsn: str, tmp_path: Path) -> None:
     """`20270101094500_creation_post` and `20270101124500_creation_post_repeated`: a creation of before is the `POST`
-    that opened its pull request, and an operation that may have sent one without its answer is `unknown`; one that found
-    the pull request open at its first attempt, or never ran, sent none. The head is GitHub's label, also of a fork."""
+    that opened its pull request, and an operation that may have sent one without its answer is `unknown`; one that
+    found the pull request open at its first attempt, or never ran, sent none. The head is GitHub's label, also
+    of a fork."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
