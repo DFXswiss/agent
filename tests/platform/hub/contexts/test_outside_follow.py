@@ -25,7 +25,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, wait_audit_lock
 from agent_hub.automerge import hubfacts
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import wakes
@@ -521,9 +521,10 @@ def reached(ops: Ops) -> None:
     )
 
 
+@pytest.mark.usefixtures("reached")
 @pytest.mark.parametrize(("event", "item"), [("check_run", run_of(HEAD)), ("status", status_of(HEAD))])
 def test_the_first_check_a_delivery_names_ends_the_hold_at_once(
-    ops: Ops, job: Follower, reached: None, frames_sent: list[str], event: str, item: dict[str, Any]
+    ops: Ops, job: Follower, frames_sent: list[str], event: str, item: dict[str, Any]
 ) -> None:
     """Review 1 of #5294 (KONZEPT E-105): only a read of GitHub ended it, up to half an hour later. The relay waits for
     no row, and the change makes the row due for the read that names how the checks end."""
@@ -624,11 +625,10 @@ def test_a_head_that_changed_before_its_row_was_held_is_not_held(
     read(ops, UNCHECKED)
     copies(ops, 1)
     [(first,), _second] = ops.desk.rows("SELECT id FROM hub.pull_record_pull ORDER BY id")
-    waits = outside_merge.wait_audit_lock
 
     def meanwhile(connection: Any) -> None:
         ops.desk.execute("UPDATE hub.pull_record_pull SET open_blockers = 1 WHERE id = %s", first)
-        waits(connection)
+        wait_audit_lock(connection)
 
     monkeypatch.setattr(outside_merge, "wait_audit_lock", meanwhile)
     job()
