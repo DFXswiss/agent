@@ -597,7 +597,7 @@ REPORTS_MOST = 16
 statements."""
 CHARGED_MOST = 16
 """The most `usage` items of a part with events that book a token charge (`_charged`): each runs nine statements, five
-of them for its charge (`agent_hub.billing.outbox.book`), while a free one runs three. A push of 250 events and 250
+of them for its charge (`agent_hub.billing.outbox.book`), where a free one runs four. A push of 250 events and 250
 such items in one part took 961.9 ms and 2277 statements in a test VM, over the 500 ms of the endpoint; with this
 bound a push stores at most `PARTS` times as many of them beside its events, and the item over it begins the next
 part: the same 500 items took four pushes of at most 129 items, 678 statements and 356.3 ms. A part without an event
