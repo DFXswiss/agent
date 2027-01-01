@@ -949,6 +949,39 @@ def test_a_refusal_read_before_the_retry_stays_when_the_guest_does_not_take_it(
     _run(store_dsn, body)
 
 
+def test_a_job_the_guest_took_with_a_retry_is_not_handed_again_when_storing_that_failed(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first registration never reached the guest, and the guest takes the second one, which has one job more. Red
+    before: storing that failed, the prompt kept the jobs of both lists alone, and the further job, listed under an ID
+    of its own by then, was handed a second time. While the store still fails, nothing is handed."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        late = _jobs(LATE, prompt=LATE)
+        found = hub([_jobs(KEY), _jobs(KEY, LATE), late, late, late], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        env.failure = UNSENT
+        assert await delivery.run_once(ctx) == 1
+        env.failure = None
+        kept = delivery._KEEP
+        monkeypatch.setattr(delivery, "_KEEP", kept.replace("WHERE", "WHERE 1 / 0 = 1 AND"))
+        for _fetch in range(2):
+            assert await delivery.run_once(ctx) == 1
+        monkeypatch.setattr(delivery, "_KEEP", kept)
+        assert await delivery.run_once(ctx) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT]
+        assert delivery.memory(ctx).unstored == {}
+        await _ended(pool)
+        assert await delivery.run_once(ctx) == 1
+        assert _reported(found)[-1] == ("delivered", [LATE])
+        assert len(env.prompts) == 1
+
+    _run(store_dsn, body)
+
+
 @pytest.mark.parametrize("fails", [False, True], ids=["stored", "not stored"])
 def test_the_wait_for_a_prompt_starts_anew_with_its_retry_also_when_its_answer_is_not_stored(
     store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, fails: bool
