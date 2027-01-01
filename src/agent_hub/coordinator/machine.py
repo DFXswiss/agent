@@ -133,7 +133,9 @@ While the hub leads (ADR-4700), a review that has no device yet is named `review
 job and a second start, and `REVIEW_WAIT` counts from its first turn (`_run_from`); one the session started itself holds
 the first job for `REVIEW_WAIT` at most while it waits (`store.Subagent.unread_until`); a review whose subagent a limit
 refused (`Facts.review_refused`) is ordered again after a growing time, named `review_refused` until then, and counts as
-no try. A Review 1 left over after its result holds nothing of Review 2, also while it waits (`_waits_device`).
+no try. An operation of the task that has not ended keeps that run open too, but the name says what is so: no review
+runs (`_none_runs`). A Review 1 left over after its result holds nothing of Review 2, also while it waits
+(`_waits_device`).
 
 **An interrupted job** (test (c) of 2026-12-23): a step's own job that was delivered to a session that is gone
 (`Facts.gone`) without its result on the head is offered again - the same kind, run and facts as a new, undelivered job
@@ -906,6 +908,9 @@ class Facts:
     only while the hub leads: `REVIEW_WAIT` has not begun, and no second one is ordered beside it."""
     review_began: datetime | None = None
     """When that subagent began to work, else when it was created; None without one (`store.work_on`)."""
+    review_created: datetime | None = None
+    """When that subagent was created; None without one (`store.work_on`). `helper_busy_since` and `reviewing_since` may
+    name another review: a lane, or a Review 1 left over after its result (`_newest_of_run`)."""
     review_refused: datetime | None = None
     """When the newest request for a subagent of this pull request was refused for a limit, with no review subagent
     created since (`store.work_on`), read only while the hub leads: such a run is no try (`_review`)."""
@@ -2239,10 +2244,9 @@ def _of_run(facts: Facts, run: int, created: datetime | None) -> datetime | None
 
 
 def _newest_of_run(facts: Facts, run: int) -> bool:
-    """The review `Facts.review_waits` and `Facts.review_began` speak of can be review run `run` (`_of_run`): the newest
-    one tied to this pull request (`Facts.reviewing_since`), else the newest that runs (`Facts.helper_busy_since`).
-    True as well while the hub does not lead, or knows no creation of it."""
-    created = facts.reviewing_since or facts.helper_busy_since
+    """The review `Facts.review_waits` and `Facts.review_began` speak of can be review run `run` (`_of_run`), by its
+    creation (`Facts.review_created`). True as well while the hub does not lead, or knows no creation of it."""
+    created = facts.review_created
     return not facts.leads or created is None or _of_run(facts, run, created) is not None
 
 
@@ -2583,8 +2587,10 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     (`Facts.gone`), or another one took its place without the job (`Facts.lost`), and the head carries no result of it,
     so the same job - kind, run and facts - is offered again as a new, undelivered job of the step, at most `REOFFERS`
     times; `store.wake` starts a main session for it at once where none runs. A conflict that is over needs none. One
-    lost to the session of today waits for a check run of the head that goes on (`Facts.checking`), at the latest
-    `CHECKS_WAIT` after its delivery; a review needs no check, and where no session is left nobody else reads one. Its
+    lost to the session of today that is no review job waits for a check run of the head that goes on
+    (`Facts.checking`), at the latest `CHECKS_WAIT` after its delivery: that run may be the result of its new head, or
+    for a `rerun` job the run it started again. The result of a review is no check, and where no session is left nobody
+    else reads one. Its
     step's wait counts from its new delivery. The light checks a first `review_1` job named are not named again: they
     were dispatched on this head already (ADR-1478, `State.lit`). Test (c) of 2026-12-23: the recovery took 41 minutes
     and the next session got `fix_checks` instead of the interrupted job."""
@@ -2596,8 +2602,8 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     merges = facts.lost and order.kind == CONFLICT and facts.mergeable == CLEAN
     if merges or _answered(facts, order) or _rows_over(facts, state):
         return state
-    writes = order.kind not in (REVIEW_1, REVIEW_2)
-    if facts.checking and not facts.gone and writes and now - _began(state) <= CHECKS_WAIT:
+    checked = order.kind not in (REVIEW_1, REVIEW_2)
+    if facts.checking and not facts.gone and checked and now - _began(state) <= CHECKS_WAIT:
         return state  # its result may be on its way, as in `_idle`
     if facts.records and outdated(order):
         return _anew(state, now)
@@ -3003,7 +3009,7 @@ def _review(
     if not fresh_invalid and now - started <= REVIEW_WAIT and not _run_ended(facts, run, began, now, refusals):
         # the machine waits for the review's result, whose job is the reason: a re-run that has shown is no reason now
         why, until = NO_WHY, started + REVIEW_WAIT if started > began else None
-        if refused and facts.leads and not _run_open(facts, run):
+        if refused and facts.leads and _none_runs(facts, run):  # also beside an operation that keeps the run open
             why, until = (REVIEW_REFUSED, None, ()), _run_until(facts, run, began, refusals)
         return _waiting(state, why, until)
     if state.tries >= REVIEW_TRIES and not refused:
@@ -3059,10 +3065,16 @@ def _run_ended(facts: Facts, run: int, began: datetime, now: datetime, refusals:
 
 
 def _run_open(facts: Facts, run: int) -> bool:
-    """Work that may be the review run `run` goes on, or the hub did not read whether it does (`_run_ended`). While the
-    hub leads, a Review 1 that runs on after its result is no Review 2 (`_of_run`)."""
+    """Work that may be the review run `run` goes on, or the hub did not read whether it does (`_run_ended`): a review
+    subagent, or an operation of the task (`Facts.operating`)."""
+    return facts.operating or not _none_runs(facts, run)
+
+
+def _none_runs(facts: Facts, run: int) -> bool:
+    """The hub read the task's subagents, and none that may be review run `run` runs. While the hub leads, a Review 1
+    that runs on after its result is no Review 2 (`_of_run`)."""
     busy = _of_run(facts, run, facts.helper_busy_since) if facts.leads else facts.helper_busy_since
-    return not facts.helpers_read or busy is not None or facts.operating
+    return facts.helpers_read and busy is None
 
 
 def _run_until(facts: Facts, run: int, began: datetime, refusals: int) -> datetime:
@@ -3316,10 +3328,11 @@ def _unsettled(write: Write, now: datetime) -> bool:
 
 
 def _back_wanted(write: Write) -> bool:
-    """The write goes back to the session (`_given_back`): a label, closing comment or review comment that ended without
-    being written, not given back yet (Review 2 of #1950: a refused review comment would otherwise hold the run for
-    `REVIEW_WAIT`). A comment whose outcome is `unclear` may have reached GitHub, so it is never given back: the session
-    would post it twice (Review 1 of #1950); an added label is the same however often it is added."""
+    """The write goes back to the session (`_given_back`): one that ended without being written (`Write.failed`) and was
+    not given back yet, whatever its kind (Review 2 of #1950: a refused review comment would otherwise hold the run for
+    `REVIEW_WAIT`). The label `ci` goes back also with an `unclear:` outcome, since an added label is the same however
+    often it is added. Any other write with such an outcome may have reached GitHub, so it is never given back: the
+    session would post it twice (Review 1 of #1950)."""
     if not write.failed or write.back:
         return False
     return write.kind == LABEL_CI or not str(write.outcome).startswith("unclear:")

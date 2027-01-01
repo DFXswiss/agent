@@ -14,6 +14,8 @@ in one pass (`store._one_job`) and answers their states with that rule.
 - Every other one waits with the reason `heavy_queue` and its place (`machine.queued`).
 - A pull request whose decision failed in the pass (`failing`) is none of the entries, but it keeps its turn (`keeps`):
   while it may have it (`taken`), no other one gets it, and one that has it already keeps its job.
+- The same holds for a kept pull request that is not among the open ones of the pass (`store._left`) and keeps its job:
+  one opened again meanwhile, and one whose session may still be in the turn that got the job.
 """
 
 from __future__ import annotations
@@ -58,9 +60,9 @@ def _holds(state: machine.State) -> bool:
 
 
 def keeps(state: machine.State, now: datetime) -> bool:
-    """The kept `state` of a pull request whose decision failed has the turn: its job waits for a session, or a session
-    got it. For at most `machine.CHECKS_WAIT` after the job's order, so one that always fails stops no other without an
-    end."""
+    """The kept `state` of a pull request that is none of the entries has the turn: its job waits for a session, or a
+    session got it. For at most `machine.CHECKS_WAIT` after the job's order, so one that always fails stops no other
+    without an end."""
     order = state.order
     if order is None or now - order.at > machine.CHECKS_WAIT:
         return False
