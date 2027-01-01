@@ -735,7 +735,9 @@ class StreamService:
         if previous is not None:
             previous.close(POLICY)
         try:
-            if not was_online:
+            if was_online:  # the connection took the place of another one and may name another runner or host
+                await asyncio.to_thread(presence.announce_renewed, device_id)
+            else:
                 await asyncio.to_thread(presence.announce_presence, device_id, True)
             await self._serve(socket, window)
         finally:
