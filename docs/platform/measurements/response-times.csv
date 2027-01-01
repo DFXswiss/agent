@@ -1791,6 +1791,8 @@ WORK covered.release_kept,0,0,,500,
 
 WORK decisions.STORED_SQL,0,0,,500,
 
+WORK delivery.behind,0,0,,500,
+
 WORK dfx_app.ready_paused,0,0,,500,
 
 WORK earlystop.handed_job,0,0,,500,
