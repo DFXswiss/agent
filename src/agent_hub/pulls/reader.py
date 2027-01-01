@@ -141,6 +141,7 @@ from agent_hub.pulls.graphql import (
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
 from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.records import contained
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
@@ -1052,9 +1053,12 @@ class Reader:
         reads again, and the default branch the row has now, which the reconciliation counts with. Last, whether a
         listed branch moved since `tips`, read before GitHub was asked, and this answer names another head or none
         (`store.BranchWritten.older`): that branch is queued again, the blob IDs of its lists this answer named are not
-        kept, and this reconciliation is not marked."""
+        kept, and this reconciliation is not marked. Rows of the measuring runs that wait for the lists are stored anew
+        in the same transaction (`agent_hub.measuring.renewal.seen`)."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
 
+        effects = Effects()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
             store.lock_branches(connection, repo, page.branches)  # before the repository's row, as a delivery does
@@ -1103,6 +1107,9 @@ class Reader:
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
+            if page.branches:  # last: it holds the row of the setting
+                renewal.seen(connection, repo.org_id, context.clock(), changed=seen, effects=effects)
+        effects.flush()
         self.repeated.discard(repo.id)
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
@@ -1110,9 +1117,8 @@ class Reader:
             heads.decide_again(repo.id)
         if changed:  # GitHub's ID of the repository or its default branch, which a proof and the author rest on
             asked.repos([repo.id])
-        for file in files:
-            if file not in named:
-                LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
+        for file in (each for each in files if each not in named):
+            LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
         if changed or seen:
             red_told.announce([repo.id])
@@ -1144,7 +1150,11 @@ class Reader:
 
     async def read_lists(self, context: Any, repo: store.Repo, wanted: tuple[lists.Wanted, ...]) -> bool:
         """Read the content of the files `wanted` with one query and write their rows; False when GitHub did not answer
-        the repository (its next reconciliation keeps that read error)."""
+        the repository (its next reconciliation keeps that read error). A new or refused list of develop stores the rows
+        that need a person anew in the same transaction (`agent_hub.measuring.renewal.keep`)."""
+        from agent_hub.dfx_app.results import BASE  # noqa: PLC0415 - the measuring runs import the pulls area
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the same
+
         assert self.app is not None
         owner, name = _owner_name(repo)
         objects = {f"list{index}": item.blob or item.sha for index, item in enumerate(wanted)}
@@ -1157,6 +1167,7 @@ class Reader:
         answer = await self.app.graphql(query, variables(owner, name, **objects))
         if repository_error(answer) is not None:
             return False
+        effects = Effects()
         for item, found in zip(wanted, parse_lists(answer, len(wanted), folders, production), strict=True):
             if found is None:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
@@ -1170,9 +1181,16 @@ class Reader:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:
                     lists.refuse(connection, repo, item, error.code)
+                    if item.spec.branch == BASE:
+                        renewal.keep(connection, repo.org_id, context.clock(), effects=effects)
+                effects.flush()
                 continue
             with transaction(context.pool) as connection:
-                lists.write(connection, repo, item, rows, context.clock())
+                now = context.clock()
+                lists.write(connection, repo, item, rows, now)
+                if item.spec.branch == BASE:  # last: it holds the row of the setting
+                    renewal.keep(connection, repo.org_id, now, effects=effects)
+            effects.flush()
             red_told.announce([repo.id])
         return True
 
@@ -1319,10 +1337,10 @@ class Reader:
             count_contained=contained.on(context.config.features),
             seen=seen,
         )
+        cause, effects = "reconcile" if by_reconcile else "read", Effects()
         with transaction(context.pool) as connection:
-            written = store.write_pull(
-                connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
-            )
+            written = store.write_pull(connection, repo, whole, context_of, cause=cause, now=now, effects=effects)
+        effects.flush()
         if written.refused:  # a delivery wrote the row after this read began: read it again, a reconciliation's read
             # as `reconcile`, any other as `pull_request`
             self.overtaken.add(Key.pull(repo.id, number))

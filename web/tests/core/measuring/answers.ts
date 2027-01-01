@@ -34,6 +34,19 @@ export const nightRow = (id: string, over: Json = {}): Json => ({
   ...over,
 });
 
+/** A row of develop that needs a person. */
+export const givenUpRow = (entry: string, over: Json = {}): Json => ({
+  repo: 'dfxswiss/front-api',
+  alias: null,
+  list: 'test-results',
+  entry,
+  due_at: '2026-12-27T00:20:48.000Z',
+  tries: 3,
+  reason: 'no_room',
+  number: null,
+  ...over,
+});
+
 /** The setting of a page, and the answer of a change that names nothing else. */
 export const SETTING: Json = {
   task_id: TASK,
@@ -42,6 +55,7 @@ export const SETTING: Json = {
   device_cores: 2,
   total_vms: 6,
   total_cores: 16,
+  renew_hours: 24,
 };
 
 export const runPage = (runs: readonly Json[], over: Json = {}): Json => ({

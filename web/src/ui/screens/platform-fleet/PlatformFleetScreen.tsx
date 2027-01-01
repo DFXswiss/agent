@@ -1994,7 +1994,11 @@ function DeviceDetail(
             stand below its name, apart from its one state, as in its row */}
         <FeaturesDiffer difference={device.feature_difference} testId="platform-fleet.device.features-differ" />
         {/* the hub's backlog of the device: no state either, so it stands with them */}
-        <OperationsWaiting waiting={device.operations_waiting} testId="platform-fleet.device.operations-waiting" />
+        <OperationsWaiting
+          device={device.device_id}
+          waiting={device.operations_waiting}
+          testId="platform-fleet.device.operations-waiting"
+        />
         <StorageWarning notice={device.storage_notice} detail testId="platform-fleet.device.storage" />
         {/* the details the overview leaves out: the reasons of the state, the load with what binds, CPU, memory and
             disk with their values and the time of the measurement, the hardware sizes, and their course over time */}
