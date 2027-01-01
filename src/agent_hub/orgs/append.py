@@ -154,6 +154,9 @@ class AppendResult:
     holds_moved: bool = False
     """Another admin than before changed who can merge a held pull request (`outside_follow.follow`); the frame `pulls`
     after the commit."""
+    admins_changed: bool = False
+    """Other users are admins after the batch: the job that lets the holds follow is woken after the commit, whether or
+    not the batch moved one itself, since it passes over a row another transaction holds."""
 
 
 Extra = Callable[[Connection, AppendResult], None]
@@ -585,7 +588,8 @@ def append_batch(
     stored = store_batch_events(connection, events, after, root_key=root_key, author=appender.id, now=now)
     projection.update_org(connection, org_id, after, platform, access)
     holds_moved = False
-    if admins_of(log.state) != admins_of(after.state):
+    admins_changed = admins_of(log.state) != admins_of(after.state)
+    if admins_changed:
         from agent_hub.records import outside_follow  # noqa: PLC0415 - it imports the merging area, which imports this
 
         outside_follow.follow(connection, org_id)
@@ -605,6 +609,7 @@ def append_batch(
         revoked=revoked,
         hints=hints,
         holds_moved=holds_moved,
+        admins_changed=admins_changed,
     )
     if extra is not None:
         extra(connection, result)

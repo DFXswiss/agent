@@ -19,8 +19,10 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import github_access
 from agent_hub.db.pool import open_pool
 from agent_hub.glance import check as glance_check
+from agent_hub.jobs import wakes
 from agent_hub.pulls import core_repos, handoff, overview, store, sync, tasks
 from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.records import outside_hold
 from agent_hub.tasks import obligations
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.lock_waits import until_waiting
@@ -163,6 +165,31 @@ def test_the_overview_job_writes_the_list_once_it_lags_the_setting(pool: Any, wr
     rows = {row[0]: row[2:] for row in listed(writer) if row[0] in ("dfxswiss/agent", "example-org/extra")}
     # the file's repository stays coordinated; the dropped one keeps its row, unlisted (E-66)
     assert rows == {"dfxswiss/agent": (True, True), "example-org/extra": (False, False)}
+
+
+def test_a_changed_list_lets_the_holds_outside_the_core_repositories_follow(
+    pool: Any, writer: psycopg.Connection[Any]
+) -> None:
+    """Review 1 of #4999: which `off` counts for a pull request depends on whether its repository is listed, and a pass
+    that listed or unlisted one woke nobody, so who can merge followed only with the timed pass of that job."""
+    woken = wakes(outside_hold.FOLLOW_JOB)
+
+    def woke() -> bool:
+        nonlocal woken
+        before, woken = woken, wakes(outside_hold.FOLLOW_JOB)
+        return woken > before
+
+    sync.sync_repos(context(pool, ORG))
+    assert woke()
+    sync.sync_repos(context(pool, ORG))  # the same list
+    assert not woke()
+    for names in (["example-org/extra"], [], ["example-org/extra"]):  # listed, unlisted, listed again
+        set_overview(writer, ORG, names)
+        assert not woke()
+        assert sync.sync_overview(context(pool, ORG)) is not None
+        assert woke()
+    assert sync.sync_overview(context(pool, ORG)) is None
+    assert not woke()
 
 
 def _in_effect(pool: Any) -> tuple[frozenset[str], set[str], set[str]]:

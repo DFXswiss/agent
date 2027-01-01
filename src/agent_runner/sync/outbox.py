@@ -90,6 +90,7 @@ NUMBERING = "outbox_numbering"
 """The `sync_state` key counted up by every renumbering that moved stored items (`position`)."""
 EVENT = "event"
 OPERATION_TRANSITION = "operation_transition"
+SESSION_TRANSITION = "session_transition"
 DRAFT_HEADER_KEYS = frozenset({"id", "org", "scope", "scope_id", "wg", "task", "session", "kind", "ref", "ts"})
 _STATE_KEY_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
@@ -521,6 +522,35 @@ async def load_batch(conn: AsyncConnection[Any], storage_key: bytes, after: int,
         body = _plain(str(kind), open_item(storage_key, seq, kind, bytes(blob)))
         items.append(StoredItem(int(seq), str(kind), body, None if sealed is None else taskseal.unwrap_event(sealed)))
     return items
+
+
+START_STEPS = ("vm_assigning", "vm_ready")
+"""The steps of a start the hub takes ahead of the outbox, in their order (`starting`)."""
+
+
+async def starting(
+    conn: AsyncConnection[Any], storage_key: bytes, after: int, session_id: str, batch: int = 256
+) -> list[StoredItem]:
+    """The steps of a session's start (`START_STEPS`) the hub has not acknowledged, ascending, for the push ahead of the
+    items before them (`sync.push.Pusher.start_ahead`, ADR-048); nothing while `vm_ready` is not among them. Nothing
+    either while any other transition of the session waits after `after`: the order within a session is the outbox's,
+    so such a start goes with the outbox alone. Every waiting transition is opened for that, a batch at a time."""
+    found: list[StoredItem] = []
+    async with conn.transaction(), conn.cursor(name="outbox_starting") as cur:
+        await cur.execute(
+            "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s"
+            " ORDER BY origin_seq",
+            (after, SESSION_TRANSITION),
+        )
+        while rows := await cur.fetchmany(batch):
+            for seq, blob in rows:
+                body = open_item(storage_key, int(seq), SESSION_TRANSITION, bytes(blob))
+                if body.get("session_id") == session_id:
+                    found.append(StoredItem(int(seq), SESSION_TRANSITION, body, None))
+    steps = tuple(item.body.get("state") for item in found)
+    if steps not in (START_STEPS, START_STEPS[1:]) or any("resync" in item.body for item in found):
+        return []
+    return found
 
 
 async def store_sealed(conn: AsyncConnection[Any], origin_seq: int, sealed: Mapping[str, object]) -> None:

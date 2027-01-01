@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
-| low | 94 | 24 | 93 | 211 |
-| total | 426 | 69 | 111 | 606 |
+| low | 94 | 24 | 95 | 213 |
+| total | 426 | 69 | 113 | 608 |
 
-606 items in 1093 modules; 570 modules decide nothing (their line in the module table names why).
+608 items in 1094 modules; 570 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -131,7 +131,10 @@ On 2027-01-01 #4989 added the item GB-51 (which maximum and which header of a ge
 It also added the module line of `src/agent_runner/operations/rules_release.py` (ADR-4767), which names no item, and counted the module table again, with module lines no count above included: 606 items, 1089 module lines, of which 566 name no item.
 On 2027-01-01 #4717 added the module lines of `src/agent_runner/github/gitmirror.py`, `src/agent_runner/github/gitmirror_facts.py` and `src/agent_runner/github/gitwhole.py`, none of which names an item: 606 items, 1092 module lines, of which 569 name no item.
 On 2027-01-01 #4917 added the module line of `src/agent_runner/queries/elsewhere.py` (ADR-4685), which names no item: 606 items, 1093 module lines, of which 570 name no item.
-On 2027-01-01 #4880 added the module line of `src/agent_runner/crypto/sessionproof.py` (ADR-4749), which names no item: 606 items, 1094 module lines, of which 571 name no item.
+On 2027-01-01 the module line of `src/agent_runner/contexts/rest.py` (ADR-4681 section 8, which #4681 added without it) was added; it names CT-01 and CT-04, whose entries now say what the module decides about a checkpoint of a session at rest.
+The item SE-65 (the suspension of a child whose refused turn waits, before its own unit's runtime ends, which #4686 added and the inventory had missed) was added with the verdict "stays", and the module lines of `subagents/turns.py` and `subagents/controller.py` name it: 607 items, 1094 module lines, of which 570 name no item.
+The item SE-66 (the hold of the end of a resting child for a move while a job runs for it in a work VM, which #4761 added and the inventory had missed) was added with the verdict "stays", and the module line of `subagents/turns.py` names it: 608 items, 1094 module lines, of which 570 name no item.
+On 2027-01-01 #4880 added the module line of `src/agent_runner/crypto/sessionproof.py` (ADR-4749), which names no item, and counted the module table again, with one line no count above included: 608 items, 1096 module lines, of which 571 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1701,16 +1704,19 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
+  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128), `forget_rest`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49); `src/agent_runner/contexts/rest.py` `round`, `_RESTING`, `LIMIT`
   - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
+    For a main session at rest (`contexts/rest.py`, ADR-4681 section 8) the device reports what it found (`session.rest` with `workspace` and `terminal`) and the hub decides the close.
+    The device itself decides that only the newest main session of a task is reported, at most 32 in one round and the latest first, and that a terminal which left a resting session makes a new checkpoint due and drops what was known of its workspace.
     Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
   - Package: WP-11
 - ID: CT-04
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold
-  - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342), `mark_unanswered`; `src/agent_runner/contexts/rest.py` `AGAIN`
   - Decides: that a failed export is retried 5 s doubling to 1 h and dropped for good after 8 attempts.
+    A resting main session whose request was dropped without an answer about its workspace is the exception: while its VM exists the request is made again every hour (`rest.AGAIN`), with the attempts counted anew.
   - Package: WP-11
 - ID: CT-07
   - Risk: medium
@@ -4615,6 +4621,24 @@ covers that.
   - Where: `src/agent_runner/reconcile/engine.py` `Engine.loop`, `Engine.run_once`
   - Decides: that the desired state is fetched every 30 s, on every hint and after every reconnect, and in which order the steps run (a failed step halts the run); that the steps up to the sessions of the next run do not wait for the later steps of the run before it.
   - Package: -
+- ID: SE-65
+  - Risk: low
+  - Verdict: stays
+  - Kind: schedule, threshold
+  - Where: `src/agent_runner/subagents/turns.py` `Turns.expires`, `rest_waiting`, `_waits`, `RESTS_AT`, `RESTS_AHEAD_S`; `src/agent_runner/subagents/controller.py` `Subagents._full`
+  - Decides: that an idle child whose refused turn waits for the next try the hub ordered (`runner.turn_retry`) is suspended once its own unit has used 7 of 8 parts of its runtime (`RuntimeMaxSec`, counted on the device from the newest resume its daemon made, else from the child's creation), so the end of the unit does not end the child with every queued instruction.
+    It also decides that the child is not suspended when that try is due within 120 s, because the try would resume it at once.
+    The hub decides the try and its time and resumes the child for it; the device only keeps its own unit from ending the child meanwhile.
+  - Package: -
+- ID: SE-66
+  - Risk: low
+  - Verdict: stays
+  - Kind: local-state, threshold
+  - Where: `src/agent_runner/subagents/turns.py` `Turns._jobs`, `JOBS_S`, asked in `rests` and again in `_release`
+  - Decides: that a resting child is not ended for the move of its VM while a job runs for it on this device: a job of this daemon the child started, or any job in a work VM the child's end would delete.
+    The work VMs are asked for at most 5 s, and no answer in time or an unreadable one counts as a running job, so nothing is ended on a guess.
+    Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
+  - Package: -
 - ID: VM-20
   - Risk: low
   - Verdict: stays
@@ -5446,6 +5470,8 @@ covers that.
   - Items: CT-23
 - Module: `src/agent_runner/contexts/prlinks.py`
   - Items: CT-21
+- Module: `src/agent_runner/contexts/rest.py`
+  - Items: CT-01, CT-04
 - Module: `src/agent_runner/contexts/restore.py`
   - Items: CT-14, CT-15, CT-16, CT-17, CT-18, CT-19, DV-04
 - Module: `src/agent_runner/contexts/session_request.py`
@@ -6747,7 +6773,7 @@ covers that.
 - Module: `src/agent_runner/subagents/consumers.py`
   - Items: none - registers the inbox consumer of the subagent area
 - Module: `src/agent_runner/subagents/controller.py`
-  - Items: DV-05, SE-15, SE-27, SE-52, SE-53, SE-55, SE-56, SE-59
+  - Items: DV-05, SE-15, SE-27, SE-52, SE-53, SE-55, SE-56, SE-59, SE-65
 - Module: `src/agent_runner/subagents/executors.py`
   - Items: none - executor wiring only
 - Module: `src/agent_runner/subagents/extensions.py`
@@ -6787,7 +6813,7 @@ covers that.
 - Module: `src/agent_runner/subagents/texts.py`
   - Items: none - message texts shared by the subagent modules
 - Module: `src/agent_runner/subagents/turns.py`
-  - Items: RV-09, SE-27, SE-31, SE-56, SE-57, SE-58
+  - Items: RV-09, SE-27, SE-31, SE-56, SE-57, SE-58, SE-65, SE-66
 - Module: `src/agent_runner/subagents/vm_retire.py`
   - Items: SE-58
 - Module: `src/agent_runner/subscription_address.py`
