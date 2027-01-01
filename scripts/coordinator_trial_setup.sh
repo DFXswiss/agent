@@ -26,6 +26,8 @@ install -d -o postgres -g postgres /srv/trial
 echo postgres > /tmp/trial-pw && chmod 644 /tmp/trial-pw
 runuser -u postgres -- "$bin/initdb" -D /srv/trial/data -U postgres -A scram-sha-256 --pwfile=/tmp/trial-pw -E UTF8 \
   > /dev/null
+# 400 connections for hubs side by side. Each line of the log begins with the time and the connection, by which
+# tests/platform/trial/where.py finds the server's own time of a slow statement
 runuser -u postgres -- "$bin/pg_ctl" -w -D /srv/trial/data -l /srv/trial/log \
-  -o '-p 55432 -k /tmp -c listen_addresses=127.0.0.1 -c max_connections=400' start > /dev/null  # hubs side by side
+  -o "-p 55432 -k /tmp -c listen_addresses=127.0.0.1 -c max_connections=400 -c log_line_prefix='%n %p '" start > /dev/null
 echo "export AGENT_HUB_TEST_POSTGRES=postgresql://postgres:postgres@127.0.0.1:55432/postgres" >> "$env"

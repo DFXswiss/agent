@@ -934,6 +934,11 @@ AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
         "a handler of the outbox (`HANDLERS`) behind the base handler of the kind `audit` in the same savepoint, which"
         " appends the item's audit row and so takes the audit lock first (`outbox.handlers_audit`)"
     ),
+    ("earlystop/outbox.py", "audit"): (
+        "a handler of the outbox (`HANDLERS`) behind the base handler of the kind `audit` in the same savepoint; it"
+        " writes the session only for `session.turn_checked` (`checked`), no read action, so the base handler has"
+        " appended the item's audit row and holds the audit lock first (`outbox.handlers_audit`)"
+    ),
     ("records/store.py", "insert_visual"): (
         "no caller in the hub's code (the tests store visual records with it): the registration stores a visual record"
         " through `insert_record` under its audit lock"

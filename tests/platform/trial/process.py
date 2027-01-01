@@ -81,6 +81,7 @@ from tests.platform.trial.driver import Driver
 from tests.platform.trial.github import GitHub
 from tests.platform.trial.load import AuditLock
 from tests.platform.trial.memory import Memory
+from tests.platform.trial.where import Builds, Calls, Judged, Statements
 
 ORIGIN = "https://agent.dfx.swiss"
 AREAS = (
@@ -235,6 +236,7 @@ class HubProcess:
         self.driver = driver
         self.leads = leads
         self.audit_lock = AuditLock(timing.statement_done)
+        self.statements, self.calls, self.builds = Statements(), Calls(), Builds()
         driver.on_death = self.restart
         self.notes = Notes(clock)
         self.published = publish.MemoryPublisher()
@@ -269,6 +271,7 @@ class HubProcess:
         with found.admin() as admin:
             names = {"start": sql.Literal(self.clock()), "writer": sql.Identifier(found.writer_role)}
             admin.execute(sql.SQL(DATABASE_CLOCK).format(**names))
+            self.statements.begin(admin, found.name)  # before the hub connects
         self.clock.moved = lambda now: self.execute("UPDATE trial.moment SET at = %s", now)
         self.config = load_config(hub_environ(found, AGENT_HUB_PUBLIC_URL=ORIGIN))
         self.pool = db_pool.open_pool(parse_connection_string(found.writer_url), min_size=2, max_size=20)
@@ -287,14 +290,24 @@ class HubProcess:
         """The figures of the statements begin with the hub under trial, without what built the scene."""
         self._patch.setattr(timing, "TIMINGS", timing.Timings())
         self._patch.setattr(timing, "statement_done", self._done)
-        self._patch.setattr(timing.TimedCursor, "fetchone", self.audit_lock.reading(timing.TimedCursor.fetchone))
+        cursor, connection, request = timing.TimedCursor, timing.TimedConnection, timing.RequestClock
+        self._patch.setattr(cursor, "fetchone", self.audit_lock.reading(cursor.fetchone))
+        self._patch.setattr(cursor, "execute", self.statements.executing(cursor.execute))
+        self._patch.setattr(connection, "_timed_command", self.statements.commanding(connection._timed_command))
+        self._patch.setattr(request, "_record", self.calls.recording(request._record))
         self.notes.slow.clear()
 
     def _done(self, query: Any, seconds: float, *, command: bool = False, fixed: Any = None) -> None:
         """A statement of the hub was answered (`agent_hub.http.timing.statement_done`)."""
         self.audit_lock.done(query, seconds, command=command, fixed=fixed)
+        self.statements.done(query, seconds, command=command, fixed=fixed)
         if isinstance(query, str) and MODES in query and not query.startswith("SELECT"):
             self._wrote = True
+
+    def slow_statements(self) -> list[Judged]:
+        """The statements the hub's timer saw over its budget, each with the server's own time."""
+        with self.database.admin() as admin:
+            return self.statements.judged(admin)
 
     def wrote(self) -> bool:
         """Whether the hub wrote something of a working mode since this was asked last (`actors.Crew.look`)."""
@@ -326,6 +339,7 @@ class HubProcess:
         put(access, "SPREAD", timedelta(0))
         put(fleet_store, "KEEP_SECONDS", 0.0)
         put(hubfacts, "_monotonic", self.clock.monotonic)
+        put(hubfacts, "_build_one", self.builds.building(hubfacts._build_one))
         # the error over late facts names every late pull request, not the five longest waits alone: one that no
         # disturbance explains must not hide behind five that one does (`actors.explains`)
         put(hubfacts, "LATE_SHOWN", hubfacts.WAITING_ROWS)
@@ -396,7 +410,7 @@ class HubProcess:
         self.driver.start_jobs(chosen, self.run_job, spread_offsets(every))
 
     def run_job(self, job: Job) -> object:
-        with timing.attributed(job.name):
+        with timing.attributed(job.name), self.builds.of_pass(job.name):
             return job.run(self.context)
 
     # --- the scene ---

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The runner keeps a resting child while a job runs in a work VM the child's end would delete, and asks those work VMs directly before it ends the child for a move of its workgroup VM; an older runner ends the child and the job with it."}

@@ -63,7 +63,8 @@ reads a subagent once after each of its transitions, not in every pass: `hub.ste
 looked, so a pass without a new transition reads nothing, and neither a restart nor an outage of any length loses an
 end. Without that row (the first pass ever, or a restored hub) it looks back `MISSED_WINDOW`. A parent whose device
 reports its rest late still counts as working in that pass: when the report arrives, its subagents are read once more,
-and the clock of the device decides whether it rested before the end (`_CANDIDATES`, `_BEFORE`). A stop by the model
+whatever became of them since, and the clock of the device decides whether it rested before the end (`_CANDIDATES`,
+`_BEFORE`). A stop by the model
 provider is no end of the turn, however long ago it was: the runner may still continue it. When the runner gives it up,
 it ends the subagent's session, and that end is found like any other. The runner gives its own ping of such an end an ID
 the hub cannot know; it recognizes the hub's ping as the same end and wakes the session once
@@ -238,7 +239,7 @@ def _write(
     """Store the ping of `ref` for the main session `(id, state, device)` and ask its device to deliver it: attempt 1.
     No attempt (NULL) while the session cannot be asked (`_askable`), 0 for a session that ended, whose ping waits for
     the next one. False when the ping exists already. `ended`: when the step ended, None for now."""
-    from agent_hub.failover import watchdog  # noqa: PLC0415 - as in `_holds`
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - as in `holds_sql`
 
     session_id, state, device = session
     written = connection.execute(
@@ -385,27 +386,29 @@ _ONLINE = (
 """SQL over `hub.session s`: its device is online."""
 
 
-def _holds() -> str:
-    """`watchdog.HOLDS_SQL` with a named parameter, or the time of a continuation of a refused turn is still ahead:
-    every other prompt of the platform waits behind it (`agent_runner.prompts.queue.continuation_due`, ADR-4686)."""
+def holds_sql() -> str:
+    """SQL over `hub.session s`: it holds its prompts on purpose - `watchdog.HOLDS_SQL` with the named parameter
+    `holding`, or the time of a continuation of a refused turn is still ahead of `now`: every other prompt of the
+    platform waits behind it (`agent_runner.prompts.queue.continuation_due`, ADR-4686). Never NULL: a session suspended
+    without a reason while its access order waits holds nothing (`watchdog.QUOTA_PAUSED` is NULL for it)."""
     from agent_hub.failover import watchdog  # noqa: PLC0415 - it ends sessions, which creates their next ones here
 
     held = watchdog.HOLDS_SQL.replace("%s", "%(holding)s")
-    return f"({held} OR COALESCE(s.retry_wait_until > %(now)s, false))"
+    return f"COALESCE({held} OR s.retry_wait_until > %(now)s, false)"
 
 
 def _askable() -> str:
     """SQL over `hub.session s`: a hint reaches its device now and the session can take the ping - it rests or works,
     does not hold its prompts, and its device is connected (`presence.expire` ends a connection that went silent)."""
     return (
-        f"(s.state IN ('{RESTS[0]}', '{RESTS[1]}', '{WORKING}') AND NOT {_holds()} AND EXISTS (SELECT 1"
+        f"(s.state IN ('{RESTS[0]}', '{RESTS[1]}', '{WORKING}') AND NOT {holds_sql()} AND EXISTS (SELECT 1"
         " FROM hub.device_presence v WHERE v.device_id = s.device_id AND v.disconnected_at IS NULL))"
     )
 
 
 def _params(context: Any, now: datetime) -> dict[str, Any]:
-    from agent_hub.failover import watchdog  # noqa: PLC0415 - as in `_holds`
-    from agent_hub.scheduler import load  # noqa: PLC0415 - as in `_holds`
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - as in `holds_sql`
+    from agent_hub.scheduler import load  # noqa: PLC0415 - as in `holds_sql`
 
     return {
         "now": now,
@@ -424,13 +427,16 @@ _CANDIDATES = (
     " AND k.active_at <= %(to)s"
     " UNION SELECT k.id FROM hub.session r CROSS JOIN LATERAL (SELECT i.at, i.received_at FROM hub.session_transition i"
     " WHERE i.session_id = r.id AND i.state = 'idle' ORDER BY i.at DESC LIMIT 1) i"
-    " JOIN hub.session k ON k.parent_session_id = r.id AND k.active_at > i.at AND k.active_at <= %(to)s"
+    " JOIN hub.session k ON k.parent_session_id = r.id AND k.active_at > i.at"
     " WHERE r.depth = 0 AND r.state IN ('idle', 'suspended') AND r.active_at > %(looked)s AND r.active_at <= %(to)s"
     " AND i.received_at - i.at > %(late)s"
 )
 """The subagents `_missed_sql` reads in this pass: those with a transition since the last one (`session_child_active`),
 and those with one after the rest of their parent, when that rest was reported late and arrived since the last pass
-(`session_main_rested`). When the subagent's own transition was read, such a parent still counted as working."""
+(`session_main_rested`). When the subagent's own transition was read, such a parent still counted as working. The report
+of the parent alone decides the pass of the second kind: a subagent with a transition of a moment ago (suspended since,
+for example) is read all the same, since no later pass looks at that report again. `_missed_sql` bounds the end itself
+by `to`."""
 _BEFORE = "x.reported_by IS DISTINCT FROM e.by AND x.received_at - x.at > %(late)s AND x.at < e.at"
 """SQL over a transition `x` of the parent and the end `e` of its subagent's turn: `x` came before `e`, although the
 hub received it later. Judged by the clock of the parent's device, and only for a report later than `LATE`, so a
@@ -500,7 +506,7 @@ def _missed_params(connection: Connection, now: datetime) -> dict[str, Any]:
     pass looked, however long ago that was, those of the last `MISSED_WINDOW` while no pass was complete. An end more
     than `MISSED_WINDOW` before a later transition of the same subagent was looked at before, unless the last pass was
     before it."""
-    from agent_hub.sessions.prompts import TYPED_TURN  # noqa: PLC0415 - as in `_holds`
+    from agent_hub.sessions.prompts import TYPED_TURN  # noqa: PLC0415 - as in `holds_sql`
 
     start = now - MISSED_WINDOW
     row = connection.execute(LOOKED_SQL).fetchone()
@@ -695,7 +701,7 @@ def _pass(context: Any, now: datetime, params: dict[str, Any], missed: dict[str,
         brief_audit_lock(connection)
         rows = connection.execute(
             "SELECT p.id, p.session_id, p.kind, p.ref, p.created_at, COALESCE(p.attempts, 0), s.state, s.device_id,"
-            f" t.org_id, t.wg_id, t.id, t.state = 'closed' OR {moded_sql('t.id')}, {_holds()}, {_ONLINE},"
+            f" t.org_id, t.wg_id, t.id, t.state = 'closed' OR {moded_sql('t.id')}, {holds_sql()}, {_ONLINE},"
             " s.active_at FROM hub.session_ping p"
             " JOIN hub.session s ON s.id = p.session_id JOIN hub.task t ON t.id = s.task_id"
             f" WHERE p.id IN ({DUE_SQL}) AND p.next_at <= %(now)s ORDER BY p.next_at, p.id FOR UPDATE OF p SKIP LOCKED",

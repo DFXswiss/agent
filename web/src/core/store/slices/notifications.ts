@@ -263,7 +263,7 @@ export function setListError(store: Store, code: string): void {
 }
 
 /** A live notification: the bell takes the frame's `unread`; a new unread row opens a toast, a known row is only
- *  updated. */
+ *  updated, and a row the hub marked read by itself (ADR-4686) closes its toast. */
 export function receive(store: Store, data: unknown): void {
   if (!isNotificationRow(data)) return;
   const { unread, ...row } = data as NotificationRow & { readonly unread?: unknown };
@@ -272,7 +272,10 @@ export function receive(store: Store, data: unknown): void {
     const known = Object.hasOwn(state.rows, row.notification_id);
     const counted = withUnread(whole, state, hubCount(unread));
     const rows = { ...state.rows, [row.notification_id]: row };
-    if (known || row.read_at !== null) return { ...counted, rows };
+    if (row.read_at !== null) {
+      return { ...counted, rows, toasts: state.toasts.filter((id) => id !== row.notification_id) };
+    }
+    if (known) return { ...counted, rows };
     return { ...counted, rows, toasts: [...state.toasts, row.notification_id].slice(-MAX_TOASTS) };
   });
 }

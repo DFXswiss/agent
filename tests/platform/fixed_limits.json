@@ -1445,6 +1445,9 @@
    "MAX_ANSWERS": "retry",
    "SCAN_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/notices/model_wake.py": {
+   "DUE_PAGE_LIMIT": "page"
+  },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
   },
@@ -1583,6 +1586,9 @@
   },
   "src/agent_hub/outbox/pacing.py": {
    "MAX_DEVICES": "answer"
+  },
+  "src/agent_hub/outbox/routes.py": {
+   "limit": "answer"
   },
   "src/agent_hub/personacts/models.py": {
    "ACCOUNT_MAX": "integer",
@@ -1737,6 +1743,7 @@
    "LOGIN_MAX": "size",
    "NAME_MAX": "size",
    "NUMBER_MAX": "integer",
+   "SECONDS_MAX": "integer",
    "TITLE_MAX": "size"
   },
   "src/agent_hub/pulls/history.py": {
@@ -1762,6 +1769,10 @@
    "MAX_FILES": "answer",
    "MAX_ROWS": "answer",
    "maximum": "time"
+  },
+  "src/agent_hub/pulls/lives.py": {
+   "PAGES_MAX": "page",
+   "PASS_LIMIT_SECONDS": "time"
   },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting",
@@ -1960,7 +1971,8 @@
    "RAISED_MAX": "page"
   },
   "src/agent_hub/sessions/model_wake.py": {
-   "HISTORY_LIMIT": "page",
+   "HISTORY_PAGE_LIMIT": "page",
+   "LOGIN_PAGE_LIMIT": "page",
    "PAGE_LIMIT": "page"
   },
   "src/agent_hub/sessions/of_task.py": {
@@ -3755,6 +3767,9 @@
   "src/agent_hub/measuring/publish.py": {
    "('github_' + re.sub('[^a-z0-9_]', '_', code.lower()))[:64]": "size"
   },
+  "src/agent_hub/measuring/standstill.py": {
+   "_CAMEL.sub('_', type(error).__name__.strip('_')).lower()[:64]": "size"
+  },
   "src/agent_hub/methods/vectors.py": {
    "SESSION_PUB[:33]": "size",
    "export_key[:32]": "size",
@@ -3960,6 +3975,9 @@
   "src/agent_hub/pulls/history.py": {
    "LIMIT 3": "page"
   },
+  "src/agent_hub/pulls/lives.py": {
+   "LIMIT 2": "answer"
+  },
   "src/agent_hub/pulls/tasks.py": {
    "LIMIT 2": "integer"
   },
@@ -4153,8 +4171,8 @@
    "/properties/creations/maxItems": "answer"
   },
   "contracts/api/device-github-mirror-ci-reports-post.response.json": {
-   "/properties/creations/items/properties/attempts/maximum": "integer",
-   "/properties/creations/items/properties/run/anyOf/0/maximum": "integer",
+   "/$defs/attempts/maximum": "integer",
+   "/$defs/holds_back/properties/run/anyOf/0/maximum": "integer",
    "/properties/creations/maxItems": "answer"
   },
   "contracts/api/device-github-mirror-ci-reports.response.json": {

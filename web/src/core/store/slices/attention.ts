@@ -162,6 +162,10 @@ export const NEXT_ACTIONS = [
 ] as const;
 export type NextAction = (typeof NEXT_ACTIONS)[number];
 
+/** What the hub does next with an open task (ADR-4783; `agent_hub.attention.derive.HUB_NEXT`). */
+export const HUB_NEXT = ['works', 'continues', 'person', 'merges', 'watches_pull', 'nothing', 'unknown'] as const;
+export type HubNext = (typeof HUB_NEXT)[number];
+
 /**
  * A list of the view: one category, `no_agent` (the open tasks of the overview "No agent"; "In progress" and
  * "Waiting for a person" are the lists of `working` and `needs_decision`, which hold exactly their tasks), one
@@ -221,6 +225,9 @@ export interface AttentionRow {
    *  checked again (ADR-081 section 5, HOT-52, FIX-02 amendment 2026-12-11, ADR-1051 addendum of 2026-12-21);
    *  absent otherwise. */
   readonly wait_until?: string | null;
+  /** On the record of a failed task, beside the reason of its failure: the hub used up its wakes for an open pull
+   *  request of the task (ADR-1517 section 10); absent otherwise. */
+  readonly pulls_unfinished?: true;
   /** What the hub derives of the record for every client (contracts/changes/ATTENTION-STATE.md): the one state word,
    *  the words of its "since" line, the overview and the situation of an open task (null for a closed one), the next
    *  step (null: none; the entry's title links to the task) and the person the record waits for (the filter "mine"). */
@@ -231,6 +238,11 @@ export interface AttentionRow {
   /** The task state of the design DFX Work (null: a category the hub does not know); absent from an older hub. */
   readonly work_state?: WorkState | null;
   readonly next_action: NextAction | null;
+  /** What the hub does next, stored with the record (ADR-4783); null for a closed task, absent from an older hub. */
+  readonly hub_next?: HubNext | null;
+  /** Since when nothing of the task has worked, stored with the record (ADR-4783); null while something works, absent
+   *  from an older hub. */
+  readonly stands_since?: string | null;
   readonly waits_for: string | null;
 }
 
@@ -307,6 +319,10 @@ export interface AttentionGroup {
   readonly filter: GroupFilter;
   readonly ids: readonly string[];
   readonly nextBefore: string | null;
+  /** The number of the read the group started over with last (`core/lists/reads.ts`), 0 before the first one. */
+  readonly read: number;
+  /** That read has not answered or failed: the records held are those of an earlier one. */
+  readonly stale: boolean;
   readonly status: GroupStatus;
   readonly code: string | null;
 }
@@ -383,12 +399,15 @@ export function isAttentionRow(value: unknown): value is AttentionRow {
     isCount(value.subagents_active) &&
     isTime(value.updated_at) &&
     (value.wait_until === undefined || value.wait_until === null || isTime(value.wait_until)) &&
+    (value.pulls_unfinished === undefined || value.pulls_unfinished === true) &&
     oneOf(AGENT_STATES, value.agent_state) &&
     oneOf(SINCE_KINDS, value.since_kind) &&
     (value.overview === null || oneOf(OVERVIEWS, value.overview)) &&
     (value.situation === null || oneOf(SITUATIONS, value.situation)) &&
     (value.work_state === undefined || value.work_state === null || oneOf(WORK_STATES, value.work_state)) &&
     (value.next_action === null || oneOf(NEXT_ACTIONS, value.next_action)) &&
+    (value.hub_next === undefined || value.hub_next === null || oneOf(HUB_NEXT, value.hub_next)) &&
+    (value.stands_since === undefined || value.stands_since === null || isTime(value.stands_since)) &&
     (value.waits_for === null || isText(value.waits_for))
   );
 }
@@ -417,6 +436,7 @@ export function attentionRow(value: unknown): AttentionRow | null {
     situation: knownWord(SITUATIONS, value.situation),
     work_state: knownWord(WORK_STATES, value.work_state),
     next_action: isText(value.next_action) && !oneOf(NEXT_ACTIONS, value.next_action) ? null : value.next_action,
+    ...(isText(value.hub_next) && !oneOf(HUB_NEXT, value.hub_next) && { hub_next: null }),
     ...(strange && { ref_kind: null, ref_id: null }),
   };
   return isAttentionRow(row) ? row : null;
@@ -510,6 +530,8 @@ const emptyGroup = (org: string, category: ListKind, filter: GroupFilter): Atten
   filter,
   ids: [],
   nextBefore: null,
+  read: 0,
+  stale: false,
   status: 'idle',
   code: null,
 });
@@ -595,12 +617,19 @@ export function putAttentionRows(store: Store, org: string, rows: readonly Atten
   store.update('attention', (state) => applyRows(state, rows, org, null));
 }
 
-/** A group starts loading. */
-export function groupLoading(store: Store, org: string, category: ListKind, filter: GroupFilter = NO_FILTER): void {
+/** A group starts loading: a further page, or with `start`, the number of that read, its first page again. */
+export function groupLoading(
+  store: Store,
+  org: string,
+  category: ListKind,
+  filter: GroupFilter = NO_FILTER,
+  start: number | null = null,
+): void {
   store.update('attention', (state) => {
     const key = groupKey(org, category, filter);
     const group = state.groups[key] ?? emptyGroup(org, category, filter);
-    return { ...state, groups: { ...state.groups, [key]: { ...group, status: 'loading', code: null } } };
+    const over = start !== null && { read: start, stale: true };
+    return { ...state, groups: { ...state.groups, [key]: { ...group, ...over, status: 'loading', code: null } } };
   });
 }
 
@@ -640,7 +669,7 @@ export function groupPage(
     const kept = page.first ? [...ids, ...older] : [...group.ids, ...ids];
     const merged = sorted(page.category, rows, kept);
     const nextBefore = older.length > 0 ? group.nextBefore : page.nextBefore;
-    const updated: AttentionGroup = { ...group, ids: merged, nextBefore, status: 'ready', code: null };
+    const updated: AttentionGroup = { ...group, ids: merged, nextBefore, stale: false, status: 'ready', code: null };
     return { ...applied, groups: { ...applied.groups, [key]: updated } };
   });
 }

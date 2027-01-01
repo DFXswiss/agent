@@ -66,8 +66,8 @@ its owner, an agent read as its user (`shown.PERSON`).
   `agent_hub.pulls.persons`, ADR-1516 section 16), and `person` may also be `none` (without a responsible person) or
   `hidden` (the responsible task lies in a workgroup the caller does not read). `counts` answers the bars of the page
   in `people`: one per person with a pull request, whose numbers add up to `total`.
-- With `form=2`, and always in the history, a person without `wg` is that person in the organization's default workgroup
-  (`scope`, `shown.Scope`): the form of a page that was open during the deployment.
+- With `form=2` a person without `wg` is that person in the organization's default workgroup (`scope`, `shown.Scope`):
+  the form of a page that was open during the deployment.
 - A `wg` the caller does not read is `404 not_found`, so a scope reveals nothing of another workgroup.
 
 The age (ADR-1516 section 11, the feature `pulls_age_filter`): both reads take an optional `older`, one of
