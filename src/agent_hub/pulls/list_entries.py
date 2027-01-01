@@ -28,10 +28,8 @@ A line that sets a time may say in its first field, after the mark, why its row 
 repairs it, or the statement or call that took over `FORMER_BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
 Whoever reads the rows alone passes over that field, so an older reader takes such a line like any other. A later line
 with the same time says it again until that time has come (`write`). A time set for an overrun counts for the run
-it was given for alone: once a newer run is there, whichever branch or file it came from, the row counts again, also
-when the newer run repeats the time and no line says another reason for it. A later line that names a task for the same
-run and time lifts that, but only for a time at most `TASK_AHEAD` after its entry. A response time says no reason: the
-time of one that was an overrun and is within its maximum now (`outgrown`) holds no newer one either (`_ends`).
+it was given for alone: once a newer run is there, whichever branch or file it came from, the row counts again. A later
+line that names a task for the same run and time lifts that, but only for a time at most `TASK_AHEAD` after its entry.
 
 `write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none with a longer
 line, unless each of its lines names a task and its times have come: no new line does for such a time, so none is half
@@ -109,9 +107,6 @@ class Form(NamedTuple):
     """The maximum of each row by its name, `DEFAULT_MAX_MS` for a name it does not hold (`limited`)."""
     production: str | None = None
     """The file beside the list with the values of production, in the form of the list."""
-    left: Callable[[Values, float], bool] | None = None
-    """Whether a run was an overrun when its time was set and is none by the maximum of the row (`outgrown`); None for a
-    list whose runs no duration judges."""
 
     def limited(self, limits: Mapping[str, float]) -> Form:
         """This form with the maxima of a list."""
@@ -120,10 +115,6 @@ class Form(NamedTuple):
     def takes_back(self, name: str, values: Values) -> bool:
         """Whether the run `values` of the row `name` takes the `ignored_until` of the row back."""
         return self.good(values, self.limits.get(name, DEFAULT_MAX_MS))
-
-    def has_left(self, name: str, values: Values) -> bool:
-        """Whether the run `values` of the row `name` has left the overrun its time was given for."""
-        return self.left is not None and self.left(values, self.limits.get(name, DEFAULT_MAX_MS))
 
 
 NO_ROWS: Mapping[str, Values] = MappingProxyType({})
@@ -146,13 +137,6 @@ def maximum(text: str) -> float | None:
     return found if math.isfinite(found) and found > 0 else None
 
 
-def outgrown(milliseconds: float, limit: float) -> bool:
-    """Whether a response time was an overrun and is none any more: over the bound of all times given before 2026-12-30,
-    and within the maximum `limit` its row has now. A faster one was never an overrun, so whoever ignored its row meant
-    what comes after it."""
-    return FORMER_BOUND_MS < milliseconds <= limit
-
-
 TESTS = Form(
     ("test", "last_run", "duration_seconds", "cpu_cores", "result", "ignored_until"),
     0,
@@ -168,11 +152,7 @@ TIMES = Form(
     lambda values, maximum: _milliseconds(values) <= maximum,
     ("max_ms", "max_reason"),
     production="production-values.csv",
-    left=lambda values, limit: outgrown(_milliseconds(values), limit),
 )
-Given = tuple[datetime | str, datetime | str]
-"""A run and the time it is ignored until, both as `_when` compares them."""
-NO_REASONS: Mapping[Given, str] = MappingProxyType({})
 
 
 class Merged(NamedTuple):
@@ -319,32 +299,19 @@ def _is(form: Form, held: Values, real: Values | None) -> bool:
     return _when(held[at]) == _when(real[at]) and (held[:at], held[at + 1 : -1]) == (real[:at], real[at + 1 : -1])
 
 
-def _ends(form: Form, name: str, line: Values, run: Values, why: Mapping[Given, str]) -> tuple[bool, set[Given]]:
-    """Whether the time the `line` of the row `name` sets holds the row's newest `run` no more, because it was given for
-    another failure alone (module docstring), and what the entries give for the overrun that says so. `why` are the
-    reasons the entries name. A line that names none repeats the time of an earlier run, so the reasons of that time
-    count for it: one task among them holds the newer run as well, overruns alone do not."""
-    given, ends = _when(line[form.time]), _when(line[-1])
-    newer = given != _when(run[form.time])
-    own = why.get((given, ends), "")
-    told = {(given, ends): own} if own else {one: reason for one, reason in why.items() if one[1] == ends and reason}
-    if told and all(map(overrun, told.values())):
-        return newer or not own, set(told)
-    return newer and form.has_left(name, line), set()
-
-
 def _one(
     form: Form,
     name: str,
     held: Values | None,
     entries: list[tuple[str, Values]],
-    why: Mapping[Given, str] = NO_REASONS,
+    overruns: Collection[tuple[datetime | str, datetime | str]] = (),
     *,
     real: Values | None = None,
 ) -> tuple[Values | None, set[str]]:
     """The row `name` from the list file (`held`) and its `entries` in the order of their files, None when it is
-    gone, and the files that decide it (module docstring). `why` are the reasons the entries name for its runs and their
-    `ignored_until`; `real` is the value of production of the row, if there is one."""
+    gone, and the files that decide it (module docstring). `overruns` are the runs, by their time, with the
+    `ignored_until` an entry gives them for an overrun, both as `_when` compares them; `real` is the value of
+    production of the row, if there is one."""
     gone, line = max(((file, values) for file, values in entries if values[-1] == GONE), default=("", form.never))
     live = [(file, values) for file, values in entries if file > gone]
     anew = max((file for file, values in live if values[-1] == NEW), default="")
@@ -379,10 +346,12 @@ def _one(
         same = "" in of_run and set(of_run.values()) == {until}
         if any(one[2][-1] not in ("", TAKEN_BACK) for one in says) and (values[-1] == TAKEN_BACK or not same):
             used.add(file)
-        over, told = _ends(form, name, values, run, why)
-        # the list file says no reason, so without its entry the overrun would hold every later failure
-        used |= {one for one, line in live if (_when(line[form.time]), _when(line[-1])) in told}
-        until = "" if over else until
+        given, ends = _when(values[form.time]), _when(until)
+        if (given, ends) in overruns:
+            # the list file says no reason, so without its entry the overrun would hold every later failure
+            used |= {one[1] for one in says if one[0] == at and _when(one[2][-1]) == ends}
+            if given != _when(run[form.time]):
+                until = ""  # given for another run than the newest one
     return (*run[:-1], until), used - {""}
 
 
@@ -392,21 +361,24 @@ def merged(
     """The list of the rows `base` of its CSV file and the texts of its entries by their file name; `production` are the
     values of production by name. ValueError for an entry of another form or name."""
     entries: dict[str, list[tuple[str, Values]]] = {}
-    reasons: dict[str, dict[Given, str]] = {}
-    told = any(" ms: " in text for text in files.values())  # without an overrun no reason decides a row
+    reasons: dict[tuple[str, datetime | str, datetime | str], str] = {}
     for file in sorted(files):
         _entered(file)
         rows_of = read(form, file, files[file])
         for name, values in rows_of.items():
             entries.setdefault(name, []).append((file, values))
-        for (name, until), why in repairs(form, {file: files[file]}).items() if told else ():
-            given, of_row = (_when(rows_of[name][form.time]), _when(until)), reasons.setdefault(name, {})
-            of_row[given] = later(file, until, of_row.get(given, ""), why)
+        if reasons or " ms: " in files[file]:
+            for (name, until), why in repairs(form, {file: files[file]}).items():
+                given = (name, _when(rows_of[name][form.time]), _when(until))
+                reasons[given] = later(file, until, reasons.get(given, ""), why)
+    overruns: dict[str, set[tuple[datetime | str, datetime | str]]] = {}
+    for (name, ran, ends), why in reasons.items():
+        if overrun(why):
+            overruns.setdefault(name, set()).add((ran, ends))
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():
-        held, why_of = rows.pop(name, None), reasons.get(name, NO_REASONS)
-        row, needed = _one(form, name, held, found, why_of, real=production.get(name))
+        row, needed = _one(form, name, rows.pop(name, None), found, overruns.get(name, ()), real=production.get(name))
         used |= needed
         if row is not None:
             rows[name] = row

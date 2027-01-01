@@ -6,20 +6,14 @@ renewed there and keeps its line, so the commit never takes back a result of dev
 A line that differs in anything else, as after new columns of the list, gets the new values of the run alone (`_onto`).
 In a list with entries beside it (ADR-3245) the file may have no line for a row because only an entry names it. Such a
 row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
-entry says so and keeps it gone, whatever line the file has; the hub knows it from its last reading (`Ignored`).
-A list without entries has a line for every row, so there the row has left the list.
+entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
 A row that left it is named as such and not as a newer one (`Carried.gone`).
 A line of develop that is not one readable record may be the line of any row whose name stands in it. Such a row gets no
 second one, and it is no newer one either: somebody has to repair the line (`Carried.unreadable`). Below a header that
 is none of the list (`lists.header`) nothing is entered at all, because nobody can say which columns a line needs there.
 No line enters with an ignore its row does not have on develop (`_line`). Without entries the line there says it. With
 them only the whole list does, because an entry may have taken back what the line still says; the hub knows that list
-from its last reading, and where develop's files are others by now, no line enters with an ignore at all: such a row is
-named with that reason (`Carried.moved`).
-An ignore ends with the failure it was given for. One of a response time that is within its maximum by now goes to no
-later overrun (`rules.has_left`). And a good run the file alone holds has ended what an older entry still says, and it
-stays ended: a bad run that takes the place of its line says the time of its own run in the column of the ignore
-(`_ending`), a time that has come, which holds nothing and is newer than what the entry says.
+from its last reading, and where develop's files are others by now, no line enters with an ignore at all.
 A line ends with LF or CRLF. Neither is a part of it, and a list keeps the line ends it has.
 The lines are content of the repository's scripts, taken over as they are.
 """
@@ -27,19 +21,16 @@ The lines are content of the repository's scripts, taken over as they are.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 
-from agent_hub.measuring.rules import DEFAULT_MAXIMUM, good, has_left
-from agent_hub.measuring.rules import ignored as holds
+from agent_hub.measuring.rules import DEFAULT_MAXIMUM, good
 from agent_hub.measuring.store import Change
 from agent_hub.pulls import lists
 from agent_hub.pulls.lists import FORMS, TIMES
 
 _MAXIMUM = re.compile(r"[1-9][0-9]{0,8}")
-EVER = datetime.max.replace(tzinfo=UTC)
-"""The end of an ignore that lets every other one in: whether the ignore of a line alone keeps it out (`carry`)."""
 _APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
 """What a name is compared without in a line nobody can read: quotes, spaces and control characters."""
 
@@ -47,48 +38,35 @@ _APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
 @dataclass(frozen=True)
 class Ignored:
     """The ends of the ignores the rows of a list of develop have with its entries, by the row's name, as the hub read
-    the files with this mark (`lists.mark`). A row without one, or with one nobody can read, is not in it. `left` are
-    the rows that are no longer in the list by these files."""
+    the files with this mark (`lists.mark`). A row without one, or with one nobody can read, is not in it."""
 
     mark: str | None
     until: Mapping[str, datetime]
-    left: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
 class Carried:
     """The text of the list with the changes, the entries whose run is another one by now, the changes the list does
-    not take (`_line`), those of a row whose only line on develop, or the header above it, nobody can read, those of a
-    row that is no longer in the list, and those whose ignore alone keeps them out, because the hub has not read
-    develop's files of now: these rows stay as they were. `entered` are the others, each with the line the list got."""
+    not take (`_line`), those of a row whose only line on develop, or the header above it, nobody can read, and those of
+    a row that is no longer in the list: these rows stay as they were."""
 
     text: str
     newer: tuple[str, ...]
     refused: tuple[Change, ...] = ()
     unreadable: tuple[Change, ...] = ()
     gone: tuple[Change, ...] = ()
-    moved: tuple[Change, ...] = ()
-    entered: tuple[Change, ...] = ()
 
 
 def carry(
-    text: str,
-    changes: Iterable[Change],
-    *,
-    entries: bool,
-    ignored: Mapping[str, datetime] | None = None,
-    left: Collection[str] = (),
+    text: str, changes: Iterable[Change], *, entries: bool, ignored: Mapping[str, datetime] | None = None
 ) -> Carried:
     """The list with the changes; `entries`: whether it has entries beside it (module docstring), and `ignored` the ends
-    of the ignores its rows have with them (`Ignored.until`), None where the hub does not know them. `left` are the rows
-    an entry took out of the list (`Ignored.left`)."""
+    of the ignores its rows have with them (`Ignored.until`), None where the hub does not know them."""
     lines = text.split("\n")
     plain = _plain(lines)
     places = {line: at for at, line in enumerate(plain) if at}  # the header is no row
     named, odd = _read(plain)
-    newer: list[str] = []
-    refused, moved, unreadable, gone = (list[Change]() for _kind in range(4))
-    entered: list[tuple[int | None, Change]] = []
+    newer, refused, unreadable, gone, added = [], [], [], [], []
     for change in changes:
         header, at = lists.header(change.list, plain[0]), places.get(change.was)
         if at is None:
@@ -97,8 +75,6 @@ def carry(
         until = (ignored or {}).get(change.entry) if entries else _until(change.list, held)
         if header is None or (at is None and change.entry not in named and _in(odd, change.entry)):
             unreadable.append(change)
-        elif entries and change.entry in left:
-            gone.append(change)
         elif at is None and change.entry in named:
             newer.append(change.entry)
         elif at is None and not (entries and _never(change.was)):
@@ -106,30 +82,14 @@ def carry(
         elif held is not None and held != change.was and not _formed(change.list, held, len(header)):
             unreadable.append(change)
         elif (line := _line(held, change, len(header), entries=entries, until=until)) is None:
-            unknown = entries and ignored is None and _line(held, change, len(header), entries=True, until=EVER)
-            (moved if unknown else refused).append(change)
+            refused.append(change)
+        elif at is None:
+            added.append(change)
         else:
-            entered.append((at, replace(change, becomes=line)))
-    _enter(lines, plain, entered)
-    return Carried(
-        "\n".join(lines),
-        tuple(newer),
-        tuple(refused),
-        tuple(unreadable),
-        tuple(gone),
-        tuple(moved),
-        tuple(change for _at, change in entered),
-    )
-
-
-def _enter(lines: list[str], plain: Sequence[str], entered: Sequence[tuple[int | None, Change]]) -> None:
-    """Put each new line at the place of the one it replaces, and then those of the rows without one at theirs."""
-    for at, change in entered:
-        if at is not None:
-            lines[at] = change.becomes + lines[at][len(plain[at]) :]
-    for at, change in entered:
-        if at is None:
-            _insert(lines, change, apart="" in plain[1:-1])
+            lines[at] = line + lines[at][len(plain[at]) :]
+    for change in added:
+        _insert(lines, change, apart="" in plain[1:-1])
+    return Carried("\n".join(lines), tuple(newer), tuple(refused), tuple(unreadable), tuple(gone))
 
 
 def _plain(lines: list[str]) -> list[str]:
@@ -166,9 +126,8 @@ def _formed(name: str, line: str, columns: int) -> bool:
 def _line(held: str | None, change: Change, columns: int, *, entries: bool, until: datetime | None) -> str | None:
     """The line the list gets for the change below a header of so many `columns`, None when it takes none. `held` is the
     line of the row there, None for a row without one, and `until` the end of the ignore the row has on develop, None
-    without one or where the hub does not know it: the line as it is written never has a later one. One that has come
-    before the run is none. By its maximum the line as it is written is good or not, as the change says
-    (`Change.good`)."""
+    without one or where the hub does not know it: the line as it is written never has a later one. By its maximum
+    the line as it is written is good or not, as the change says (`Change.good`)."""
     if held is None or held == change.was:
         line = change.becomes if _fits(change, columns, new=held is None) else None
     elif _formed(change.list, change.becomes, len(lists.HEADERS[change.list])):
@@ -176,30 +135,9 @@ def _line(held: str | None, change: Change, columns: int, *, entries: bool, unti
     else:
         line = None
     row = None if line is None else lists.row_of(change.list, line)
-    if line is None or row is None or row.ignored_unreadable or change.good not in (None, good(row)):
+    if row is None or row.ignored_unreadable or change.good not in (None, good(row)):
         return None
-    if holds(row):
-        return line if row.ignored_until is not None and until is not None and row.ignored_until <= until else None
-    return _ending(line, row, held, change.list, until) if entries else line
-
-
-def _ending(line: str, row: lists.Row, held: str | None, name: str, until: datetime | None) -> str | None:
-    """The `line` without an ignore beside entries (module docstring): with the time of its own run in that column when
-    it is bad and takes the place of a good run, or of a line that says such a time itself. Not while the row has an
-    ignore on develop (`until`), which somebody set after that good run: an entry says it and goes on to."""
-    before = None if held is None else lists.row_of(name, held)
-    if before is None or row.at is None or good(row) or (until is not None and until > row.at):
-        return line
-    if not good(before) and (before.ignored_until is None or holds(before)):
-        return line
-    return with_ignore(name, line, f"{row.at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}")
-
-
-def with_ignore(name: str, line: str, until: str) -> str | None:
-    """A line of the list `name` with this text as its ignore and everything else as it is written, None for one that
-    cannot be taken apart."""
-    found, width = lists.written(line), len(FORMS[name].header)
-    return None if found is None else ",".join((*found[: width - 1], until, *found[width:]))
+    return line if row.ignored_until is None or (until is not None and row.ignored_until <= until) else None
 
 
 def _until(name: str, line: str | None) -> datetime | None:
@@ -211,14 +149,13 @@ def _until(name: str, line: str | None) -> datetime | None:
 def _onto(held: str, change: Change, *, entries: bool) -> str:
     """Develop's line `held` of the row with the new values of the run. Everything else stays as develop has it: the
     name, the maximum, its reason and the number of columns. A good result ends the ignore, judged by the maximum the
-    line has on develop. With any other one it is that of `held` in a list without entries, and none once `held` left
-    the overrun it was given for. Beside entries `held` may say one that was taken back, so there it is that of the new
-    line, which was judged by the row with its entries (`agent_hub.measuring.publish.sound`)."""
+    line has on develop. With any other one it is that of `held` in a list without entries. Beside entries `held` may
+    say one that was taken back, so there it is that of the new line, which was judged by the row with its entries
+    (`agent_hub.measuring.publish.sound`)."""
     now, new = lists.written(held) or (), lists.written(change.becomes) or ()
     width = len(FORMS[change.list].header)
     run, fixed = (now[0], *new[1 : width - 1]), now[width:]
     ended = good(lists.row_of(change.list, ",".join((*run, "", *fixed))))
-    ended = ended or (not entries and has_left(lists.row_of(change.list, held)))
     ignore = "" if ended else _ignore(new if entries else now, width)
     kept = (ignore, *fixed) if ignore or len(now) >= width else ()
     return ",".join((*run, *kept))

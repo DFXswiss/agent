@@ -30,14 +30,12 @@ UNREADABLE = "a line of develop with this name in it, or the header of its list,
 """What the text says of a row such a line or header holds back (`agent_hub.measuring.rows`)."""
 GONE = "the row is no longer in the list on develop"
 """What the text says of a row that left its list while the run went on (`agent_hub.measuring.rows`)."""
-MOVED = "the lists of develop changed since the hub read them, so its ignore may have ended: the next run enters it"
-"""What the text says of a row whose new line has an ignore the hub cannot hold against develop's files of now."""
 
 
 @dataclass(frozen=True)
 class Row:
     """A row of the run. `value` is what the text shows of it: the duration of an endpoint, why the hub ended the wait
-    for its VM (`WHY`, `WHY_ENTER`) or entered no line (`UNREADABLE`, `GONE`, `MOVED`), else nothing."""
+    for its VM (`WHY`, `WHY_ENTER`) or entered no line (`UNREADABLE`, `GONE`), else nothing."""
 
     entry: str
     value: str = ""

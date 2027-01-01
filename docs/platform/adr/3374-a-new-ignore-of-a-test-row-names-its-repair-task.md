@@ -39,7 +39,6 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    A later red run repeats the time of its row and names the same task again.
    A time given for an overrun counts for the run it was given for alone, because another failure would hide behind it.
    Once a newer red run is there, the row counts again, whether this branch entered that run, another branch did or the measuring run wrote it into the CSV file; it is ignored again with a reason of its own.
-   That holds as well when the newer run repeats the time and no line of that time names a task (amendment of 2027-01-01, [#5257](https://github.com/DFXswiss/agent/pull/5257)).
    A later entry that names a task for the same run and time takes the time over for newer runs too, but only when it lies at most 3 days after that entry.
 3. **What counts as new.**
    A time is new or extended when it lies ahead and is later than the row's time on the base branch.
