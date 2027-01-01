@@ -99,11 +99,16 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The reader holds it before it looks at a pull request (`hold` in `src/agent_hub/pulls/covered/store.py`), with the lock an update takes, which waits for no insert of a pull request.
   The job `pulls.covered_repos` writes the rows of the repositories before it ends the pull requests of a name another repository took (`settle`), and the job `pulls.covered_created` retires a repository in a transaction of its own.
   So two of them never wait for each other's rows.
+  No request waits for such a hold (ADR-1191).
+  The registration of a release pull request (`POST /v1/device/pr-involvement`, ADR-4675) adds the row of a repository the hub has none of and takes no lock of a row that exists (`KEEP_NEW_REPO` in `src/agent_hub/pulls/covered/created.py`).
+  A retired repository that got such a pull request is brought back by the job `pulls.covered_created`, which the request wakes (`REVIVED`).
+  The holds take the lock of an update and not the one of a key change, so the insert of a pull request, by a delivery or a request, waits for none of them.
 - The pull request of the same number in the repository that has the name now inherits nothing of the one before.
   The ended rows lose that the platform created them and their responsible task as well (`OTHER`), and the row of the repository keeps when the name was taken (`name_taken_at`, written with the new ID by the job and by the reader).
   A registration, a link and a review record name a pull request by the repository's name: one from before that time is of the repository before and gives the new pull request no creation by the platform (ADR-4675), no responsible task and no review result, also at the same head.
   The title of a pull request is its own and names its task as before.
   What the platform registers from that time on counts as everywhere.
+  The time of a registration is `head_at`, or `registered_at` while a session's read alone names the head and `head_at` is 1970 (`src/agent_hub/records/outside.py`).
   A registration the platform made in the new repository before the hub learned its ID is older than that time and is not taken in, since the hub cannot tell it from one of the repository before.
 - The reader asks whether a closed pull request the platform created is open again with the turn of the ended row, read without a write (`claim_ended`).
   One that is open again by then is left to the read that is due for it and is not asked for here, so that read is never put off.
@@ -121,6 +126,7 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   A delivery that only a timed pass handed on, with no announcement before it or right behind it, is logged as a defect of the event path, by its `seq` and never by a repository's name (`_lost` in `src/agent_hub/webhooks/relay.py`, rule E-105 point 6).
   The pass after it decides, so an announcement that was on its way while the timed pass read is no lost event.
   Nothing is logged of the first pass of a process, which hands on what was stored while none listened, nor of a pass the relay begins itself after a full pass or for figures that are behind.
+  A pass that fails leaves its delivery to the next one, and what began the failed pass holds for that one too: a delivery an announced pass failed at is no lost event when a timed pass hands it on, and a timed pass that fails leaves the next one timed.
   The announcement names no delivery: one of a later delivery within that second hides a loss, and a delivery whose announcement came is never logged.
 - The delivery wakes the job `pulls.covered_created` too (ADR-4675): where the hub reads a repository no more, the end a device reported of a pull request the platform created counts from then on.
 - The row keeps when the delivery was received (`archive_told_at`).

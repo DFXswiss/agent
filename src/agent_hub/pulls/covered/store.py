@@ -678,7 +678,7 @@ def write_gone(connection: Any, repo: Repo, number: int, *, claim: Claim, now: d
 
 
 LISTED: LiteralString = (
-    "WITH old AS (SELECT c.github_id FROM hub.covered_repo c WHERE c.id = %(id)s FOR UPDATE)"
+    "WITH old AS (SELECT c.github_id FROM hub.covered_repo c WHERE c.id = %(id)s FOR NO KEY UPDATE)"
     " UPDATE hub.covered_repo c SET github_id = %(github_id)s, private = %(private)s,"
     " default_branch = coalesce(%(default_branch)s, c.default_branch), state = 'covered', read_at = %(now)s,"
     " read_error = NULL, read_failure = NULL,"
@@ -816,7 +816,7 @@ def write_paused(connection: Any, org_id: UUID | str, held: Collection[UUID]) ->
 TASKS: LiteralString = (
     "UPDATE hub.covered_pull u SET responsible_task = f.task FROM (SELECT p.id, coalesce("
     "(SELECT q.task_id FROM hub.pull_record_pull q WHERE q.org_id = p.org_id AND q.repo = c.full_name"
-    " AND q.number = p.number AND q.head_at >= " + SINCE + "),"
+    " AND q.number = p.number AND COALESCE(q.registered_at, q.head_at) >= " + SINCE + "),"
     " (SELECT l.task_id FROM hub.pr_link_pull n JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch"
     " AND l.tag = n.tag WHERE n.repo = c.full_name AND n.number = p.number AND n.org_id = p.org_id"
     " AND l.outcome IS NULL AND n.named_at >= " + SINCE + " ORDER BY l.created_at DESC, l.task_id LIMIT 1),"
@@ -830,8 +830,9 @@ TASKS: LiteralString = (
 """The responsible task of the pull requests (module docstring), each source one probe of its key per row; the title
 rule is that of `agent_hub.pulls.tasks.title_task`. A registration and a link name the pull request by the
 repository's name: one from before the repository took the name is of the pull request with that number in the
-repository before and says nothing here (`SINCE`; `head_at` is the time of the newest registration of the row, and
-`named_at` when the link got the name). The title is the pull request's own."""
+repository before and says nothing here (`SINCE`; `named_at` is when the link got the name). The time of the newest
+registration of a row is `head_at`, or `registered_at` while a session's read alone names the head and `head_at` is
+1970 (`agent_hub.records.outside`, `_REGISTERED`). The title is the pull request's own."""
 RECORDED: LiteralString = (
     "UPDATE hub.covered_pull p SET due_at = "
     + _SOON

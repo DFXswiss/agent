@@ -393,13 +393,16 @@ def run_job(context: Any) -> None:
     announced = job_wakes(RELAY_JOB) - WATCH.begun
     told = announced != WATCH.seen  # a committed delivery was announced since the pass before began
     _lost(told)
-    timed = WATCH.started and not told and not WATCH.own
+    timed = WATCH.started and not told and not WATCH.own and not WATCH.owed
     WATCH.seen, WATCH.own, WATCH.started = announced, False, True
+    # a pass that fails leaves its delivery to the next pass: what began this one holds for that one too
+    WATCH.owed = not timed
     handed: list[int] = []
     try:
         full = drain(context, handed=handed) >= PASS_LIMIT
     finally:  # also of a pass a later step failed: its earlier deliveries are handed on
         WATCH.late = handed if timed else []
+    WATCH.owed = False
     if full or any(BEHIND.values()):
         WATCH.begun += 1
         WATCH.own = True
@@ -426,6 +429,11 @@ class _Watch:
     """The passes the job began itself (`run_job`: after a full pass, or for figures that are behind)."""
     own: bool = False
     """Whether the job itself began the pass that comes next."""
+    owed: bool = False
+    """Whether the pass before failed and was no timed one: an announcement, the job itself or the start of the process
+    began it, and the delivery it did not hand on was announced all the same. The pass that hands it on, whenever the
+    timer begins it, is no timed one either; it stays so over every pass that fails again. A timed pass that fails
+    leaves the next one timed."""
     seen: int = 0
     """The announcements before the newest pass began: one that came while that pass ran counts for it and for the
     next one too, since the pass may have read before the delivery was committed."""
@@ -445,7 +453,8 @@ def _lost(told: bool) -> int:
     judgement never names a delivery whose announcement came.
 
     Nothing is logged of a pass an announcement began, of one the job began itself (the rest of a full pass, figures
-    that are behind) and of the first pass of the process (`_Watch`). By the delivery's `seq`, never by a repository's
+    that are behind), of the first pass of the process and of the pass that follows a failed one of these
+    (`_Watch.owed`). By the delivery's `seq`, never by a repository's
     name."""
     late, WATCH.late = WATCH.late, []
     if told:

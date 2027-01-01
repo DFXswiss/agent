@@ -382,15 +382,18 @@ def test_the_pull_requests_held_under_a_name_end_when_another_repository_takes_i
     assert covered.pull(12, "state, updated_at > 'epoch'") == ("open", True)
 
 
-def registered(world: World, number: int, task: UUID, tag: str) -> None:
-    """A session of the task created the pull request `number` of `NAME` now: its link, with the name its device gave,
-    and the involvement row of the operation."""
-    world.linked(NAME, number, task, tag)
+def registered(world: World, number: int, task: UUID, tag: str, *, named: bool = True) -> UUID:
+    """A session of the task created the pull request `number` of `NAME` now: its link, with the name its device gave
+    (`named`), and the involvement row of the operation, whose ID is the answer."""
+    if named:
+        world.linked(NAME, number, task, tag)
+    row = uuid4()
     world.writer.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         " VALUES (%s, %s, 1, %s, %s, %s, 'created', %s, %s, %s)",
-        (uuid4(), ORG, tag * 42 + "A", task, uuid4(), "I" * 378 + "Q", world.clock(), world.clock()),
+        (row, ORG, tag * 42 + "A", task, uuid4(), "I" * 378 + "Q", world.clock(), world.clock()),
     )
+    return row
 
 
 def test_a_pull_request_of_the_same_number_and_head_inherits_nothing_of_the_repository_before(
@@ -452,6 +455,50 @@ def test_a_pull_request_of_the_same_number_and_head_inherits_nothing_of_the_repo
     walked()
     assert covered.pull(12, "state, platform, responsible_task") == ("open", True, later)
     assert review() == (None, "defects")  # the record of the repository before still says nothing
+
+
+def test_a_registration_whose_head_a_read_alone_names_counts_by_its_own_time(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4914: while a session's read alone names the head of a registered pull request, `head_at` is 1970
+    and the time of the newest registration stands in `registered_at` (`agent_hub.records.outside`). The time a
+    registration is compared by against the time the name was taken is that one. Red before: a registration in the
+    repository that has the name now counted as one of 1970, so its pull request got no responsible task and was not
+    taken in as one the platform created."""
+    monkeypatch.setattr(created, "STATE", created._State())
+    monkeypatch.setattr(core_store, "review2_model", lambda repo, base: None)
+    covered.facts = {NAME: fact(github_id=71)}
+    covered.reach(HOME, NAME)
+    covered.pass_()
+    opened(covered)
+    covered.facts = {NAME: fact(github_id=72)}
+    covered.reach(HOME, NAME)
+    covered.pass_(60)
+    taken = covered.clock()
+    other = Repo("Invented-Org", "Tool", 72, 70, "Organization", True, "main", None, 0)
+    other.refs |= {"refs/heads/feature": HEAD, "refs/heads/main": "d" * 40}
+    hand(covered, "pull_request", gh.pull_request(other, pull(), "opened", 1000))
+    # the platform registers the pull request of the repository that has the name; a session's read names its head
+    covered.clock.advance(1)
+    task = covered.task(1)
+    covered.recorded_pull(NAME, 12, task)
+    noted = registered(covered, 12, task, "b", named=False)
+    aside = "UPDATE hub.pull_record_pull SET head_at = 'epoch', registered_at = %s, noted_by = %s"
+    covered.writer.execute(aside, (covered.clock(), noted))
+    row = "platform, responsible_task"
+
+    def walked() -> Any:
+        """A hub that starts walks over every registration, and the minute job takes the tasks over."""
+        created.STATE.walks = created._State().walks
+        created.run_job(covered.context)
+        covered.pass_(60)
+        return covered.pull(12, row)
+
+    assert walked() == (True, task)
+    # the same registration from before the name was taken is one of the repository before
+    covered.writer.execute("UPDATE hub.pull_record_pull SET registered_at = %s", (taken - timedelta(seconds=1),))
+    covered.writer.execute("UPDATE hub.covered_pull SET platform = false, responsible_task = NULL")
+    assert walked() == (False, None)
 
 
 def test_an_older_list_of_the_installations_never_takes_back_the_repository_the_reader_learned(

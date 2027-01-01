@@ -494,9 +494,11 @@ def _others_read(stored: Mapping[str, Row], found: Collection[Row]) -> dict[str,
 
 KEPT_IDS: LiteralString = (
     "SELECT c.full_name, c.github_id FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
-    " ORDER BY c.full_name FOR UPDATE"
+    " ORDER BY c.full_name FOR NO KEY UPDATE"
 )
-"""GitHub's IDs the rows of these names keep now, each row held until the pass's transaction ends."""
+"""GitHub's IDs the rows of these names keep now, each row held until the pass's transaction ends: against every
+other writer of the row, and not against the insert of a pull request, which only needs the row to stay (`store.HOLD`),
+so no delivery and no registration of a pull request waits for this pass."""
 
 
 def _others(connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]]) -> tuple[set[str], set[str]]:

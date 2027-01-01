@@ -2965,10 +2965,9 @@ The backup exports none of them: a restored hub projects its audit again.
     The sequence `covered_turn` (writer USAGE, the same migration) gives the turns: a delivery takes the next one, and a reconciliation takes one before it asks GitHub for a repository's list, so a list never reopens a row a delivery ended after that list was asked for (`agent_hub.pulls.covered.store.write_unread`); it only grows.
     A restore sets it to the highest restored `generation` (`TURNS` in `agent_hub.backup.restore`), so the turns of a restored hub stand above every restored row.
     A writer that finds no row of a pull request holds its place by an advisory lock of the transaction and looks again (`store.found`), so of two first writers the second finds the first one's row and its `generation`.
-    The rows held under a name another repository took are ended with `updated_at` 1970 and `generation` 0, without checks, merge state and reviews, and with `platform` false and no `responsible_task` (`store.OTHER`).
     A transaction that writes a row of `covered_repo` and rows of its pull requests takes the repository's row first (`store.hold`).
     When GitHub's ID of the repository's name changes, another repository took the name: the rows held under it are ended and get an `updated_at` of 1970 and the `generation` 0 (`store.OTHER`), so the new repository's pull request of the same number is written by its first delivery or read.
-    Their checks, merge state and reviews are cleared with it.
+    Their checks, merge state and reviews are cleared with it, and so are `platform` and `responsible_task`.
     No text of a comment or a review and no code is stored (E-67).
     Never deleted; every change is kept in `row_history` (trigger `covered_pull_history`, E-66), except one of `responsible_task`, `changed_at`, `read_at`, `asked_at` or `due_at` alone.
     Exported with its organization.

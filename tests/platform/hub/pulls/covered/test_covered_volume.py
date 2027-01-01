@@ -11,6 +11,7 @@ machine is asserted: each statement ran, and none of them read all pull requests
 from __future__ import annotations
 
 import json
+import time
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -24,6 +25,7 @@ from agent_hub.http import timing
 from agent_hub.pulls import shown, states
 from agent_hub.pulls.covered import created, delivery, repos, store
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.covered.support import HOME, ORG, World
 from tests.platform.hub.quiet import quiet
 
@@ -196,6 +198,46 @@ def test_the_reads_of_a_pass_use_the_indexes_of_open_pull_requests(
     plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + statement, given).fetchall())
     assert "covered_pull_" in plan, plan
     assert "Seq Scan on covered_pull " not in plan, plan
+
+
+def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
+    full: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What `POST /v1/device/pr-involvement` runs for a release pull request (`created.keep`, ADR-4675) at the same
+    size, each call a transaction of a connection of its own as the request has it: in a repository the hub covers, in
+    one it has no row of, as a replay, and while a write transaction of the reader holds the row of the repository
+    (`store.hold`) - the request takes no lock of that row, so it does not wait for it. Every call and the slowest run
+    of each statement go to the row `WORK covered.release_kept`; the statement of the job that brings a retired
+    repository back (`created.REVIVED`) is among them. A call that waited for the held row ends at its lock timeout."""
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    now, org, head = full.clock(), UUID(ORG), "c" * 40
+    calls: dict[str, list[float]] = {}
+
+    def kept(kind: str, name: str, number: int, new: bool = True) -> None:
+        started = time.perf_counter()
+        with full.pool.connection() as request, request.transaction():
+            request.execute("SET LOCAL lock_timeout = '2s'")
+            assert created.keep(request, org, (name, number), head, now=now, home=ORG) is new
+        calls.setdefault(kind, []).append(time.perf_counter() - started)
+
+    for number in range(20):
+        kept("a covered repository", f"second-org/app-{number}", 900_000 + number)
+        kept("a repository without a row", f"third-org/new-{number}", 1)
+        kept("a replay", f"second-org/app-{number}", 900_000 + number, new=False)
+    with full.writer.transaction():
+        store.hold(full.writer, full.repo("second-org/app-1"))
+        for number in range(20):
+            kept("beside the reader's hold", "second-org/app-1", 910_000 + number)
+    assert full.one("SELECT count(*) FROM hub.covered_pull WHERE platform AND read_at IS NULL") == (60,)
+    given = {"now": now, "home": ORG, "since": now - created.KEPT_WINDOW}
+    with full.pool.connection() as connection:
+        for _call in range(3):
+            assert connection.execute(created.REVIVED, given).fetchall() == []
+    for kind, found in calls.items():
+        measured("covered.release_kept", max(found), f"the slowest of {len(found)} registrations in {kind}")
+    for item in figures.snapshot().statements:
+        measured("covered.release_kept", item.largest, "statement " + " ".join(item.shape.text.split())[:90])
 
 
 REGISTRATIONS = f"""

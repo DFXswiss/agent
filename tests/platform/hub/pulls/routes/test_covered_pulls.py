@@ -598,6 +598,47 @@ def test_a_delivery_only_the_timed_pass_handed_on_is_logged_as_a_lost_announceme
     assert desk.fleet.rows("SELECT seq FROM hub.github_delivery_relay WHERE id = 1") == [(seq + 5,)]  # all handed on
 
 
+def test_a_delivery_an_announced_pass_failed_at_is_no_lost_announcement(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 1 of #4914: the pass an announcement began failed at its delivery, the timer began the pass that handed
+    it on, and the pass after that one logged the delivery as lost although its announcement came. What began a failed
+    pass holds for the pass that follows it. A timed pass that fails leaves the next one timed, so a delivery no
+    announcement told is still named. Red before: one line for the announced delivery."""
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    hook = uuid4()
+    made = {"id": hook, "owner": "example-org", "secret": b"\x01" * 32, "created_by": uuid4(), "kind": "owner"}
+    seed.insert("github_hook", {**made, "created_at": seed.now - timedelta(days=9)})
+    count(desk)
+    outside_pass(desk)
+    context, one = desk.hub.app.state.hub, relay.relay_one
+    monkeypatch.setattr(relay, "WATCH", relay._Watch())
+    monkeypatch.setattr(relay, "BEHIND", {})
+    caplog.set_level(logging.WARNING, logger="agent_hub.webhooks")
+
+    def passed(fails: int = 0) -> list[str]:
+        """`fails` passes of the job that fail at their first delivery, then one that runs; what they logged as lost."""
+        caplog.clear()
+        monkeypatch.setattr(relay, "relay_one", lambda *_given, **_named: 1 / 0)
+        for _pass in range(fails):
+            with pytest.raises(ZeroDivisionError):
+                relay.run_job(context)
+        monkeypatch.setattr(relay, "relay_one", one)
+        relay.run_job(context)
+        return [line for line in caplog.messages if "handed on by the timed pass" in line]
+
+    assert passed() == []  # the first pass of the process
+    repository_delivery(desk, seed, hook, "example-org/tool", "edited", seq=1)
+    jobs.wake(RELAY_JOB)  # its announcement
+    assert passed(fails=2) == []  # the woken pass and a timed one fail, the next timed one hands it on
+    assert desk.fleet.rows("SELECT seq FROM hub.github_delivery_relay WHERE id = 1") == [(1,)]
+    assert (passed(), passed()) == ([], [])
+    # no announcement at all: the timed pass fails, the next one hands it on, and the one after names it
+    repository_delivery(desk, seed, hook, "example-org/tool", "edited", seq=2)
+    assert passed(fails=1) == []
+    assert passed() == [relay.LOST % 2]
+
+
 def test_an_organization_whose_settlement_fails_is_answered_beside_one_that_settles(
     desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
