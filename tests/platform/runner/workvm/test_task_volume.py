@@ -19,7 +19,6 @@ from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.operations.pipeline import RETRY_AFTER_MAX_S
-from agent_runner.store.migrate import migrate
 from agent_runner.taskwipe import folders
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import jobs, journal, records, remote
@@ -46,9 +45,8 @@ def here(vm_id: str) -> str:
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
 
     async def guest_for(env: Any, local: Any) -> Any:
         return created.guest()

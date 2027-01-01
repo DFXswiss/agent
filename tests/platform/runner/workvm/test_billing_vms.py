@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 import psycopg
 
 from agent_runner.billing import meter
-from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.workvm import billing_vms
 
@@ -59,11 +58,10 @@ def test_the_extension_point_is_discovered() -> None:
     assert billing_vms.work_vms in meter.sources()
 
 
-def test_a_ready_pool_entry_is_borne_by_the_device(runner_dsn: str) -> None:
+def test_a_ready_pool_entry_is_borne_by_the_device(migrated_dsn: str) -> None:
     """Owner rule of 2026-12-14: a started pool entry holds capacity no workgroup holds - the device bears it, with the
     RAM of its entry and the disk of its cores; an entry still starting is not running yet."""
-    assert migrate(runner_dsn).status == "applied"
-    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+    with psycopg.connect(migrated_dsn, autocommit=True) as conn:
         for name, slot, state in (("wp-t-wvm-0000000b", 1, "ready"), ("wp-t-wvm-0000000c", 2, "starting")):
             conn.execute(
                 "INSERT INTO runner.workvm_pool (lima_name, slot, image, memory_mib, state, created_at)"
@@ -72,7 +70,7 @@ def test_a_ready_pool_entry_is_borne_by_the_device(runner_dsn: str) -> None:
             )
 
     async def run() -> list[meter.MeteredVm]:
-        db = await open_pool(runner_dsn)
+        db = await open_pool(migrated_dsn)
         try:
             async with db.connection() as conn:
                 return await billing_vms.VMS(None, conn)
@@ -84,9 +82,8 @@ def test_a_ready_pool_entry_is_borne_by_the_device(runner_dsn: str) -> None:
     ]
 
 
-def test_running_work_and_run_vms_with_who_bears_them(runner_dsn: str) -> None:
-    assert migrate(runner_dsn).status == "applied"
-    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+def test_running_work_and_run_vms_with_who_bears_them(migrated_dsn: str) -> None:
+    with psycopg.connect(migrated_dsn, autocommit=True) as conn:
         session(conn, S1, "working")
         session(conn, S2, "idle")
         session(conn, S3, "suspended")
@@ -104,7 +101,7 @@ def test_running_work_and_run_vms_with_who_bears_them(runner_dsn: str) -> None:
         )
 
     async def run() -> list[meter.MeteredVm]:
-        db = await open_pool(runner_dsn)
+        db = await open_pool(migrated_dsn)
         try:
             async with db.connection() as conn:
                 found = await billing_vms.VMS(None, conn)

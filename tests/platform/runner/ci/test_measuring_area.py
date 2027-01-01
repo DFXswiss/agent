@@ -23,7 +23,6 @@ from agent_runner.ci.area import (
     Source,
     owner_of,
 )
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import WORKSPACE, WorkVms
 
@@ -62,9 +61,8 @@ class Vm(FakeHelper):
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    found = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    found = World(dsn=migrated_dsn, tmp=tmp_path)
     found.scripts[MEASURING_COMMAND] = (b"", "exited", 0)
     found.browser.codeload[URL] = found.browser.codeload[BESIDE] = head_archive()
     return found
