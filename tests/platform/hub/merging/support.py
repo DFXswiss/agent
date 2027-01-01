@@ -8,6 +8,7 @@ import base64
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -156,8 +157,11 @@ def own(checkpoints: Checkpoints, number: int, task: str, *, repo: str | None = 
 
 
 def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
-    """Change the reader's facts of the pull request (`state`, `base`, `head_sha`)."""
+    """Change the reader's facts of the pull request (`state`, `base`, `head_sha`). Another head is a push from now on
+    (GitHub's time `updated_at` of a moment later), unless the caller says when."""
     desk = checkpoints.outbox.desk
+    if "head_sha" in values:
+        values.setdefault("updated_at", checkpoints.outbox.hub.clock() + timedelta(seconds=10))
     for column, value in values.items():
         desk.execute(
             f"UPDATE hub.core_pull SET {column} = %s WHERE repo_id = %s AND number = %s",

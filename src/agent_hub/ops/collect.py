@@ -132,16 +132,26 @@ def volume_item(directory: Path | None, now: datetime) -> Item:
 
 def backup_item(directory: Path | None, now: datetime) -> Item:
     """The daily backup as `GET /v1/health/backup` judges it, with the time of the last good one. It is measured when
-    its status file was read, and holds as long as that route serves the read."""
+    the read had opened its status file, so of two reads the one that opened it later counts, however long the other
+    took; it holds as long as that route serves it, which counts from the end of the read."""
     if directory is None:
         return not_measured("backup")
     served = backup.STATES.served(directory, now)
-    if served.read_at is None:
+    if served.read_at is None or served.until is None:
         return Item("backup", "backup", UNKNOWN, GREY, outside=True)
     state, last = served.state.status, served.state.last_success_at
     value = {} if last is None else {"last_success_at": format_time(last)}
     colour = BACKUP_COLOURS.get(state, GREY)
-    return _measured("backup", state, colour, served.read_at, value, fresh=backup.CACHE_SECONDS, outside=True)
+    return Item(
+        "backup",
+        "backup",
+        state,
+        colour,
+        value=value,
+        measured_at=served.read_at,
+        stale_at=served.until,
+        outside=True,
+    )
 
 
 def subscriptions_item(org: str | None, now: datetime) -> Item:
@@ -164,15 +174,17 @@ def subscriptions_item(org: str | None, now: datetime) -> Item:
     )
 
 
-def items(connection: Connection, config: HubConfig, now: datetime) -> list[Item]:
-    """Every item of the kinds `KINDS`."""
+def items(connection: Connection, config: HubConfig, now: datetime, hub_now: datetime) -> list[Item]:
+    """Every item of the kinds `KINDS`, at the time `now` of the writer's turn. The backup, the subscriptions and the
+    devices are judged at `hub_now`, the time of the hub's clock: it dated what this process holds of the first two,
+    and the heartbeats."""
     return [
         _measured("hub", OK, GREEN, now, {"version": __version__, "commit": config.commit}),
         _measured("database", OK, GREEN, now),
         volume_item(config.data_volume_dir, now),
-        backup_item(config.backup_status_dir, now),
-        subscriptions_item(config.health_subscription_org, now),
-        *device_items(connection, now, config.device_online_seconds),
+        backup_item(config.backup_status_dir, hub_now),
+        subscriptions_item(config.health_subscription_org, hub_now),
+        *device_items(connection, hub_now, config.device_online_seconds),
     ]
 
 

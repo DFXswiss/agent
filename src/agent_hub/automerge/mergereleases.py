@@ -1,4 +1,4 @@
-"""An admin releases one pull request, or one task with every pull request of it, to merge after a clean Review 1
+"""An admin releases one pull request, or one task with every pull request it created, to merge after a clean Review 1
 (ADR-1153, amendment of 2026-12-30).
 
 A release says for that pull request alone what the setting `review1` says for a repository and base
@@ -19,12 +19,18 @@ head and follows the merge. It lifts nothing else.
   `agent_hub.automerge.mergestore` stores and then tells the browsers). The tree of the merge conditions names the
   release the stored decision was taken with (`agent_hub.evaluation.decide`, `agent_hub.mergepolicy.tree.stored`); a
   later release or one taken back shows with the next decision.
-- **Which task counts**: one that wrote to the pull request by an operation of its own (`mergerules.TASK_RELEASE`). One
-  released task of several is enough.
+- **Which task counts**: one that created or adopted the pull request by an operation of its own, which named it by
+  GitHub's ID (`mergerules.TASK_RELEASE`). One released task of several is enough.
+- **The pull request it was given to** and no other one: a release names the present pull request of the number by
+  GitHub's node ID (`mergerules.released_to`), and a task counts by an operation on that one. After the repository was
+  replaced under the same name neither holds for the new pull request: every gate waits for Review 2, the page shows
+  `inherit`, and an admin's new release overwrites the old row.
 - **Which pull request takes a release**: an open or closed one of a listed, coordinated core repository, never a
   release pull request and never one into `staging` or `main` (`mergerules.RELEASABLE`). The write refuses the others
   with their reason (`NOT_CORE`, `RELEASE_PULL`, `RELEASE_BASE`), and the decision asks again, so one retargeted there
-  since waits as before. Taking back is refused for none that the hub keeps.
+  since waits as before. It also refuses one whose node ID the hub does not hold yet (`PULL_UNREAD`): the next delivery
+  or read brings it, and a release stored without it would hold for nothing. Taking back is refused for none that the
+  hub keeps.
 - **Who**: an admin of the organization, never a session of a task; the routes check it before `put_pull` and `put_task`
   (`agent_hub.automerge.routes`), as for the setting.
 - The tables keep one row per released pull request or task. A change overwrites it, the trigger keeps the old one in
@@ -55,6 +61,7 @@ REVIEW1, INHERIT = mergerules.REVIEW1, "inherit"
 PULL, TASK, ORG = "pull", "task", "org"
 LEVELS = (PULL, TASK, ORG)
 NOT_CORE, RELEASE_PULL, RELEASE_BASE = "not_core", "release_pull", "release_base"
+PULL_UNREAD = "pull_unread"
 """The reasons of a refused release (`409 conflict`)."""
 
 STANDING: LiteralString = (
@@ -79,13 +86,18 @@ _LISTED_PULL: LiteralString = (
 _PULL: LiteralString = (
     "SELECT p.base, o.released, o.set_by, o.set_at, k.level, COALESCE(k.releasable, false), k.release"
     + _OF
-    + " LEFT JOIN hub.core_pull_merge_release o ON o.repo_id = p.repo_id AND o.number = p.number"
-    " LEFT JOIN hub.core_pull_merge_after k ON k.pull_id = p.id" + _LISTED_PULL
+    + " LEFT JOIN hub.core_pull_merge_release o ON o.repo_id = p.repo_id AND o.number = p.number AND "
+    + mergerules.released_to("o", "p")
+    + " LEFT JOIN hub.core_pull_merge_after k ON k.pull_id = p.id"
+    + _LISTED_PULL
 )
 """One pull request with its own setting and the stored answer (`store`), all as stored: a request works out nothing
-(KONZEPT E-101). Until the first answer of a new pull request is stored it takes no release."""
-_TARGET: LiteralString = "SELECT p.id, p.repo_id, p.base, p.release, " + mergerules.RELEASABLE + _OF + _LISTED_PULL
-"""The pull request a save names, and whether it takes a release now."""
+(KONZEPT E-101). A setting of an older pull request of the number is none of this one. Until the first answer of a new
+pull request is stored it takes no release."""
+_TARGET: LiteralString = (
+    "SELECT p.id, p.repo_id, p.base, p.release, " + mergerules.RELEASABLE + ", p.node_id" + _OF + _LISTED_PULL
+)
+"""The pull request a save names, whether it takes a release now, and which one it is (`mergerules.released_to`)."""
 _STORE: LiteralString = (
     "INSERT INTO hub.core_pull_merge_after AS s (pull_id, org_id, level, releasable, release, stored_at)"
     " SELECT n.pull_id, n.org_id, n.level, n.releasable, n.release, %(now)s FROM (SELECT c.pull_id, c.org_id,"
@@ -112,13 +124,20 @@ _LISTED: LiteralString = (
     " AND coordinated)"
 )
 _SET_PULL: LiteralString = (
-    "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)"
-    " SELECT %(repo_id)s, %(number)s, %(org)s, %(released)s, %(user)s, %(now)s WHERE %(released)s OR EXISTS (SELECT 1"
+    "INSERT INTO hub.core_pull_merge_release AS m (repo_id, number, org_id, released, set_by, set_at, pull_node_id)"
+    " SELECT %(repo_id)s, %(number)s, %(org)s, %(released)s, %(user)s, %(now)s, %(node_id)s::text"
+    " WHERE %(released)s OR EXISTS (SELECT 1"
     " FROM hub.core_pull_merge_release o WHERE o.repo_id = %(repo_id)s AND o.number = %(number)s)"
     " ON CONFLICT (repo_id, number) DO UPDATE SET released = EXCLUDED.released, set_by = EXCLUDED.set_by,"
-    " set_at = EXCLUDED.set_at WHERE hub.core_pull_merge_release.released <> EXCLUDED.released RETURNING 1"
+    " set_at = EXCLUDED.set_at, pull_node_id = COALESCE(EXCLUDED.pull_node_id, m.pull_node_id)"
+    " WHERE CASE WHEN EXCLUDED.released THEN (m.released AND m.pull_node_id = EXCLUDED.pull_node_id) IS NOT TRUE"
+    " ELSE m.released AND (m.pull_node_id = EXCLUDED.pull_node_id OR (EXCLUDED.pull_node_id IS NULL"
+    " AND m.pull_node_id IS NOT NULL)) END RETURNING 1"
 )
-"""The setting in one statement; a row only when it changed: `inherit` without a row is the setting already."""
+"""The setting in one statement; a row only when it changed: `inherit` without a row is the setting already, and so it
+is beside the release of an older pull request of the number (the comparison of `mergerules.released_to`) and beside one
+that names none. While the hub does not hold the node ID of the pull request, taking back ends the release that stands,
+so it does not hold again once the ID is read."""
 _TASK: LiteralString = (
     "SELECT t.org_id, t.wg_id, m.released, m.set_by, m.set_at FROM hub.task t"
     " LEFT JOIN hub.task_merge_release m ON m.task_id = t.id WHERE t.id = %s"
@@ -220,11 +239,21 @@ def put_pull(  # noqa: PLR0917 - the setting of one pull request with who sets i
     if row is None:
         listed = connection.execute(_LISTED, (org, repo)).fetchone()
         raise HubError("not_found") if listed is not None and listed[0] else _refuse(NOT_CORE)
-    ident, repo_id, base, release, releasable = row
+    ident, repo_id, base, release, releasable, node_id = row
     if wanted == REVIEW1 and not releasable:
         raise _refuse(RELEASE_PULL if release else RELEASE_BASE)
+    if wanted == REVIEW1 and node_id is None:
+        raise _refuse(PULL_UNREAD)
     released = wanted == REVIEW1
-    values = {"repo_id": repo_id, "number": number, "org": org, "released": released, "user": user, "now": now}
+    values = {
+        "repo_id": repo_id,
+        "number": number,
+        "org": org,
+        "released": released,
+        "user": user,
+        "now": now,
+        "node_id": node_id,
+    }
     changed = connection.execute(_SET_PULL, values).fetchone() is not None
     store(connection, [ident], now)
     if not changed:

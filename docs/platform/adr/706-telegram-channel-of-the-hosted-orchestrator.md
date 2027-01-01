@@ -114,7 +114,7 @@ The legacy
   Whoever names another person's bot without its token never blocks the owner.
   A device's write of the
   record (the link, §3) keeps the stored `bot_id`.
-  The hub never deletes a row and never overwrites a row's bot (E-66):
+  The hub never deletes a row and never overwrites a row's bot (a choice of this design, also where a person deletes the record; E-66 does not demand that):
   each row has its own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot
   (or a removed record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old
   row keeps the state it had.

@@ -29,7 +29,6 @@ from agent_runner.crypto import ids
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RUN_FILES
 from agent_runner.workvm import jobs, resultfiles, runkeep, sync
@@ -122,11 +121,10 @@ class RealHelper(FakeHelper):
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     home = tmp_path / "home" / "tmp"
     home.mkdir(parents=True)
-    created = World(dsn=runner_dsn, tmp=home)
+    created = World(dsn=migrated_dsn, tmp=home)
     created.workspace = dict(WORKSPACE)
     created.helper = RealHelper(created, tmp_path / "vms")
 

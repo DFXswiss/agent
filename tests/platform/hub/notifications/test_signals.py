@@ -25,6 +25,7 @@ def test_the_extensions_are_registered() -> None:
         "event.appended",
         "task.state",
         "task.attention",
+        "attention.rested",
         "invite.accepted",
         "device.presence",
         "notification.written",

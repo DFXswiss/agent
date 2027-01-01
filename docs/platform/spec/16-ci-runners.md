@@ -2340,6 +2340,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Since [ADR-817](../adr/817-ci-never-queues-for-hours.md) the controller names the head with every `check` (repository, pull request number, head SHA, base branch) and the runner gives the command these, checked, as `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers,
    no credential - so a command can fetch the history the archive leaves out; and when room is short the controller starts the checks of release pull requests first, then those of a repair of the target branch (title "Unblocks develop" or label `unblocks-develop`), then the rest, each rank in the order the controller accepted the heads (ADR-889;
    before, the order the Review 1 comments were found); once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
+   A check of the hub's own queue also finds the merge base of its head unpacked (section 18.1c).
    A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
    A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back, it runs anew.
    A restart of the runner ends no check (D-14, [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)): the next runner takes each up under its `check_id` before it serves the controller.
@@ -2728,7 +2729,7 @@ One rule goes beyond section 18.1 ([ADR-1921](../adr/1921-the-develop-merge-gate
 
 **Security review of that rule.**
 Whoever can push a branch to the repository decides what runs in the CI VM of such a pull request, without a review.
-The bounds are those of the release rule (section 18.2): a fresh VM of scope `ci` without any secret, which gets the head's archive alone and is deleted after the check, and a result that grants no right.
+The bounds are those of the release rule (section 18.2): a fresh VM of scope `ci` without any secret, which gets the archives of the head and of its merge base alone (step 4 below) and is deleted after the check, and a result that grants no right.
 What an attacker with push rights can do is spend CI minutes of the fixed task, within the admission of the devices, the timeouts of `.agent/ci.json` and the credit of the organization, and run code in an isolated VM.
 Accepted, because the same person can push to `develop` or open a pull request through a session, whose code runs in the same kind of VM; a fork never qualifies, so nobody without push rights gains anything.
 
@@ -2751,8 +2752,19 @@ Accepted, because the same person can push to `develop` or open a pull request t
    The minute after which a check run begins to say why ends with such a wake as well.
    The words of a judgement without room stay until the device that gets the check claims it; every other reason ends with the placement.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
-   A check whose link GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
+   A check whose merge base or links GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).
+   The VM also gets the merge base of the head with its base branch, which the hub's synchronizer reads and keeps on the head (`agent_hub.pulls.mergebase`, `hub.ci_head.base_sha`).
+   Checks that come into the queue wake that read (job `pulls.ready`), and a kept merge base wakes `cicontrol.links`, so neither waits for an interval.
+   It is read again when a check of the head is started again, because the base branch may have taken in commits the head holds.
+   A check that waits with its links then gets a new run with an order of its own, so a device that read the former order cannot claim it any more; one a device claimed before goes on.
+   A pull request that gets another base branch is checked again as a new head, since the former checks judged another change.
+   Both downloads begin together, because GitHub ends a link after five minutes.
+   It lies unpacked in `/base`, beside `/workspace`, and the command finds it by `AGENT_CI_BASE_DIR` and `AGENT_CI_BASE_SHA`, next to the variables of step 5 of section 18.1.
+   So a light check can judge what the change did to a list or to a migration, without history and without a credential.
+   It is the code of the same repository the VM already holds a later commit of, so it opens nothing new.
+   Every check gets it, also that of a release; a check waits for the merge base and for both links, so it never runs without the base because GitHub was slow.
+   An older runner runs the check without these two variables, and so does the controller of a device; a command that needs the base says so in its output and judges the head alone.
    The output goes to the task of the pull request as before and never into the queue.
    A restart of the device's runner hands the check over to the next one (step 5 of section 18.1); one it still cuts runs again each time and counts as no run (`ci_retry.UNCOUNTED`).
 5. **Write**: the check runs `agent/<check>` and `agent/ci`, the status `agent/migrations` and the release pull requests go out with the one App of DFX Agent ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md)).
@@ -2842,8 +2854,8 @@ Accepted, because the same person can push to `develop` or open a pull request t
   CI VM of a release pull request, without a review comment of the platform.
   Bounds:
   - the CI VM is a fresh work VM of scope `ci` (§18.1 step 5): it holds no secret - no app key, no installation token,
-    no credential of the platform or of a person, no workgroup key; it gets the head's archive only, its output goes
-    with it (the hub stores no full log, ADR-080 addendum of 2026-12-12), and it is deleted after the check;
+    no credential of the platform or of a person, no workgroup key; it gets the head's archive only
+    (from the hub's own controller that of its merge base as well, §18.1c), its output goes with it (the hub stores no full log, ADR-080 addendum of 2026-12-12), and it is deleted after the check;
   - the statuses are informational: the merge gate (§18.1 step 7) is off, and it only ever reads `success` of the
     head; a status grants no right on GitHub or on the platform;
   - the app's token stays in the controller; what the VM could change is its own state, which goes with it.

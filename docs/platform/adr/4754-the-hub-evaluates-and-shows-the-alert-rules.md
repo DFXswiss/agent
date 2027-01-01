@@ -66,17 +66,25 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
     Every pass takes that begin anew, and the state follows from it alone: pending until the rule's `for` has passed since then, firing from then on.
     A reconnect and a loss in between move the begin by themselves, so the violation is pending again.
     A firing period ends with the pass that stores so: when the device is connected or has left, when its loss is pending again, or when the period began before the present loss could fire; then the next one begins with that pass.
-    The end of the old one and the begin of that next one are one value: the time the history trigger gives the old one.
-    The trigger serves all tables and keeps the changed columns alone, so the pass ends every period that is over first, which keeps its state and its begin whatever follows, and begins a new one at the time it finds in `hub.row_history`.
+    The next one begins at the time the history trigger gives the old one as its end or, when that is later, at the time of the pass.
+    The trigger serves all tables and keeps the changed columns alone, so the pass ends every period that is over first, which keeps its state and its begin whatever follows, and begins a new one at the time it finds in `hub.row_history`, or at its own when that is later.
     The time a period ends at is therefore that of the pass, not that of the reconnect.
     The state comes from one read, since two reads of one transaction may see different states, and the time of the pass is taken under the locks and right before that read.
     It is PostgreSQL's clock: all hub processes share it, both jobs therefore have one time that does not go back from one process to the next, and the history dates the end of a period by it.
+    Where a row the pass judges has a later time stored, its begin or its last evaluation, the pass takes the newest of these instead, so time never runs backwards for a stored alert.
+    Whether a heartbeat or a figure is too old it asks the clock itself: a time stored for one device makes no other one lost.
     The clock of the hub process was the alternative: two processes could then find one loss due and not due in turn, and the end of a period came from another clock than its begin.
     The price is one limit: connects, heartbeats and ends are stamped by the hub's clock, so the begin of a loss, and with it its firing, is off by the difference between the two clocks, and a heartbeat counts as too old that much earlier or later.
     The same holds for every other time of the hub beside that of a pass: the age of a figure, and `stale_at` for a reader.
     The end of a kept period is never before its begin: a trigger of the history rows of this table takes the later of the two (migration `20270101172500_alert_period_end`).
-    A hub process of the release before begins a firing period by its own clock, so in the first pass of a new release over its rows a period that goes on can be split once into two; no device and no alert is lost by it, and nobody is told twice, since the hub sends none.
-    If PostgreSQL's own clock is set back, nothing makes up for it: a violation that fires can be pending again until the clock has caught up, and its period ends there.
+    A hub process of the release before begins a firing period by its own clock, and that can be a little too early for the loss by its stored times; in the first pass of a new release over its rows such a period can be split once into two.
+    No device and no alert is lost by it, and nobody is told twice, since the hub sends none.
+    If that first pass comes before the loss is due by its stored times, the alert is pending and off the operations page until it is due, once per device.
+    That takes a clock set back, and then lasts less than that step, or a device that left and was certified again unseen, which is a new loss and waits up to ten minutes.
+    If PostgreSQL's own clock is set back, the passes stand at the newest stored time until it has caught up: an alert that fires goes on, a pending one fires later, and after 150 s by the hub's clock the evaluation counts as unknown.
+    If the clock is set back by more than ten minutes, a device lost after that can fire at once, because the pass judges it at the newest stored time.
+    The operations page asks the age of an evaluation only to know whether it is too old: one dated after the clock of its process is fresh and counts as made now.
+    So with PostgreSQL's clock ahead it notices a stopped evaluation that much later.
     After a stop of the hub for ten minutes or longer the first pass shows every device that is not back yet as firing at once: it was lost that long.
     After a crash nobody stamped the end of the connections, so a loss begins 30 s after the last heartbeat and fires up to 30 s later than after an orderly stop.
     A table of transitions was the alternative; the stored times are enough for this rule.
