@@ -107,7 +107,7 @@ describe('task board presentation', () => {
     );
     const loadMore = vi.fn();
     const paging = { hasMore: true, loading: false, failed: false, loadMore };
-    const counts = { merge: 0, waiting: 1, working: 60, noagent: 0, done: 0 } as const;
+    const counts = { merge: 0, waiting: 1, working: 60, pending: 0, unknown: 0, noagent: 0, done: 0 } as const;
     const many = (state: WorkState | null, count: number) =>
       Array.from({ length: count }, (_, index) => item(`${state}-${index}`, state));
     const page = [...many('working', 2), ...many(null, 60)];
@@ -146,7 +146,7 @@ describe('task board presentation', () => {
       vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
     );
     // one loaded row of "Running", but the hub counts 1 234 running tasks and 7 waiting ones for the list
-    const counts = { merge: 0, waiting: 7, working: 1234, noagent: 2, done: 40 } as const;
+    const counts = { merge: 0, waiting: 7, working: 1234, pending: 0, unknown: 0, noagent: 2, done: 40 } as const;
     render(
       wrap(
         <MemoryRouter>

@@ -61,6 +61,24 @@ def test_tasks_of_an_assigned_workgroup(world: World, fleet: Fleet) -> None:
     assert [row["task_id"] for row in idle["tasks"]] == [first]
 
 
+def test_the_filter_lists_what_the_row_says(world: World, fleet: Fleet) -> None:
+    """A runner of before ADR-4759 reads `state`, which says `scheduling` for a task that waits or is unknown: its
+    filter `scheduling` finds them. A runner that knows these states asks for each by its name."""
+    scene = org_device_scene(world)
+    states = ("scheduling", "pending", "unknown", "working")
+    made = {state: add_task(scene, state=state, offset_us=n) for n, state in enumerate(states)}
+    client = fleet.client(scene.device)
+
+    def listed(state: str) -> dict[str, tuple[str, str]]:
+        answer = client.get(f"/v1/device/workgroups/{scene.wg}/tasks", params={"state": state}).json()
+        return {row["task_id"]: (row["state"], row["task_state"]) for row in answer["tasks"]}
+
+    assert listed("scheduling") == {made[state]: ("scheduling", state) for state in states[:3]}
+    assert listed("pending") == {made["pending"]: ("scheduling", "pending")}
+    assert listed("unknown") == {made["unknown"]: ("scheduling", "unknown")}
+    assert listed("working") == {made["working"]: ("working", "working")}
+
+
 def test_a_task_row_names_the_stored_agent_program(world: World, fleet: Fleet) -> None:
     """`agent_program` of both reads (contracts/changes/TASK-AGENT-PROGRAM.md) is the column `task.agent_program`: what
     the placement derives for a task without a combination, and the program of a combination once the task has one."""

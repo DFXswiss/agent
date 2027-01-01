@@ -19,5 +19,6 @@
     "current": false,
     "disputed": true
   },
-  "newest_seq": 57
+  "newest_seq": 57,
+  "state": "stale"
 }

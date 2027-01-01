@@ -173,7 +173,7 @@ const VIEW_KEYS = [
   SORT_KEY,
   SEARCH_KEY,
 ] as const;
-/** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
+/** The task state (`?work_state=`, one of the seven states of the DFX Work design, `core/tasks/workStates.ts`). */
 const WORK_STATE = 'work_state';
 /** Only the tasks finished today (`?done_today=1`, the list of Home's tile "Finished today"), of the hub's day. */
 const DONE_TODAY = 'done_today';

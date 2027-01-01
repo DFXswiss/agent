@@ -141,8 +141,8 @@ def longest_statements(timing: Any) -> None:
     is therefore the longest among those timed singly."""
     record = timing.TIMINGS.statement
 
-    def recorded(name: str, shape: Any, seconds: float) -> None:
-        record(name, shape, seconds)
+    def recorded(name: str, shape: Any, seconds: float, *limit: float) -> None:
+        record(name, shape, seconds, *limit)  # the hub names the maximum of the owner's route; it is handed on as it is
         owner = timing.CURRENT.get()
         if owner is None:
             return

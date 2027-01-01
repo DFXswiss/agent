@@ -12,7 +12,8 @@ The route belongs to the feature switch `task_glance` (`src/agent_hub/features.j
 - One call, one database snapshot, no call to GitHub in the request path.
 - `glance.task`, `glance.attention` and `glance.usage` are the objects of `GET /v1/tasks/{task}` (`task_row`, `attention_row`, `task_usage`).
 - The title stays sealed: the client opens the event `task.title_event_id`, as it does for every task.
-- `glance.state` is the one state word: `done` for a closed task, `failed` for a failed one, `unknown` for one whose end the hub cannot prove (`agent_state` `unknown`, #4681), `working` while its agent works or starts, `waiting` for every other open task.
+- `glance.state` is the one state word: `done` for a closed task, `failed` for a failed one, `unknown` for a resting one whose end the hub cannot prove (`agent_state` `unknown`, #4681), `working` while its agent works, `waiting` for every other open task.
+  `glance.state_word` and `glance.wait` (ADR-4759, [TASK-WAITS.md](TASK-WAITS.md)) also name a task that goes on by itself (`pending`) and one the hub cannot tell of (`unknown`), with the cause and the beginning.
 - `glance.state_since` is the attention record's `since`, else the task's `state_at`.
 - `glance.last_step` is the task's newest operation (ID, type, state, time of its last change), null before the first one.
 - `glance.waiting` names what a task in `waiting` with an attention record of the category `needs_decision` waits for: the reason, the next action, the operation and its type, and the sealed event with its text (`params_event_id`), which only the client opens.

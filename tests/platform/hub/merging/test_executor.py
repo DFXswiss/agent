@@ -964,6 +964,24 @@ def test_a_merge_found_while_leaving_the_queue_ends_merged(checkpoints: Checkpoi
     assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
 
 
+def test_a_first_enqueue_the_queue_merged_waits_for_the_hubs_facts(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4418, to-do 1 (ADR-1660 section 4): GitHub's merge queue merged the first enqueue, the reader
+    already keeps the pull request closed, and GitHub's read does not show the merge yet. The look fails `not_open`;
+    the request has no attempt, but its enqueue was sent, so it waits for the hub's facts (`MERGED_BY_QUEUE`) and
+    their proof ends it `merged`. Red before: it ended `refused` with `not_open` at once."""
+    engine, writer = Engine(), Writer()
+    ident = enqueued(checkpoints, 95, engine, writer)
+    set_pull(checkpoints, 95, state="merged")  # the reader saw the queue's merge, the mirror not yet
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0, None)
+    assert writer.dequeued == [ident]
+    merged_in_facts(checkpoints, 95)
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
+    assert len(writer.calls) == 1  # the enqueue alone
+
+
 def test_a_request_github_dropped_from_the_queue_is_assessed_and_written_again(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
     ident = enqueued(checkpoints, 88, engine, writer)

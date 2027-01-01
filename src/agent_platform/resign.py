@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
 
+from agent_platform import refusals
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
@@ -80,6 +81,13 @@ def left(error: PlatformError) -> bool:
     rule (`hub_refused` with a `reason`, `account.unverified`). A refusal of the hub itself (`hub_error`) is not: the
     step fails and runs again (`credkey._further`)."""
     return error.code == "not_found" or (error.code == "hub_refused" and "hub_error" not in error.fields)
+
+
+def named(error: PlatformError) -> bool:
+    """Whether a record that is `left` misses its re-seal, so the command names it. One that is gone needs none, and one
+    whose author the re-signer's rule does not cover (`author_not_writer`: revoked or foreign) is no part of the step:
+    it stays unverifiable by design, and the list shows it so without a repair (ADR-082 section 9.14)."""
+    return error.code != "not_found" and error.fields.get("reason") != "author_not_writer"
 
 
 @dataclass(frozen=True)
@@ -140,10 +148,12 @@ def replaced_agents(
 
 
 def hub_revoked(account: Account) -> dict[str, str]:
-    """The user's agents the hub revoked, with the reason (`GET /v1/me/agents`); none when it does not answer."""
+    """The user's agents the hub revoked, with the reason (`GET /v1/me/agents`); none when it does not answer, which
+    `not_read` names: the records of a replaced agent may then stay signed by it."""
     try:
         rows = rows_of(account.call("GET", "/v1/me/agents"), "agents")
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("revoked_agents", error)
         return {}
     return {
         str(row["agent_id"]): str(row.get("revoked_reason"))

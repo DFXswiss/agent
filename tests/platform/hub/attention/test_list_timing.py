@@ -47,9 +47,9 @@ TASKS = 40_000
 WORKGROUPS = 450
 READABLE = 400
 LINKS = 1_000
-LINKED = (9, 12, 18, TASKS - 4)
-"""The tasks with `LINKS` links, by their place in the seed (1: the newest): on the first page of `working`, `done`,
-`blocked` and, longest waiting first, `needs_decision`."""
+LINKED = (3, 9, 12, 18, 27, TASKS - 4)
+"""The tasks with `LINKS` links, by their place in the seed (1: the newest): on the first page of `done`, `working`,
+`pending`, `blocked`, `unknown` and, longest waiting first, `needs_decision`."""
 CALLS, WARM = 15, 3
 ROWS = 11
 """The rows a page of 10 asks for: one more tells whether a page follows."""
@@ -60,7 +60,7 @@ _VOLUME = f"""
 CREATE TEMP TABLE seed AS SELECT i, {V7} AS id, k.org,
   k.wgs[1 + CASE WHEN i %% 2 = 0 THEN 0 ELSE (i / 2) %% cardinality(k.wgs) END] AS wg,
   %(now)s - i * interval '97 seconds' AS at,
-  (ARRAY['closed','closed','idle','working','closed','idle','failed','closed','idle','closed'])[1 + (i / 3) %% 10]
+  (ARRAY['closed','closed','idle','working','pending','idle','failed','closed','idle','unknown'])[1 + (i / 3) %% 10]
     AS state,
   CASE WHEN i %% 3000 = 1 THEN %(few)s::uuid WHEN i %% 7 = 0 THEN %(reader)s::uuid ELSE %(writer)s::uuid END AS owner
 FROM generate_series(1, %(tasks)s) i, (VALUES (%(org)s::uuid, %(wgs)s::uuid[]), (%(other)s::uuid, %(others)s::uuid[]))
@@ -70,15 +70,18 @@ INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, 
 SELECT id, org, wg, owner, state, at, at, at, CASE WHEN state = 'closed' THEN at END, 1000000 + i,
   CASE WHEN state = 'closed' THEN 'completed' ELSE 'inProgress' END, at, 'a' || lpad(i::text, 8, '0') || '1' FROM seed;
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)
-SELECT {V7}, id, org, wg, owner, 0, CASE state WHEN 'closed' THEN 'stopped' ELSE state END, at FROM seed;
+SELECT {V7}, id, org, wg, owner, 0, CASE state WHEN 'closed' THEN 'stopped' WHEN 'pending' THEN 'requested'
+  WHEN 'unknown' THEN 'working' ELSE state END, at FROM seed;
 INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq,
   subagents_total, subagents_active, updated_at)
 SELECT id, org, wg, owner,
   CASE state WHEN 'closed' THEN 'done' WHEN 'working' THEN 'working' WHEN 'failed' THEN 'blocked'
+    WHEN 'pending' THEN 'pending' WHEN 'unknown' THEN 'unknown'
     ELSE CASE WHEN i %% 2 = 0 THEN 'needs_decision' ELSE 'done' END END,
   reason, CASE WHEN reason = 'assigned' THEN 'user' END, CASE WHEN reason = 'assigned' THEN %(reader)s::uuid END,
   at, 1, 0, 0, at
 FROM seed CROSS JOIN LATERAL (SELECT CASE state WHEN 'closed' THEN 'closed' WHEN 'working' THEN 'working'
+  WHEN 'pending' THEN 'queued' WHEN 'unknown' THEN 'device_silent'
   WHEN 'failed' THEN (ARRAY['session_failed','quota_wait'])[1 + (i / 2) %% 2]
   ELSE CASE WHEN i %% 2 = 0 THEN (ARRAY['question','assigned','merge','credit_empty'])[1 + (i / 2) %% 4]
     ELSE (ARRAY['idle','unstarted','pull_draft'])[1 + (i / 2) %% 3] END END AS reason) why;

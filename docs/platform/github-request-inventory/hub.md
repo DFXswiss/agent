@@ -706,7 +706,8 @@ Notes to the formulas:
     A comparison that does not read or does not fit GitHub's figures of the pull request is not kept, so each further build of the head asks for it once more (`UNFIT`): at most four soon after an event, then one per rebuild.
     A pull request with 300 files or more asks for none.
     Where all of that lets the run go, the build reads the jobs of each workflow run of the suite (`GET …/actions/runs/{run_id}/attempts/{n}/jobs?per_page=100`), usually one.
-    The answer that proves the check runs to be jobs is kept, so it is one read per run and attempt; one that does not is asked again by each further build of the head, like the comparison.
+    The answer that proves the check runs to be jobs is kept, so it is one read per run and attempt; one that does not, also one that is not whole by its `total_count`, is asked again by each further build of the head, like the comparison.
+    A finished build that read the listing of another default branch is renewed without a request while the proven tips of both branches stand; before, it was built in full each time.
 
 ### Figures in the repository
 

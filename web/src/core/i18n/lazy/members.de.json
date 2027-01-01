@@ -70,7 +70,7 @@
   "invites.status.accepted": "Angenommen",
   "invites.someone": "die eingeladene Person",
   "admit.name-hint": "Alle Mitglieder sehen diesen Namen sofort. Öffnet die Person die Organisation, ersetzt ihr eigener Name ihn von selbst.",
-  "admit.unnamed": "Der Name konnte nicht gespeichert werden – trage ihn am Eintrag mit „Namen eintragen“ nach.",
+  "admit.done-unnamed": "{name} (Konto {code}) ist jetzt Mitglied. Die Person sieht die Organisation beim nächsten Öffnen.",
   "invite.name": "Name der eingeladenen Person",
   "invites.for": "Einladung für {name}",
   "invites.for-unnamed": "Einladung ohne Namen",
