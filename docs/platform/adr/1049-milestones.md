@@ -191,7 +191,8 @@ CREATE TABLE hub.milestone_transition (                   -- append-only (hub.re
   existing command or cascade into the milestone.
   The milestone keeps its row and shows the link as `missing`
   (section 3).
-- **Ending instead of deleting** (E-66): unlinking a pull request or a task and removing a checklist item set
+- **Ending instead of deleting** (a choice of this design; E-66 binds only what the software deletes of its own accord):
+  unlinking a pull request or a task and removing a checklist item set
   `ended_at`/`ended_by`; a tick taken back clears `done_at`/`done_by`, whose old values the keep trigger holds.
   Cancelling sets `cancelled_at`/`cancelled_by`.
   No route and no job deletes a row of these tables.

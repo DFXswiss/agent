@@ -247,19 +247,30 @@ describe('the course of the open pull requests over time', () => {
     expect(await drawn()).toEqual(LINE);
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('6');
     expect(queries).toHaveLength(2);
-    cleanup();
-    // it changes with every try: the figures stand, and the line waits for the next read
-    const other = await taskWorld();
+  });
+
+  it('says why there is no line when the total and the line differ with every try, and reads again on request', async () => {
+    const t = await taskWorld();
+    let total = 9;
     const tries = serve(
-      other,
+      t,
       (query) => course(query, LINE),
-      () => countsOf(9),
+      () => countsOf(total),
     );
-    mount(other, PAGES, `/o/${other.org}/pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('9'));
+    const said = screen.getByTestId('open-pulls.history.unsettled');
+    expect(said).toHaveAttribute('role', 'alert');
+    expect(said).toHaveTextContent(/^The open pull requests changed during every read, so the line does not end at/);
+    // it is no longer being read, and nothing is drawn that ends elsewhere
+    expect(screen.queryByTestId('open-pulls.history.loading')).toBeNull();
     expect(screen.queryByTestId('monitoring.chart')).toBeNull();
-    expect(screen.getByTestId('open-pulls.history.loading')).toBeInTheDocument();
     expect(tries).toHaveLength(3);
+    total = 6;
+    fireEvent.click(within(said).getByTestId('open-pulls.history.reload'));
+    expect(await drawn()).toEqual(LINE);
+    expect(screen.queryByTestId('open-pulls.history.unsettled')).toBeNull();
+    expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('6');
   });
 
   it.each([

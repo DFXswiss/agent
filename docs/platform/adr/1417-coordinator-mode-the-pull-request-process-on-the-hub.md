@@ -887,6 +887,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
   A head without a change is observed again (`observe`) and gets no review.
   So is a new head whose changed files are not counted yet: it waits for the count as every new head does.
   The same holds for the head of the unreadable state itself when that state names exactly this pull request, was only observing it and names no job, no run and no start of a review, and while no review runs that may be for it.
+  A review the session started itself is such a review as well, also while it waits for a device.
   What reads by itself stays: the rounds and their total (ADR-4718), and for the same head its carried reviews, its scope, the hub's own writes, its closing step, its age in the queue for the heavy runs and its wait for a red base.
   The last two go on through the same pass: the queue reads that age for the place it gives (`store.Decision.start`), and the wait keeps its start, the time used before and the red checks of the base it knew.
   A job `closing` no session got is lost with the state, so the head does not count as closed and the job comes again.

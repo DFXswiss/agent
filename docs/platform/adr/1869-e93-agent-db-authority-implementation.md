@@ -46,6 +46,13 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    A pass of the job begins with an ageing step over all live decisions (`decide.age`): it stores each view whose facts can no longer decide as being read again, and changes neither the verdict nor the blockers.
    A pass begins when the next stored view reaches 600 s, and within 0.25 s after a change or an unreadable repository outdated kept facts (`decide.outdated`), or right after a pass that still runs.
    Amended on 2027-01-01 (#5145): a running pass repeats the ageing step between two decisions once the last one is 0.5 s ago, and the wait for the next expiry counts from the last ageing step, so a view that ages during a pass waits for no interval.
+   Amended on 2027-01-01 (#5302): a running pass also repeats the step before its next decision once a stored view reached 600 s since the last one; it asks for that time 0.1 s after a step at the earliest.
+   The 0.25 s before the next pass count from the last step too, so the time the decisions took is no wait on top.
+   Amended on 2027-01-01 (#5355): the next expiry is compared with the clock after the statement that reads it, in the pass and in the wait after it.
+   An expiry that is known stays known for the next pass until the next step, so no pass reads it a second time.
+   Amended on 2027-01-01 (#5374): once the last step is 0.35 s ago, that statement is not run any more: the step comes first, before the next decision or, after the last one, with a pass that begins at once.
+   So a view that ages during a pass waits at most for 0.1 s and one decision, or for 0.35 s and the statement that reads the expiry, whichever is longer.
+   One that another writer stored during the pass waits at most for 0.5 s and one decision; in both cases the step that finds and marks the view comes on top.
    A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
    A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.

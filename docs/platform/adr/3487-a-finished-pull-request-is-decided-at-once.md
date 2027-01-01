@@ -82,6 +82,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    So does the flow with a pull request once it recorded that the start of its light checks is lost (`ci_lost`, #4824), because no build follows that record.
    So does the end of a merge request, of any origin and also without a link or by a person's cancel (`merging.requests.note_ended`), and a decision that took the outcome of an attempt or stopped a link (`automerge.hubdecide.note_end`).
    Among those ends are the ones of a person's own release merge (`personacts.settle`) and of the request that gives way to a person's release approval (`release.routes`).
+   So is the end of the hub's queued request that gives way to the merge a person asks for (`merging.requests._end_hub_wait`), on the page (`merging.routes`) as well as through a session's `github.merge` (`operations.routes`).
    Each notes the pull request after its commit, so what now holds the merge becomes a job or a wait without a sweep.
    A transaction that is rolled back ends no request and notes nothing.
    Each pass decides every noted task once, whatever number of its pull requests changed: the first note waits 0.3 seconds for others of the same event.

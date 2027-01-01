@@ -22,9 +22,11 @@
     ["check_id", "uuid"],
     ["priority", "smallint"],
     ["result", "jsonb"],
-    ["waits", "jsonb"]
+    ["waits", "jsonb"],
+    ["task_id", "uuid"]
   ],
   "indexes": [
+    "(task_id, priority, created_at, id) WHERE ((state = 'requested'::text) AND (task_id IS NOT NULL))",
     "(target_id) WHERE (state = ANY (ARRAY['placed'::text, 'running'::text]))",
     "(created_at, id) WHERE (state = ANY (ARRAY['requested'::text, 'placed'::text, 'running'::text]))"
   ],
@@ -42,13 +44,22 @@
     "target_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["ci_placement_task", "O", ["row", "before", "insert"], "ci_placement_task"]
+  ],
   "notes": {
+    "triggers": [
+      "the task of the head of a check that comes in and has not ended (migrations 20270101185500_ci_placement_task",
+      "and 20270101205000_ci_placement_task_ended)"
+    ],
     "columns": [
       "a CI check the hub placed on a device with room (ML-20, migration 20261222190103_ci_placement)",
       "hub migration 20261230133000_hub_ci_controller: check_id, priority and result of a check of the hub's own queue",
-      "migration 20261231140000_ci_placement_waits: waits, why such a check has no device yet"
+      "migration 20261231140000_ci_placement_waits: waits, why such a check has no device yet",
+      "migration 20270101185500_ci_placement_task: task_id, the task of its head"
     ],
     "indexes": [
+      "migration 20270101185600_ci_placement_waiting: the checks of a task that wait, in the order of the queue",
       "ML-20, migration 20261222190103_ci_placement: the open placements of a device (its desired state, occupancy)",
       "and the rows the job ciplace.place reads each round: the requests and the placements that have not ended"
     ],

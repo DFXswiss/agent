@@ -470,13 +470,15 @@ class AppWriter:
             if errors:
                 return None  # the repository itself is not found
             raise WriterError("invalid_answer")
-        pull = repository.get("pullRequest")
+        if "pullRequest" not in repository:  # left out is no null: the answer tells nothing (Review 2 of #5251)
+            raise WriterError("invalid_answer")
+        pull = repository["pullRequest"]
         if pull is None:
             return None
         ident = pull.get("id") if isinstance(pull, dict) else None
-        if not isinstance(ident, str) or not ident:
+        if not isinstance(ident, str) or not ident or "mergeQueueEntry" not in pull:
             raise WriterError("invalid_answer")
-        entry = pull.get("mergeQueueEntry")
+        entry = pull["mergeQueueEntry"]
         if entry is None:
             return ident, None
         queued = entry.get("id") if isinstance(entry, dict) else None

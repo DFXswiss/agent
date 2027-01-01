@@ -438,6 +438,33 @@ def test_what_is_kept_of_a_row_goes_once_the_row_is_closed_by_another_drain(
         assert turn() == {}
 
 
+def test_a_drain_drops_what_is_kept_of_the_rows_another_process_closed(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another process closes rows this one did a part of, and nothing opens them again, so they are in no list any
+    more. The next drain drops their parts; what another drain of this process begins after the list was read stays."""
+    _reported(keys, sessions)
+    _looked(monkeypatch)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        rows = pending.open_rows(connection, None, keys.hub.clock())
+    closed, begun, *_open = rows
+    monkeypatch.setattr(pending, "_PART", {row.key: pending.Part(row.pos) for row in rows})
+    keys.execute(
+        "UPDATE hub.access_pending SET decided_at = %s WHERE pos = ANY(%s)", keys.hub.clock(), [closed.pos, begun.pos]
+    )
+    again, real = pending.Part(rows[-1].pos + 1), pending.open_rows
+
+    def open_rows(connection: Any, upto: datetime | None, now: datetime, *, after: int = 0) -> list[pending.Pending]:
+        found = real(connection, upto, now, after=after)
+        pending._PART[begun.key] = again
+        return found
+
+    monkeypatch.setattr(pending, "open_rows", open_rows)
+    assert pending.drain(keys.hub) == SESSIONS - 2
+    assert {begun.key: again} == pending._PART
+    assert open_count(keys) == 0
+
+
 def test_rows_opened_again_while_the_list_is_read_do_not_keep_it_from_its_end(
     keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:

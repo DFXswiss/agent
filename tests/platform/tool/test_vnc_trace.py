@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import struct
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +19,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.vnctrace import SCREEN, VIEWER, Trace, create
 
 SECRET = b"s3cret-text"
+NOBODY = 65534
 INIT = struct.pack(">HH", 20, 10) + bytes([32, 24, 0, 1]) + bytes(12) + struct.pack(">I", 4) + b"desk"
 
 
@@ -209,36 +213,146 @@ def test_a_line_that_cannot_be_written_is_left_out(traced: Traced) -> None:
     assert traced.lines() == []
 
 
-def test_a_file_that_was_there_is_emptied_and_its_users_alone(tmp_path: Path) -> None:
+def test_an_earlier_file_is_replaced_by_a_new_one_of_its_user_alone(tmp_path: Path) -> None:
+    """The earlier file itself keeps its contents; the trace is another file at the same path."""
     path = tmp_path / "trace"
     path.write_text("older", encoding="utf-8")
     path.chmod(0o644)
-    os.close(create(str(path)))
+    with path.open("rb") as earlier:
+        fresh = Traced(tmp_path)
+        fresh.trace.screen.passed(INIT, fresh.now)
+        os.close(fresh.descriptor)
+        assert earlier.read() == b"older"
+        assert os.fstat(earlier.fileno()).st_ino != path.stat().st_ino
+    assert fresh.messages(SCREEN) == [("ServerInit", len(INIT))]
     assert path.stat().st_mode & 0o777 == 0o600
+    assert os.listdir(tmp_path) == ["trace"]
+
+
+@pytest.mark.parametrize("closes", [True, False])
+@pytest.mark.parametrize("older", [["trace"], []])
+def test_a_file_that_cannot_be_put_in_place_leaves_everything_as_it_was(
+    older: list[str], closes: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when closing the new file fails too, its temporary name goes."""
+    path = tmp_path / "trace"
+    for name in older:
+        (tmp_path / name).write_text("older", encoding="utf-8")
+    made: list[int] = []
+    mkstemp, close = tempfile.mkstemp, os.close
+
+    def noted(**options: Any) -> tuple[int, str]:
+        descriptor, name = mkstemp(**options)
+        made.append(descriptor)
+        return descriptor, name
+
+    def refused_by_the_system(source: str, target: str) -> None:
+        raise PermissionError("another user's file")
+
+    def closed(descriptor: int) -> None:
+        close(descriptor)
+        if descriptor in made and not closes:
+            raise OSError("a late write error")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tempfile, "mkstemp", noted)
+        patched.setattr(os, "replace", refused_by_the_system)
+        patched.setattr(os, "link", refused_by_the_system)
+        patched.setattr(os, "close", closed)
+        with pytest.raises(PlatformError) as refused:
+            create(str(path))
+    assert refused.value.fields["reason"] == "output_unwritable"
+    assert os.listdir(tmp_path) == older
+    assert [(tmp_path / name).read_text(encoding="utf-8") for name in older] == ["older"] * len(older)
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(made[0])
+
+
+@pytest.fixture
+def unprivileged() -> Iterator[Path]:
+    """A folder of a user without root's rights, whom the test acts as; root itself may write every file."""
+    folder = Path(tempfile.mkdtemp())
+    root = os.geteuid() == 0
+    if root:
+        os.chown(folder, NOBODY, -1)
+        os.seteuid(NOBODY)
+    try:
+        yield folder
+    finally:
+        if root:
+            os.seteuid(0)
+        shutil.rmtree(folder)
+
+
+def test_a_file_its_user_may_not_write_is_refused_and_stays(unprivileged: Path) -> None:
+    """The folder would let it be replaced."""
+    path = unprivileged / "trace"
+    path.write_text("older", encoding="utf-8")
+    path.chmod(0o400)
+    before = path.stat()
+    with pytest.raises(PlatformError) as refused:
+        create(str(path))
+    assert refused.value.fields == {"reason": "output_unwritable", "file": str(path)}
+    assert path.read_text(encoding="utf-8") == "older"
+    assert (path.stat().st_ino, path.stat().st_mode) == (before.st_ino, before.st_mode)
+    assert os.listdir(unprivileged) == ["trace"]
+
+
+@pytest.mark.parametrize("appears", ["link", "pipe", "file"])
+def test_what_appears_at_a_free_name_meanwhile_stays(
+    appears: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another program takes the name after the look at it and before the trace's file is put there."""
+    path = tmp_path / "trace"
+    mkstemp = tempfile.mkstemp
+
+    def meanwhile(**options: Any) -> tuple[int, str]:
+        if appears == "link":
+            path.symlink_to("elsewhere")
+        elif appears == "pipe":
+            os.mkfifo(path)
+        else:
+            path.write_text("another's", encoding="utf-8")
+        return mkstemp(**options)
+
+    monkeypatch.setattr(tempfile, "mkstemp", meanwhile)
+    with pytest.raises(PlatformError) as refused:
+        create(str(path))
+    assert refused.value.fields["reason"] == "output_unwritable"
+    assert os.listdir(tmp_path) == ["trace"]
+    assert (path.is_symlink(), path.is_fifo()) == (appears == "link", appears == "pipe")
+    assert appears != "file" or path.read_text(encoding="utf-8") == "another's"
+
+
+@pytest.mark.parametrize("older", [True, False])
+def test_the_umask_takes_nothing_from_the_files_mode(older: bool, tmp_path: Path) -> None:
+    path = tmp_path / "trace"
+    if older:
+        path.write_text("older", encoding="utf-8")
+    mask = os.umask(0o400)
+    try:
+        os.close(create(str(path)))
+    finally:
+        os.umask(mask)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.stat().st_nlink == 1
     assert path.read_bytes() == b""
 
 
-def test_a_file_whose_rights_cannot_be_set_is_refused_and_closed(
+def test_a_name_without_a_folder_is_made_where_the_command_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    held: list[int] = []
-
-    def refused_by_the_system(descriptor: int, mode: int) -> None:
-        held.append(descriptor)
-        raise PermissionError("another user's file")
-
-    monkeypatch.setattr(os, "fchmod", refused_by_the_system)
-    with pytest.raises(PlatformError) as refused:
-        create(str(tmp_path / "trace"))
-    assert refused.value.fields["reason"] == "output_unwritable"
-    with pytest.raises(OSError, match="Bad file descriptor"):
-        os.fstat(held[0])
+    monkeypatch.chdir(tmp_path)
+    os.close(create("trace"))
+    assert os.listdir(tmp_path) == ["trace"]
 
 
 def test_a_file_that_cannot_be_made_is_refused_by_name(tmp_path: Path) -> None:
-    link = tmp_path / "link"
+    link, folder, pipe = tmp_path / "link", tmp_path / "folder", tmp_path / "pipe"
     link.symlink_to(tmp_path / "other")
-    for path in (tmp_path / "none" / "trace", link):
+    folder.mkdir()
+    os.mkfifo(pipe)
+    for path in (tmp_path / "none" / "trace", link, folder, pipe):
         with pytest.raises(PlatformError) as refused:
             create(str(path))
         assert refused.value.code == "invalid_argument"
