@@ -33,7 +33,8 @@ row versions keep of the task.
 `sync_state` keys: `pushed_origin_seq` (advanced only by the hub's `acked_through`, set by `adopt_hub_position`, moved
 back by `rewind` and `realign` for an `origin_seq_gap`),
 `hub_ws_last_connect`, `outbox_asked` (the number of the item the push loop asks the hub for, the first after that
-position, `asked`; removed when the hub lost items),
+position, `asked`; removed when the hub lost items), `outbox_narrowed` (the last number of a push of several items that
+met a conflict, `narrowed`; removed when that is settled),
 `sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops pushing until an operator
 clears it), `outbox_numbering` (counted up by every renumbering that moved an item, `position`).
 
@@ -93,6 +94,9 @@ conflict, else `<origin_seq> back` (`asked`)."""
 MET, UNMET = "first", "back"
 """The words behind the number. The version before stored its question there: gone back to, it reads `first` as a
 conflict that is open, and after `back` it takes `replayed` as the acknowledgement, as this one does."""
+NARROWED = "outbox_narrowed"
+"""The `sync_state` key with the last number of a push of several items that met a conflict, until the push loop knows
+which item it was (`narrowed`)."""
 NUMBERING = "outbox_numbering"
 """The `sync_state` key counted up by every renumbering that moved stored items (`position`)."""
 EVENT = "event"
@@ -474,6 +478,25 @@ async def set_asked(conn: AsyncConnection[Any], origin_seq: int, met: bool) -> N
     await set_state(conn, ASKED, f"{origin_seq} {MET if met else UNMET}")
 
 
+async def narrowed(conn: AsyncConnection[Any], pushed: int) -> int | None:
+    """The last number of a push of several items that met a conflict, None when the hub acknowledged all of them."""
+    value = await get_state(conn, NARROWED)
+    return None if value is None or int(value) <= pushed else int(value)
+
+
+async def set_narrowed(conn: AsyncConnection[Any], last: int | None) -> None:
+    if last is None:
+        await delete_state(conn, NARROWED)
+    else:
+        await set_state(conn, NARROWED, str(last))
+
+
+async def forget_questions(conn: AsyncConnection[Any]) -> None:
+    """Nothing is open about an item any more: what the hub has under its number changed, or the number did."""
+    await delete_state(conn, ASKED)
+    await delete_state(conn, NARROWED)
+
+
 async def sync_fatal(conn: AsyncConnection[Any]) -> str | None:
     """The fatal sync condition (`origin_seq_conflict`, ...) that stopped pushing, None when syncing is allowed."""
     return await get_state(conn, FATAL)
@@ -615,7 +638,7 @@ async def rewind(conn: AsyncConnection[Any], expected: int) -> None:
     """`origin_seq_gap`: the hub expects `expected` next, so the next push starts there (under the outbox lock, so a
     concurrent `prune` sees the rewound position). What the hub held under a number may be gone: no question stands."""
     await _lock(conn)
-    await delete_state(conn, ASKED)
+    await forget_questions(conn)
     await set_state(conn, PUSHED, str(expected - 1))
 
 
@@ -650,7 +673,7 @@ async def realign(conn: AsyncConnection[Any], storage_key: bytes, expected: int)
             (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
         )
     await set_state(conn, PUSHED, str(expected - 1))
-    await delete_state(conn, ASKED)
+    await forget_questions(conn)
     await _renumbered(conn)
     lost = last - expected + 1 - len(rows)
     alert = {
@@ -696,6 +719,7 @@ async def adopt_after_loss(conn: AsyncConnection[Any], storage_key: bytes, hub_l
             (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
         )
     await set_state(conn, PUSHED, str(hub_last))
+    await forget_questions(conn)
     await _renumbered(conn)  # the shift is at least 1: `hub_last > pushed` above
     alert = {
         "action": "runner.alert",

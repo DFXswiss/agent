@@ -116,14 +116,15 @@ device can therefore neither cause nor avoid a charge.
   `replayed` from a hub whose position is the item settles it, because that receipt is always there.
   Otherwise three answers in a row that agree decide, when at most 10 s lie between the start of each request and the answer to the next, the time a host sleeps included: three conflicts are a foreign item, and a conflict between two `replayed` proves the body that was `replayed`.
   After three conflicts the same time holds for the hub's position, which the new number follows.
-  For a hub that answers more slowly, 12 agreeing answers in a row decide instead, when no request failed and none was sent more than 10 s after the answer before.
+  For a hub that answers more slowly, 12 agreeing answers in a row decide instead, when no request failed or was refused and none was sent more than 10 s after the answer before.
   A hub that is restored is taken to be away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
   A request held through the restore comes back late instead of failing, so the first answer that comes more than 10 s after the one before, also the one with the hub's position, starts the count anew.
   The exception is a hub that had already needed more than 10 s for an answer about this item and is restored in just the last of these requests: the item may then be charged twice, because nothing tells the restore from its usual slowness, and without a limit its outbox would stand still.
-  When all three are `replayed`, the receipt was deleted: an item written less than half an hour ago cannot be the one it belonged to, and the conflict is repaired or fatal like any other; an older one that met a conflict stops the outbox for an operator, so nothing is left out or charged twice unseen.
-  The exception is an older item that meets no conflict of its own, also while one of several items is narrowed: answered `replayed`, it counts as acknowledged, because its receipt may have gone long before the conflict.
-  The same holds for an item that was asked for without any conflict and grew old meanwhile, such as during an hour without a connection.
-  It also holds when only the item's first tick met a conflict: mostly that is the combined item of a push still under way, but a foreign item there leaves the ticks uncharged, because nothing tells the two apart once the receipt is gone.
+  When all three are `replayed`, the receipt was deleted: an item in conflict that was written less than half an hour ago cannot be the one it belonged to, as long as the hub's clock was right, and the conflict is repaired or fatal like any other; an older one stops the outbox for an operator, so nothing is left out or charged twice unseen.
+  The same questions follow when a conflict of several items is narrowed, also by a later process, and a young combined one of them is `replayed` without a receipt.
+  The exception is an older item there, and every item without a conflict the runner knows of: answered `replayed`, it counts as acknowledged, because a receipt may be gone for other reasons, such as an hour without a connection or a hub whose clock was wrong for a while.
+  So an item stays uncharged when the hub has a foreign one under its number, the answer with that conflict was lost and the receipt was deleted before the next push.
+  It also counts as acknowledged when only the item's first tick met a conflict: mostly that is the combined item of a push still under way, but a foreign item there leaves the ticks uncharged, because nothing tells the two apart once the receipt is gone.
   Ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
   They are never charged twice, and the runner's log names the item.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
