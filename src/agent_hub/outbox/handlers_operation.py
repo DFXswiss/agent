@@ -57,7 +57,7 @@ from agent_hub.automerge import heads
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.notifications import steps
-from agent_hub.operations import reviews
+from agent_hub.operations import reviews, waiting
 from agent_hub.operations.steps import identity_detail, on_behalf_of
 from agent_hub.outbox.base import Connection, ItemContext, moment
 from agent_hub.outbox.bodies import OperationTransitionBody
@@ -175,7 +175,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         locking = connection.execute(
             "SELECT o.id, o.org_id, o.wg_id, o.task_id, o.session_id, o.device_id, o.type, o.state, o.duplicate_of,"
-            " o.github_identity, o.triggered_by, s.depth, o.executor_id, o.test_vm FROM hub.operation o"
+            " o.github_identity, o.triggered_by, s.depth, o.executor_id, o.test_vm, o.decided_at FROM hub.operation o"
             " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s FOR UPDATE OF o",
             (body.operation_id,),
         )
@@ -197,6 +197,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         depth,
         executor,
         test_vm,
+        decided_at,
     ) = found
     _check_reporter(item.device, device, executor, body.state)
     if body.test_vm is not None and kind != TEST_RUN:
@@ -269,6 +270,8 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         )
         read_row = operation_row_sent(connection, operation)
     item.effects.org_frame(org, "operation", read_row())
+    if state == "accepted":  # the device's backlog may be one operation shorter: the open pages learn it
+        item.after.append(partial(waiting.reported, decided_at, item.push.clock or (lambda: item.now)))
     if body.state in RELEASES_SLOT:
         reviews.release_ended(connection, operation, item.now)  # the slot, and the claim (ADR-1145)
     if body.state == "succeeded":

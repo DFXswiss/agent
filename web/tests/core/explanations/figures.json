@@ -126,7 +126,6 @@
     "countdown.reason.wg_vm_limit": "state",
     "device-card.calm": "state",
     "device-card.monitoring-link": "label",
-    "device-card.operations-waiting.detail": "error",
     "device-card.reserve": "state",
     "device-card.runner-below.unknown": "state",
     "device-card.start-failing.detail": "error",

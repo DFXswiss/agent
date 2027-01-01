@@ -1,0 +1,11 @@
+{
+  "event": "device_waiting",
+  "data": {
+    "operations_waiting": {
+      "count": 57,
+      "oldest_seconds": 600,
+      "limit_seconds": 120,
+      "at": "2026-12-31T10:30:00.000Z"
+    }
+  }
+}
