@@ -40,7 +40,8 @@ both kinds of agent of a user with a passkey: a local agent and the hosted orche
 passkey assertion (`needs_confirmation`, `steps_confirmable`, `agent_hub.stepconfirm.gate`). An agent paired to a
 session that is not the hosted orchestrator keeps the refusal. In an account without a passkey nobody could confirm:
 there both kinds of agent take the steps without a confirmation (ADR-5003). For a step of `AGENT_PROVEN_STEPS` the agent
-with full access gives its own single-use proof in the place of the person's confirmation (ADR-5003 section 8); no agent ever gives the person's own confirmation.
+with full access gives its own single-use proof in the place of the person's confirmation (ADR-5003 section 8); no
+agent ever gives the person's own confirmation.
 
 The steps on the account's agents, passkeys, credential key and approvals of `FULL_ACCESS_STEPS` are no such exception
 any more (ADR-5003, rule E-107): a local agent and the hosted orchestrator take them like their user, with or without

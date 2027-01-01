@@ -34,8 +34,9 @@ same audit step). The `rotate_begin` row of `begin` is therefore the challenge o
 module (`agent_platform.standby`, ADR-5003 section 8, step A6). Beside it, it orders a new code for the person: its
 `POST /v1/me/recovery/begin` tells them (`agent_act`, `recovery_new`), and their own client makes the code as above.
 The code in force stays valid until the client has sealed the identity with the new one, opened it again with the code
-the person typed back and written the slot; doing nothing is the way back. The agent never makes the code of an account with a passkey: it would
-know it, and a code opens the account for whoever knows it, also after the agent is revoked. The ceremony it gets is
+the person typed back and written the slot; doing nothing is the way back. The agent never makes the
+code of an account with a passkey: it would know it, and a code opens the account for whoever knows it, also after the
+agent is revoked. The ceremony it gets is
 bound to it and serves no assertion, so it is no challenge somebody could have signed.
 """
 
