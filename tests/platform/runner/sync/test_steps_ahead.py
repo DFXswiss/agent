@@ -146,9 +146,14 @@ def test_items_between_the_steps_hold_none_of_them_back(harness: Harness, first:
 
 
 def prompt_end(action: str, task: str | None, session: str | None) -> dict[str, Any]:
-    """The audit item of a prompt the device withdrew or the guest refused."""
+    """The audit item of a prompt the device withdrew or the guest refused (or of a tool it denied)."""
     named = {"task_id": task, "session_id": session}
-    body = {"action": action, "result": "ok", "target_kind": "event", "target_id": uuid(), "detail": {}}
+    result, detail = {
+        "session.prompt_withdrawn": ("ok", {}),
+        "session.prompt_refused": ("rejected", {"reason": "delivery_failed"}),
+        "hook.denied": ("denied", {"tool": "Bash", "rule": 1}),
+    }[action]
+    body = {"action": action, "result": result, "target_kind": "event", "target_id": uuid(), "detail": detail}
     return {**body, **{key: value for key, value in named.items() if value is not None}}
 
 
@@ -198,7 +203,7 @@ def test_the_prompts_of_others_and_a_later_report_hold_nothing_back(harness: Har
         async with harness.env() as env, following(env) as sid:
             env.sync.take({"starts_ahead": True})
             await env.enqueue("audit", prompt_end("session.prompt_withdrawn", uuid(), uuid()))
-            await env.enqueue("audit", prompt_end("session.prompt_read", await task_of(env, sid), sid))
+            await env.enqueue("audit", prompt_end("hook.denied", await task_of(env, sid), sid))
             await env.enqueue("child_prompt", refused_instruction(uuid()))
             await advance(env, sid, *ALL)
             await env.enqueue("audit", prompt_end("session.prompt_withdrawn", await task_of(env, sid), sid))
