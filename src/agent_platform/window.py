@@ -949,8 +949,8 @@ RECORDS = {
     ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
     ("blocked", "ended_early"): (
-        "The session ended its last turn with a question, an announced step or open work, and nothing continued it: the"
-        " task is not finished; a prompt starts the next turn."
+        "The session ended its last turn or an earlier one with a question, an announced step or open work, and no turn"
+        " finished that work since: the task is not finished; a prompt starts the next turn."
     ),
     ("blocked", "end_unchecked"): (
         "The session finished its turn; whether the work is finished is unknown, because nobody checked whether the"

@@ -491,7 +491,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "alert_state": (
             "latest",
-            "one row per alert rule and per series of a rule that was ever not in order: its newest state (ADR-4754)",
+            "one row per alert rule and per series of a rule that was ever not in order: its newest state (ADR-4754);"
+            " a period in which it fired is kept in row_history",
         ),
         "alert_input": (
             "retention",
@@ -777,6 +778,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_branch_repair": ("record", "at most one per cause of a red phase (E-66, ADR-4983)"),
         "core_branch_repair_order": ("record", "at most four per repair: three attempts and its end (E-66, ADR-4983)"),
         "core_branch_repair_owner": ("entity", "at most one per core repository: who owns its repair tasks (ADR-4983)"),
+        "core_branch_notice": ("record", "at most two per red phase of a listed branch (E-66, ADR-4979)"),
         "core_branch_rule": (
             "entity",
             "at most one per org and repository and one for every org: what its check names mean (ADR-4679)",

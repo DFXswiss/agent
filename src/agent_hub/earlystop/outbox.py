@@ -14,11 +14,14 @@ while the switch `work_through` is on. A report that names a version of the rule
 one, and a subagent reports to its main agent. A report whose turn end the hub does not hold, or whose turn end has its
 case already (a replay under a new outbox sequence, a duplicate), stores nothing. Other audit actions pass unchanged.
 
-`session.turn_checked {rule}` (ADR-4681 section 7) is the other answer of the same check: the guest applied the rule to
-the final text of the turn and found nothing. The runner enqueues it after the `idle` transition of that turn end and
-before anything that follows, so it proves the session's newest transition: its `seq` goes to
+`session.turn_checked {rule, scope}` (ADR-4681 section 7) is the other answer of the same check: the guest applied the
+rule to the final text of the turn and found nothing. The runner enqueues it after the `idle` transition of that turn
+end and before anything that follows, so it proves the session's newest transition: its `seq` goes to
 `hub.session.checked_turn_seq`, and nothing is stored when that transition is no `idle` (the hub refused the turn's end
-or ended the session meanwhile). A version the hub never wrote and a subagent's session are refused here as well.
+or ended the session meanwhile). With `scope` `work` it goes to `hub.session.worked_turn_seq` as well: only the end of
+such a turn settles an earlier early stop (`agent_hub.tasks.pending.ended_early_sql`), never the answer to a mere
+question (`only`) nor a report that names no scope (an older guest or runner). A version the hub never wrote and a
+subagent's session are refused here as well.
 """
 
 from __future__ import annotations
@@ -35,10 +38,14 @@ from . import rule, store
 
 ACTION = "session.stopped_early"
 CHECKED = "session.turn_checked"
+WORK = "work"
+"""The `scope` of a checked turn whose last instruction of a person asked for work (`agent_guest.early_stop.WORK`)."""
 _SESSION = "SELECT org_id, wg_id, task_id, depth FROM hub.session WHERE id = %s"
 _CHECKED = (
-    "UPDATE hub.session s SET checked_turn_seq = t.seq FROM (SELECT seq, state FROM hub.session_transition"
-    " WHERE session_id = %(session)s ORDER BY seq DESC LIMIT 1) t WHERE s.id = %(session)s AND t.state = 'idle'"
+    "UPDATE hub.session s SET checked_turn_seq = t.seq,"
+    " worked_turn_seq = CASE WHEN %(work)s::boolean THEN t.seq ELSE s.worked_turn_seq END"
+    " FROM (SELECT seq, state FROM hub.session_transition WHERE session_id = %(session)s ORDER BY seq DESC LIMIT 1) t"
+    " WHERE s.id = %(session)s AND t.state = 'idle'"
 )
 """The session's newest transition is the turn end the report proves (module docstring)."""
 
@@ -50,7 +57,8 @@ def checked(item: ItemContext, body: AuditBody) -> None:
     row = item.connection.execute(_SESSION, (body.session_id,)).fetchone()
     if row is None or row[3] != 0:
         raise HubError("request_invalid")
-    item.connection.execute(_CHECKED, {"session": body.session_id})
+    work = body.detail.get("scope") == WORK
+    item.connection.execute(_CHECKED, {"session": body.session_id, "work": work})
 
 
 def audit(item: ItemContext, body: AuditBody) -> None:

@@ -759,6 +759,8 @@ ADR4679_AUDIT = "branch.red"
 ADR4983_AUDIT = "branch.repair org.repair_owner"
 """A step of the repair the hub orders for a cause of a red branch, and who owns the tasks it creates for it (ADR-4983,
 contracts/changes/ADR-4983.md)."""
+ADR4979_AUDIT = "branch.notice"
+"""The hub told people that a listed branch is red or green again (ADR-4979, contracts/changes/ADR-4979.md)."""
 ADR1914_AUDIT = "github.quota_wait"
 """Something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (ADR-1914,
 contracts/changes/ADR-1914.md)."""

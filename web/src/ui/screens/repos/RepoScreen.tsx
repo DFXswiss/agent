@@ -1,6 +1,7 @@
 // One core repository (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos/:owner/:name` - the hub's
 // figures of the repository from the summary, the state of develop / staging / main - the card of the hub's verdicts
-// (`light.tsx`, ADR-4679), the CI of a branch only while it has none - and its first five open pull requests of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, head and base branch, CI, review, the time
+// (`light.tsx`, ADR-4679), the CI of a branch only while it has none - and its first five open pull requests of
+// `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, head and base branch, CI, review, the time
 // of the last change and the task where the hub names one. No more are read (06-web.md section 12.3c, C3): with more,
 // one link names the hub's number of all of them and leads to their list page (`RepoListScreen`) with the filters. The
 // search stands on that page, which looks through all of them: "Search a pull request" leads there however few there

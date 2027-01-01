@@ -44,6 +44,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'board.put',
   'board.remap',
   'board.unarchive',
+  'branch.notice',
   'branch.red',
   'branch.repair',
   'build_rule.put',

@@ -723,13 +723,15 @@ CORE_BRANCHES = {
     "core_branch_head": ("core_branch",),
     "core_branch_red": ("core_branch",),
     "core_branch_red_cause": ("core_branch_red",),
+    "core_branch_notice": ("core_branch_red",),
     "core_branch_repair": ("core_branch_red_cause", "core_repo", "measuring_run"),
     "core_branch_repair_order": ("core_branch_repair", "task"),
     "core_branch_repair_owner": ("core_repo",),
 }
-"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`) and of their
-repairs (ADR-4983, migration `20270101035000_core_branch_repair`) with the tables each references: no pull request
-table. A cause names the numbers of the pull requests merged between two commits."""
+"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`), of their notices
+(ADR-4979, `20270101040000_core_branch_notice`) and of their repairs (ADR-4983, `20270101035000_core_branch_repair`)
+with the tables each references: no pull request table. A cause names the numbers of the pull requests merged between
+two commits."""
 CORE_LISTS = ("core_list", "core_list_row", "core_skip", "core_skip_read")
 """The `hub.core_*` tables of the lists of test runs and response times (ADR-2784, migration
 `20261226090000_core_lists`) and of the tests the code skips (ADR-3234, `20261227094500_core_skips`): no pull request

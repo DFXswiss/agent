@@ -7,7 +7,7 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   `reset_at` or `not_configured`). A branch's state is the hub's verdict `light`: `state`, `since` and in `red` the
   causes with every check, row, the first red commit and the pull requests in question (ADR-4679); while `light` is
   null its `ci`, the last CI of its newest commit, stands for it. Then
- `GET /v1/orgs/{org}/pulls` (every page after `next`, at most `PULL_PAGES`; `more` when it stopped before the
+  `GET /v1/orgs/{org}/pulls` (every page after `next`, at most `PULL_PAGES`; `more` when it stopped before the
   end). No GitHub token and no key is needed: the hub counts (KONZEPT E-58), the tool prints.
   `merge_ready` and the class `merge_ready` hold only while the hub's own merge decision lets the pull request merge;
   `merge_hold` names the condition that holds one whose reviews, checks and merge state are clean (`kind` and what was

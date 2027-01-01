@@ -603,8 +603,8 @@ class Estate:
             ),
             (
                 # a head of that branch, a red phase that ended and its cause (ADR-4679)
-                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds, unsure)"
-                " VALUES (%s, %s, %s, %s, %s, '{code}', '{rows}')",
+                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds, unsure,"
+                " green_kinds) VALUES (%s, %s, %s, %s, %s, '{code}', '{rows}', '{unclear}')",
                 (core_branch, org, "a" * 40, "b" * 40, now),
             ),
             (
@@ -633,6 +633,12 @@ class Estate:
                 "INSERT INTO hub.core_branch_repair_owner (repo_id, org_id, owner_id, wg_id, set_by, set_at)"
                 " VALUES (%s, %s, %s, %s, %s, %s)",
                 (core_repo, org, writer.id, wg, writer.id, now),
+            ),
+            (
+                # the notice of that red phase (ADR-4979)
+                "INSERT INTO hub.core_branch_notice (red_id, side, org_id, at, ref, told, state, attempts, tried_at)"
+                " VALUES (%s, 'red', %s, %s, %s, '{}', 'none', 0, NULL)",
+                (core_red, org, now, f"{core_red}:code:dfxswiss/agent:develop"),
             ),
             (
                 # its list of response times on that branch with one ignored row (ADR-2784)
