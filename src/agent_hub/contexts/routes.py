@@ -1255,9 +1255,9 @@ async def get_core_writer(
     """The company account that writes a repository in place of the acting account of the device's session
     `session`, which may only read it (`pulls.device_writer`, HOT-33 addendum of 2026-12-31): a malformed owner or name
     names nothing (`404 not_found`), as for the device's pull route. `act` is `branch`, `pull` or `change`; `pull` needs
-    `branch` and `change` needs `number`. `fork`, `here`, `missing`, `chosen` and `named` are absent or `1`, `login` is a
-    GitHub login, `wrote` the ID of an event and `opened` of a record. Anything else is `400 request_invalid` with its
-    pointer."""
+    `branch` and `change` needs `number`. `fork`, `here`, `missing`, `chosen` and `named` are absent or `1`, `login` is
+    a GitHub login, `wrote` the ID of an event and `opened` of a record. Anything else is `400 request_invalid` with
+    its pointer."""
     if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
         raise HubError("not_found")
     branched, numbered = act != device_writer.PULL, act != device_writer.CHANGE
