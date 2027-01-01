@@ -16,7 +16,8 @@ of its statements is held to the same bound. The time of a request is taken arou
 hub (`agent_hub.http.timing`), that of a statement at the hub; no percentile and no second round (ADR-1191 section 2).
 
 The second test measures `GET /v1/me/release-reviews` at the same volume and that of `ACROSS`: the first answer with the
-running review above on it, a page of each list, and the answer for a pull request that is no release.
+running review above on it, a page of each list, and the answer for a pull request that is no release; and every
+statement of the job `release.totals` that counts the totals of every person of these organizations.
 Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ import pytest
 
 from agent_hub.http import limits, timing
 from agent_hub.notifications import signals as worker
-from agent_hub.release import record_status, review_close, trust
+from agent_hub.release import record_status, review_close, totals, trust
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.contexts.support import Checkpoints
@@ -106,6 +107,7 @@ ACROSS_SECONDS = 0.1
 """The bound of the read across organizations, each request and statement: the page of every pull request asks."""
 ORGS, KEPT, PULLS, EACH = 500, 60, 300, 10
 SEEDED_ACROSS = ("hub.org_member", "hub.core_repo", "hub.core_branch", "hub.core_pull", "hub.task")
+TOTALS_JOB = "release.totals"
 ORG = "('00000000-0000-7000-9000-' || lpad({}::text, 12, '0'))::uuid"
 ORG_WG = "('00000000-0000-7000-a000-' || lpad({}::text, 12, '0'))::uuid"
 ACROSS = f"""
@@ -285,7 +287,17 @@ def test_the_read_across_organizations_stays_below_its_bound(
         owner.execute(statement, values)
     [(bound,)] = owner.execute("SELECT id FROM hub.deploy_target WHERE retired_at IS NULL").fetchall()
     trust.install(trust.Trust(bound, bytes(32), frozenset({"x"})))
-    quiet(migrated_db, *SEEDED, *SEEDED_ACROSS)
+    quiet(migrated_db, *SEEDED, *SEEDED_ACROSS, "hub.release_total_due")
+    counting = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", counting)
+    assert timing.owned("job", TOTALS_JOB, totals.drain)(hub.app.state.hub) > 0
+    quiet(migrated_db, "hub.release_total", "hub.release_total_due")
+    counted = [item for item in counting.snapshot().statements if item.owner == f"job {TOTALS_JOB}"]
+    assert counted
+    for item in sorted(counted, key=lambda found: -found.largest)[:4]:
+        print(f"statement {item.largest * 1000:.2f} ms x{item.count} ({item.owner}): {item.shape.text[:120]}")
+    late = [item for item in counted if item.largest >= BOUND_SECONDS]
+    assert not late, late
 
     def ask(**query: Any) -> dict[str, Any]:
         return dict(ok(browser.get(MINE, params={"repo": REPO, "number": NUMBER, **query})))

@@ -1202,7 +1202,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: platform-operations
   - Screen: screens/platform-operations (the state of every item the hub knows for platform admins, role operator or inviter: the number of items per colour and the ten worst on `/platform/operations`, every item by kind on `/platform/operations/all`; ADR-4753)
-  - Command: `platform operations`
+  - Command: `platform operations [--order] [--search]`
   - State: done
 - Action: platform-device-retire
   - Screen: screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`)
@@ -2654,7 +2654,22 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `wg grant` (an admin of the organization, person or agent, gives the access), then `task mention --event` again
   - Kind: built
 - Step: next:not_settings_author
-  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was), or `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own; ADR-1316 D-7)
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own), or `wg settings publish --wg` (the connected agent of the person whose save it was; ADR-1316 D-7)
+  - Kind: built
+- Step: next:settings_stale
+  - Way without a person: `wg settings publish --wg`, then `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup; ADR-1316 D-7)
+  - Kind: built
+- Step: next:constraints_mismatch
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again; ADR-1316 D-7)
+  - Kind: built
+- Step: next:constraints_not_of_event
+  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was publishes the constraints of the saved settings), else `wg settings --wg --pr-draft-default` with the present value (ADR-1316 D-7)
+  - Kind: built
+- Step: next:settings_event_unbound
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again with a current tool; ADR-1316 D-7)
+  - Kind: built
+- Step: next:constraints_differ
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again; ADR-1316 D-7)
   - Kind: built
 - Step: next:worklog_not_yours
   - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)

@@ -35,6 +35,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.jobs import wake
 from agent_hub.ops import SOURCES_JOB
+from agent_hub.platform.fleet import ADMIN_ROLES
 from agent_hub.stream.publish import Audience, publish
 
 HUB_ENV, LIVE_TESTS = "hub_env", "live_tests"
@@ -288,9 +289,10 @@ def listed(connection: Any, now: datetime) -> dict[str, Any]:
 
 
 def readers(connection: Any) -> list[UUID]:
-    """Everybody who may read the list: the people with a platform role that is not revoked."""
+    """Everybody who may read the list: the platform admins, as the route checks them (`platform.fleet.ADMIN_ROLES`)."""
     rows = connection.execute(
-        "SELECT DISTINCT user_id FROM hub.platform_role WHERE revoked_seq IS NULL ORDER BY user_id"
+        "SELECT DISTINCT user_id FROM hub.platform_role WHERE role = ANY(%s) AND revoked_seq IS NULL ORDER BY user_id",
+        (list(ADMIN_ROLES),),
     ).fetchall()
     return [row[0] for row in rows]
 

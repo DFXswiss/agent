@@ -38,7 +38,9 @@ def send(org_ids: Iterable[UUID | str]) -> list[UUID]:
 
 def counted(org_ids: Iterable[UUID | str]) -> None:
     """`send` after what the page counts of these organizations changed, and the next pass of the course now."""
-    tell(send(org_ids))
+    orgs = list(org_ids)
+    send(orgs)
+    tell(UUID(str(org)) for org in orgs)
 
 
 def tell(org_ids: Iterable[UUID]) -> None:

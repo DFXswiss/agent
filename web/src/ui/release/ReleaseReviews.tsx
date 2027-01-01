@@ -85,14 +85,16 @@ function unanswered(actions: ByReview, answer: ReleaseAnswer | null): ByReview {
   return left;
 }
 
-/** The workgroups of the person's grants as far as they are read, and the hub's total of them. */
+/** The workgroups of the person's grants as far as they are read, and the hub's total of them, null while the hub
+ *  counts it anew. */
 export interface Granted {
   readonly places: readonly GrantPlace[];
-  readonly total: number;
+  readonly total: number | null;
 }
 
 /** The reviews of the release per organization that shows them (`shown`) with the hub's `total` of these, null where no
- *  list of them stands; `read` is the read itself (`useRelease`). */
+ *  list of them stands or the hub counts it anew; `open`: an organization knows the release as open; `read` is the
+ *  read itself (`useRelease`). */
 export function useReleaseReviews(pull: PullRef) {
   const { app } = useAppEnv();
   const [actions, setActions] = useState<ByReview>({});
@@ -133,7 +135,7 @@ export function useReleaseReviews(pull: PullRef) {
   // that know it as open first, so without one on the first page there is none
   const open = orgs.some(({ answer }) => answer.open);
   const shown = open ? orgs : orgs.filter(({ rows }) => rows.some((row) => row.action !== undefined));
-  return { read, shown, total: open ? (newest?.reviews.total ?? null) : null };
+  return { read, shown, open, total: open ? (newest?.reviews.total ?? null) : null };
 }
 
 /** Tells `onPlaces` the workgroups of the person's grants: once the first read answered or failed, also when there is
@@ -145,7 +147,10 @@ function usePlaces(
   const told = useRef<string | null>(null);
   useEffect(() => {
     if (!done) return;
-    const granted: Granted = { places: last?.places.rows ?? [], total: last?.places.total ?? 0 };
+    const granted: Granted = {
+      places: last?.places.rows ?? [],
+      total: last === null ? 0 : (last.places.total ?? null),
+    };
     const text = JSON.stringify(granted);
     if (text === told.current) return;
     told.current = text;
@@ -167,7 +172,7 @@ export function ReleaseReviews({
 }) {
   const { t } = useI18n();
   const { read, shown, total } = useReleaseReviews(pull);
-  const { done, answer, last, reload } = read;
+  const { done, answer, last, reload, more } = read;
   usePlaces(read, onPlaces);
   // where the page does not know that it is a release, a failed read says nothing
   const unread = done && answer === null && (release || (last !== null && last.reviews.rows.length > 0));
@@ -180,6 +185,7 @@ export function ReleaseReviews({
       {shown.length > 1 && (
         <Overview
           total={total}
+          more={more.hasMore}
           allTo={`${deepLinkPath(pull)}/all`}
           filters={{ [LIST_KEY]: REVIEWS_LIST }}
           testId="release.reviews.orgs"

@@ -615,7 +615,8 @@ function AllReleases({ pull }: { readonly pull: PullRef }) {
   const waits = searching && paging.hasMore;
   // the warning names no number: the page counts nothing itself (KONZEPT E-101)
   const failed = (grants.done && grants.answer === null) || own.failed.length > 0 || (waits && paging.failed);
-  const total = placesTotal({ places: granted?.rows ?? NO_PLACES, total: granted?.total ?? 0 }, ownPlaces);
+  const total =
+    granted === undefined ? null : placesTotal({ places: granted.rows, total: granted.total ?? null }, ownPlaces);
   const name = pullLabel(pull);
   return (
     <FullListPage<ReleasePlace>

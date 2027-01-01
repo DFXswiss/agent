@@ -1112,11 +1112,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `state` is exactly one of `current` (the hub merges by them), `stale` (the newest settings event has no published constraints: publish them), `disputed` (two publications of it differ: save the settings again) and `unpublished` (neither a settings event nor a publication).
     It lies stored (`hub.wg_merge_constraints_state`) and moves in the transaction of the settings event, the publication or the dispute.
     Only the event's author sets its row: the person who wrote it, or whose connected agent did by the hub's own rows (`hub.agent`; the agent of a session counts only as the person's hosted orchestrator); anybody else only confirms a kept row (`409 conflict` reason `not_settings_author` without one).
-    A settings event names the digest of its merge constraints in its signed header field `ref` (04-crypto.md, the kinds of events; `mc1:` and the SHA-256 of their canonical JSON), and the hub sets the row of such an event only for a publication with that digest (`409 conflict` reason `constraints_mismatch` for any other one, nothing kept).
-    `POST /v1/events` takes a `settings.workgroup` event a connected agent signed only with the digest (`409 client_outdated` otherwise, nothing stored, the workgroup as it was); one stored before sets nothing (`not_settings_author`).
+    A settings event names the digest of its merge constraints in its signed header field `ref` (04-crypto.md, the kinds of events; `mc1:` and the SHA-256 of their canonical JSON), and the hub sets the row of such an event only for a publication with that digest.
+    Any other one is `409 conflict` reason `constraints_not_of_event`, nothing kept and nothing disputed: the author or the author's agent publishes the constraints of the saved settings.
+    `POST /v1/events` takes a `settings.workgroup` event a connected agent signed only with the digest (`409 client_outdated` otherwise, nothing stored, the workgroup as it was); one stored before sets nothing (`409 conflict` reason `settings_event_unbound`: the settings are saved again with a current client).
+    Every refusal of a publication names its repair, and the sender's connected agent with full access does each of them exactly as the person does: none needs another person.
     A person's own event without the digest is taken and set as before, and a row kept before stays (ADR-1316, amendment of 2027-01-01).
     The author may publish the newest event again at any time; an accepted publication lets the hub decide the waiting merges again at once and puts the merge requests people ordered that were refused only for it since the constraints stopped being current back to `queued`, at an unchanged head (ADR-1316, amendment of 2026-12-31).
-    A refusal `not_settings_author` or `constraints_mismatch` tells the organization's admins at once, and the hub tells them of a settings event whose publication did not come within 60 seconds (`workgroup.merge_constraints`, section 4.9).
+    A refusal `not_settings_author`, `constraints_mismatch`, `constraints_not_of_event` or `settings_event_unbound` tells the organization's admins at once, and the hub tells them of a settings event whose publication did not come within 60 seconds (`workgroup.merge_constraints`, section 4.9).
     A settings event the hub took and a publication that sets or disputes the kept constraints send the frame `merge_constraints` (section 5) after their commit; an unchanged or refused publication sends none.
     No device publishes them (KONZEPT E-88, ADR-1316): a workgroup no person published has no kept constraints, and its finished links wait `constraints_unjudged` (WP-29a: no device merges instead).
     The same event with other constraints disputes the row and is `409 conflict` reason `constraints_mismatch` (also every later publication of that event); the same ones are unchanged.
@@ -1682,7 +1684,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `reviews` holds per organization that keeps the release that answer with `org_id`, those where the pull request is open first, then by ID;
     `places` holds the workgroups of the caller's live grants in all of these organizations as `{org_id,wg_id}`, in the order of `start_in`;
     each list with its total, at most `limit` entries (1 to 10, default 10); `part` (`reviews` or `places`) answers a page of that list alone as `{part,<part>,total,next_before}`, continued with `before`;
-    no organization keeps the release: empty lists with total 0; read log `read.me.release_reviews`
+    a total is stored (`hub.release_total`) and null for the moment in which a change of it waits for the job `release.totals`; no organization keeps the release: empty lists with total 0; read log `read.me.release_reviews`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -6149,6 +6151,9 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Auth, right: browser, `platform:admin`, refused as above
   - Answer: as `GET /v1/platform/operations` over the items that fit the search, chosen among all stored ones before `limit` cuts; `truncated` when more of them fit, `summary` stays that of all items.
     An item fits when its name, or the device or a label of an alert, holds `q` whatever its case, or when its kind, its state or its alert rule is among `kinds`, `states` and `rules`.
+    The labels `device`, `scope` and `statement`, which the page does not show, do not count.
+    Items of one name carry a number (`value.number`): `q` that is this number, or the name followed by it, finds that one item.
+    The state `quiet` stands for the line `alerts` in its state `ok`, which the page says in words of its own; `ok` does not find that line.
     These are the codes whose words in the reader's language hold the text, which only the client knows; at most 200 each.
     `q` has 1 to 128 characters, no control character and not blanks alone; anything malformed is `400 request_invalid` with its pointer.
     It reads only; the text stands in the body, so no address and no log holds it (LISTS-VIEWS).
@@ -6747,7 +6752,7 @@ A refused client waits the
 - Frame: `platform_operations`
   - Data: `{}` – an item of the operations page appeared, left, changed or was measured again (ADR-4753, §4.17), to the user channel of each platform admin; the client reads `GET /v1/platform/operations` again
 - Frame: `platform_ops_sources`
-  - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each person with a platform role; the page reads the list again
+  - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each platform admin; the page reads the list again
 - Frame: `device_waiting`
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again

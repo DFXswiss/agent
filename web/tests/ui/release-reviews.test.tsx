@@ -536,6 +536,64 @@ describe('the reviews of a release', () => {
     expect(count()).toBe('4');
   });
 
+  it('leads to the whole list and reads it on without a number while the hub counts anew', async () => {
+    const { t, given, router, shown } = await many(11);
+    const uncounted = (target: string) => {
+      const entries = [...given.others, [t.org, answer(t.wg)] as const];
+      const body = mine(entries, target);
+      return { ...body, ...('total' in body ? { total: null } : { reviews_total: null, places_total: null }) };
+    };
+    t.client.on(MINE, (_body, target) => uncounted(target));
+    again();
+    await waitFor(() => expect(screen.getByTestId('release.reviews.orgs.show-all')).toHaveTextContent(/^Show all$/));
+    act(() => void router.navigate(`${ALL}&sort=name`));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    expect(count()).toBeNull();
+  });
+
+  /** The list page with its first page shown; a refresh asked before the second page and that page wait for their
+   *  answers, which the test gives in its order. */
+  async function racing() {
+    const made = await many(11, ALL);
+    await waitFor(() => expect(made.shown()).toHaveLength(10));
+    const held: { readonly part: string | null; readonly go: (fails?: boolean) => void }[] = [];
+    let holds = true;
+    made.given.now = (query) =>
+      !holds
+        ? answer(made.t.wg)
+        : new Promise((resolve, reject) => {
+            const go = (fails = false) =>
+              fails ? reject(new HubError('unavailable', 503)) : resolve(answer(made.t.wg));
+            held.push({ part: query.get('part'), go });
+          });
+    again();
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.change(screen.getByTestId('release.reviews.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(held).toHaveLength(2));
+    holds = false;
+    const [refresh, page] = held as [(typeof held)[0], (typeof held)[0]];
+    expect([refresh.part, page.part]).toEqual([null, 'reviews']);
+    return { ...made, refresh, page };
+  }
+  const answered = async (go: () => void) =>
+    act(async () => void (go(), await new Promise((done) => setTimeout(done, 20))));
+
+  it('keeps a page that came while a refresh of the pages before it was on its way', async () => {
+    const { refresh, page, shown } = await racing();
+    await answered(() => page.go());
+    expect(shown()).toHaveLength(12);
+    await answered(() => refresh.go());
+    expect(shown()).toHaveLength(12);
+  });
+
+  it.each([false, true])('reads on behind a refresh that answers before the page (fails: %s)', async (fails) => {
+    const { refresh, page, shown } = await racing();
+    await answered(() => refresh.go());
+    await answered(() => page.go(fails));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
+  });
+
   it('says on the list page that there is none only when the read did not fail', async () => {
     const { t, given } = await section((w) => answer(w.wg, { open: false }));
     await settled(t, 1);

@@ -17,7 +17,7 @@ import { OrgItem, orgKey, type OrgRows, ReviewNotes, useReleaseReviews } from '.
 
 export function ReleaseReviewsAll({ pull }: { readonly pull: PullRef }) {
   const { t, locale } = useI18n();
-  const { read, shown, total } = useReleaseReviews(pull);
+  const { read, shown, open, total } = useReleaseReviews(pull);
   const { done, answer, reload } = read;
   const known = useOrgNames(shown.map(orgKey));
   const names = useMemo(() => new Map(known), [known]);
@@ -33,7 +33,7 @@ export function ReleaseReviewsAll({ pull }: { readonly pull: PullRef }) {
   const query = useQueryParam(SEARCH_KEY)[0].trim();
   const [sort] = useQueryParam(SORT_KEY);
   // without an organization that knows the release as open no further page shows one (`useReleaseReviews`)
-  const paging = { ...read.more, hasMore: answer !== null && total !== null && read.more.hasMore };
+  const paging = { ...read.more, hasMore: open && read.more.hasMore };
   const searching = query !== '';
   useWholeList(sorts, paging, searching);
   const waits = searching && paging.hasMore;

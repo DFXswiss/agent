@@ -61,6 +61,13 @@ describe('loadRelease', () => {
     ]);
   });
 
+  it('takes a total the hub counts anew as none', async () => {
+    const t = await taskWorld();
+    t.client.on(MINE, () => ({ ...mine([[t.org, answer(t.wg)]]), reviews_total: null, places_total: null }));
+    const { reviews, places } = await loadRelease(t.context, REF);
+    expect([reviews.rows.length, reviews.total, places.rows.length, places.total]).toEqual([1, null, 1, null]);
+  });
+
   it('answers two empty lists for a pull request that is no release, and hands every failure on', async () => {
     const t = await taskWorld();
     t.client.on(MINE, () => mine([]));

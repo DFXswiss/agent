@@ -16,7 +16,7 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.release import review_page
+from agent_hub.release import review_page, totals
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import REPO, repo_id, set_pull
 from tests.platform.hub.orgs.support import new_id
@@ -40,6 +40,8 @@ def page(checkpoints: Checkpoints) -> Page:
 
 
 def ask(page: Page, actor: Any = None, **query: Any) -> dict[str, Any]:
+    """The answer after a pass of the job that counts the totals (`test_release_totals.py`: before it)."""
+    totals.drain(page.desk.hub.app.state.hub)
     client = (actor or page.writer).browser
     status, body = error(client.get(PATH, params={"repo": REPO, "number": NUMBER, **query}))
     assert status == 200, body

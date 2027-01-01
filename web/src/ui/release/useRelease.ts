@@ -6,7 +6,7 @@
 //   again only while the release is known or the newest read failed: a new release comes by the frame alone, so the timer
 //   never hides that one was lost.
 // - A list page names the list it shows (`part`): its further pages come while scrolling (`more`), and a new read covers
-//   the pages read so far.
+//   the pages read so far, also those that came while it was on its way.
 // - An older answer that arrives late never replaces a newer one, and a new frame never takes away the answer that is on
 //   its way.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -71,7 +71,13 @@ export function useRelease(pull: PullRef, part: ReleasePart, onAnswer?: (answer:
       asked.current += 1;
       const mine = asked.current;
       const pages = Math.ceil((last?.[part].rows.length ?? 0) / PREVIEW) + (busy.current ? 1 : 0);
-      const found = orgs === '' ? NO_RELEASE : await loadRelease(app.tasks, pull, part, pages).catch(() => null);
+      let found = orgs === '' ? NO_RELEASE : await loadRelease(app.tasks, pull, part, pages).catch(() => null);
+      // a page that came meanwhile stays: the read goes on through the range shown now
+      const short = (read: ReleaseAnswer) =>
+        mine > shown.current &&
+        read[part].nextBefore !== null &&
+        read[part].rows.length < (now.current.last?.[part].rows.length ?? 0);
+      while (found !== null && short(found)) found = await loadFurther(app.tasks, pull, found, part).catch(() => null);
       if (mine > shown.current) {
         shown.current = mine;
         show({ done: true, answer: found, last: found ?? now.current.last });
@@ -92,10 +98,11 @@ export function useRelease(pull: PullRef, part: ReleasePart, onAnswer?: (answer:
     setFurther({ loading: true, failed: false });
     const settle = (next: ReleaseAnswer | null) => {
       busy.current = false;
-      // a page that follows an answer no longer shown is left out: the list asks again at its end
+      // a page that follows an answer no longer shown is left out, and so is its failure: the list asks again at its end
       const current = now.current;
-      if (next !== null && current.last === last) show({ ...current, answer: current.answer && next, last: next });
-      setFurther({ loading: false, failed: next === null });
+      const follows = current.last === last;
+      if (next !== null && follows) show({ ...current, answer: current.answer && next, last: next });
+      setFurther({ loading: false, failed: next === null && follows });
     };
     loadFurther(app.tasks, pull, last, part).then(settle, () => settle(null));
   }, [app, pull, part, show]);

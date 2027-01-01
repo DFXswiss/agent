@@ -808,6 +808,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.measuring_run`, `hub.workflow_run_request`, `hub.workflow_run_outside`: per organization and repository; only who sees them changes (Part 3).
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
+- `hub.release_total`, `hub.release_total_due`: per person, how many of the person's organizations keep a release and how many of the person's grants hold for it; the filter of Part 3 comes before the count.
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
 - `hub.core_pull_merge_after` (ADR-1153): by which level Review 2 follows the merge of a pull request, worked out by the hub; the filter of Part 3 comes before it.
 - `hub.core_pull_wait` (#4684): what the next step of an own open pull request waits for and since when, worked out by the hub for its guard; no route shows it.

@@ -87,14 +87,28 @@
   ],
   "$defs": {
     "reviews_total": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "the number of the caller's organizations that keep the release, the same on every page"
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the number of the caller's organizations that keep the release, the same on every page; null for the moment in which a change of it waits for its count"
     },
     "places_total": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "the number of the workgroups of the caller's live grants for the release, the same on every page"
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the number of the workgroups of the caller's live grants for the release, the same on every page; null for the moment in which a change of it waits for its count"
     },
     "reviews": {
       "type": "array",

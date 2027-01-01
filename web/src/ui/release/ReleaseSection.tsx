@@ -127,8 +127,8 @@ export function useReleasePlaces(
 /** A row without its action (its right is still read, or GitHub refuses the person's own act) takes no space. */
 const hiddenWhileEmpty = (): RowAttributes => ({ className: 'empty:hidden' });
 
-/** The hub's total of the workgroups of the release action: that of the person's grants, null while the workgroup of the
- *  person's own act is not one of them, because the page adds nothing up itself. */
+/** The hub's total of the workgroups of the release action: that of the person's grants, null while the hub counts it
+ *  anew or the workgroup of the person's own act is not one of them, because the page adds nothing up itself. */
 export function placesTotal(granted: Granted, own: readonly GrantPlace[]): number | null {
   const named = new Set(granted.places.map(({ org, wg }) => `${org} ${wg}`));
   return own.every(({ org, wg }) => named.has(`${org} ${wg}`)) ? granted.total : null;
@@ -149,10 +149,13 @@ export function ReleaseSections({
   const { t } = useI18n();
   const places = useReleasePlaces(pull, granted?.places ?? null, own);
   if (granted === null || places.length === 0) return null;
+  // without a total a full first page may have more behind it
+  const further =
+    granted.total === null ? granted.places.length >= OVERVIEW_LIMIT : granted.total > granted.places.length;
   return (
     <Overview
       total={placesTotal(granted, own)}
-      more={places.length > OVERVIEW_LIMIT || granted.total > granted.places.length}
+      more={places.length > OVERVIEW_LIMIT || further}
       allTo={`${deepLinkPath(pull)}/all`}
       filters={{ [LIST_KEY]: RELEASE_LIST }}
       testId="release.places.overview"

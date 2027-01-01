@@ -1,9 +1,9 @@
 // The two reviews of a release pull request `staging` -> `main` as the hub states them for every organization of the
 // person that keeps it, and the workgroups of the person's live grants for it: `GET /v1/me/release-reviews?repo=&number=`,
-// each list ten at a time with its total. The hub derives each state for exactly the present head and decides who may
-// start a review; the page shows its answer and counts nothing. Two empty lists say that the pull request is no release
-// an organization of the person keeps: the page then shows nothing. An answer of another form is refused as a whole
-// (`unavailable`), never shown in part. `reviewStart.ts` starts a review; `loadReport` finds the link to its report.
+// each list ten at a time with its total, null for the moment in which the hub counts it anew. The hub derives each
+// state for exactly the present head and decides who may start a review; the page shows its answer and counts nothing.
+// Two empty lists say that the pull request is no release an organization of the person keeps: the page then shows
+// nothing. An answer of another form is refused as a whole (`unavailable`), never shown in part. `reviewStart.ts` starts a review; `loadReport` finds the link to its report.
 //
 // No clear field of the hub names a report: the sealed text of the release record does, in one line `Report: <URL>`
 // (docs/platform/pull-request-records.md, "How a release is recorded"). The browser opens that text from the events of
@@ -118,8 +118,9 @@ const unavailable = (): HubError => new HubError('unavailable', 200);
  *  answers null for another form. */
 function pageOf<T>(body: unknown, key: ReleasePart, prefix: string, row: (value: unknown) => T | null): ListPage<T> {
   const given = isRecord(body) ? body : {};
-  const [list, next, total] = [given[key], given[`${prefix}next_before`], countedTotal(given[`${prefix}total`])];
-  if (!Array.isArray(list) || total === null || !(next === null || typeof next === 'string')) throw unavailable();
+  const [list, next, named] = [given[key], given[`${prefix}next_before`], given[`${prefix}total`]];
+  const total = countedTotal(named);
+  if (!Array.isArray(list) || total !== named || !(next === null || typeof next === 'string')) throw unavailable();
   const rows = list.map((value: unknown) => {
     const found = row(value);
     if (found === null) throw unavailable();

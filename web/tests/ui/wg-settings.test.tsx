@@ -4,6 +4,8 @@
 // rules of the newest settings: never "saved" while it does not, publishing them again, and the warning on opening.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import de from '../../src/core/i18n/lazy/wg-settings.de.json';
+import en from '../../src/core/i18n/lazy/wg-settings.en.json';
 import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -513,7 +515,9 @@ describe('the merge rules of the workgroup at the hub', () => {
     t.client.on(`GET /v1/scopes/${readerWg}/events`, () => ({ events: [], next_after: null }));
     answer(t, stale(3), readerWg);
     open(t, readerWg);
-    expect(await notice()).toHaveTextContent('This needs a person with write access to the workgroup.');
+    expect(await notice()).toHaveTextContent(
+      'You have read access only: this needs write access to the workgroup, which a person who has it and their connected agent with full access use alike.',
+    );
     expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
   });
 
@@ -650,5 +654,131 @@ describe('the merge rules of the workgroup at the hub', () => {
     await waitFor(() => expect(screen.queryByTestId('wg-settings.constraints')).toBeNull());
     // the own publication failed: the merge rules of somebody else's settings are no success of it
     expect(screen.queryByTestId('wg-settings.constraints.published')).toBeNull();
+  });
+
+  it('names each refusal of the hub with its own repair, and keeps the button only where publishing helps', async () => {
+    const t = await taskWorld();
+    serve(t);
+    answer(t, stale(5));
+    putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
+    open(t);
+    await notice();
+    // other merge rules than the settings were saved with: nothing is disputed, publishing the held ones repairs it
+    refuse(t, 'constraints_not_of_event');
+    fireEvent.click(publishButton());
+    expect(await screen.findByTestId('wg-settings.constraints.failed')).toHaveTextContent(
+      `Publish the merge rules again here or with the command agent-platform wg settings publish --wg ${t.wg}. You or your connected agent with full access can do this.`,
+    );
+    await waitFor(() => expect(publishButton()).toBeEnabled());
+    // settings an agent saved without naming their merge rules: only a new save repairs it
+    refuse(t, 'settings_event_unbound');
+    fireEvent.click(publishButton());
+    await waitFor(() =>
+      expect(screen.getByTestId('wg-settings.constraints.failed')).toHaveTextContent(
+        'Publishing again does not help: save the settings again here or with a current agent tool. You or your connected agent with full access can do this.',
+      ),
+    );
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+  });
+
+  it('says in both languages that the connected agent does every repair a text names', () => {
+    const repairs = [
+      'constraints.stale',
+      'constraints.disputed',
+      'constraints.unpublished',
+      'constraints.reader',
+      'constraints.reason.constraints_mismatch',
+      'constraints.reason.not_settings_author',
+      'constraints.reason.constraints_not_of_event',
+      'constraints.reason.settings_event_unbound',
+      'constraints.reason.settings_unread',
+    ] as const;
+    for (const key of repairs) {
+      expect(en[key], key).toContain('connected agent with full access');
+      expect(de[key], key).toContain('verbundener Agent mit vollem Zugriff');
+    }
+    // no repair is left to somebody else
+    for (const text of [...Object.values(en), ...Object.values(de)]) {
+      expect(text).not.toMatch(/Ask that person|Bitte sie/);
+    }
+  });
+
+  /** The hub keeps merge rules for the settings event 5 that ask for separate duties, which `SAVED` does not, and calls
+   *  them current until a publication of other ones disputes them. */
+  const keepsOthers = (t: TaskWorld, wg = t.wg) => {
+    let state = 'current';
+    const criteria = { passed_verdicts: 0, verdict_profile: 'review', checks_green: false, github_approvals: 0 };
+    t.client.on(`GET ${constraintsOf(t, wg)}`, () => ({
+      constraints: {
+        scope_seq: 5,
+        event_id: 's5',
+        merge_criteria: criteria,
+        separate_duties: true,
+        protected_branches: ['main'],
+        current: true,
+        disputed: state === 'disputed',
+      },
+      newest_seq: 5,
+      state,
+    }));
+    t.client.on(`PUT ${constraintsOf(t, wg)}`, () => {
+      state = 'disputed';
+      throw new HubError('conflict', 409, { reason: 'constraints_mismatch' });
+    });
+  };
+  /** The pull of the settings, held open: the call it returns puts the settings event 5 into the store and ends it. */
+  const heldPull = (t: TaskWorld, wg = t.wg) => {
+    let arrive = () => {};
+    const waited = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    t.client.on(`GET /v1/scopes/${wg}/events`, async () => {
+      await waited;
+      act(() => putEvents(t.store, wg, [{ ...settingsEvent(t, 5, SAVED), scopeId: wg }]));
+      return { events: [], next_after: null };
+    });
+    return () => arrive();
+  };
+
+  it('contests merge rules the hub answered before the settings arrived, once they differ from them', async () => {
+    const t = await taskWorld();
+    serve(t);
+    keepsOthers(t);
+    const arrive = heldPull(t);
+    open(t);
+    // the hub's answer is there while the settings are still loading: nothing to compare it with, nothing published
+    await waitFor(() => expect(reads(t)).toHaveLength(1));
+    expect(screen.getByTestId('wg-settings.loading')).toBeVisible();
+    expect(puts(t)).toEqual([]);
+    arrive();
+    expect(await notice()).toHaveAttribute('data-state', 'disputed');
+    expect(puts(t).map((call) => call.body)).toEqual([
+      expect.objectContaining({ scope_seq: 5, event_id: 's5', protected_branches: ['main'] }),
+    ]);
+    expect(t.client.of('POST /v1/events')).toEqual([]);
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+  });
+
+  it('shows a reader no current merge rules that differ from the settings that arrived after the answer', async () => {
+    const t = await taskWorld({ member: true });
+    const readerWg = '0190f000-0000-7000-8000-000000000010';
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg: readerWg, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg: readerWg, access: 'read' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    keepsOthers(t, readerWg);
+    const arrive = heldPull(t, readerWg);
+    const asked = () => t.client.of(`GET ${constraintsOf(t, readerWg)}`);
+    open(t, readerWg);
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    arrive();
+    const shown = await notice();
+    expect(shown).toHaveAttribute('data-state', '');
+    expect(screen.getByTestId('wg-settings.constraints.unread')).toBeVisible();
+    expect(screen.queryByTestId('wg-settings.constraints.published')).toBeNull();
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+    expect(t.client.of(`PUT ${constraintsOf(t, readerWg)}`)).toEqual([]);
+    expect(asked()).toHaveLength(2); // read again once the settings were there, never published
   });
 });

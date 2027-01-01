@@ -70,7 +70,7 @@ from agent_hub.merging import grants
 from agent_hub.orgs import rights
 from agent_hub.pulls import frames
 from agent_hub.records import kinds
-from agent_hub.release import review_runs, trust
+from agent_hub.release import review_runs, totals, trust
 from agent_hub.release.review_runs import DECIDES, ENDED, FAILED, PASSED, RUNNING, Run
 from agent_hub.sessions.derive import CLOSED, SUSPENDED
 from agent_hub.sessions.derive import FAILED as SESSION_FAILED
@@ -108,27 +108,26 @@ _RELEASE = (
     " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = p.base AND b.unlisted_at IS NULL"
     " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
-    " WHERE r.full_name = lower(%(repo)s) AND r.unlisted_at IS NULL AND r.coordinated"
-    " AND p.release AND p.head = 'staging' AND p.base = 'main' AND f.facts ->> 'fork' IS DISTINCT FROM 'true'"
+    f" WHERE r.full_name = lower(%(repo)s){totals.IS_RELEASE}"
 )
 _PULL = f"SELECT {_FACTS} FROM hub.core_repo r{_RELEASE} AND r.org_id = %(org)s"
 """The release pull request by the repository's name and its number (`core_repo_listed_name`,
 `core_pull_repo_id_number_key`) with the tip of its base and whether its head is known to be the repository's own; none
 for a fork's (module docstring)."""
 _PULL_HELD = _PULL + " FOR NO KEY UPDATE OF p"
-_MEMBER = " AND m.principal_id = %(person)s AND m.removed_seq IS NULL AND m.role IN ('admin', 'member')"
+_MEMBER = f" AND m.principal_id = %(person)s{totals.MEMBER}"
 """The organizations of the person (`rights.ORG_MEMBER`)."""
 _KEPT = (
     f"WITH kept AS MATERIALIZED (SELECT (p.state <> 'open')::int AS rank, r.org_id, {_FACTS}"
     f" FROM hub.org_member m JOIN hub.core_repo r ON r.org_id = m.org_id{_RELEASE}{_MEMBER}),"
     " page AS (SELECT rank, org_id, repo_id, full_name, number, is_open, head_sha, base_sha, is_own FROM kept"
     " WHERE (rank, org_id) > (%(rank)s, %(id)s) ORDER BY rank, org_id LIMIT %(limit)s)"
-    " SELECT counted.total, page.rank, page.org_id, page.repo_id, page.full_name, page.number, page.is_open,"
+    " SELECT stored.total, page.rank, page.org_id, page.repo_id, page.full_name, page.number, page.is_open,"
     " page.head_sha, page.base_sha, page.is_own"
-    " FROM (SELECT count(*) AS total FROM kept) counted LEFT JOIN page ON true ORDER BY page.rank, page.org_id"
+    f" FROM (SELECT {totals.REVIEWS} AS total) stored LEFT JOIN page ON true ORDER BY page.rank, page.org_id"
 )
 """`_PULL` in every organization of the person that keeps the release (`org_member_principal`, then the indexes of
-`_PULL` per organization): their number and a page behind the cursor, those where it is open first."""
+`_PULL` per organization): their stored number and a page behind the cursor, those where it is open first."""
 _COLUMNS = "v.task_id, v.wg_id, v.state, v.findings, v.record_id, v.head_sha, v.created_at, v.updated_at"
 _NEWEST = (
     f"SELECT {_COLUMNS} FROM hub.release_review_run v WHERE v.repo_id = q.repo AND v.number = q.number"
@@ -183,13 +182,13 @@ _PLACES = (
     f" AS rank{_GRANTED} AND w.org_id IN (SELECT org_id FROM kept)),"
     " page AS (SELECT id FROM granted WHERE (rank, id) > (%(rank)s, %(id)s) ORDER BY rank, id LIMIT %(limit)s),"
     " named AS (SELECT g.*, row_number() OVER (PARTITION BY g.org_id ORDER BY g.rank, g.id) AS place FROM granted g)"
-    " SELECT counted.total, n.rank, n.id, n.org_id, n.id IN (SELECT id FROM page), n.org_id = ANY(%(orgs)s::uuid[])"
-    " AND n.place <= %(most)s FROM (SELECT count(*) AS total FROM granted) counted LEFT JOIN named n"
+    " SELECT stored.total, n.rank, n.id, n.org_id, n.id IN (SELECT id FROM page), n.org_id = ANY(%(orgs)s::uuid[])"
+    f" AND n.place <= %(most)s FROM (SELECT {totals.PLACES} AS total) stored LEFT JOIN named n"
     " ON n.id IN (SELECT id FROM page) OR (n.org_id = ANY(%(orgs)s::uuid[]) AND n.place <= %(most)s)"
     " ORDER BY n.rank, n.id"
 )
 """The workgroups of `_START_IN` in every organization of the person that keeps the release, in the same order over all
-of them: their number, a page behind the cursor, and the first `START_IN_MAX` of each organization of `orgs` (its
+of them: their stored number, a page behind the cursor, and the first `START_IN_MAX` of each organization of `orgs` (its
 `start_in`). The membership makes the write access of `wg_access` the right `rights.WG_WRITE`."""
 _ASKED = (
     "SELECT r.full_name, v.number, v.type, v.head_sha, v.base_sha, v.from_sha, v.builds_on"
@@ -418,9 +417,10 @@ def across(
 ) -> dict[str, Any]:
     """The answer of `GET /v1/me/release-reviews`: what `view` answers in every organization of the person that keeps
     the release pull request, each with its `org_id`, those where it is open first and then by ID, and the workgroups
-    of the person's live grants in all of them (`_PLACES`); each list at most `page.limit` entries with its total and
-    the cursor of its next page. With `page.part` a page of that list alone. An organization that keeps no such release
-    is no entry, and none at all answers empty lists.
+    of the person's live grants in all of them (`_PLACES`); each list at most `page.limit` entries with its stored
+    total (`agent_hub.release.totals`, None while a change of it waits for its count) and the cursor of its next
+    page. With `page.part` a page of that list alone. An organization that keeps no such release is no entry, and
+    none at all answers empty lists.
 
     The rights are those of `view`: only organizations the person is a member of, and a task and a record only where
     they read its workgroup. At most five statements however many organizations and workgroups there are (one more per
@@ -428,18 +428,20 @@ def across(
     reviews, their running tasks, the workgroups that may be read, and the grants."""
     asks = {"person": user, "repo": repo, "number": number, "limit": page.limit + 1}
     rows: Sequence[Any] = []
-    total = 0
+    total: int | None = 0
     if page.part != PART_PLACES:
         rank, org = page.after
         rows = connection.execute(_KEPT, {**asks, "rank": rank, "id": org}).fetchall()
         total, rows = rows[0][0], [row for row in rows if row[1] is not None]
+        if page.after == START and not rows:
+            total = 0  # no organization keeps it: nothing waits for a count
     kept, next_reviews = _cut(rows, page.limit)
     pulls = [_Pull(*row[3:]) for row in kept]
     orgs = [row[2] for row in kept]
     found = _reviews(connection, pulls, now) if pulls else []
     readable = _readable(connection, user, itertools.chain.from_iterable(found))
     granted: Sequence[Any] = []
-    if total or page.part == PART_PLACES:
+    if orgs or page.part == PART_PLACES:
         rank, wg = page.after if page.part == PART_PLACES else START
         asks |= {"rank": rank, "id": wg, "orgs": orgs, "most": START_IN_MAX}
         granted = connection.execute(_PLACES, {**asks, **_granted(user, repo, now)}).fetchall()

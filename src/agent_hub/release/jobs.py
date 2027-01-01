@@ -20,6 +20,8 @@
   (fail-closed) and is logged with its code only.
 - `release.review_close` every `INTERVAL_SECONDS`, first after one interval, closes the tasks of replaced reviews
   (`review_close.drain`), which the start that replaced them only marked; the marks outlive a restart of the hub.
+- `release.totals` every `TOTALS_SECONDS` counts the totals of `GET /v1/me/release-reviews` a change moved
+  (`totals.drain`, KONZEPT E-101).
 """
 
 from __future__ import annotations
@@ -30,13 +32,16 @@ from typing import Any
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.jobs import Job
 from agent_hub.merging.jobs import tokens_of
-from agent_hub.release import canary, facts, overview, record_status, review_close, stale, trust
+from agent_hub.release import canary, facts, overview, record_status, review_close, stale, totals, trust
 
 LOG = logging.getLogger("agent_hub.release")
 INTERVAL_SECONDS = 30.0
 DELAY_SECONDS = 20.0
 TRUST_SECONDS = 30.0
 """How often the trusted configuration is read again: an operator's change (a key withdrawn) holds within it."""
+
+TOTALS_SECONDS = 2.0
+"""The longest a total stays away after a change, beside the time of the count itself."""
 
 
 def collect(context: Any) -> int:
@@ -81,4 +86,5 @@ JOBS = (
     Job("release.records", record_status.INTERVAL_SECONDS, record_status.collect, initial_delay_seconds=DELAY_SECONDS),
     Job("release.trust", TRUST_SECONDS, reload_trust, initial_delay_seconds=0.0),
     Job("release.review_close", INTERVAL_SECONDS, review_close.drain, initial_delay_seconds=INTERVAL_SECONDS),
+    Job("release.totals", TOTALS_SECONDS, totals.drain),
 )
