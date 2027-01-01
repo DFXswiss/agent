@@ -613,9 +613,10 @@ FORMER_AT_ONCE = 10
 
 
 def replace_former(connection: Connection, now: datetime) -> list[str] | None:
-    """Replace the orders of a hub from before the merge base (`FORMER`). A device may still hold one, without a base and
-    with the ID the check's order has now, so links that came later would let it claim the check and run it without the
-    base. `agent_hub.ciplace.store.report` refuses its claim until then, and `keep_link` leaves such a check alone."""
+    """Replace the orders of a hub from before the merge base (`FORMER`). A device may still hold one, without a base
+    and with the ID the check's order has now, so links that came later would let it claim the check and run it without
+    the base. `agent_hub.ciplace.store.report` refuses its claim until then, and `keep_link` leaves such a check
+    alone."""
     heads = connection.execute(FORMER, (FORMER_AT_ONCE,)).fetchall()
     return [device for (head,) in heads for device in _renew_base(connection, head, now)] if heads else None
 

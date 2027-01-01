@@ -51,9 +51,10 @@ state, `device_orders`), `running` (the target claimed it), `ended` (the target 
 starts the command only once the hub acknowledged the claim (`report` answers `claimed`: the row is `running` on the
 caller). A claim of a row that is no longer placed on the caller is refused (`claimed` false), and the target starts
 nothing; so is one of a check of the hub's own queue that has the link of its head without that of its merge base, as
-only a hub from before the merge base left it (`cicontrol.store.replace_former`). So a `placed` row never ran anywhere - which is what lets the job place it anew and the source run it itself
-after `lost` - and a `running` row may have run: the job never places it anew or ends it `lost`, only `vm_lost` after
-`RUNNING_LOST`, and a restarted target ends a listed `running` row it does not know without a VM.
+only a hub from before the merge base left it (`cicontrol.store.replace_former`). So a `placed` row never ran
+anywhere - which is what lets the job place it anew and the source run it itself after `lost` - and a `running` row may
+have run: the job never places it anew or ends it `lost`, only `vm_lost` after `RUNNING_LOST`, and a
+restarted target ends a listed `running` row it does not know without a VM.
 
 Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.ciplace.jobs`), never a request's. Three
 ends of a check of the hub's own queue come from its controller instead: the head is over (`cicontrol.store.end_head`),
@@ -826,7 +827,7 @@ def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime)
     told: list[str] = []
     if found.target == caller and found.state in OPEN:
         if state == "running" and found.state == "placed":
-            # never by an order from before the merge base: its controller replaces it (`cicontrol.store.replace_former`)
+            # never by an order from before the merge base, which `cicontrol.store.replace_former` replaces
             db.execute(
                 "UPDATE hub.ci_placement p SET state = 'running', started_at = %s WHERE p.id = %s AND NOT EXISTS ("
                 "SELECT 1 FROM hub.ci_check c WHERE c.id = p.check_id AND c.url IS NOT NULL AND c.base_url IS NULL)",
