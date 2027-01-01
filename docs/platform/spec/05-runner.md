@@ -2122,6 +2122,10 @@ file of the workspace once, hashes it as a git blob and writes only paths and co
 counts like a file whose content is its target (git keeps it that way), and an entry the walk cannot read (a special
 file, a file of another owner, an unreadable file or directory) is `unread` with its path; only protected names (`.git`,
 `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), which no session writes, are not counted.
+A tree also names its `executable` files (change `CONTEXT-TREE-MODES`, ADR-4681 section 8) where the runner knows that
+the directory held git's modes (`runner.git_tree.executable`): a tracked file with another execute bit, or a link in its
+place, then counts as changed.
+Without them only contents are compared, and the runner takes a clean workspace as no answer for the session's rest.
 A runner that
 sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
 `CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
