@@ -248,13 +248,14 @@ def write_repo(
     the reader read the guard file this time, its `one_review_authors` (an empty list for a missing file or key).
     Without `default_read` (GitHub failed on the default branch, `graphql.Page.default_read` false) a `default_branch`
     of None keeps the branch the row has under its lock, never one the caller read before: a reader that stored another
-    branch meanwhile keeps it (Review 1 of #4589, follow-up). Whether an answered value changed, and the default branch
-    the row has now, which the caller counts with (`derive.counting_base`). `now` is when the read began; the caller
-    asks `superseded` first."""
-    before = connection.execute(
-        "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors FROM hub.core_repo"
+    branch meanwhile keeps it (Review 1 of #4589, follow-up). Whether an answered value changed or the row had a failed
+    read, which a successful read clears unless it failed after this one began and which makes kept facts decide again,
+    and the default branch the row has now, which the caller counts with (`derive.counting_base`). `now` is when the
+    read began; the caller asks `superseded` first."""
+    *before, failed = connection.execute(
+        "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors, read_failure"
         # the mode of the update below: a foreign key to the repository passes, so no writer of a row of it waits here
-        " WHERE id = %s FOR NO KEY UPDATE",
+        " FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE",
         (repo.id,),
     ).fetchone()
     if not default_read and default_branch is None:
@@ -275,7 +276,8 @@ def write_repo(
             "repo": repo.id,
         },
     )
-    return tuple(before) != (github_id, private, default_branch, open_issues, None, authors), default_branch
+    answered = (github_id, private, default_branch, open_issues, None, authors)
+    return failed is not None or tuple(before) != answered, default_branch
 
 
 def _write_checks(
@@ -297,9 +299,10 @@ def _write_checks(
     (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
     this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
     of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
-    one that has another name since. The last two supersede none that GitHub names. A row of an earlier
-    read that the answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check
-    left does not count (`_heavy`)."""
+    one that has another name since. The last two supersede none that GitHub names, but for the first of them where
+    its row was written after GitHub was asked and is of the same workflow (`later`). A row of an earlier read that the
+    answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check left does not
+    count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
@@ -350,8 +353,14 @@ def _write_checks(
         )
     ]
     # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
-    # row gets one beside it, which nothing would end once the later run loses its proof
-    later = {row[6] for row, _ in unnamed if row[10] > now}
+    # row gets one beside it, which nothing would end once the later run loses its proof. One whose end this read took
+    # from the mirror is one of them only where its workflow is known (its suite's row) and is that of each run of the
+    # answer in whose place it may stand
+    later = {
+        row[6]
+        for row, places in unnamed
+        if row[10] > now and (not ended.get(row[6]) or (row[2] and all(check.workflow == row[2] for check in places)))
+    }
     past = {
         check.github_id
         for row, places in unnamed
@@ -456,8 +465,9 @@ def _newest(
     where that one is newer (`_overtakes`), which then names the run as well. The times alone say nothing about an
     earlier row: GitHub may name an end before the start, or open a run again. Where the answer names a run unfinished
     that had ended before GitHub was asked - by a row, or by the mirror (`again`, `sync.Ended`) -, its time lies just
-    after that end, and after its start where that is later, so the old end is no news any more. `read_at` never goes
-    back, so another read that asked before the delivery takes nothing back either."""
+    after that end, and after its start where that is later (the answer's where the row holds none), so the old end is
+    no news any more. `read_at` never goes back, so another read that asked before the delivery takes nothing back
+    either."""
     at, open_again = check.completed_at or check.started_at, check.status != "completed"
     if again is not None:
         at = again if at is None else max(at + TICK, again)
@@ -468,7 +478,7 @@ def _newest(
             continue
         if written <= now:
             if open_again and status == "completed":
-                kept = max(kept, started or kept) + TICK
+                kept = max(kept, started or check.started_at or kept) + TICK
         elif _overtakes(check, at, status, started, kept):
             state = {"status": status, "conclusion": conclusion, "started_at": started, "completed_at": completed}
             check = replace(check, name=name, **state)
@@ -643,6 +653,14 @@ class Stored:
     written while `agent/hub` still counted), or it is `failure` or `pending` by the status of a heavy check alone
     (written before the facts of the head named that check). It equals GitHub's rollup, so the reconciliation reads the
     pull request for this alone (`reader._differs`), once - the read writes `none`, or the checks that do count."""
+    superseded_by: int | None = None
+    """On an open pull request's head with the status of a heavy check that did not pass, for a stored `ci` of `failure`
+    or `pending`: the highest GitHub ID among the runs that supersede every check behind it
+    (`derive.newest_superseding`), None when one of them is superseded by none. GitHub's rollup stays red by that
+    status, so it does not show that the stored `ci` is out of date; the reader reads the pull request until GitHub
+    lists that run (`reader.Reader._judged`)."""
+    judged: frozenset[derive.CheckRow] = frozenset()
+    """The counted checks `superseded_by` was judged from; none for every other pull request."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -677,6 +695,11 @@ _BEHIND = (
 )
 """Whether the counted check `c` stands behind the stored CI: any one does, but on a head with the status of a heavy
 check that did not pass (`s.stopped`) only one that gives `failure` or `pending` itself."""
+_COUNTED = (
+    " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
+    " OR (c.kind = 'status' AND c.name <> ALL(%s) AND c.name <> ALL(x.heavy)))"
+)
+"""The checks of a pull request's head that count in its stored CI (`derive.counts_as_check`)."""
 
 
 def _stored(records: bool) -> str:
@@ -685,7 +708,9 @@ def _stored(records: bool) -> str:
     question the planner read the reviews of every repository into a hash instead, up to four times: 63 ms instead of 6
     for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191). The checks
     are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`), and so are the heavy
-    checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`)."""
+    checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`).
+    The last column holds the counted checks of a head whose red CI `derive.newest_superseding` judges
+    (`Stored.superseded_by`), null for every other one."""
     return (
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
@@ -698,10 +723,12 @@ def _stored(records: bool) -> str:
         " WHERE d.repo_id = p.repo_id AND d.head_sha = p.head_sha AND d.check_run_id IS NOT NULL"
         " ORDER BY d.name, d.check_run_id DESC)),"
         " CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 THEN (SELECT true"
-        " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
-        " OR (c.kind = 'status' AND c.name <> ALL(%s) AND c.name <> ALL(x.heavy))) AND "
+        + _COUNTED
+        + " AND "
         + _BEHIND
-        + " LIMIT 1) IS NULL ELSE false END"
+        + " LIMIT 1) IS NULL ELSE false END,"
+        " CASE WHEN p.state = 'open' AND s.stopped AND p.ci IN ('failure', 'pending') THEN (SELECT"
+        " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion))" + _COUNTED + ") END"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT ARRAY(SELECT e.name FROM hub.core_pull_facts f"
         f" CROSS JOIN LATERAL jsonb_array_elements_text(f.facts -> '{leftovers.KEY}') e (name)"
         " WHERE p.state = 'open' AND f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
@@ -727,16 +754,20 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
     `records_decide` for the repository, the source whose runs the review columns must rest on
     (`Stored.stale_source`)."""
     own = sorted(derive.HUB_STATUSES)
-    statement, values_of = STORED[records], [own, own, repo.id]
+    statement, values_of = STORED[records], [own, own, own, repo.id]
     if number is not None:
         statement += " AND p.number = %s"
         values_of.append(number)
     rows = connection.execute(statement, values_of).fetchall()
     found: dict[int, Stored] = {}
-    for stored, *values in rows:
+    for pull, *values, checks in rows:
         values[14] = tuple(values[14])  # labels
         values[-2] = tuple(values[-2])  # own
-        found[stored] = Stored(*values)
+        stored = Stored(*values)
+        if checks is not None:
+            judged = frozenset(derive.CheckRow(*check) for check in checks)
+            stored = replace(stored, superseded_by=derive.newest_superseding(stored.ci, judged), judged=judged)
+        found[pull] = stored
     return found
 
 
@@ -869,10 +900,13 @@ def runs(
 
 @dataclass(frozen=True)
 class Written:
-    """What `write_pull` did: whether a value of the row changed and whether the merge state waits for GitHub."""
+    """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, whether the
+    pull request is new, ended or open again (`moved`), and the CI it stored (None when it wrote nothing)."""
 
     changed: bool
     pending: bool
+    moved: bool = False
+    ci: str | None = None
 
 
 _PULL_COLUMNS = (
@@ -1236,7 +1270,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     # an answer the base moved under is asked again like one GitHub still computes
-    return Written(answered or checks or reviews, mergeable_unanswered(pull) or (moved and pull.state == "open"))
+    unanswered = mergeable_unanswered(pull) or (moved and pull.state == "open")
+    another_state = before is None or before["state"] != pull.state
+    return Written(answered or checks or reviews, unanswered, moved=another_state, ci=ci)
 
 
 _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})

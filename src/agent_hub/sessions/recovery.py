@@ -398,8 +398,7 @@ _OPEN_BELOW = (
     " EXISTS (SELECT 1 FROM rest, tree JOIN hub.operation o ON o.session_id = tree.id"
     " WHERE o.state = ANY(%(open)s) OR o.finished_at > rest.at),"
     " EXISTS (SELECT 1 FROM hub.session_ping p WHERE p.session_id = %(session)s AND p.delivered_at IS NULL"
-    " AND p.next_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM hub.session_transition w"
-    " WHERE w.session_id = p.session_id AND w.state = 'working' AND w.received_at >= p.created_at))"
+    " AND p.next_at IS NOT NULL)"
 )
 """SQL: whether work of the session or of a session below it was open when its rest began (`open_below`): a
 descendant whose newest turn did not end, an operation that was not final, and an ended step the session was never told
@@ -427,7 +426,8 @@ def open_below(connection: Connection, session_id: UUID) -> bool:
       it became final (`finished_at` is later than the rest). One that became final before the rest was answered in
       the turn (or woke it for a later turn), so its result is in the conversation the next session restores.
     - **An ended step nobody told it** (ADR-4685): an operation that became final while the session still worked, and
-      whose ping no tool call of that turn delivered (`agent_hub.notifications.steps`)."""
+      whose ping no tool call of that turn delivered. Only the device's acknowledgement counts as the delivery, no turn
+      the hub heard of since (`agent_hub.notifications.steps`)."""
     row = connection.execute(
         _OPEN_BELOW, {"session": session_id, "cut": sorted(CUT_REASONS), "open": list(OPEN_OPERATIONS)}
     ).fetchone()

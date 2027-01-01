@@ -73,6 +73,7 @@ from agent_hub.automerge.rules import policy
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.automerge.rules.review import models_named
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.features import COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE
 from agent_hub.modes import store as modes
@@ -83,8 +84,8 @@ from agent_hub.pulls.unchanged import unchanged
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import machine, store
-from .failing import readable
-from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry, State
+from .failing import apart, readable
+from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry
 
 Connection = psycopg.Connection[Any]
 MAX_FILES = 300
@@ -431,7 +432,9 @@ def keep(
     row = connection.execute(store.ROW, (task_id, store.MODE)).fetchone()
     if row is None:
         return False
-    state = State.of(row[0])
+    state = readable(row[0])  # None: the coordinator's own pass counts and shows it; the reader's pass goes on
+    if state is None:
+        return False
     new = tuple(found for found in judged if state.judged(found.run, found.record_id is not None) is None)
     if (state.repo, state.number, state.head) != at or not new:
         return False
@@ -448,7 +451,8 @@ _after: list[UUID] = [store.FIRST]
 
 
 async def judge_due(context: Any, app: GitHubApp) -> int:
-    """One pass of judgements in the reader's pass (module docstring, "Due"); the number of tasks it changed."""
+    """One pass of judgements in the reader's pass (module docstring, "Due"); the number of tasks it changed. A task
+    whose judgement cannot be kept stops no other one (`failing.apart`); a later pass judges it again."""
     switches = context.config.features
     if not switches.enabled(COORDINATOR_REVIEW_CARRY) or switches.enabled(RECORDS_DECIDE):
         return 0  # while the records decide only the record of `agent_hub.pulls.review_carry` carries a review
@@ -467,7 +471,7 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
         judged = await judge(app, item, now)
         if judged is None:
             continue
-        with transaction(context.pool) as connection:
+        with apart("review carry", item.task_id), transaction(context.pool) as connection:
             kept += keep(connection, item.task_id, (item.repo, item.number, item.head), judged, now)
     return kept
 
@@ -482,10 +486,17 @@ def carried_runs(connection: Connection, repo_id: UUID, number: int) -> frozense
 
 def carried_at(connection: Connection, repo_id: UUID, number: int) -> tuple[tuple[int, datetime], ...]:
     """`carried_runs` with the time of each judgement (`agent_hub.coordinator.figures`: only one until the merge
-    counts)."""
+    counts). One whose time cannot be read is left out: nothing says that it stood at the merge."""
     rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
-    kept = [found for (carry,) in rows for found in carry or () if _runs([found])]
-    return tuple((int(found["run"]), parse_time(found["at"])) for found in kept)
+    kept = [(run, _time(found)) for (carry,) in rows for found in carry or () for run in _runs([found])]
+    return tuple((run, at) for run, at in kept if at is not None)
+
+
+def _time(found: Mapping[str, Any]) -> datetime | None:
+    try:
+        return parse_time(found.get("at"))
+    except CryptoError:
+        return None
 
 
 def _runs(carry: Any) -> list[int]:

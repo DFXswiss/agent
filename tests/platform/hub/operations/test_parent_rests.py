@@ -1,0 +1,216 @@
+"""U-HUB-operations (ADR-093 addendum PR-4761): `parent_rests` of a `suspended` child in the device state
+(`agent_hub.operations.resting`). The child's device cannot judge a parent that runs elsewhere or has no row any more,
+so the hub names the children whose parent and every ancestor rest, and none that somebody may still instruct.
+
+The scene is `_remote_child` of `test_remote_children.py`: the parent on `device`, its child on `other_device`. Every
+device state is checked against the contracts by the test clients."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import timedelta
+
+import pytest
+
+from agent_hub.operations.resting import CUT_SECONDS
+from agent_hub.sessions.derive import MODEL_STOP_REASONS
+from agent_runner.subagents import remote as runner_remote
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_remote_children import SUBAGENT, _remote_child, _route, _state
+from tests.platform.hub.orgs.support import Actor, new_id
+
+
+def _set(ops: Ops, session: str, state: str, reason: str | None = None) -> None:
+    ops.desk.execute("UPDATE hub.session SET state = %s, state_reason = %s WHERE id = %s", state, reason, session)
+
+
+def _resting(ops: Ops) -> tuple[str, str, str]:
+    """A child whose request ran, `suspended` like its parent on the other device: task, parent, child."""
+    task, parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    assert [status for _seq, status, _error in _route(ops, request, child, "accepted", other)] == ["ok"]
+    ops.finish(request)
+    _set(ops, child, "suspended")
+    _set(ops, parent, "suspended")
+    return task, parent, child
+
+
+def _named(ops: Ops, device: Actor | None = None) -> set[str]:
+    """The children the device state names, as the runner reads it."""
+    return runner_remote.parents_rest(_state(ops, device or ops.scene.other_device))
+
+
+def _above(ops: Ops, parent: str, child: str, state: str) -> str:
+    """A session in `state` between the main session `parent` and the child, on the parent's device."""
+    middle = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, %s, created_at"
+        " FROM hub.session WHERE id = %s",
+        middle,
+        state,
+        parent,
+    )
+    ops.desk.execute("UPDATE hub.session SET parent_session_id = %s, depth = 2 WHERE id = %s", middle, child)
+    return middle
+
+
+def test_a_suspended_child_of_a_resting_parent_elsewhere_is_named(ops: Ops) -> None:
+    _task, parent, child = _resting(ops)
+    assert _named(ops) == {child}
+    [entry] = [item for item in _state(ops, ops.scene.other_device)["sessions"] if item["session_id"] == child]
+    assert entry["parent_elsewhere"] is True
+    assert _named(ops, ops.device) == set()  # the parent itself is no child
+    for state in ("working", "idle", "resuming"):
+        _set(ops, parent, state)
+        assert _named(ops) == set(), state
+    _set(ops, parent, "suspended")
+    _set(ops, child, "idle")  # its own idle time suspends it first
+    assert _named(ops) == set()
+
+
+def test_a_child_beside_its_resting_parent_is_named_as_well(ops: Ops) -> None:
+    _task, parent = ops.session()
+    request, answer = ops.decide(parent, SUBAGENT)
+    child = str(answer["child_session_id"])
+    assert "child_elsewhere" not in answer
+    ops.finish(request)
+    _set(ops, child, "suspended")
+    assert _named(ops, ops.device) == set()
+    _set(ops, parent, "suspended")
+    assert _named(ops, ops.device) == {child}
+
+
+@pytest.mark.parametrize("state", ["stopping", "stopped", "failed", "missing"])
+def test_a_child_whose_parent_ends_ended_or_is_unknown_to_the_hub_is_named(ops: Ops, state: str) -> None:
+    _task, parent, child = _resting(ops)
+    if state == "missing":
+        ops.desk.execute("UPDATE hub.session SET parent_session_id = %s WHERE id = %s", new_id(), child)
+    else:
+        _set(ops, parent, state)
+    assert _named(ops) == {child}
+
+
+@pytest.mark.parametrize(
+    ("middle", "main", "rests"),
+    [
+        ("suspended", "suspended", True),
+        ("suspended", "working", False),
+        ("suspended", "idle", False),
+        ("working", "suspended", False),
+        ("suspended", "stopped", True),
+        ("stopped", "working", True),  # above an ancestor that ended nothing is asked: it instructs nobody any more
+    ],
+)
+def test_every_ancestor_must_rest(ops: Ops, middle: str, main: str, rests: bool) -> None:
+    _task, parent, child = _resting(ops)
+    _above(ops, parent, child, middle)
+    _set(ops, parent, main)
+    assert _named(ops) == ({child} if rests else set())
+
+
+def _prompted(ops: Ops, task: str, _parent: str, _child: str) -> None:
+    response = ops.desk.prompt(ops.scene.writer, task)
+    assert response.status_code == 200, response.text
+
+
+def _retrying(ops: Ops, _task: str, parent: str, _child: str) -> None:
+    ops.desk.execute(
+        "UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", ops.hub.clock() + timedelta(minutes=5), parent
+    )
+
+
+def _interrupted(ops: Ops, _task: str, parent: str, _child: str) -> None:
+    ops.desk.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", ops.hub.clock(), parent)
+
+
+def _instructs(ops: Ops, _task: str, parent: str, _child: str) -> None:
+    """The parent's instruction is accepted, before its device routed it."""
+    _set(ops, parent, "working")
+    ops.decide(parent, "subagent.instruct")
+    _set(ops, parent, "suspended")
+
+
+def _routed(ops: Ops, _task: str, parent: str, child: str) -> None:
+    """An instruction of the parent is on its way to the child, whose device has not taken it."""
+    _set(ops, parent, "working")
+    operation, _answer = ops.decide(parent, "subagent.instruct")
+    assert [status for _seq, status, _error in _route(ops, operation, child)] == ["ok"]
+    _set(ops, parent, "stopped")  # so the open prompt of the child alone decides
+
+
+def _child_retrying(ops: Ops, task: str, _parent: str, child: str) -> None:
+    """The child's own turn is continued later: a parent that rests, or that the hub does not know, changes nothing."""
+    _retrying(ops, task, child, child)
+    ops.desk.execute("UPDATE hub.session SET parent_session_id = %s WHERE id = %s", new_id(), child)
+
+
+def _child_interrupted(ops: Ops, task: str, _parent: str, child: str) -> None:
+    _interrupted(ops, task, child, child)
+
+
+@pytest.mark.parametrize(
+    "keep", [_prompted, _retrying, _interrupted, _instructs, _routed, _child_retrying, _child_interrupted]
+)
+def test_a_child_somebody_may_still_instruct_is_not_named(ops: Ops, keep: Callable[[Ops, str, str, str], None]) -> None:
+    task, parent, child = _resting(ops)
+    assert _named(ops) == {child}
+    keep(ops, task, parent, child)
+    assert _named(ops) == set()
+
+
+def test_an_interruption_and_an_instruction_that_ended_keep_nothing(ops: Ops) -> None:
+    _task, parent, child = _resting(ops)
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "UPDATE hub.session SET interrupted_at = %s, interruption_ended_at = %s WHERE id = %s",
+        now - timedelta(minutes=5),
+        now,
+        parent,
+    )
+    _set(ops, parent, "working")
+    operation, _answer = ops.decide(parent, "subagent.instruct")
+    _set(ops, parent, "suspended")
+    assert _named(ops) == set()
+    ops.finish(operation, "failed")
+    assert _named(ops) == {child}
+
+
+@pytest.mark.parametrize(
+    ("before", "seconds", "rests"),
+    [
+        (("working", None), 1, False),  # cut within its turn: the device continues it after the pause
+        (("idle", min(MODEL_STOP_REASONS)), 600, False),  # a model error ended the turn, continued after the pause
+        (("idle", None), CUT_SECONDS - 1, False),  # reported idle between the interrupt and the pause
+        (("idle", None), CUT_SECONDS + 1, True),  # it rested before the pause: only a prompt wakes it
+    ],
+)
+@pytest.mark.parametrize(
+    "paused_by",
+    [("credit_exhausted", "parent"), ("model_quota_exhausted", "parent"), ("credit_exhausted", "child")],
+)
+def test_a_pause_keeps_the_child_only_when_it_cut_a_turn(
+    ops: Ops, paused_by: tuple[str, str], before: tuple[str, str | None], seconds: int, rests: bool
+) -> None:
+    pause, whose = paused_by
+    _task, parent, child = _resting(ops)
+    paused = parent if whose == "parent" else child
+    [(newest,)] = ops.desk.rows(
+        "SELECT coalesce(max(seq), 0) FROM hub.session_transition WHERE session_id = %s", paused
+    )
+    now = ops.hub.clock()
+    for step, (state, why, at) in enumerate(
+        [(*before, now - timedelta(seconds=seconds)), ("suspended", pause, now)], start=int(newest) + 1
+    ):
+        ops.desk.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            paused,
+            step,
+            state,
+            why,
+            at,
+            at,
+        )
+    _set(ops, paused, "suspended", pause)
+    assert _named(ops) == ({child} if rests else set())

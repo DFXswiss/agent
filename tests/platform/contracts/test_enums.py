@@ -750,6 +750,8 @@ for the central builds' head read (ADR-1778 section 9)."""
 ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 """A member creates, re-staffs or retires a deploy target, the hub stores an entry of its sealed mailbox, and refuses a
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
+ADR4679_AUDIT = "branch.red"
+"""The hub opened, changed or closed the red phase of a listed branch (ADR-4679, contracts/changes/ADR-4679.md)."""
 ADR1914_AUDIT = "github.quota_wait"
 """Something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (ADR-1914,
 contracts/changes/ADR-1914.md)."""

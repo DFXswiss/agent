@@ -1098,13 +1098,18 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).
   The links are found by their names (`hub.pr_link_pull`).
+  A link tied to another core pull request by what its task did there is that one's, whatever its name says (`requests.tie_allows`), so its `off` holds only there.
   An `off` of a link without a name holds as well while that link is marked same as a named one or belongs to a task the hub knows worked on the pull request, since the hub cannot tell which pull request it is.
-  Such a task is the row's, the one of a named link, one that created, adopted, pushed or rebased it under a named link, or one that gave a record of it.
+  Such a task is the row's, the one of a named link, one in a working role under a named link (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person, `requests.OWNING_ROLES`), or one that gave a record of it.
   Once the organization lists the repository, only the named links of the old row count beside the core pull request's own.
-  Once nothing else is open the row is held `held:opt_out`, a person can still merge it, and it is built again as soon as no such `off` stands.
+  Once nothing else is open the row is held `held:opt_out` and a person can still merge it.
+  That hold ends with the last such `off`: in the transaction of the setting that takes it back, else at the start of the next pass of `records.outside_merge`, also while the pull request is not ready for its merge (`requests.RELEASE`, at most 100 pull requests at once).
+  The open page hears of it at once, and no build of the hour's budget is needed.
   A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request or marked same in the workgroup, also when the link itself has no name.
+  Where the names of links marked same contradict each other, or the hub's own records tie one of them to another pull request, a link without a name is no pull request for certain, so its setting reaches no other link (`requests.LINK_PULL`).
+  Every link of the pull request shows an `off` that holds through names or marks as its own setting.
   It leaves the `off` of a link without a name that only shares the task: a person sets that link itself, or names it first (`agent-platform pr name`).
-  The merge executor asks the same again right before its write and refuses with `opt_out`; the hub asks once per head, so a person merges that head then.
+  The merge executor asks the same again right before every send of its write, also after it renewed its token, and refuses with `opt_out`; the hub asks once per head, so a person merges that head then.
   The page of the pull request shows that reason and who can merge it: a person, or the hub once nothing is open any more (`hold` of the first page of its records).
   The row keeps that hold as the page shows it: a trigger derives it in the write that changes it (migration `20261231183000_pull_record_pull_hold`, #4788), and the read of the page only selects it.
   Only a read of GitHub that names the row's head counts; one that failed or names another head changes no hold while its cause stands.
