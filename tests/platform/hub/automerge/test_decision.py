@@ -2038,6 +2038,14 @@ def test_the_report_of_an_older_device_is_taken_and_held(checkpoints: Checkpoint
         ({"criteria": False}, "merge_criteria"),
         ({"protected": True}, "protected_path"),
         ({"merge_methods": ["rebase"]}, "merge_method"),
+        # a check still runs, but what holds the head is no wait for it: one failed, nobody knows whether one did
+        # (an older build), or the reason is not the gate's
+        ({"checks": "failure", "red_checks": True, "checks_running": True}, "checks"),
+        ({"checks": "failure", "red_checks": None, "checks_running": True}, "checks"),
+        ({"guard": "failure", "guard_source": "approval", "red_checks": True, "checks_running": True}, "guard"),
+        ({"guard": "failure", "guard_source": "status", "checks_running": True}, "guard"),
+        ({"migrations": "failure", "checks_running": True}, "migrations"),
+        ({"mergeable": False, "checks_running": True}, "not_mergeable"),
     ],
 )
 def test_a_finished_head_that_cannot_be_merged_is_told_once(
@@ -2048,7 +2056,7 @@ def test_a_finished_head_that_cannot_be_merged_is_told_once(
     by_default(checkpoints)
     [first] = full(checkpoints, merge_item(facts(**changes)))
     # a red guard names its source from the hub's own facts, which the device words (ADR-1316 P5)
-    source = {"guard_source": "approval"} if reason == "guard" else {}
+    source = {"guard_source": changes["guard_source"]} if reason == "guard" else {}
     assert first["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD, **source}
     assert first["dispatch"] is None
     [again] = full(checkpoints, merge_item(facts(**changes)))

@@ -1,7 +1,8 @@
 """U-HUB-automerge (ADR-1660 section 4, "No model turn"): a base merge the hub makes itself moves the head of a finished
 pull request, and the merge request of the old head ends `stale_head`. That is no refusal: the attempt is `outdated`,
 the task is told nothing, no refusal is counted, the old head is not ordered again and the new one is decided as every
-other. Every other `stale_head` refuses the head as before.
+other. Every other `stale_head` refuses the head as before. While the light checks of the new head run, the gate holds
+it, and the task is told nothing of that either (ADR-695 section 10 point 7).
 
 Red on the old state (#5051): the attempt was `refused` with `rights_denied`, and the session was woken with the text
 that its merge was refused."""
@@ -144,6 +145,56 @@ def test_three_base_merges_in_a_row_never_stop_the_link(checkpoints: Checkpoints
         assert state_of(checkpoints)[:2] == ("merging", None)
     names = [name for name, *_rest in hub_rows(checkpoints)]
     assert names == ["ordered", *["outdated", "ordered"] * 3]
+
+
+HELD: dict[str, dict[str, Any]] = {
+    "checks": {"checks": "failure"},
+    "guard": {"checks": "failure", "guard": "failure", "guard_source": "approval"},
+}
+"""What the gate makes of a head while its checks run or one is red, by the reason the link then shows."""
+
+
+def running(checkpoints: Checkpoints, reason: str) -> dict[str, Any]:
+    """The head of the hub's own base merge while its light checks run: shown, and told by no report. Its facts."""
+    moved(checkpoints, handed(checkpoints))
+    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks_running=True, **HELD[reason])
+    finished(checkpoints, found)
+    assert hub_pass(checkpoints) == 0
+    for _ in range(2):
+        answer = reported(checkpoints)
+        assert (answer["state"], answer["reason"], answer["tell"]) == ("waiting", reason, None)
+    return found
+
+
+def told(reason: str) -> dict[str, Any]:
+    source = {"guard_source": "approval"} if reason == "guard" else {}
+    return {"event": "waiting", "reason": reason, "code": None, "head_key": NEW_HEAD, **source}
+
+
+@pytest.mark.parametrize("reason", HELD)
+def test_a_check_that_fails_while_others_run_is_told_once(checkpoints: Checkpoints, reason: str) -> None:
+    """Red on the old state (#5051 at 23c174d): the running checks alone were told as a red check."""
+    found = running(checkpoints, reason)
+    finished(checkpoints, {**found, "facts_key": THIRD_FACTS, "red_checks": True})
+    assert [reported(checkpoints)["tell"] for _ in range(2)] == [told(reason), None]
+
+
+@pytest.mark.parametrize("reason", HELD)
+def test_a_head_still_held_when_nothing_runs_any_more_is_told_once(checkpoints: Checkpoints, reason: str) -> None:
+    """The facts differ in the running check alone, which is no part of the facts key."""
+    found = running(checkpoints, reason)
+    del found["checks_running"]
+    finished(checkpoints, found)
+    assert [reported(checkpoints)["tell"] for _ in range(2)] == [told(reason), None]
+
+
+@pytest.mark.parametrize("reason", HELD)
+def test_a_head_whose_checks_pass_is_ordered_without_a_tell(checkpoints: Checkpoints, reason: str) -> None:
+    running(checkpoints, reason)
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=THIRD_FACTS))
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 1
+    assert (reported(checkpoints)["tell"], requests(checkpoints)) == (None, 2)
 
 
 @pytest.mark.parametrize("restarted", [False, True], ids=["as it is", "after a person's setting"])

@@ -641,6 +641,8 @@ Then the hub orders the merge at once, with the head and the method in the attem
 7. **Told and shown.**
    The link shows `merged` after the hub's merge, and every reason it waits for.
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
+   While a check of the head still runs and none failed (`checks_running`, `red_checks` false), the gate holds the head, so `checks` and the gate's verdict are `failure` although nothing is red: neither is told then.
+   A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**
    A finished pull request often stays a draft (#1195), and a draft is never merged, so its task was never told either.

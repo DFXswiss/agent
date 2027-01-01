@@ -83,8 +83,10 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   `failure`), once per head and reason (`told_key`, kept apart from the reason: a reason may become one to tell while
   it stays, for example a pending check that fails) - never while a required light workflow has no run on the
   head and no check but the verdicts on A38 failed (`light_missing`, `red_checks`: the hub has the light checks started
-  or waits for them). An outcome names the head of its attempt, a waiting reason the head of the report's facts. The
-  device hands the notice to the link's live session; the hub never sees its text. A closed task is told nothing.
+  or waits for them), nor `checks` or the gate's verdict while a check still runs and none failed
+  (`checks_running`: the gate holds the head until they end). An outcome names the head of its attempt, a waiting
+  reason the head of the report's facts. The device hands the notice to the link's live session; the hub never sees
+  its text. A closed task is told nothing.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
   it has not taken: one the executor carries out (`Link.handed`), or one a hub before WP-29a ordered a device to carry
   out right after the report that ordered it. For the latter `POST /v1/device/pr-outcomes`, the
@@ -1223,12 +1225,14 @@ def _told(reason: str | None, facts: Facts | None, given: Conditions | None = No
     """A waiting reason of a finished head the task is told of (`TOLD`); none while a required light workflow has no
     run on the head and no check failed but the verdicts on A38 (`red_checks` false): the hub has the light checks
     started (`dispatch_wanted`) or waits for them, and the gate's verdict or the checks are red only for the missing
-    runs, which nobody has to act on. A state that is only waited for is never told: `checks`, `guard` and `migrations`
-    only when they are `failure`."""
+    runs, which nobody has to act on. The same while a check still runs (`checks_running`): until it ends, the gate
+    holds the head, which makes `checks` and its own verdict (`guard` of the source `approval`) `failure`. A state that
+    is only waited for is never told: `checks`, `guard` and `migrations` only when they are `failure`."""
     if reason not in TOLD or not finished_reviews(facts, given):
         return False
     found = cast(Facts, facts)
-    if found.light_missing is True and found.red_checks is False:
+    gated = reason == "checks" or (reason == "guard" and found.guard_source == "approval")
+    if found.red_checks is False and (found.light_missing is True or (gated and found.checks_running is True)):
         return False
     states = {"checks": found.checks, "guard": found.guard, "migrations": found.migrations}
     return reason not in states or states[reason] == "failure"
