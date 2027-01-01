@@ -198,6 +198,29 @@ async function reversed(
   await settled(waits, before + 4);
 }
 
+/** The own change is sent, then a newer read is answered with `not_found` and hides the card: the late answer of the
+ *  change never brings it back, also while the read it asks for still waits. */
+async function gone(card: typeof pullCard | typeof taskCard, none: object, given: object) {
+  let read = (): unknown => none;
+  const save = later();
+  const { t, reads } = await card({ read: () => read(), save: () => save.answer });
+  fireEvent.click(await screen.findByTestId('merge.after.release'));
+  const before = reads().length;
+  read = () => {
+    throw new HubError('not_found', 404);
+  };
+  act(() => frames.pulls(t.store, { org_id: t.org }));
+  await waitFor(() => expect(screen.queryByTestId('merge.after')).toBeNull());
+  expect(reads()).toHaveLength(before + 1);
+  const last = later();
+  read = () => last.answer;
+  await save.give(given);
+  await waitFor(() => expect(reads()).toHaveLength(before + 2));
+  expect(screen.queryByTestId('merge.after')).toBeNull();
+  await last.give(none); // what the hub holds then is the last word
+  expect(await screen.findByTestId('merge.after.line')).toBeInTheDocument();
+}
+
 const GIVEN = { merge_after: 'review1', set_by: '0190f000-0000-7000-8000-0000000000aa', set_at: AT };
 
 describe('the release of a pull request', () => {
@@ -247,14 +270,21 @@ describe('the release of a pull request', () => {
     await reversed(pullCard, ANSWER, given, 'The hub waits for both reviews', 'This pull request is released');
   });
 
-  it('says a refused change and keeps what holds', async () => {
+  it('stays hidden once a newer read found none, whatever a late answer of a change says', async () => {
+    await gone(pullCard, ANSWER, { ...ANSWER, ...GIVEN, level: 'pull' });
+  });
+
+  it.each([
+    ['release_base', 'The base or the branch belongs to the release path.'],
+    ['pull_unread', 'The hub has not fully read this pull request yet. Try again in a few minutes.'],
+  ])('says a change refused for %s and keeps what holds', async (reason, words) => {
     await pullCard({
       save: () => {
-        throw new HubError('conflict', 409, { reason: 'release_base' });
+        throw new HubError('conflict', 409, { reason });
       },
     });
     fireEvent.click(await screen.findByTestId('merge.after.release'));
-    expect(await screen.findByTestId('merge.after.failed')).toBeInTheDocument();
+    expect(await screen.findByTestId('merge.after.failed')).toHaveTextContent(words);
     expect(part('line')).toHaveTextContent('The hub waits for both reviews');
   });
 
@@ -317,6 +347,11 @@ describe('the release of a task', () => {
   it('never hides a newer read behind the late answer of a change', async () => {
     const none = { task_id: TASK, ...NONE };
     await reversed(taskCard, none, { ...none, ...GIVEN }, 'Not released', 'Every pull request of the task is released');
+  });
+
+  it('stays hidden once a newer read found none, whatever a late answer of a change says', async () => {
+    const none = { task_id: TASK, ...NONE };
+    await gone(taskCard, none, { ...none, ...GIVEN });
   });
 
   it('is only read by a member', async () => {

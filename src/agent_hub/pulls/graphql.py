@@ -56,6 +56,7 @@ REVIEW_DECISIONS = frozenset({"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"
 """The values of `hub.core_pull.review_decision`; another one GitHub may add is left out (it is shown only)."""
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _WORD = re.compile(r"[a-z_]{1,32}")
+_BIG_INT = re.compile(r"[1-9][0-9]{0,18}")
 GHOST = "ghost"
 """GitHub's name for a deleted account (an author or merger GitHub answers as null)."""
 BOT_SUFFIX = "[bot]"
@@ -84,7 +85,7 @@ PULL_QUERY = (
     pullRequest(number: $number) {"""
     + _LIST_FIELDS
     + """
-      id baseRefOid merged mergedAt closedAt changedFiles
+      id baseRefOid merged mergedAt closedAt changedFiles fullDatabaseId
       mergedBy { __typename login }
       allComments: comments(first: 100, after: $comments) @include(if: $withComments) {
         pageInfo { hasNextPage endCursor }
@@ -869,15 +870,29 @@ class Pull:
     """GitHub's node ID of the pull request (`id`), kept in `hub.core_pull.node_id` for the hub's own Ready write
     (`agent_hub.prflow.ready`, WP-29b): the writer reads no node ID of its own (E-93). None when GitHub's answer names
     none in GitHub's form (an older answer, a test's)."""
+    github_id: int | None = None
+    """GitHub's database ID of the pull request (`fullDatabaseId`, which a delivery names `id`), kept in
+    `hub.core_pull.github_id`: the one a task's creation or adoption reports (`hub.core_pull_task.pull_id`), so a
+    release of the task holds for no other pull request of the number (`automerge.mergerules.TASK_RELEASE`). None when
+    the answer names none."""
 
 
 NODE_ID_RE = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
 """The form of a node ID as GitHub answers it (the CHECK of `hub.core_pull.node_id`)."""
 
 
-def _node_id(node: Any) -> str | None:
-    found = node.get("id") if isinstance(node, Mapping) else None
+def node_id_in(node: Any, name: str) -> str | None:
+    """The node ID GitHub's object `node` names as `name`; None without one in GitHub's form."""
+    found = node.get(name) if isinstance(node, Mapping) else None
     return found if isinstance(found, str) and NODE_ID_RE.fullmatch(found) else None
+
+
+def _full_id(node: Any) -> int | None:
+    """GitHub's `fullDatabaseId`, GraphQL's `BigInt` as a decimal text; None without one a `bigint` column keeps."""
+    found = node.get("fullDatabaseId") if isinstance(node, Mapping) else None
+    if not isinstance(found, str) or _BIG_INT.fullmatch(found) is None:
+        return None
+    return int(found) if int(found) <= GITHUB_ID_MAX else None
 
 
 def _state(node: Any) -> str:
@@ -961,7 +976,8 @@ def parse_pull(node: Any, *, comments: bool = True, contexts: bool = True) -> Pu
         checks=checks,
         checks_cursor=checks_cursor,
         changed_files=_count(node, "changedFiles"),
-        node_id=_node_id(node),
+        node_id=node_id_in(node, "id"),
+        github_id=_full_id(node),
     )
 
 

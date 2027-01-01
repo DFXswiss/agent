@@ -597,8 +597,6 @@ CORE_SETTINGS = {
         "released",
         "set_by",
         "set_at",
-        "pull_created_at",
-        "pull_author",
         "pull_node_id",
     ),
     # ADR-4679 (migration `20261231070500_core_branch_red`): what the check names of a repository mean for the judge of

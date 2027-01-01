@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
@@ -27,13 +28,16 @@ from agent_hub.automerge import asked, heads, jobs, mergereleases, mergestore, s
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.mergepolicy.inputs import KEY as INPUTS
+from agent_hub.mergepolicy.inputs import config_subset
 from agent_hub.pulls import core_repos, frames, handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.pulls.shown import Contended
 from agent_hub.webhooks import relay
 from agent_hub.webhooks import store as webhook_store
-from tests.platform.hub.automerge.support import NUMBER, creation, merge_rule, task_release
+from tests.platform.hub.automerge.support import NUMBER, adopted, github_id, merge_rule, task_release
 from tests.platform.hub.automerge.test_decision import facts
 from tests.platform.hub.automerge.test_hubdecide import hub_pass
 from tests.platform.hub.automerge.test_merge_owners import PROTECTED, authored, on_line, owner_role
@@ -45,6 +49,7 @@ from tests.platform.hub.automerge.test_selfmerge import OTHER, fresh_memory, pul
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org, fresh_budget, ops
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
+from tests.platform.hub.mergepolicy.corpus import REPOS
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.seeding import storing
@@ -58,9 +63,14 @@ GITHUB = "DFXswiss/API"
 
 @pytest.fixture(autouse=True)
 def fresh_asked() -> Iterator[None]:
-    asked.ASKED.clear()
+    def reset() -> None:
+        asked.ASKED.clear()
+        decide._ASKED.clear()
+        decide._EVERY[0] = False
+
+    reset()
     yield
-    asked.ASKED.clear()
+    reset()
 
 
 class Page:
@@ -141,7 +151,7 @@ def test_the_release_of_a_task_is_stored_outside_its_request_in_bounded_pages(
     seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
     for number in range(NUMBER + 1, NUMBER + 5):
         seed.pull(repo, number)
-        creation(checkpoints, repo, task, number=number, role="pushed")
+        adopted(desk, repo, task, number)
     page.settle()
     sizes: list[int] = []
     kept = mergereleases.store
@@ -238,7 +248,7 @@ def test_a_new_link_to_a_released_task_shows_at_once(
 ) -> None:
     desk = checkpoints.outbox.desk
     seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
-    seed.pull(seed.repo(OTHER), NUMBER)
+    seed.pull(seed.repo(OTHER), NUMBER, node_id="PR_7", github_id=github_id())
     selfmerge._BOUND[0] = True
     core_org(ops.scene.org)
     task, session = ops.session()
@@ -247,7 +257,7 @@ def test_a_new_link_to_a_released_task_shows_at_once(
     assert page.shown() == (None, True)
     created = done(ops, session, "github.create_pull_request")
     asked.ASKED.clear()
-    pull = {"repo": GITHUB, "number": NUMBER}
+    pull = {"repo": GITHUB, "number": NUMBER, "id": github_id()}
     assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
     page.run()
     assert page.told == [("task", True)]
@@ -507,9 +517,9 @@ def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_one
     closed, own, other = range(NUMBER + 1, NUMBER + 4)
     seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
     seed.pull(str(repo), closed, state="merged")
-    seed.pull(str(repo), own)
+    seed.pull(str(repo), own, node_id="PR_own")
     seed.pull(str(repo), other)
-    creation(checkpoints, str(repo), task_of(checkpoints), number=closed, role="pushed")
+    adopted(desk, str(repo), task_of(checkpoints), closed)
     for _ in range(3):  # released tasks without a pull request end no round of pages and repeat none
         task_release(desk, str(uuid7()), str(checkpoints.scene.admin.id))
         task_release(desk, str(uuid4()), str(checkpoints.scene.admin.id))
@@ -527,6 +537,50 @@ def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_one
         levels = [page.shown(number) for number in (NUMBER, closed, own, other)]
         assert levels == [(of_task, True), (of_task, True), (of_pull, True), (None, True)]
         named.clear()
+
+
+def test_no_decision_of_a_release_is_lost_where_both_queues_run_over(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5053, KONZEPT E-105. Red before: the pass after the overrun named every release to
+    `decide.again`, which kept the newest names only and dropped the oldest ones without a word, so their decisions
+    waited for the 60-second batch, and that of an ended pull request for ever. Here with the real receiver."""
+    waiting_for_review_2(checkpoints)
+    desk, repo = checkpoints.outbox.desk, pull_of(checkpoints)[0]
+    others = range(NUMBER + 1, NUMBER + 5)
+    seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
+    for number in others:
+        seed.pull(str(repo), number, node_id=f"PR_{number}")
+    config = Jsonb({INPUTS: {"config": config_subset(REPOS[1].config()), "release_gate": None}})
+    desk.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE number = %s", config, NUMBER)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        decide.decide_switched(
+            connection, repo, NUMBER, desk.hub.clock(), Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+        )
+    desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE number = %s", NUMBER)
+    page.settle()
+    features = Switches("dev", frozenset({E93_AGENT_DB_AUTHORITY}))
+    context = SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock, config=SimpleNamespace(features=features))
+    decided: list[int] = []
+
+    def one(_connection: Any, _repo: UUID, number: int, *_args: Any, **_told: Any) -> str:
+        decided.append(number)
+        return "wait"
+
+    monkeypatch.setattr(asked, "KEYS_MAX", 2)
+    monkeypatch.setattr(decide, "ASKED_MAX", 2)
+    monkeypatch.setattr(decide, "BATCH", 2)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    decide.sweep(context, batch=False)  # what the preparation named
+    decided.clear()
+    for number in (NUMBER, *others):
+        assert save(checkpoints, pull_path(checkpoints, number=number))[0] == 200
+    page.run()
+    decide.sweep(context, batch=False)
+    assert set(decided) == {NUMBER, *others}
+    decided.clear()
+    decide.sweep(context, batch=False)
+    assert decided == []
 
 
 def test_the_same_ask_waits_once_and_keeps_whom_to_tell() -> None:

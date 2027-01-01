@@ -363,6 +363,7 @@
     "merge.reason.pr_text": "error",
     "merge.reason.protected_path": "error",
     "merge.reason.pull_unknown": "error",
+    "merge.reason.pull_unread": "error",
     "merge.reason.quiet_time": "error",
     "merge.reason.read_failed": "error",
     "merge.reason.release_approval_required": "error",

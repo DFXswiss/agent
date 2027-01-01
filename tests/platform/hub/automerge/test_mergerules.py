@@ -19,12 +19,12 @@ import pytest
 import agent_hub
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import conditions, hubdecide, hubfacts, mergerules, mergestore, selfmerge
+from agent_hub.automerge import asked, conditions, hubdecide, hubfacts, mergerules, mergestore, selfmerge
 from agent_hub.errors import HubError
 from agent_hub.merging import policy
 from agent_hub.operations import releases
 from agent_hub.stream import publish
-from tests.platform.hub.automerge.support import NUMBER, merge_rule, sha_of
+from tests.platform.hub.automerge.support import NUMBER, adopted, merge_rule, sha_of
 from tests.platform.hub.automerge.test_decision import facts, setting
 from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent, order, owner
@@ -57,6 +57,7 @@ def seeding_of(migration: Path) -> str:
 
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
+    asked.ASKED.clear()  # what earlier tests of the process asked for
     hubdecide.WAITING.clear()
     before = selfmerge._BOUND[0]
     yield
@@ -514,9 +515,15 @@ def test_the_refused_bases_are_the_release_bases() -> None:
 
 
 def waiting_for_review_2(checkpoints: Checkpoints, **changes: Any) -> None:
-    """A pull request of `OTHER` that is finished but for its Review 2; no rule names its repository."""
+    """A pull request of `OTHER` that is finished but for its Review 2; no rule names its repository. The hub holds its
+    IDs, and the task that created it named it by GitHub's (`support.adopted`), so a release of either holds for it."""
     switched(checkpoints, facts(**UNCLASSED, **{"review2": "missing", **changes}))
     unreviewed(checkpoints, "missing")
+    desk = checkpoints.outbox.desk
+    [(repo, task)] = desk.rows(
+        "SELECT repo_id::text, task_id::text FROM hub.core_pull_task WHERE number = %s AND role = 'created'", NUMBER
+    )
+    adopted(desk, repo, task)
 
 
 @pytest.mark.parametrize(("rule", "merged"), [(None, 0), (("both", "all"), 0), (("review1", "all"), 1)])

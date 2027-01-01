@@ -29,7 +29,7 @@ from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import conditions, policy
 from agent_hub.pulls import leftovers
-from tests.platform.hub.automerge.support import creation, pull_release, task_release
+from tests.platform.hub.automerge.support import adopted, pull_release, task_release
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, open_order, pull, repo_id, set_pull, switch_on
 from tests.platform.hub.sessions.test_question_rule import _registry
@@ -667,7 +667,7 @@ def test_the_tree_names_the_release_the_decision_was_taken_with(checkpoints: Che
         found = entry(read(checkpoints), "review2_given")["found"]
         return found["code"], found["values"].get("by")
 
-    creation(checkpoints, repo_id(checkpoints), task, number=NUMBER)
+    adopted(desk, repo_id(checkpoints), task, NUMBER)
     assert given() == ("review_follows", None)  # by the organization's setting
     task_release(desk, task, admin)
     pull_release(desk, repo_id(checkpoints), NUMBER, admin)

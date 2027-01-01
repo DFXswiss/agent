@@ -411,6 +411,7 @@ class GitHub:
         node.update(
             {
                 "id": f"PR_node{pull.number}",  # GitHub's node ID, which the reader keeps (WP-29b, E-93)
+                "fullDatabaseId": str(900000 + pull.number),  # a `BigInt`, which GraphQL answers as text
                 "baseRefOid": pull.base_sha,
                 "merged": pull.merged,
                 "mergedAt": pull.merged_at,

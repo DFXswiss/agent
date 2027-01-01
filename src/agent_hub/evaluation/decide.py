@@ -88,8 +88,10 @@ record (`agent_hub.pulls.signals.on_recorded`), and the level by which Review 2 
 (`agent_hub.automerge.mergestore`). The next pass begins at once and decides these first; a running one does so before
 its next pull request (`_Pass.events`). For a pull request that is not open any more nothing is decided: the
 pass writes the entries of its reviews alone into the view it kept (`review_after_end`) and ends its decision (`end`).
-The names are kept in memory only, at most `ASKED_MAX`. An event that changes for many pull requests whether their
-facts decide names none and calls `outdated`.
+The names are kept in memory only, at most `ASKED_MAX`. None is ever dropped: where more come, the next pass begins at
+once and goes through every pull request a name can stand for (`_Pass.everything`), the open ones and the ended ones
+with a kept view, in pages of `BATCH`, with what is named meanwhile before the next one. An event that changes for many
+pull requests whether their facts decide names none and calls `outdated`.
 
 **When a pass begins** (`run`): the batch and the end of the ended decisions run once per `INTERVAL_SECONDS`, whatever
 woke the job. Between them a pass runs the ageing step and what `again` named alone: at once after `again`, when the
@@ -175,8 +177,8 @@ TELL_SECONDS = 0.25
 """The longest a pass keeps a stored change from its pages while it decides on (`_Pass.tell`): one frame then names the
 changes of many pull requests of an organization, and a frame per pull request never floods its pages."""
 ASKED_MAX = 4096
-"""The most pull requests `again` keeps for the next pass (`tests/platform/fixed_limits.json`), the oldest dropped
-first: a process without the job's loop never takes them, and the cycle finds a dropped one."""
+"""The most pull requests `again` keeps for the next pass (`tests/platform/fixed_limits.json`): a process without the
+job's loop never takes them. One more stands for all of them (`_EVERY`), so none is lost."""
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
 ORIGIN = "evaluation"
@@ -507,12 +509,21 @@ _ENDED_REVIEWS = (
 )
 """The view kept of a pull request that is not open any more, its organization and the review columns of its head, by
 the key (`review_after_end`)."""
+_ENDED_VIEWS = (
+    "SELECT d.repo_id, d.number FROM hub.core_pull_decision d JOIN hub.core_pull p ON p.repo_id = d.repo_id"
+    " AND p.number = d.number AND p.state <> 'open' AND p.head_sha = d.head_sha"
+    " WHERE d.shown_rules IS NOT NULL AND (d.repo_id, d.number) > (%s, %s) ORDER BY d.repo_id, d.number LIMIT %s"
+)
+"""The next ended pull requests after a key whose kept view a review may still change (`_ENDED_REVIEWS`), by the primary
+key of the decisions (`_Pass.everything`)."""
 
 _after: list[tuple[UUID, int]] = [FIRST]
 """The position of the cycle (step 1), in this process's memory: a restart starts a new cycle."""
 _ASKED: dict[tuple[UUID, int], None] = {}
 """The pull requests the next pass decides before its batch (`again`), in this process's memory, the oldest first."""
 _ASKED_LOCK = threading.Lock()
+_EVERY = [False]
+"""Whether more were named than `ASKED_MAX` and no pass over all began since (`again`, under `_ASKED_LOCK`)."""
 _monotonic = time.monotonic
 """The clock of the spacing and of the batch (a test replaces it)."""
 _OUTDATED = [False]
@@ -1060,13 +1071,22 @@ def review_after_end(connection: Any, repo_id: UUID, number: int, now: datetime)
 def again(repo_id: UUID, number: int) -> None:
     """After the commit of an event that changes what the view of the pull request would say - facts of its head kept or
     failed, a change of it or its checks, a review record, its end or reopening -: the next pass begins at once and
-    decides it first, or the running one does before its next pull request (module docstring). Memory only, no
-    statement, so it costs the writer nothing (ADR-1191)."""
+    decides it first, or the running one does before its next pull request (module docstring). Above `ASKED_MAX` names
+    that pass decides every pull request instead (`_Pass.everything`), so none is lost. Memory only, no statement, so it
+    costs the writer nothing (ADR-1191)."""
     with _ASKED_LOCK:
         _ASKED[(repo_id, number)] = None
         if len(_ASKED) > ASKED_MAX:
-            del _ASKED[next(iter(_ASKED))]
+            _ASKED.clear()
+            _EVERY[0] = True
     wake(JOB)
+
+
+def _overrun() -> bool:
+    """Whether more were named than `ASKED_MAX` since the last call; taken."""
+    with _ASKED_LOCK:
+        found, _EVERY[0] = _EVERY[0], False
+    return found
 
 
 def outdated() -> None:
@@ -1177,6 +1197,28 @@ class _Pass:
         if named or renewed:
             self.tell()
 
+    def everything(self) -> None:
+        """After an overrun of the names (`again`): every pull request one of them can have named, the open ones and
+        then the ended ones whose kept view a review still changes, each as one an event named, in pages of `BATCH`
+        from the first key to the last. What is named meanwhile is decided before the next one. A page that cannot be
+        read leaves the overrun to the next pass."""
+        try:
+            for statement in (_OPEN, _ENDED_VIEWS):
+                after = FIRST
+                while True:
+                    with transaction(self.context.pool) as connection:
+                        rows = connection.execute(statement, (*after, BATCH)).fetchall()
+                    for repo_id, number in rows:
+                        self.events()
+                        self.decide((repo_id, number), named=True)
+                    if len(rows) < BATCH:
+                        break
+                    after = (rows[-1][0], rows[-1][1])
+        except Exception:
+            with _ASKED_LOCK:
+                _EVERY[0] = True
+            raise
+
     def tell(self) -> None:
         """Send the frame `pulls` of the organizations whose pages show something else since the last call."""
         orgs, self.orgs = self.orgs, set()
@@ -1190,6 +1232,7 @@ def sweep(context: Any, *, batch: bool = True) -> dict[str, int]:
     the stored views first (`age`), whose failure never stops the decisions. Every pull request is decided through
     `decide_switched`, those an event named first (`again`), then those whose view aged beside newer facts or whose
     facts can decide again, then the batch; what an event names meanwhile goes before the next one (`_Pass.events`).
+    Where more were named than are kept, every pull request follows (`_Pass.everything`), with or without the batch.
     Without `batch` neither the batch follows nor, unless an event named an ended one, the end of the ended ones."""
     named, look = _asked()
     if not context.config.features.enabled(E93_AGENT_DB_AUTHORITY):
@@ -1211,6 +1254,8 @@ def sweep(context: Any, *, batch: bool = True) -> dict[str, int]:
             continue
         work.events()
         work.decide(key, named=key in found_old)
+    if _overrun():
+        work.everything()
     if batch or work.over:
         over: set[UUID] = set()
         with transaction(context.pool) as connection:

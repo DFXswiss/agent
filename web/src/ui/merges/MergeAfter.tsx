@@ -82,7 +82,8 @@ function useRelease<T>(org: string, read: () => Promise<T>) {
       },
       (caught: unknown) => {
         if (!live) return;
-        reads.current = { ...reads.current, waiting: false };
+        // a failure is an answer too: a late answer of an older change never brings back what this read took away
+        reads.current = { ...reads.current, waiting: false, answered: turn };
         const none = caught instanceof HubError && caught.code === 'not_found';
         const same = answered.current === read;
         setLoad((last) => (none ? NOTHING : { value: same ? last.value : null, failed: requestErrorCode(caught) }));

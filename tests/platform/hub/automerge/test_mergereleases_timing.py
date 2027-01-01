@@ -41,7 +41,6 @@ from agent_hub.automerge import (
     hubfacts,
     mergereleases,
     mergestore,
-    owners,
     selfmerge,
     unlinked,
 )
@@ -65,7 +64,7 @@ WARM = 10
 OTHERS = 50_000
 LINKS = 200
 """The task links of the measured pull request, each of a task that was released once and taken back but the last."""
-OWNER, NAME, NUMBER = "example-org", "timed", 7
+OWNER, NAME, NUMBER, GITHUB_ID = "example-org", "timed", 7, 4242
 """Apart, so that `scripts/measure_response_time.py` finds the route in the path below."""
 TASKS = f"""
 WITH made AS (
@@ -73,8 +72,8 @@ WITH made AS (
   SELECT {V7}, %(org)s, %(wg)s, %(admin)s, 'working', %(now)s, %(now)s, %(now)s FROM generate_series(1, {LINKS}) i
   RETURNING id
 ), linked AS (
-  INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
-  SELECT id, %(org)s, %(repo)s, {NUMBER}, id, id, 'pushed', 'operation', %(now)s FROM made
+  INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at, pull_id)
+  SELECT id, %(org)s, %(repo)s, {NUMBER}, id, id, 'adopted', 'operation', %(now)s, {GITHUB_ID} FROM made
 )
 INSERT INTO hub.task_merge_release (task_id, org_id, released, set_by, set_at)
 SELECT id, %(org)s, false, %(admin)s, %(now)s FROM made
@@ -108,16 +107,17 @@ def test_the_routes_of_the_releases_stay_below_100_ms(
     hub = desk.hub
     seed = Seed(hub.pool, desk.org, hub.clock())
     repo = seed.repo(f"{OWNER}/{NAME}")
-    seed.pull(repo, NUMBER)
+    seed.pull(repo, NUMBER, node_id="PR_timed", github_id=GITHUB_ID)
     task = seed.task(str(desk.wg), str(scene.admin.id))
     values = {"org": scene.org, "wg": desk.wg, "admin": scene.admin.id, "now": hub.clock(), "repo": repo}
     for statement in (TASKS, OTHER_PULLS, OTHER_TASKS, f"ANALYZE {', '.join(TABLES)}"):
         owner.execute(statement, values)  # the seed, outside the hub's figures
     # the task of the measured save also holds a link, so its release is the one the pull request's answer names
     owner.execute(
-        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
-        " VALUES (%(id)s, %(org)s, %(repo)s, %(number)s, %(task)s, %(id)s, 'created', 'operation', %(now)s)",
-        {**values, "id": seed.id(), "number": NUMBER, "task": task},
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at,"
+        " pull_id) VALUES (%(id)s, %(org)s, %(repo)s, %(number)s, %(task)s, %(id)s, 'created', 'operation',"
+        " %(now)s, %(github_id)s)",
+        {**values, "id": seed.id(), "number": NUMBER, "task": task, "github_id": GITHUB_ID},
     )
     quiet(migrated_db, *TABLES)
     found = timing.Timings()
@@ -188,35 +188,63 @@ STORE_PAGES = 50
 """Pages of the job of each case of `mergereleases.store`, none left out as a warm-up."""
 REVIEWED = """
 UPDATE hub.core_pull SET review2_on_head = false, review2_result = NULL, ci = 'success', base = 'develop',
-  release = false, created_at = created_at - interval '1 day' WHERE org_id = %(org)s AND number %% 4 = 0
+  release = false, created_at = created_at - interval '1 day', node_id = 'PR_' || r.github_id || '_' || number,
+  github_id = r.github_id * 10000 + number
+FROM (SELECT id, github_id FROM hub.core_repo) r(repo, github_id)
+WHERE r.repo = repo_id AND org_id = %(org)s AND number %% 4 = 0
 """
-"""Every finished pull request of the seed has a clean Review 1 alone, into `develop`, and is older than the operations
-of its tasks, so each of them is one on the present pull request (`admins.creation_counts`)."""
+"""Every finished pull request of the seed has a clean Review 1 alone, into `develop`, GitHub's IDs as the mirror's row
+names them, and is older than the operations of its tasks."""
+NAMED_BY_ID = """
+ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER;
+UPDATE hub.core_pull_task ct SET pull_id = p.github_id FROM hub.core_pull p WHERE p.repo_id = ct.repo_id
+  AND p.number = ct.number AND p.org_id = %(org)s AND p.number %% 4 = 0 AND ct.source = 'operation'
+  AND ct.role IN ('created', 'adopted');
+ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER
+"""
+"""Their creations and adoptions named them by GitHub's ID, as an operation does (`mergerules.TASK_RELEASE`)."""
 MIRRORED = """
 UPDATE hub.gh_pull SET created_at = created_at - interval '1 day' WHERE owner = 'dfxswiss' AND number %% 4 = 0
 """
 """The mirror's rows of them keep the same creation time."""
 RELEASED_PULLS = """
-INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at, pull_created_at,
-  pull_author, pull_node_id)
-SELECT repo_id, number, org_id, true, %(org)s, %(now)s, created_at, author, node_id FROM hub.core_pull
+INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at, pull_node_id)
+SELECT repo_id, number, org_id, true, %(org)s, %(now)s, node_id FROM hub.core_pull
 WHERE org_id = %(org)s AND number %% 4 = 0 AND number %% 50 <> 0 ORDER BY repo_id DESC, number DESC LIMIT 5
 RETURNING repo_id, number
 """
 """Five released pull requests, the last ones in the order of the keys that a task wrote to (`timing_links`), so all
 others lie before them."""
-RELEASED_TASK = f"""
+RELEASED_TASK = """
 INSERT INTO hub.task_merge_release (task_id, org_id, released, set_by, set_at)
 SELECT task_id, org_id, true, %(org)s, %(now)s FROM hub.core_pull_task WHERE org_id = %(org)s AND number %% 4 = 0
-AND source = 'operation' AND role IN {owners.WRITES} ORDER BY task_id LIMIT 1
+AND source = 'operation' AND pull_id IS NOT NULL ORDER BY task_id LIMIT 1
 """
-"""One released task; it wrote to the pull request of the same number in every repository."""
-RELEASED_ONES = f"""
+"""One released task; it created or adopted the pull request of the same number in every repository."""
+RELEASED_ONES = """
 SELECT p.repo_id, p.number FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 4 = 0 AND (
   EXISTS (SELECT 1 FROM hub.core_pull_merge_release m WHERE m.repo_id = p.repo_id AND m.number = p.number)
   OR EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.task_merge_release m ON m.task_id = ct.task_id
-    WHERE ct.repo_id = p.repo_id AND ct.number = p.number AND ct.source = 'operation' AND ct.role IN {owners.WRITES}))
+    WHERE ct.repo_id = p.repo_id AND ct.number = p.number AND ct.source = 'operation' AND ct.pull_id = p.github_id))
 """
+LINKED_TASKS, LINKED_PULLS = 50, 500
+MANY_LINKS = f"""
+ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER;
+WITH made AS (
+  INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+  SELECT {V7}, %(org)s, %(org)s, %(org)s, 'working', %(now)s, %(now)s, %(now)s
+  FROM generate_series(1, {LINKED_TASKS}) i RETURNING id
+), released AS (
+  INSERT INTO hub.task_merge_release (task_id, org_id, released, set_by, set_at)
+  SELECT id, %(org)s, true, %(org)s, %(now)s FROM made
+)
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at, pull_id)
+SELECT {V7}, %(org)s, p.repo_id, p.number, m.id, {V7}, r.role, 'operation', %(now)s, p.github_id FROM made m
+CROSS JOIN (SELECT repo_id, number, github_id FROM hub.core_pull WHERE org_id = %(org)s AND number %% 4 = 0
+  ORDER BY repo_id, number LIMIT {LINKED_PULLS}) p CROSS JOIN (VALUES ('created'), ('adopted')) r(role);
+ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER
+"""
+"""A page of released tasks that each have 1,000 links, two to each of 500 pull requests."""
 ALL_DUE = """
 UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = false,
   review2_result = NULL, ci = 'success', draft = false, mergeable = 'clean' WHERE repo_id = ANY(%(repos)s);
@@ -234,6 +262,8 @@ def released(
     values = {"org": org, "now": now}
     owner.execute(REVIEWED, values)
     owner.execute(MIRRORED, values)
+    for statement in NAMED_BY_ID.split(";"):
+        owner.execute(statement, values if "%(" in statement else None)
     five = {(repo, int(number)) for repo, number in owner.execute(RELEASED_PULLS, values).fetchall()}
     owner.execute(RELEASED_TASK, values)
     quiet(migrated_db, "hub.core_pull", *TABLES)
@@ -329,8 +359,9 @@ def test_the_pages_an_event_asks_for_are_measured(
 ) -> None:
     """Every page of the job `automerge.merge_after` as its pass runs it, read and stored in one transaction: of two
     repositories with 1,000 open pull requests each, of a released task, of one pull request, and, as after a queue that
-    ran over, of every release beside 50,000 others of each kind; each once with every answer new and once with none
-    changed, as after most events."""
+    ran over, of every release beside 50,000 others of each kind, in the end with 50 released tasks that each have
+    1,000 links; each once with every answer new and once with none changed, as after most events. And the statement
+    that reads the released tasks, over all of them."""
     hub, org, now, (five, _ones) = released(checkpoints, owner, migrated_db, monkeypatch)
     context = hub.app.state.hub
     durations: list[float] = []
@@ -359,7 +390,13 @@ def test_the_pages_an_event_asks_for_are_measured(
         "one pull request": lambda: asked.pulls(keys),
         "every release": lambda: asked.ask([(asked.RELEASES,)]),
     }
+    many = f"every release, {LINKED_TASKS} tasks with {2 * LINKED_PULLS} links each"
+    asks[many] = asks["every release"]
     for name, ask in asks.items():
+        if name == many:
+            for statement in MANY_LINKS.split(";"):
+                owner.execute(statement, {"org": org, "now": now} if "%(" in statement else None)
+            quiet(migrated_db, *TABLES)
         for case in ("changed", "unchanged"):
             if case == "changed":
                 owner.execute("UPDATE hub.core_pull_merge_after SET releasable = NOT releasable")
@@ -369,6 +406,21 @@ def test_the_pages_an_event_asks_for_are_measured(
             mergestore.run_job(context)
             assert durations
             tell("merge_releases.asked", f"a page of mergestore, {name}, {case}", list(durations))
+    after = mergestore.NOWHERE
+    seen: list[float] = []
+    tasks: list[tuple[UUID, bool]] = []
+    with hub.pool.connection() as connection:
+        while len(tasks) % mergestore.PAGE == 0:
+            started = time.perf_counter()
+            values = {"after": after, "page": mergestore.PAGE}
+            rows = connection.execute(mergestore._RELEASED_TASKS, values).fetchall()
+            seen.append(time.perf_counter() - started)
+            if not rows:
+                break
+            tasks += rows
+            after = rows[-1][0]
+    assert sum(linked for _task, linked in tasks) == LINKED_TASKS + 1
+    tell("merge_releases.asked", "mergestore._RELEASED_TASKS, a page", seen)
 
 
 @pytest.mark.timing

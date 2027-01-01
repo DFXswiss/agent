@@ -1171,3 +1171,12 @@ def test_the_node_id_of_a_pull_request_is_kept_in_its_form() -> None:
     assert graphql.parse_pull(full_node(id="PR_kwDOAbc123")).node_id == "PR_kwDOAbc123"
     assert graphql.parse_pull(full_node()).node_id is None
     assert graphql.parse_pull(full_node(id="not a node id")).node_id is None
+
+
+def test_the_database_id_of_a_pull_request_is_kept_in_its_form() -> None:
+    """ADR-1153: `PULL_QUERY` asks the ID a task's creation or adoption reports; GraphQL answers a `BigInt` as text."""
+    assert " fullDatabaseId" in graphql.PULL_QUERY
+    assert graphql.parse_pull(full_node(fullDatabaseId="2147483648123")).github_id == 2147483648123
+    assert graphql.parse_pull(full_node()).github_id is None
+    for found in (12, "", "x1", "-1", "9" * 25, None):
+        assert graphql.parse_pull(full_node(fullDatabaseId=found)).github_id is None, found

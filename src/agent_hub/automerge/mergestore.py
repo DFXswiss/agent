@@ -8,8 +8,14 @@ changed, and to the one a saved setting named in any case. So a page that reads 
 It also names the pull requests to the job of the stored decisions, which keep the release they were taken with
 (`agent_hub.evaluation.decide.again`): those whose answer changed, and every one of a release (`asked.RELEASED`). Where
 the safety net stored a changed answer first, it names them itself (`agent_hub.coordinator.nextstore`). When the queue
-ran over, the pass goes through the pull requests of every release the hub keeps (`asked.RELEASES`, `_RELEASES`), so no
-release loses its decision and no closed pull request its answer.
+ran over, the pass goes through the pull requests of every release the hub keeps (`asked.RELEASES`, `_releases`), so no
+release loses its decision and no closed pull request its answer; the job of the decisions loses no name either, however
+many it gets.
+
+That pass reads every release ever given, also those taken back and those of pull requests that ended. It is bounded all
+the same: only a click of an admin writes such a row, one per pull request or task, so there are as many as admins ever
+clicked; it runs after an overrun of the queue alone, outside every request; and each of its statements reads at most
+`PAGE` releases, or the links of one task.
 
 An ask that failed is kept at the end of the queue, and the pass ends; the next one begins with the next event or after
 `INTERVAL_SECONDS`. Without an ask a pass runs no statement.
@@ -41,44 +47,31 @@ _OPEN: LiteralString = (
 _TASK: LiteralString = (
     "SELECT q.id, q.id FROM (SELECT DISTINCT p.id FROM hub.core_pull_task lt JOIN hub.core_pull p"
     " ON p.repo_id = lt.repo_id AND p.number = lt.number WHERE lt.task_id = %(of)s AND lt.source = 'operation'"
-    " AND lt.role IN " + owners.WRITES + " OFFSET 0) q WHERE q.id > %(after)s ORDER BY q.id LIMIT %(page)s"
+    " AND lt.pull_id IS NOT NULL AND lt.role IN " + owners.WRITES + " OFFSET 0) q WHERE q.id > %(after)s"
+    " ORDER BY q.id LIMIT %(page)s"
 )
 """One page of the pull requests a release of the task may hold for (`mergerules.TASK_RELEASE` judges each): a range of
-`core_pull_task_task`."""
+`core_pull_task_task`, the links of this task alone. A link without GitHub's ID of the pull request never releases."""
 Cursor = tuple[UUID | int, ...]
 """Where a page begins: after the row with these values, which are the columns of a row after its first one."""
-_CURSOR = ("after", "then", "last")
+_CURSOR = ("after", "then")
 """The parameters that take the values of a `Cursor`, in their order."""
 NOWHERE = UUID(int=0)
-_RELEASES: tuple[tuple[LiteralString, Cursor], ...] = (
-    (
-        "SELECT p.id, m.repo_id, m.number FROM (SELECT repo_id, number FROM hub.core_pull_merge_release"
-        " WHERE (repo_id, number) > (%(after)s::uuid, %(then)s::integer) ORDER BY repo_id, number LIMIT %(page)s) m"
-        " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number ORDER BY m.repo_id, m.number",
-        (NOWHERE, 0),
-    ),
-    (
-        "SELECT p.id, w.task_id, w.repo_id, w.number FROM (SELECT t.task_id,"
-        " COALESCE(l.repo_id, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid) AS repo_id,"
-        " COALESCE(l.number, 2147483647) AS number FROM (SELECT tm.task_id FROM hub.task_merge_release tm"
-        " WHERE tm.task_id >= %(after)s::uuid AND (tm.task_id > %(after)s::uuid OR EXISTS (SELECT 1"
-        " FROM hub.core_pull_task lt WHERE lt.task_id = tm.task_id"
-        " AND (lt.repo_id, lt.number) > (%(then)s::uuid, %(last)s::integer) AND lt.source = 'operation'"
-        " AND lt.role IN " + owners.WRITES + ")) ORDER BY tm.task_id LIMIT %(page)s) t"
-        " LEFT JOIN LATERAL (SELECT DISTINCT lt.repo_id, lt.number FROM hub.core_pull_task lt"
-        " WHERE lt.task_id = t.task_id AND (t.task_id > %(after)s::uuid"
-        " OR (lt.repo_id, lt.number) > (%(then)s::uuid, %(last)s::integer)) AND lt.source = 'operation'"
-        " AND lt.role IN " + owners.WRITES + ") l ON true ORDER BY 1, 2, 3 LIMIT %(page)s) w"
-        " LEFT JOIN hub.core_pull p ON p.repo_id = w.repo_id AND p.number = w.number"
-        " ORDER BY w.task_id, w.repo_id, w.number",
-        (NOWHERE, NOWHERE, 0),
-    ),
+_RELEASED_PULLS: LiteralString = (
+    "SELECT p.id, m.repo_id, m.number FROM (SELECT repo_id, number FROM hub.core_pull_merge_release"
+    " WHERE (repo_id, number) > (%(after)s::uuid, %(then)s::integer) ORDER BY repo_id, number LIMIT %(page)s) m"
+    " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number ORDER BY m.repo_id, m.number"
 )
-"""One page of the pull requests with a release of their own, and one of those a task with a release wrote to, standing
-or taken back, each with the start of its first page: ranges of the primary keys of the releases and of
-`core_pull_task_task`. A release, a link or a task without a pull request the hub holds is a row with the ID null and
-counts for the page, so no page reads more than `PAGE` releases or tasks, however many have none; a task without a link
-stands at the highest key, after which the next page goes on with the next task."""
+"""One page of the pull requests with a release of their own, standing or taken back: a range of the primary key of the
+releases. A release without a pull request the hub holds is a row with the ID null and counts for the page, so no page
+reads more than `PAGE` releases."""
+_RELEASED_TASKS: LiteralString = (
+    "SELECT m.task_id, EXISTS (SELECT 1 FROM hub.core_pull_task lt WHERE lt.task_id = m.task_id) FROM"
+    " hub.task_merge_release m WHERE m.task_id > %(after)s ORDER BY m.task_id LIMIT %(page)s"
+)
+"""One page of the tasks with a release, standing or taken back, and whether each has a link at all: a range of the
+primary key and one probe of `core_pull_task_task` for each. The links themselves are read task by task (`_TASK`), so
+no statement grows with the links of all tasks of a page."""
 _ONE: dict[object, LiteralString] = {
     asked.PULL: "SELECT id, number FROM hub.core_pull WHERE repo_id = %s AND number = %s",
     asked.LINKED: "SELECT p.id, p.number FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
@@ -123,6 +116,21 @@ def _pages(
         after = tuple(rows[-1][1:])
 
 
+def _releases(context: Any, changed: set[UUID]) -> None:
+    """Every pull request with a release of its own, then those of every task with one, task by task in pages."""
+    _pages(context, _RELEASED_PULLS, None, (NOWHERE, 0), changed, released=True)
+    after = NOWHERE
+    while True:
+        with transaction(context.pool) as connection:
+            tasks = connection.execute(_RELEASED_TASKS, {"after": after, "page": PAGE}).fetchall()
+        for task, linked in tasks:
+            if linked:
+                _pages(context, _TASK, task, (NOWHERE,), changed, released=True)
+        if len(tasks) < PAGE:
+            return
+        after = tasks[-1][0]
+
+
 def _keep(context: Any, key: asked.Key, changed: set[UUID]) -> None:
     """Store the answers of the pull requests of `key`; the organizations of the changed ones go to `changed`."""
     kind, *of = key
@@ -131,8 +139,7 @@ def _keep(context: Any, key: asked.Key, changed: set[UUID]) -> None:
     elif kind == asked.TASK:
         _pages(context, _TASK, of[0], (NOWHERE,), changed, released=True)
     elif kind == asked.RELEASES:
-        for statement, start in _RELEASES:  # two fixed statements, one of each kind of release
-            _pages(context, statement, None, start, changed, released=True)
+        _releases(context, changed)
     elif kind == asked.REPO:
         _pages(context, _OPEN, of[0], (0,), changed)
     else:

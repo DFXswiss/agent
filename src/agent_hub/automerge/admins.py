@@ -76,10 +76,10 @@ def creation_counts(row: LiteralString) -> LiteralString:
     comparisons while `hub.core_repo.github_id` is stale, so its ID proves the old creation for the replacement
     (follow-up of #4777, to-do 206: the logins close it for pull requests of different authors). The next read of the
     repository ends only that proof by the ID: until a delivery of the replacement is projected no mirror's row of the
-    number is found, so the times decide and still count the old creation of the same login. The reader keeps no
-    immutable ID of the present pull request or of the repository at its read that the mirror's row could be compared
-    with (`hub.core_pull.node_id` is GitHub's node ID, which the mirror does not keep), so closing the rest needs a
-    new column and a change of the reader."""
+    number is found, so the times decide and still count the old creation of the same login. The reader
+    keeps GitHub's immutable ID of the present pull request since migration `20270101120000_merge_release_identity`
+    (`hub.core_pull.github_id`); only the release of a task compares it (`mergerules.TASK_RELEASE`, ADR-1153), this
+    proof does not yet."""
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"
         " ON cg.repository_id = cr.github_id AND cg.number = cc.number AND cg.owner = lower(split_part(cr.full_name,"

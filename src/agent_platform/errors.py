@@ -1138,6 +1138,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "A pull request into staging or main always waits for both reviews, so it takes no release to merge after "
         "Review 1; nothing was changed."
     ),
+    ("hub_refused", "merge_release_pull_unread"): (
+        "The hub has not read GitHub's ID of this pull request yet, by which a release names it; nothing was changed. "
+        "Run the command again in a few minutes."
+    ),
     ("hub_refused", "ci_start_action_off"): (
         "Starting light checks as a platform action is switched off on this hub, or the hub does not have it yet; "
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
