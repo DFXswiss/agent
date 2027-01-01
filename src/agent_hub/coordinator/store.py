@@ -1346,12 +1346,15 @@ def candidates(connection: Connection, limit: int, after: UUID = FIRST) -> list[
     """At most `limit` tasks with the mode on that are not closed, in the order of their IDs from the one after `after`
     on, going round to the first ones when fewer follow: a pass that names the last task of the pass before as `after`
     takes every task in turn, whether its state changed or not, so none starves (`jobs.sweep`)."""
-    rows = connection.execute(_CANDIDATES, (MODE, after, limit)).fetchall()
-    found = [cast(UUID, row[0]) for row in rows]
+    found = following(connection, limit, after)
     if len(found) < limit and after != FIRST:
-        more = connection.execute(_CANDIDATES, (MODE, FIRST, limit - len(found))).fetchall()
-        found += [cast(UUID, row[0]) for row in more if row[0] not in found]
+        found += [task for task in following(connection, limit - len(found)) if task not in found]
     return found
+
+
+def following(connection: Connection, limit: int, after: UUID = FIRST) -> list[UUID]:
+    """`candidates` without going round: at most `limit` tasks behind the one `after`, fewer at the end of the list."""
+    return [cast(UUID, row[0]) for row in connection.execute(_CANDIDATES, (MODE, after, limit)).fetchall()]
 
 
 def facts(
@@ -1594,6 +1597,7 @@ def _facts_of(
         carry_on=carry_on,
         # the light checks have a run on the head, whatever the freshness of the facts' other values (ADR-1468)
         light_ran=pull[13] == head and built is not None and built.get("light_missing") is False,
+        light_unread=kept is not None and kept.get(hubfacts.LIGHT_UNREAD) is True,
         scopable=scope_on and 1 in found_runs,
         scope_on=scope_on,
         overlap=basemerge.taken(kept) if prepared and kept is not None else None,

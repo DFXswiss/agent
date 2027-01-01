@@ -124,6 +124,7 @@ def current() -> Reconciler | None:
 
 def reset() -> None:
     """Forget the reconciler (tests, and a process's stop)."""
+    rest()
     _STATE["reconciler"] = None
     _TAKEN[0] = False
 
@@ -132,6 +133,15 @@ def taken() -> None:
     """This process takes the job (`Job.on_duty`): the next pass begins with `Reconciler.taken_back`, on its own thread,
     so a pass that still runs from before is left alone."""
     _TAKEN[0] = True
+
+
+def rest() -> None:
+    """The lane of the job halted (`Job.on_halt`): another process may reconcile from now on, so this one says of no
+    repository any more that it does (`agent_hub.pulls.underway`). A next pass here says it again of what it then still
+    has to read."""
+    found = _STATE["reconciler"]
+    if found is not None:
+        found.under_way.release()
 
 
 def _tie(found: Reconciler) -> None:
@@ -168,9 +178,9 @@ def reconcile(context: Any) -> set[UUID]:
         _TAKEN[0] = False
         found.taken_back()
     found.entries = {entry.key: entry for entry in core_repos.load()}
-    changed = found.loop.run_until_complete(found._pass(context))
+    changed = found.turn(context)
     frames.send(changed)
     return changed
 
 
-JOB = Job(NAME, PASS_SECONDS, reconcile, initial_delay_seconds=PASS_SECONDS, on_duty=taken)
+JOB = Job(NAME, PASS_SECONDS, reconcile, initial_delay_seconds=PASS_SECONDS, on_duty=taken, on_halt=rest)

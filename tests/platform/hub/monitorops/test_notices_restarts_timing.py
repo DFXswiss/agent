@@ -1,7 +1,7 @@
 """U-HUB-notices (timing, ADR-1191, ADR-1495): `POST /v1/me/telegram/test` in its branch that places the owner's ended
 hosted orchestrator session again, and `GET /v1/device/notices` and `POST /v1/device/notices/{id}` with the open
-restart prompts of ADR-1495 section 1 (channel `session`), answer each call within 100 ms in the hub's process, on a
-real PostgreSQL, at the volume of `test_notices_timing.py` (its `_seed`). Split from that file so each file fits
+restart prompts of ADR-1495 section 1 (channel `session`), answer each call within the maximum in the hub's process, on
+a real PostgreSQL, at the volume of `test_notices_timing.py` (its `_seed`). Split from that file so each file fits
 a run of its own.
 
 Each call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack
@@ -37,7 +37,7 @@ placement, `agent_hub.monitorops.placement.REASON`), so the cap of the orchestra
 
 
 @pytest.mark.timing
-def test_the_test_message_route_that_places_the_orchestrator_stays_below_100_ms(
+def test_the_test_message_route_that_places_the_orchestrator_stays_below_the_maximum(
     ops: Ops,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -172,7 +172,7 @@ def test_open_restart_prompts_of_live_sessions_follow_the_orchestrator_s_oldest_
 
 
 @pytest.mark.timing
-def test_the_notice_routes_with_restart_prompts_stay_below_100_ms(
+def test_the_notice_routes_with_restart_prompts_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`GET /v1/device/notices` of a device on which 20 monitor sessions with an open restart prompt are live

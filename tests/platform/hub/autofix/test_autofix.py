@@ -1597,7 +1597,7 @@ def test_constants_of_the_decision() -> None:
     assert store.enabled(None) is False
 
 
-# ------------------------------------------------------------------------------------ ADR-1191: within 100 ms
+# ------------------------------------------------------------------------------------ ADR-1191: within the maximum
 
 
 def test_the_assignment_reads_only_the_unsettled_orders(checkpoints: Checkpoints, pulls: PullsDouble) -> None:

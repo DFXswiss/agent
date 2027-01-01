@@ -1,5 +1,5 @@
 """U-HUB-platformkey (timing, rule E-87, ADR-1191 section 6), ADR-1892: `GET /v1/device/platform-key` with the
-condition that hands a platform device users' keys only answers within 100 ms for each call, also when most stored
+condition that hands a platform device users' keys only answers within the maximum for each call, also when most stored
 rows belong to no user (organizations' seals of the time of #1892 and #1913) and stand before the users' rows of the
 page. Each call is measured through the hub's application, from the request to the last byte of its answer."""
 
@@ -47,7 +47,7 @@ def device(desk: Desk) -> Actor:
 
 @pytest.mark.timing
 @pytest.mark.timeout(600)
-def test_the_platform_key_page_answers_within_100_ms_with_organizations_rows(desk: Desk, device: Actor) -> None:
+def test_the_platform_key_page_answers_within_the_maximum_with_organizations_rows(desk: Desk, device: Actor) -> None:
     users = [desk.scene.writer.id, desk.scene.reader.id, desk.scene.admin.id]
     client = desk.client(device)
     page = client.get("/v1/device/platform-key").json()

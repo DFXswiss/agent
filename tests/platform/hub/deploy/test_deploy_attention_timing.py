@@ -1,5 +1,5 @@
 """U-HUB-deploy (attention timing, ADR-1191, ADR-849 section 7): the reads and writes of the attention records of open
-deploy requests answer within 100 ms in the hub's process, on a real PostgreSQL, at a volume above production's.
+deploy requests answer within the maximum in the hub's process, on a real PostgreSQL, at a volume above production's.
 
 Volume (synthetic): 20,000 other organizations with one workgroup each and 100,000 deploy targets in them; 10,000 of
 the targets have an open proposal with ten asked people each (100,000 attention records, each person an active member
@@ -18,7 +18,7 @@ same counters for every org of the caller, the violation V14), the two device wr
 statement: the three statements of its look for due targets (`attention.due`: `_EXPIRED`, one page of `_OPEN_PAGE`,
 the first and one in the middle, and one page of `_LOST_PAGE`) and the derivation of one target whose ten records stand
 (`attention.refresh`), each timed `CALLS` times in a transaction rolled back, and so is the one statement of the
-previous hub code in place of the pages (`PREVIOUS_OPEN`). Every one of them stays below 100 ms, and the suite's
+previous hub code in place of the pages (`PREVIOUS_OPEN`). Every one of them stays below the maximum, and the suite's
 statement guard holds every statement to the same bound.
 """
 
@@ -191,7 +191,7 @@ def edge_pages(bench: Desk, values: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.timing
-def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
+def test_the_deploy_attention_reads_and_writes_stay_below_the_maximum(
     bench: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
     for kind in limits.PER_MINUTE:
@@ -338,7 +338,8 @@ def test_a_target_with_a_long_status_history_finds_its_open_request_by_index(
     """The look for a target's open request (`attention.open_request`: `_NEWEST_PROPOSAL` and `_DEPLOYED`), which every
     status append, ask, retirement and the job run, reads one range of `deploy_entry_proposal` and of
     `deploy_entry_deployed`, not the target's history: a target with `HISTORY` statuses after its newest proposal and
-    one with `HISTORY` statuses and no proposal stay below 100 ms per statement, and the plans use the two indexes."""
+    one with `HISTORY` statuses and no proposal stay below the maximum per statement, and the plans use the two
+    indexes."""
     hub, scene = bench.hub, bench.desk.scene
     with_proposal, without = uuid7(), uuid7()
     request = "ab" * 32

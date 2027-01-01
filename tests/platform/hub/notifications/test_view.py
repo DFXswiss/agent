@@ -115,6 +115,12 @@ V4 = "6f1c1a52-3b5e-4c8f-9a0d-2d6c1e7b9f10"
         ("message.direct", f"{V4}:{ID}", None),
         ("message.direct", f"{ID}:{V4}", None),
         ("message.direct", ID, None),
+        # ADR-1316 D-7: why the hub cannot merge for the workgroup, and its newest settings event
+        ("workgroup.merge_constraints", "stale:7", {"cause": "stale", "scope_seq": 7}),
+        ("workgroup.merge_constraints", "disputed:0", {"cause": "disputed", "scope_seq": 0}),
+        ("workgroup.merge_constraints", "unpublished:0", None),
+        ("workgroup.merge_constraints", "stale:07", None),
+        ("workgroup.merge_constraints", None, None),
         ("task.done", None, None),
     ],
 )
@@ -144,6 +150,12 @@ ORG_TARGET = {"kind": "org", "org": ORG}
         ("agent.account_change", (None, None, None), "agent_revoked::", {"kind": "settings"}),
         ("operator.request", (None, None, None), f"credit_exhausted:{ORG}", {"kind": "settings"}),
         ("support.release", (ORG, WG, None), "revoke", {"kind": "workgroup_settings", "org": ORG, "wg": WG}),
+        (
+            "workgroup.merge_constraints",
+            (ORG, WG, None),
+            "disputed:7",
+            {"kind": "workgroup_settings", "org": ORG, "wg": WG},
+        ),
         ("support.access", (ORG, None, None), ID, {"kind": "workgroups", "org": ORG}),
         ("support.people", (ORG, None, None), f"joined:{ID}", {"kind": "workgroups", "org": ORG}),
         ("whiteboard.entry", (ORG, WG, TASK), ID, BOARD_TASK),

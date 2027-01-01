@@ -1,5 +1,5 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the reviewer and the model picker of an admin's private
-organization that is served for the organization (ADR-1907) answer within 100 ms for every single call, at the most
+organization that is served for the organization (ADR-1907) answer within the maximum for every single call, at the most
 candidates the volume bound lets through (`shared.ADMIN_PRIVATE_LIMIT`) and above it, on the organization's records and
 the volume of `test_org_program_records_timing` (its fixture `alone`). Split from that file so each file fits
 a run of its own. Every statement the hub runs over the
@@ -31,7 +31,7 @@ __all__ = ["alone", "bound", "estate", "free"]
 pytestmark = [pytest.mark.timing, pytest.mark.usefixtures("estate")]
 
 
-def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_within_100_ms(
+def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_within_the_maximum(
     keys: Keys, alone: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1907: the private organization of an admin holds no record of its own, so its reviewer and its model picker

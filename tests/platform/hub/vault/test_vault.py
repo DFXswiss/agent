@@ -277,7 +277,7 @@ def test_the_hub_counts_the_items_of_a_collection_on_every_page(desk: Desk) -> N
 
 def test_the_figures_of_a_large_collection_are_exact(desk: Desk, migrated_db: HubDatabase) -> None:
     """contracts/changes/LISTS-ACCOUNT.md: the web shows the figures as they are, so no bound cuts them - 10,002 items,
-    one more than a bounded total reads, with the oldest one alone revoked, and each statement within 100 ms."""
+    one more than a bounded total reads, with the oldest one alone revoked, and each statement within the maximum."""
     writer, wg = desk.scene.writer, desk.scene.wg
     oldest = _stored(writer, _record(writer, "wg", wg))
     names = (

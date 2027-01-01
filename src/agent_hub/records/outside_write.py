@@ -123,8 +123,8 @@ AUDIT = "pr.merge_held"
 OWNERS: LiteralString = "SELECT org_id, wg_id, task_id, repo, number FROM hub.pull_record_pull WHERE id = %s"
 """Whose pull request a row is, by its primary key: read in the claim of a write (`owner_of`), so its refusal is
 audited for the one it was sent for, whatever the row names by then."""
-REFUSED_BY: LiteralString = "UPDATE hub.pull_record_pull SET refused_by = %s WHERE id = %s"
-"""Who can merge after the refusal the row keeps, by its primary key."""
+REFUSED_BY: LiteralString = "UPDATE hub.pull_record_pull SET refused_by = %s, by_person = %s WHERE id = %s"
+"""The two parts of who can merge after the refusal the row keeps (`outside_merge.merger`), by its primary key."""
 
 
 def owner_of(connection: Any, row_id: Any) -> tuple[Any, ...]:
@@ -160,10 +160,11 @@ def settle(
     if code.startswith(REVERT):
         hold, code = REVERT_REFUSED, code.removeprefix(REVERT)
     org, wg, task, repo, number = owner
-    merged_by = outside_merge.merger_at(connection, org, repo, number, f"held:{hold}") or "person"
+    found = outside_merge.merger_at(connection, org, repo, number, f"held:{hold}")
+    merged_by, kept, person = ("person", "person", False) if found is None else found
     wait_audit_lock(connection)
     if connection.execute(statement, (outcome, now, *row)).rowcount:
-        connection.execute(REFUSED_BY, (merged_by, row[0]))
+        connection.execute(REFUSED_BY, (kept, person, row[0]))
     append_audit(
         connection,
         AuditRow(

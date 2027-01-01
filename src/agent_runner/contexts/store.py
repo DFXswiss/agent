@@ -109,6 +109,11 @@ _NEXT_REQUEST = "due_seq = {row}.due_seq + 1"
 earlier one clears only that one (`taken`, `drop_due`), also when the mark kept the earlier due time."""
 _THIS_REQUEST = "due_at = CASE WHEN due_seq = %s THEN NULL ELSE due_at END"
 """Clears the request whose number the take or drop read; a request marked since stays due."""
+WORKSPACE_ANSWERS = frozenset({"git", "git_unsaved"})
+"""The values of `context_session.workspace_state`: whether git holds the workspace of a session at rest."""
+_ANSWER = "workspace_state = COALESCE(CASE WHEN due_seq = %s THEN %s::text END, workspace_state)"
+"""Keeps the answer of the request whose number the take or drop read; one without an answer leaves the earlier one of
+this rest."""
 
 
 async def mark_due(
@@ -160,11 +165,43 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
     return cur.rowcount
 
 
-async def turn_ended(conn: AsyncConnection[Any], session_id: str) -> None:
+async def turn_ended(conn: AsyncConnection[Any], session_id: str, *, rests: bool = False) -> None:
     """The session's turn ended (`idle`, `suspended`, `stopped`, `failed`; `contexts.session_state`): its next accepted
     prompt opens a turn (`working_since`). A column of its own (`context_session.turn_ended`), so the mark depends on no
-    other observer or state of the session."""
-    await conn.execute("UPDATE runner.context_session SET turn_ended = true WHERE session_id = %s", (session_id,))
+    other observer or state of the session. Nothing is reported of this state yet (`contexts.rest`). What is known of
+    the workspace (`workspace_state`) stays only when the session rested already and just changed its state (`rests`: a
+    `suspended`, `stopped` or `failed` after the end of its turn changes no file)."""
+    await conn.execute(
+        "UPDATE runner.context_session SET turn_ended = true, rest_reported = NULL,"
+        " workspace_state = CASE WHEN turn_ended AND %s THEN workspace_state END WHERE session_id = %s",
+        (rests, session_id),
+    )
+
+
+async def forget_rest(conn: AsyncConnection[Any], session_id: str) -> None:
+    """A person's terminal was attached to the resting session: nothing known of its workspace holds any more, and a
+    session that could never be checkpointed is asked again as well (`_SETTLED`)."""
+    await conn.execute(
+        "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL"
+        " WHERE session_id = %s",
+        (session_id,),
+    )
+
+
+async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
+    """A resting main session whose request was `dropped` without an answer about its workspace becomes due again
+    `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
+    ever (`contexts.rest`). Returns how many became due."""
+    cur = await conn.execute(
+        f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')}, attempts = 0,"
+        " next_at = NULL FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
+        " WHERE s.id = c.session_id AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
+        " AND v.state <> 'deleted' AND c.turn_ended AND c.due_at IS NULL"
+        " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped' AND c.last_at <= %s"
+        f" AND {_NOT_ORCHESTRATOR.format(column='s.id')}",
+        (at, at - after),
+    )
+    return cur.rowcount
 
 
 async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetime) -> bool:
@@ -187,7 +224,11 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
         (at, session_id, sorted(DROP_OUTCOMES)),
     )
     moved = cur.rowcount > 0
-    await conn.execute("UPDATE runner.context_session SET turn_ended = false WHERE session_id = %s", (session_id,))
+    await conn.execute(
+        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL, workspace_state = NULL"
+        " WHERE session_id = %s",
+        (session_id,),
+    )
     return moved
 
 
@@ -283,11 +324,14 @@ async def taken(
     `references` of its `git.json` (None: they stay). A request marked after it was read (the end of a turn during a
     periodic export) has a later number and stays due, also when its mark kept the earlier due time
     (`_THIS_REQUEST`); when that request forgot the archive hash (`mark_due` with `forget`: the hub expired the upload
-    of an object) the hash stays forgotten, so its export is taken as a new object even when it is identical."""
+    of an object) the hash stays forgotten, so its export is taken as a new object even when it is identical. The state
+    answers for the present rest (`workspace_state`) only when no request was marked since: an export that began during
+    the turn says nothing about its end."""
+    answer = workspace if workspace in WORKSPACE_ANSWERS else None
     await conn.execute(
         "UPDATE runner.context_session SET"
         " archive_sha256 = CASE WHEN due_seq <> %s AND archive_sha256 IS NULL THEN NULL ELSE %s END,"
-        " checkpoint_state = %s, archive_state = %s,"
+        f" checkpoint_state = %s, archive_state = %s, {_ANSWER},"
         " checkpoint_refs = COALESCE(%s, checkpoint_refs), last_at = %s, attempts = 0,"
         " next_at = NULL, impossible_reason = NULL, impossible_turns = NULL, impossible_vm_id = NULL,"
         f" {_THIS_REQUEST} WHERE session_id = %s",
@@ -296,6 +340,8 @@ async def taken(
             sha256,
             workspace,
             workspace,
+            due_seq,
+            answer,
             None if references is None else Jsonb(references),
             at,
             due_seq,
@@ -323,10 +369,12 @@ async def drop_due(
     at: datetime,
     outcome: str = "dropped",
     reason: str | None = None,
+    workspace: str | None = None,
 ) -> None:
     """No checkpoint was taken for the request numbered `due_seq`: `dropped` (the session or its VM is gone), `nothing`
     (no complete turn to save) or `impossible` (never savable on this VM: `reason`, and the accepted prompts so far,
-    HOT-24); a request marked since stays due (`_THIS_REQUEST`)."""
+    HOT-24); a request marked since stays due (`_THIS_REQUEST`). `workspace`: what the refusal said of the workspace
+    (`WORKSPACE_ANSWERS`), None for nothing."""
     assert outcome in DROP_OUTCOMES
     impossible = outcome == "impossible"
     await conn.execute(
@@ -334,7 +382,7 @@ async def drop_due(
         " impossible_reason = %s,"
         f" impossible_turns = CASE WHEN %s THEN {_TURNS.format(column='%s::uuid')} END,"
         f" impossible_vm_id = CASE WHEN %s THEN {_ON_VM.format(column='%s::uuid')} END,"
-        f" {_THIS_REQUEST} WHERE session_id = %s",
+        f" {_ANSWER}, {_THIS_REQUEST} WHERE session_id = %s",
         (
             at,
             outcome,
@@ -343,6 +391,8 @@ async def drop_due(
             session_id,
             impossible,
             session_id,
+            due_seq,
+            workspace,
             due_seq,
             session_id,
         ),
@@ -826,7 +876,8 @@ class Touch:
 
 async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int = 50) -> list[Touch]:
     """Succeeded operations of the `INVOLVEMENT_TYPES` not registered yet (and due), oldest first - also those stored
-    before ADR-650 (the back-fill)."""
+    before ADR-650 (the back-fill). A pull request found while another session may have opened it waits
+    `ADOPTED_WAIT_S` for the decision (`operations.creations`), as its link does (`pr_link_work`)."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
@@ -836,8 +887,9 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
         " FROM runner.operation o LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
         " WHERE o.type = ANY(%s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
         " AND (i.operation_id IS NULL OR (i.state = 'pending' AND (i.next_at IS NULL OR i.next_at <= %s)))"
-        " ORDER BY o.created_at, o.id LIMIT %s",
-        (list(INVOLVEMENT_TYPES), at, limit),
+        " AND NOT COALESCE(o.type = 'github.create_pull_request' AND o.result ? 'undecided_at'"
+        " AND o.updated_at > %s, false) ORDER BY o.created_at, o.id LIMIT %s",
+        (list(INVOLVEMENT_TYPES), at, at - timedelta(seconds=ADOPTED_WAIT_S), limit),
     )
     return [Touch(**row) for row in await cursor.fetchall()]
 

@@ -1,14 +1,14 @@
 """U-HUB-coordinator (timing, ADR-1191): the coordinator's reads of the review records while `records_decide` is on
 (docs/platform/pull-request-records.md, "With the record deciding"; ADR-1476 with the records) - the candidates of a
 scoped Review 1 (`carry.RECORD_CANDIDATES`) and the earlier records with merge blockers a scope names
-(`scope.RECORD_FINDINGS`) - each below 100 ms in every one of `CALLS` calls on a real PostgreSQL, measured with the
-wait for the pool's connection, beside `RECORDS` review records of other pull requests of the same repository with
+(`scope.RECORD_FINDINGS`) - each below the maximum in every one of `CALLS` calls on a real PostgreSQL, measured with
+the wait for the pool's connection, beside `RECORDS` review records of other pull requests of the same repository with
 their review rows. Both read the records of one pull request by `pull_record_by_pull` and each review row by
 `core_review_record`.
 The sweep's whole read of a pull request (`store.facts`), which names the last clean record of each run by a second read
 of the candidates (`store.reviewed_of`, ADR-3099) and proves its base unchanged from GitHub's deliveries
-(`basehold.HELD`), stays below 100 ms with all of its statements together, beside `EVENTS` events of other pull requests
-and with a pull request text of GitHub's greatest length in every delivery."""
+(`basehold.HELD`), stays below the maximum with all of its statements together, beside `EVENTS` events of other pull
+requests and with a pull request text of GitHub's greatest length in every delivery."""
 
 from __future__ import annotations
 
@@ -89,7 +89,7 @@ with its newest reviewed head, as `agent_hub.pulls.review_carry.keep` writes the
 
 
 @pytest.mark.timing
-def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
+def test_the_coordinator_s_reads_of_the_records_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = _on(ops)

@@ -1119,7 +1119,7 @@ def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime) -> None:
 
 @pytest.mark.parametrize("held", ["limit", "person", "outdated"])
 def test_a_pull_request_the_hub_left_is_told_whoever_has_its_step(ops: Ops, held: str) -> None:
-    """The session believes that the hub leads (ADR-1517 section 12), so the word comes once, beyond the limit, while a
+    """The session believes that the hub leads (ADR-1517 section 13), so the word comes once, beyond the limit, while a
     person has the next step and while the stored step is outdated, as after every switch-off."""
     scene = _idle(ops)
     at = scene.ended + LATER

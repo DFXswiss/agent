@@ -632,6 +632,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: "the columns of one row of a list page as its cells (the closed set of the card's table)",
   },
+  'src/ui/merges/MergeAfter.tsx': {
+    count: 1,
+    reason:
+      'the card "Merge after Review 1" per organisation the user belongs to that keeps the pull request (a handful, ' +
+      'ADR-1153)',
+  },
   'src/ui/merges/ConditionTree.tsx': {
     count: 2,
     reason:
@@ -819,7 +825,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful), what the ' +
-      'last start gave for each of them, and the fields of the four bounds of the setting (BOUND_NAMES, ADR-2852)',
+      'last start gave for each of them, and the fields of the five numbers of the setting (BOUND_NAMES, ADR-2852)',
   },
   'src/ui/screens/repos/light.tsx': {
     count: 3,

@@ -135,7 +135,7 @@ def keep(connection: Any, figures: Figures) -> None:
     rows = [
         (kept.metric, labels_key(labels), value)
         for kept in rules.KEPT
-        for labels, value in kept.pick(figures.of(kept.metric)).items()
+        for labels, value in kept.values(figures).items()
     ]
     if rows:
         connection.execute(KEEP, (at, [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows]))

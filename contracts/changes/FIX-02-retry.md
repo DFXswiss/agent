@@ -29,7 +29,7 @@ Decision: `docs/platform/decisions/FIX-02.md`, section 5, "Later change (2026-12
 ## API
 - `device-state.response.json`: `model_fallback.api` 4 - the hub accepts the cause `model_retry` in `session_wait`
   and `retry_after` of a `429` in `access_observation`.
-- `enums/attention.json`: `working/model_retry` (appended).
+- `enums/attention.json`: `working/model_retry` (appended; the category is `blocked` since [ADR-4686](ADR-4686.md)).
   `attention_row.wait_until` (unchanged form) is also on
   `model_retry` (`api/objects.json`, description).
   Clients show an unknown reason with the generic text of its category,

@@ -266,7 +266,7 @@ SWITCHED = 500
 """The links whose auto-merge a change of the workgroup's switch stores in its own transaction (`renew_auto`)."""
 HOLD_WAIT_MS = 30
 """The longest a request waits for `hold` after its commit, a report for all its workgroups together (`store_report`):
-with the slowest report measured at the volume of the tests, 52 ms, it stays within 100 ms (ADR-1191)."""
+with the slowest report measured at the volume of the tests, 52 ms, it stays within its maximum (ADR-1191)."""
 LOST_METRIC = "pr_link_states_reason_lost"
 ANNOUNCED_WITHIN = timedelta(seconds=60)
 """How long after a pass stored the reason of a decision its wake may still come (module docstring, "What the event path

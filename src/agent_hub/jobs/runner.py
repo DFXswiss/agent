@@ -39,11 +39,15 @@ the loops against each other over time as before. Tests that need the first pass
 wrote what it works on calls `wake` with its name after the commit, instead of waiting out its interval; its interval
 stays as the safety net. A wake while its pass runs is kept: the next pass follows right after it, since the pass may
 have read before the write. A wake also ends the delay before the job's first pass. It is memory only and never waits;
-without a running loop of the job it does nothing.
+without a running loop of the job it does nothing. A job whose wakes can come in a burst names `spacing_seconds`: a
+woken pass then begins no earlier than that after the beginning of the pass before it, and every wake until then is that
+one pass. The first wake after a quiet time still begins its pass at once.
 
 **An earlier next pass** (`next_pass`): the pass of a wakeable job that knows when its work falls due says so before it
 ends, and its loop then waits that long instead of its interval, once. There is no timer beside the loop's own wait, so
-however often a job asks, one wait runs; a pass that asks for nothing is followed after its interval.
+however often a job asks, one wait runs; a pass that asks for nothing is followed after its interval. The job's
+`spacing_seconds` is the lower bound of such a pass too: one asked for sooner begins that long after the beginning of
+the pass that asked.
 """
 
 from __future__ import annotations
@@ -96,16 +100,23 @@ class Job:
     at_start: bool = False
     wakeable: bool = False
     """Whether `wake` begins its next pass before its interval ends (module docstring, "Woken by an event")."""
+    spacing_seconds: float = 0.0
+    """The least time between the beginnings of two passes of a wakeable job, so a burst of wakes is one pass."""
     on_duty: Callable[[], object] | None = None
     """Called each time a lane takes the job, before its next pass (`agent_hub.mirror.lane.Lane.begin`), on another
     thread than the passes, one of which may still run: it only notes that, and neither waits nor fails. This runner
     never calls it."""
+    on_halt: Callable[[], object] | None = None
+    """What a lane does once no further pass of the job begins there (`agent_hub.mirror.lane`), on the thread of the
+    passes: give back what the job keeps between them. This runner never calls it."""
 
     def __post_init__(self) -> None:
         if _NAME_RE.fullmatch(self.name) is None:
             raise ValueError("a job name is lower-case dotted words")
         if self.interval_seconds <= 0 or self.initial_delay_seconds < 0:
             raise ValueError(f"job {self.name}: the interval must be positive and the delay not negative")
+        if self.spacing_seconds < 0 or (self.spacing_seconds > 0 and not self.wakeable):
+            raise ValueError(f"job {self.name}: the spacing is not negative and belongs to a wakeable job")
 
 
 _LOOPS: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
@@ -113,6 +124,17 @@ _LOOPS: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
 _NEXT: dict[str, float] = {}
 """The seconds the running pass of a wakeable job asked its loop to wait at most (`next_pass`), by the job's name."""
 _LOOPS_LOCK = threading.Lock()
+_WAKES: dict[str, int] = {}
+"""How often `wake` was called for each job in this process (`wakes`), under `_LOOPS_LOCK`."""
+
+
+def wakes(name: str) -> int:
+    """How often `wake` was called for the job `name` in this process, with or without a running loop of it. A pass
+    cannot see whether a wake or its interval began it; a job whose timed pass is only the safety net of its events
+    compares this number from pass to pass to tell what the events brought from what its timer found
+    (`agent_hub.webhooks.relay.run_job`)."""
+    with _LOOPS_LOCK:
+        return _WAKES.get(name, 0)
 
 
 def wake(name: str, after: float = 0.0) -> bool:
@@ -120,6 +142,7 @@ def wake(name: str, after: float = 0.0) -> bool:
     event"); on any thread, after the commit of what the pass is to read. Whether a loop of the job runs in this
     process."""
     with _LOOPS_LOCK:
+        _WAKES[name] = _WAKES.get(name, 0) + 1
         found = _LOOPS.get(name)
     if found is None:
         return False
@@ -400,10 +423,12 @@ class JobRunner:
 
     async def _woken_loop(self, job: Job, delay: float) -> None:
         """The loop of a wakeable job, its first pass after `delay` or a wake: a wake before a pass begins is that
-        pass, one during it is the next. After a pass it waits the job's interval, or less when the pass asked for it
-        (`next_pass`)."""
+        pass, one during it is the next, `spacing_seconds` after the beginning of the pass before at the earliest.
+        After a pass it waits the job's interval, or less when the pass asked for it (`next_pass`), and then what is
+        left of the spacing; a wake during either wait is the one next pass."""
         woken = asyncio.Event()
-        mine = (asyncio.get_running_loop(), woken)
+        loop = asyncio.get_running_loop()
+        mine = (loop, woken)
         with _LOOPS_LOCK:
             _LOOPS[job.name] = mine
         try:
@@ -411,10 +436,14 @@ class JobRunner:
                 return
             while True:
                 woken.clear()
+                began = loop.time()
                 await self._pass(job, stoppable=True)
                 with _LOOPS_LOCK:
                     asked = _NEXT.pop(job.name, job.interval_seconds)
                 if await self._wait_or_woken(min(asked, job.interval_seconds), woken):
+                    return
+                left = began + job.spacing_seconds - loop.time()
+                if left > 0 and await self._wait(left):
                     return
         finally:
             with _LOOPS_LOCK:

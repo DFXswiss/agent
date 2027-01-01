@@ -303,14 +303,18 @@ export function parseRun(value: unknown): Run | null {
   };
 }
 
-/** A page of `key` with the position of the next one (`next_before`), every item in form; out of form: null. */
-export function parsePage<T>(body: unknown, key: string, item: (value: unknown) => T | null): Paged<T> | null {
+/** A page of `key` with the position of the next one (`next_before`, an ID unless `isNext` takes another form), every
+ *  item in form; out of form: null. */
+export function parsePage<T>(
+  body: unknown,
+  key: string,
+  item: (value: unknown) => T | null,
+  isNext: (value: unknown) => value is string = isId,
+): Paged<T> | null {
   if (!isRecord(body) || !Array.isArray(body[key]) || (body[key] as unknown[]).length > PAGE_MAX) return null;
-  if (body.next_before !== null && !isId(body.next_before)) return null;
+  if (body.next_before !== null && !isNext(body.next_before)) return null;
   const items = (body[key] as unknown[]).map(item);
-  return items.every((found) => found !== null)
-    ? { items: items as T[], next: body.next_before as string | null }
-    : null;
+  return items.every((found) => found !== null) ? { items: items as T[], next: body.next_before } : null;
 }
 
 /** A figure of the rules list: a whole number from 0 to `RULE_FIGURE_MAX`. */
