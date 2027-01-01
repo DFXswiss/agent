@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.agents.store import acting_user, person_ids
+from agent_hub.agents.store import acting_user
 from agent_hub.audit.recorder import unchanged
 from agent_hub.community import crypto as community_format
 from agent_hub.community.store import (
@@ -26,15 +26,14 @@ from agent_hub.community.store import (
     Connection,
     audit,
     current_epoch,
-    figures,
     identity,
     is_holder,
     is_moderator,
     is_muted,
-    last_read,
     refusal,
     require_holder,
     require_member,
+    stored_reader,
 )
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
@@ -352,21 +351,19 @@ def state(connection: Connection, user: UUID) -> dict[str, Any]:
     if epoch is not None:
         row = connection.execute("SELECT key_check FROM hub.community_epoch WHERE epoch = %s", (epoch,)).fetchone()
         check = b64u_encode(bytes(cast(tuple[bytes], row)[0]))
-    person = person_ids(connection, user)
-    joined = last_read(connection, person) is not None  # the person's: the user or any of its agents joined
-    shown = figures(connection, person)
+    shown = stored_reader(connection, user)  # the person's: the user or any of its agents joined, posted and read
     return {
         "epoch": None if epoch is None else {"epoch": epoch, "key_check": check},
         "wrap": None if epoch is None else _own_wrap(connection, epoch, user),
         "request": _own_request(connection, user),
         "member": {
-            "joined": joined,
-            "muted": joined and is_muted(connection, user),
-            "posted": shown["posted"],
-            "last_read_seq": shown["last_read_seq"],
+            "joined": shown.joined,
+            "muted": shown.joined and is_muted(connection, user),
+            "posted": shown.posted,
+            "last_read_seq": shown.last_read_seq,
         },
         "moderator": is_moderator(connection, acting_user(connection, user)),  # an agent: its user's role
-        "unread": shown["unread"],
-        "head_seq": shown["head_seq"],
+        "unread": shown.unread,
+        "head_seq": shown.head_seq,
         "limits": dict(LIMITS),
     }
