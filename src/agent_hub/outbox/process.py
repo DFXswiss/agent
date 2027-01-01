@@ -88,16 +88,17 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
    items; refusing them would write an audit row each and keep the push from rule 2a.
-3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
-   kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
-   item: one lock statement, one read of the chain's head and one insert for all of them instead of three statements
-   per item under the lock the whole hub waits for (ADR-1191). A kept row joins an earlier append of the part on the
-   same connection, before that one's rows, so every row keeps its place in the chain. The first such row of a part
-   that does not hold the lock yet is appended alone and takes it, as before. When the database refuses a kept row as
-   data, the part runs again with savepoints (`SavepointsFirst`), where every row is appended by its own item.
 3b. **Tasks once.** The tasks of the operation steps the part applied are settled after its last item, each once
    (`ItemContext.settles`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the
    scope heads. Settled per step they were most of the statements of a part, and the whole hub waits for that lock.
+3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
+   kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
+   item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
+   instead of three statements per item under the lock the whole hub waits for (ADR-1191). A kept row joins an earlier
+   append of the part on the same connection, before that one's rows, so every row keeps its place in the chain. The
+   first such row of a part that does not hold the lock yet is appended alone and takes it, as before. When the
+   database refuses a kept row as data, the part runs again with savepoints (`SavepointsFirst`), where every row is
+   appended by its own item.
 4. **Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
    items), then one receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` = the
    last stored item, in one statement (`RECEIPTS`) - all in the same transaction.
@@ -1028,6 +1029,19 @@ def _run_items(
     return handled
 
 
+def _with_rows(push: PushContext, run: Callable[[], Handled]) -> Handled:
+    """Rule 3c: `run()`, the items of the part, with the audit rows they keep appended in one append at its end, before
+    the tasks are settled. Only a part without savepoints keeps rows. A kept row the database refuses as data ends the
+    part (`SavepointsFirst`): with savepoints every row is appended by its own item, which is then refused alone."""
+    if not push.bare:
+        return run()
+    try:
+        with held(push.connection):
+            return run()
+    except DATA_REFUSALS as error:
+        raise SavepointsFirst from error
+
+
 def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> Effects:
     """Rule 3b: the tasks of the reported operation steps settled, each once; what to send of them after the commit."""
     effects = Effects()
@@ -1143,16 +1157,10 @@ def process(
         # again `audited` may hold nothing but events by now, as another push stored the items before them: these may
         # have taken their heads already (rule 2b), behind the audit lock where they need it
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-    try:
-        # rule 3c: the audit rows the items keep are appended at the end of the block, before the tasks are settled
-        with held(connection) if bare else nullcontext():
-            handled = _run_items(
-                push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged
-            )
-    except DATA_REFUSALS as error:
-        if not bare:
-            raise
-        raise SavepointsFirst from error  # a kept row the database refuses: its item is found with savepoints
+    handled = _with_rows(
+        push,
+        lambda: _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged),
+    )
     outcome = handled.outcome
     settled = _settle(push, handled.kept)
     if handled.rejected:

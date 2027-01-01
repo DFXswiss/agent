@@ -8,6 +8,7 @@ they always were."""
 
 from __future__ import annotations
 
+import itertools
 from typing import Any
 
 import pytest
@@ -54,7 +55,7 @@ def read(outbox: Outbox, origin_seq: int, session: str) -> Any:
 def chain(outbox: Outbox) -> list[int]:
     """The items of the alerts and reads in the chain, in its order; the chain links every row to the one before."""
     rows = outbox.desk.rows("SELECT seq, prev_hash, hash, action, detail FROM hub.audit ORDER BY seq")
-    for before, after in zip(rows, rows[1:], strict=False):
+    for before, after in itertools.pairwise(rows):
         assert (after[0], after[1]) == (before[0] + 1, before[2])
     return [
         int(row[4]["value"] if row[3] == ALERT else row[4]["result_count"]) for row in rows if row[3] in (ALERT, READ)
