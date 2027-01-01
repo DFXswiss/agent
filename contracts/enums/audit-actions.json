@@ -438,6 +438,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.alerts",
+      "group": "read"
+    },
+    {
       "action": "read.platform.operations",
       "group": "read"
     },

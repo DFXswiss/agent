@@ -4417,6 +4417,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Nur die jeweils zuständigen zentralen Executor-Dienste dürfen autorisierte Schreibbefehle an GitHub senden, und sie nutzen dafür die Quellen und die zentralen Schreiboperationen der Plattform.
      Kein Client, keine Session und kein Gerät ruft die GitHub-API selbst auf.
      Der Merge-Executor sendet ausschliesslich den freigegebenen Merge-Befehl, gebunden an genau den geprüften Commit.
+     Sein einziger anderer Schreibbefehl ist der Basis-Merge ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) Abschnitt 4, #4680): Er mergt die Basis in genau den geprüften Commit eines fertigen Pull Requests, höchstens einmal je Commit und Basisstand, und bewegt keine Basis.
   8. **Erfolg nur über die Datenbank.**
      Der Merge-Executor liest nach dem Befehl nichts bei GitHub nach.
      Den Erfolg bestätigen allein die unabhängig synchronisierten Daten in der Agent-Datenbank.
@@ -4977,7 +4978,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wortlaut:** «messzeilen sind csv dateien, csv datein zählen nicht als änderung / auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
   - **Umsetzung:** [ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
-  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
+  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, dessen Stand je Umgebung `src/agent_hub/features.json` nennt (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
   Ein Head ohne jeden Check gilt nie als grün: Ready verweigert dann `no_checks`, der Hub setzt weder Ready noch merged er, und eine Person setzt Ready und merged wie bisher (#2549).
   Den Merge baut #2558 hinter demselben Schalter und nur mit `merge_executor`: der eine Merge-Executor merged solche Pull Requests nach der Regel und den Bedingungen der Kern-Repositories (`assess.assess`, mit `Conditions.self_merge` von #2550), nie in eine Release-Basis.

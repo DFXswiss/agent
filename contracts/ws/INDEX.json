@@ -91,6 +91,10 @@
           "data": "ws/sse/org.json"
         },
         {
+          "type": "platform_alerts",
+          "data": "ws/sse/platform_alerts.json"
+        },
+        {
           "type": "platform_ops_sources",
           "data": "ws/sse/platform_ops_sources.json"
         }

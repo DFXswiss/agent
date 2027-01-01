@@ -1181,6 +1181,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/platform-fleet (the charts of the whole platform's free capacity and work on `/platform/fleet` and what is free of one device and of its CPU, memory and disk on `/platform/fleet/:device`, per range; ADR-3035)
   - Command: `platform fleet-series --range --device`
   - State: done
+- Action: platform-alerts
+  - Screen: screens/platform-alerts (every alert rule of the platform with its state on `/platform/alerts`, for platform admins, role operator or inviter; ADR-4754)
+  - Command: `platform alerts`
+  - State: done
 - Action: platform-ops-sources
   - Screen: screens/platform-ops-sources (the registered hub environments and live tests with their newest results on `/platform/operations/sources`, for platform admins; ADR-4755)
   - Command: `platform source list`; `platform source add --kind --name [--origin]` and `platform source retire <id>` are commands of platform operators alone, the page has no form for them
@@ -2198,6 +2202,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: register, passkey-add, recover
 - Route: `DELETE /v1/passkeys/{credential}`
   - Actions: passkey-remove
+- Route: `GET /v1/platform/alerts`
+  - Actions: platform-alerts
 - Route: `POST /v1/platform/devices/{device}/retire`
   - Actions: platform-device-retire
 - Route: `GET /v1/platform/fleet`

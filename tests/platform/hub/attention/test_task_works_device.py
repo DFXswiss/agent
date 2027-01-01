@@ -3,7 +3,8 @@ device socket that connects, sends a heartbeat and goes away (`agent_hub.stream.
 device (`agent_hub.platform.retire`) -, in batches, with a batch that fails; the comparison of the job of the
 operations runs in every pass of `operations.expire`, corrects at most a batch per pass and logs only what it
 corrected, once and outside the audit lock; a session row keeps the stop of its last turn through a pause and a resume
-without a turn; and `GET /v1/tasks/{task}` names the continuation the runner scheduled whichever record wins."""
+without a turn; and `GET /v1/tasks/{task}` names the continuation the runner scheduled whichever record wins, and the
+refused last turn of the task's main session whatever its row names. A heartbeat announces no presence."""
 
 from __future__ import annotations
 
@@ -11,9 +12,10 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as wait_all
+from dataclasses import fields
 from datetime import datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -22,10 +24,13 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
+from agent_hub.sessions import derive
 from agent_hub.sessions import signals as session_signals
+from agent_hub.sessions import transitions as session_transitions
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, settle_all
 from agent_hub.stream import presence
+from agent_hub.tasks import read
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.attention.test_task_works import _resting_with_operation, _state
 from tests.platform.hub.conftest import HubHarness, contracts_registry
@@ -76,6 +81,21 @@ def _lagging_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
+def _corrects_and_names_both_causes(context: Any, caplog: pytest.LogCaptureFixture, tasks: list[str]) -> None:
+    """The comparison corrects `tasks` in one pass and finds nothing in the next; its one line says what is true of a
+    correction: the event path lost the task, or a heartbeat cleared the offline time of its device, for which there
+    is no event by decision."""
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+        assert operation_jobs.settle_lagging(context) == len(tasks)
+        assert operation_jobs.settle_lagging(context) == 0
+    lines = _lagging_lines(caplog)
+    assert len(lines) == 1
+    assert sorted(lines[0].split("tasks=")[1].split(":")[0].split(",")) == sorted(tasks)
+    assert "the event path lost it, or a heartbeat cleared the offline time of the device" in lines[0]
+    assert "no event by decision (ADR-4581 section 1)" in lines[0]
+
+
 def _offline_unseen(situation: Situation) -> None:
     """The device row says the device is away, and no signal reached a subscriber (the hub process ended first)."""
     device = situation.scene.device.id
@@ -85,17 +105,31 @@ def _offline_unseen(situation: Situation) -> None:
 # --- the device socket (agent_hub.stream.service) ---
 
 
-def test_the_tasks_follow_a_device_socket_that_goes_away_returns_and_sends_a_heartbeat(
-    situation: Situation, hub: HubHarness, bound: None, monkeypatch: pytest.MonkeyPatch
+def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heartbeat_announces_no_presence(
+    situation: Situation,
+    hub: HubHarness,
+    bound: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The real path of `device.presence`: the socket of the device closes, opens again and, with an offline time left
-    on the device row while its connection lives (what a connect through a hub process of an older release leaves; the
-    sweep that marks a device offline ends the row of its connection as well), sends a heartbeat. Each change reaches
-    the subscriber by its signal, and more tasks than a batch are settled in several transactions."""
+    """The real path of `device.presence`: the socket of the device closes and opens again. Each change reaches the
+    subscriber by its signal, and more tasks than a batch are settled in several transactions. A heartbeat is no such
+    change: with an offline time left on the device row while its connection lives (what a connect through a hub
+    process of an older release leaves; the sweep that marks a device offline ends the row of its connection as well)
+    it clears the time, announces no presence and moves no task; the comparison of the job follows those tasks, and
+    its log line names that case beside a loss of the event path."""
     monkeypatch.setattr(session_signals, "BATCH", BATCH)
     tasks = _resting(situation)
     assert _states(situation, tasks) == [WORKING] * TASKS
     seen = _batches(monkeypatch, session_signals)
+    announced: list[tuple[UUID, bool]] = []
+    real_announce = presence.announce_presence
+
+    def announce(device_id: UUID, online: bool) -> None:
+        announced.append((device_id, online))
+        real_announce(device_id, online)
+
+    monkeypatch.setattr(presence, "announce_presence", announce)
     device = situation.scene.device
     key = device_key(hub.keys, device, situation.desk.org)
     with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
@@ -121,27 +155,32 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_returns_and_sends_a_hea
         assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
         assert {situation.kind(task) for task in tasks} == {("working", "operation")}
         # an offline time left on the device row while its connection lives (a connect through a hub process of an
-        # older release): the heartbeat clears it and announces the device like a connect
+        # older release): the heartbeat clears it, announces no presence and moves no task
         _offline_unseen(situation)
         assert session_signals.follow_device(hub.app.state.hub, UUID(device.id)) == TASKS
         assert _states(situation, tasks) == [IDLE] * TASKS
         seen.clear()
+        announced.clear()
         second.heartbeat()
-        assert wait_for(lambda: _states(situation, tasks) == [WORKING] * TASKS)
-        notification_signals.wait()
-        assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
-        # a heartbeat that clears nothing announces no presence and settles nothing
-        seen.clear()
+        cleared = "SELECT offline_since IS NULL FROM hub.device WHERE id = %s"
+        assert wait_for(lambda: situation.desk.rows(cleared, device.id) == [(True,)])
+        # the socket handles its frames in order: once the next heartbeat is stored, the one before it is done with
         second.heartbeat({**CAPACITY, "pool_ready": 3})
         ready = "SELECT capacity ->> 'pool_ready' FROM hub.device WHERE id = %s"
         assert wait_for(lambda: situation.desk.rows(ready, device.id) == [("3",)])
         notification_signals.wait()
+        assert announced == []
         assert seen == []
-        assert operation_jobs.settle_lagging(hub.app.state.hub) == 0  # the comparison finds nothing the path lost
+        assert _states(situation, tasks) == [IDLE] * TASKS
+        # the comparison of the job follows the tasks of such a device, as before the heartbeat announced anything
+        # and one line for the pass names both causes: for this one there is no event by decision
+        _corrects_and_names_both_causes(hub.app.state.hub, caplog, tasks)
+        assert _states(situation, tasks) == [WORKING] * TASKS
 
 
-def test_a_heartbeat_says_whether_it_cleared_an_offline_time(situation: Situation) -> None:
-    """`Heartbeat.returned` is the change the socket announces: true only for the heartbeat that cleared the time."""
+def test_a_heartbeat_clears_an_offline_time_only_for_the_connection_of_the_device(situation: Situation) -> None:
+    """The heartbeat of the device's connection clears an offline time left on its row and says nothing about it: its
+    outcome names no return of the device. A heartbeat of a connection that is no longer the device's clears nothing."""
     device = UUID(situation.scene.device.id)
     now = situation.hub.clock()
     row = situation.desk.rows("SELECT hub_instance, connected_at FROM hub.device_presence WHERE device_id = %s", device)
@@ -153,27 +192,30 @@ def test_a_heartbeat_says_whether_it_cleared_an_offline_time(situation: Situatio
                 connection, device, instance=instance, connected_at=connected_at, now=now, capacity={}
             )
 
-    assert beat().returned is False
+    def outcome(found: presence.Heartbeat) -> tuple[bool, bool]:
+        return found.current, found.revoked
+
+    assert [field.name for field in fields(presence.Heartbeat)] == ["current", "revoked", "capacity_changed"]
+    assert outcome(beat()) == (True, False)
     _offline_unseen(situation)
-    found = beat()
-    assert (found.current, found.returned) == (True, True)
+    assert outcome(beat()) == (True, False)
     assert situation.desk.rows("SELECT offline_since FROM hub.device WHERE id = %s", device) == [(None,)]
-    assert beat().returned is False
-    # a heartbeat of a connection that is no longer the device's clears nothing and announces nothing
+    assert outcome(beat()) == (True, False)
+    # a heartbeat of a connection that is no longer the device's clears nothing
     _offline_unseen(situation)
     with situation.hub.pool.connection() as connection, connection.transaction():
         stale = presence.heartbeat(
             connection, device, instance="another", connected_at=connected_at, now=now, capacity={}
         )
-    assert (stale.current, stale.returned) == (False, False)
+    assert stale == presence.Heartbeat(current=False)
     assert situation.desk.rows("SELECT offline_since IS NULL FROM hub.device WHERE id = %s", device) == [(False,)]
 
 
-def test_a_heartbeat_of_a_device_that_may_no_longer_be_used_clears_no_offline_time_and_announces_no_return(
+def test_a_heartbeat_of_a_device_that_may_no_longer_be_used_clears_no_offline_time_and_announces_no_presence(
     situation: Situation, hub: HubHarness, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A device removed while its socket lives, with an offline time on its row: its heartbeat says `revoked`, never
-    `returned`, leaves the offline time and ends the socket, and no `device.presence` says the device is back."""
+    """A device removed while its socket lives, with an offline time on its row: its heartbeat says `revoked`, leaves
+    the offline time and ends the socket, and no `device.presence` says the device is online."""
     device = situation.scene.device
     beats: list[presence.Heartbeat] = []
     announced: list[tuple[UUID, bool]] = []
@@ -200,7 +242,7 @@ def test_a_heartbeat_of_a_device_that_may_no_longer_be_used_clears_no_offline_ti
         # the hub ends the socket after it handled the heartbeat, whatever it announced by then
         assert socket.close_code() is not None
         notification_signals.wait()
-    assert [(found.current, found.revoked, found.returned) for found in beats] == [(False, True, False)]
+    assert beats == [presence.Heartbeat(current=False, revoked=True)]
     assert (UUID(device.id), True) not in announced
     assert situation.desk.rows("SELECT offline_since IS NULL FROM hub.device WHERE id = %s", device.id) == [(False,)]
 
@@ -583,3 +625,124 @@ def test_the_continuation_is_the_earliest_of_the_live_sessions(situation: Situat
     situation.step(child, "stopped")
     situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", sooner, child)
     assert _get(situation, task)["retry_at"] == format_time(later)
+
+
+# --- `main_stop` of GET /v1/tasks/{task} (agent_hub.tasks.read, agent_hub.sessions.derive.main_stop_sql) ---
+
+CYCLES = 35
+"""Pauses and resumes without a turn: 105 transitions, more than the 100 the hub serves of a session."""
+
+
+def _cycle(situation: Situation, session: str, count: int = CYCLES) -> None:
+    for _ in range(count):
+        situation.step(session, "suspended")
+        situation.step(session, "resuming")
+        situation.step(session, "idle")
+
+
+def _main(situation: Situation, task: str) -> tuple[str | None, tuple[str, str | None], list[dict[str, Any]]]:
+    """`main_stop` of the task answer, and the state and reason of the row and the served transitions of its one
+    session."""
+    body = _get(situation, task)
+    (item,) = body["sessions"]
+    return body["main_stop"], (item["session"]["state"], item["session"]["state_reason"]), item["transitions"]
+
+
+def test_the_statement_of_the_stop_reads_the_session_as_the_write_of_its_row_does() -> None:
+    """`main_stop` and the reason a session row keeps are one rule, written once for each of the two statements."""
+    assert derive.held_stop_sql("s.id") == session_transitions._STOP_HELD
+    assert derive.MAIN_STOP_STATES == session_transitions._STOP_KEPT
+
+
+def test_the_task_names_the_refused_last_turn_of_its_main_session_behind_a_pause_with_a_reason_of_its_own(
+    situation: Situation,
+) -> None:
+    """The main session's turn is refused, the session is suspended and resumed 35 times without a turn and then
+    suspended for model quota: its row names the pause, the served transitions no longer hold the refusal, and the
+    task answer still says that the last turn of the main session was refused, with its class. A resume with a wake
+    reason changes nothing; the next turn ends it."""
+    task, session = situation.working()
+    assert _main(situation, task)[:2] == (None, ("working", None))
+    situation.hub.clock.advance(60)
+    situation.step(session, "idle", "model_rate_limit")
+    assert _main(situation, task)[:2] == ("model_rate_limit", ("idle", "model_rate_limit"))
+    _cycle(situation, session)
+    situation.step(session, "suspended", "model_quota_exhausted")
+    stop, row, served = _main(situation, task)
+    assert row == ("suspended", "model_quota_exhausted")
+    assert len(served) == 100
+    assert not [move for move in served if move["reason"] in derive.MODEL_STOP_REASONS]
+    assert stop == "model_rate_limit"
+    assert _state(situation, task) == ("idle", "model_rate_limit")
+    # a pause for credit or the cost bound, and a resume with a wake reason, name their reason on the row as well
+    situation.step(session, "resuming", "platform_wake")
+    assert _main(situation, task)[:2] == ("model_rate_limit", ("resuming", "platform_wake"))
+    for pause in ("credit_exhausted", "budget_exceeded"):
+        situation.step(session, "suspended", pause)
+        assert _main(situation, task)[:2] == ("model_rate_limit", ("suspended", pause))
+        situation.step(session, "resuming", "terminal_wake")
+        assert _main(situation, task)[:2] == ("model_rate_limit", ("resuming", "terminal_wake"))
+    situation.step(session, "idle")
+    assert _main(situation, task)[:2] == ("model_rate_limit", ("idle", "model_rate_limit"))
+    # a newer refusal replaces the older one, and the turn that works ends it
+    situation.step(session, "working")
+    assert _main(situation, task)[:2] == (None, ("working", None))
+    situation.step(session, "idle", "model_overloaded")
+    assert _main(situation, task)[0] == "model_overloaded"
+    situation.step(session, "working")
+    situation.step(session, "idle")
+    assert _main(situation, task)[:2] == (None, ("idle", None))
+
+
+def test_the_task_names_no_refusal_of_a_main_session_whose_later_turn_worked(situation: Situation) -> None:
+    """A refusal, then a turn that worked and ended normally, then the same pauses and the quota pause: the newest
+    `working` transition decides over the whole history, so the task answer names no refused last turn."""
+    task, session = situation.working()
+    situation.hub.clock.advance(60)
+    situation.step(session, "idle", "model_rate_limit")
+    _cycle(situation, session, 2)
+    situation.step(session, "working")
+    situation.step(session, "idle")
+    _cycle(situation, session)
+    situation.step(session, "suspended", "model_quota_exhausted")
+    stop, row, served = _main(situation, task)
+    assert row == ("suspended", "model_quota_exhausted")
+    assert len(served) == 100
+    assert not [move for move in served if move["state"] == "working"]  # the turn that worked is cut off as well
+    assert stop is None
+    assert _state(situation, task) == ("idle", None)
+
+
+def test_the_stop_of_a_subagent_and_an_ended_main_session_are_no_refused_last_turn_of_the_main_session(
+    situation: Situation,
+) -> None:
+    """`main_stop` is the main session's alone: a task that carries the stop of a subagent names none while its main
+    session ended its own turn normally. A main session that ends has no last turn anybody waits for."""
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="helper")
+    child = answer["child_session_id"]
+    situation.scene.sessions[child] = (task, situation.desk.wg)
+    situation.ops.finish(operation)
+    situation.step(child, "working")
+    situation.step(session, "idle")
+    situation.step(child, "idle", "model_overloaded")
+    body = _get(situation, task)
+    assert (body["task"]["state"], body["task"]["state_reason"]) == ("idle", "model_overloaded")
+    assert body["main_stop"] is None
+    # the main session's own refusal is named, and its end takes it away
+    situation.step(session, "working")
+    situation.step(session, "idle", "model_billing_error")
+    assert _get(situation, task)["main_stop"] == "model_billing_error"
+    situation.step(session, "stopping")
+    assert _get(situation, task)["main_stop"] is None
+    situation.step(session, "stopped")
+    assert _get(situation, task)["main_stop"] is None
+
+
+def test_the_statement_of_the_stop_answers_one_row_also_without_a_session(situation: Situation) -> None:
+    """The statement is an aggregate: a task without a session, here an ID no task has, gives both values as null."""
+    with situation.hub.pool.connection() as connection:
+        found = connection.execute(read.STOP_SQL, (situation.hub.clock(), uuid4(), uuid4())).fetchall()
+        assert found == [(None, None)]
+        assert read.stop_facts(connection, uuid4(), situation.hub.clock()) == {"retry_at": None, "main_stop": None}

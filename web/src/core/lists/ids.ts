@@ -42,6 +42,8 @@ export const LIST_IDS = [
   'platform.fleet',
   // every device with central work starts (WORK-DISK, the sub-page of the section "Scheduling")
   'platform.fleet.work-starts',
+  // every alert rule of the platform with its state (ADR-4754, platform admins only)
+  'platform.alerts',
   // every item of the operations page (ADR-4753; the hub answers at most 500)
   'platform-operations',
   // every result of every operations source, a hub environment or the live tests (ADR-4755, at most 20 sources)

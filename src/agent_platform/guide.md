@@ -1296,6 +1296,8 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `diagnose --task` names both under the same words.
 - `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
 - It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).
+- Whether the refused turn was the main session's own, so that no final message of it is waited for, is the hub's answer (`main_stop` of the task), read over the session's whole history; after a refused turn of a subagent alone the final message of the main turn is waited for as usual.
+- Only against a hub before that answer `task wait` reads the main session's row and its newest 100 transitions instead, and may then wait up to 300 seconds for a final message and answer `timed_out` true.
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
@@ -2877,6 +2879,7 @@ agent-platform platform settings                                 # switches, org
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
+agent-platform platform alerts                                   # every alert rule with its state (platform admins)
 agent-platform platform operations [--order kind]                # the state of every item in operation (platform admins)
 agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
@@ -2951,6 +2954,9 @@ It also names the hub time the answer was built for (`built_at`) and whether it 
 `platform operations` (ADR-4753) gives the state of every item in operation as the hub stored it: per item its `kind`, `name`, `state`, `colour` (`green`, `yellow`, `red`, `grey`), `measured_at` and `stale_at`, the worst first or with `--order kind` by kind, and in `summary` the number of items per colour (null while the hub holds no current count).
 An item whose measurement is missing or too old is `grey`, never `green`; its `state` is then the last known one.
 A registered operations source (`hub_env`, `live_tests`) is one item with the state of its worst result, which `value.result` names; `platform source list` gives every result.
+`platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.
+A rule with `no_data` names its `reason`, and a row with `stale: true` was not evaluated again in time: its state no longer counts, also an `ok`.
+The hub only shows these states and sends no message about them.
 
 Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.

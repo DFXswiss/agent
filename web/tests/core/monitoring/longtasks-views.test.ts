@@ -62,6 +62,7 @@ describe('viewOf', () => {
     ['/platform/fleet', '', 'platform-fleet'],
     ['/platform/fleet/all', '?online=offline', 'platform-fleet'],
     ['/platform/fleet/01930014-0000-7000-8000-000000000014', '?broken=1', 'platform-fleet'],
+    ['/platform/alerts', '?state=firing', 'platform-alerts'],
     ['/o/org-1', '', 'home'],
     ['/o/org-1/', '', 'home'],
     ['/o/org-1/tasks', '', 'tasks.overview'],
