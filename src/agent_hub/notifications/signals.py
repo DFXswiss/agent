@@ -28,8 +28,9 @@ Rows are written in their own transaction, frames and hints are published after 
 
 The model access decisions made again (`agent_hub.models.pending`) have a thread of their own (`LANES`, `DECISIONS`), so
 many of them hold up no notification. The first decision of a subagent is on neither thread (#4724). The work of one
-lane runs in the order it was queued; two lanes do not wait for each other. What has to come after all of it is queued
-with `queue_last`, once however often it is asked for.
+lane runs in the order it was queued; two lanes do not wait for each other. What has to come after the work that waits
+now, with what that work still queues to go on, is queued with `queue_last`: once for all that ask meanwhile, and never
+put off by work that arrives later.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from threading import local as thread_state
 from typing import Any
 from uuid import UUID
 
@@ -57,13 +60,33 @@ _decisions = ThreadPoolExecutor(max_workers=1, thread_name_prefix=DECISIONS)
 LANES: Mapping[str, ThreadPoolExecutor] = {NOTIFICATIONS: _notifier, DECISIONS: _decisions}
 """One thread per lane (module docstring), for the life of the process."""
 Work = Callable[[Any], None]
+LAPS_MAX = 5
+"""How often a piece of `queue_last` goes once more behind what waits, because work of its lane that had begun queued a
+further piece to go on. Then it runs, and once more after that piece: a drain that always goes on never holds it off."""
+
+
+@dataclass
+class _Last:
+    """A piece of `queue_last` that has not begun."""
+
+    behind: int
+    """The newest piece of `queue` of the lane when it was asked for last: a run before that one began is not enough."""
+    laps: int = 0
+
+
 _lock = threading.Lock()
-"""Guards what is queued: `_pending`, `_waiting` and `_last`."""
+"""Guards what is queued: `_pending`, `_queued`, `_begun`, `_further` and `_last`."""
 _pending: list[Future[None]] = []
-_waiting: dict[str, int] = dict.fromkeys(LANES, 0)
-"""Per lane the pieces of `queue` that have not begun."""
-_last: set[tuple[str, Work]] = set()
-"""The pieces of `queue_last` that have not begun."""
+_queued: dict[str, int] = dict.fromkeys(LANES, 0)
+"""Per lane how many pieces of `queue` there were: the number of the newest one."""
+_begun: dict[str, int] = dict.fromkeys(LANES, 0)
+"""Per lane how many of them began, always in their order: the number of the newest one that did."""
+_further: dict[str, int] = dict.fromkeys(LANES, 0)
+"""Per lane the number of the newest piece that a piece of the same lane queued while it ran, to go on."""
+_last: dict[tuple[str, Work], _Last] = {}
+"""The pieces of `queue_last` that have not begun, each of them queued exactly once."""
+_running = thread_state()
+"""`lane`: the lane whose piece of `queue` this thread runs."""
 
 
 def bind(context: Any) -> None:
@@ -91,17 +114,28 @@ def _submit(lane: str, step: Callable[[str, Work], None], work: Work) -> None:
 
 def _run_next(lane: str, work: Work) -> None:
     with _lock:
-        _waiting[lane] -= 1
-    run(work)
+        _begun[lane] += 1
+    _running.lane = lane
+    try:
+        run(work)
+    finally:
+        _running.lane = None
 
 
 def _run_last(lane: str, work: Work) -> None:
-    """A piece of `queue_last`: behind the lane's other work once more while any waits, else now."""
+    """A piece of `queue_last` at its turn: everything that waited when it was queued has ended, for the lane has one
+    thread. Once more behind what waits now while that work goes on (`LAPS_MAX`), else now. When a piece it has to
+    follow still waits then, it is queued again and runs a second time after that one."""
     with _lock:
-        if _waiting[lane]:
+        last, begun = _last.pop((lane, work)), _begun[lane]
+        goes_on = _further[lane] > begun
+        if goes_on and last.laps < LAPS_MAX:
+            _last[lane, work] = _Last(last.behind, last.laps + 1)
             _submit(lane, _run_last, work)
             return
-        _last.discard((lane, work))
+        if goes_on or last.behind > begun:
+            _last[lane, work] = _Last(last.behind)
+            _submit(lane, _run_last, work)
     run(work)
 
 
@@ -110,7 +144,9 @@ def _queue(work: Work, lane: str = NOTIFICATIONS) -> bool:
         return False
     with _lock:
         _submit(lane, _run_next, work)
-        _waiting[lane] += 1
+        _queued[lane] += 1
+        if getattr(_running, "lane", None) == lane:
+            _further[lane] = _queued[lane]
     return True
 
 
@@ -123,16 +159,20 @@ def queue(work: Work, lane: str = NOTIFICATIONS) -> bool:
 
 
 def queue_last(work: Work, lane: str = NOTIFICATIONS) -> bool:
-    """Queue `work` behind everything of the lane, also behind what is queued before its turn comes, so a drain that
-    goes on in several pieces ends first. It is queued once at a time: a call while the same function still waits for
-    its turn adds nothing, one after it began queues it again. Work that never ends would hold it off for good, so a
-    job of the caller is its safety net. False as `queue`."""
+    """Queue `work` behind everything that waits on the lane now. What arrives later never puts it off; only a drain
+    that goes on in several pieces ends first, for at most `LAPS_MAX` rounds of the lane. It waits once at a time: of
+    the calls while the same function waits for its turn, one more run follows for all that came behind further work,
+    and a call after it began queues it again. So a run always begins after the work that waited at a call. False as
+    `queue`."""
     if _context.get("hub") is None:
         return False
     with _lock:
-        if (lane, work) not in _last:
+        waiting = _last.get((lane, work))
+        if waiting is None:
             _submit(lane, _run_last, work)
-            _last.add((lane, work))
+            _last[lane, work] = _Last(_queued[lane])
+        else:
+            waiting.behind = _queued[lane]
     return True
 
 

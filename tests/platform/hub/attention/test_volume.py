@@ -88,7 +88,7 @@ WHERE s.org_id = %(org)s AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.depth = 0 AND 
 _PROOFS = """
 UPDATE hub.session s SET checked_turn_seq = CASE WHEN k.found NOT IN ('end_unchecked', 'ended_early') THEN 2 END,
   rest_seq = CASE WHEN k.found <> 'files_unknown' THEN 2 END, rest_terminal = false, rest_at = s.created_at,
-  rest_workspace = CASE k.found WHEN 'files_unsaved' THEN 'git_unsaved' ELSE 'git' END
+  rest_attaches = 0, rest_workspace = CASE k.found WHEN 'files_unsaved' THEN 'git_unsaved' ELSE 'git' END
 FROM unnest(%(tasks)s::uuid[], %(found)s::text[]) AS k(task_id, found) WHERE s.task_id = k.task_id AND s.depth = 0
 """
 """What the device reported of the rest of each rested task (ADR-4681 sections 7 and 8)."""

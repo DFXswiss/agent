@@ -433,6 +433,10 @@ def _scoped(
     return overview.scope(connection, org_id, user, wg, person)
 
 
+SHOW_COUNTS = ("uncounted",)
+"""The query `show` of `open-counts`: which repositories the answer names instead of all of them."""
+
+
 @router.get(
     "/v1/orgs/{org}/pulls/open-counts",
     auth="browser",
@@ -450,18 +454,22 @@ async def get_open_counts(
     age: str | None = None,
     limit: str | None = None,
     form: str | None = None,
+    show: str | None = None,
 ) -> dict[str, Any]:
+    """`show=uncounted` answers only the repositories without a current count (`overview.counts`,
+    contracts/changes/PULLS-UNCOUNTED-REPOS.md); any other value is `400 request_invalid` at `/show`."""
     group, older = _id("wg", wg), _age(age)
     who = _who(person, form, group)
     wanted = None if who is not None else _id("person", person)
     _person_form(form, who is not None or wanted is not None)
     size = _limit(limit, overview.MAX_REPOS)
+    only = _choice("show", show, SHOW_COUNTS) is not None
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = _scoped(connection, org_id, user, who=who, wg=group, person=wanted)
         admin = rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
         reader = overview.reader(connection, org_id, user) if scope == shown.WHOLE else None
-        return overview.counts(connection, org_id, scope, older, limit=size, names=admin, reader=reader)
+        return overview.counts(connection, org_id, scope, older, limit=size, names=admin, reader=reader, uncounted=only)
 
     # one state of the database for every statement: the figures, the rows and the setting are of the same moment
     return await _read(context, principal, org, "open_counts", work, one_state=True)

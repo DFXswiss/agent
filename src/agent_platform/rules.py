@@ -32,7 +32,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from agent_platform import claude
+from agent_platform import claude, refusals
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import closed_code, put_record, read_record, valid_body
@@ -107,7 +107,13 @@ def set_rules(account: Account, environ: Mapping[str, str], text: str) -> dict[s
 
 
 def clear(account: Account, environ: Mapping[str, str]) -> dict[str, Any]:
-    credentials_delete(account, KIND)
+    """Delete the stored rules, then the local file, which goes as well when the hub holds no rules any more."""
+    try:
+        credentials_delete(account, KIND)
+    except PlatformError as error:
+        if error.code != "not_found":
+            raise
+        refusals.settled(error)  # there are no rules to delete, which is what was asked for
     return {"deleted": True, "local": write_local(environ, None)}
 
 

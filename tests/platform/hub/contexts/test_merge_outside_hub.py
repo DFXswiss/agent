@@ -230,6 +230,141 @@ def test_a_head_without_any_check_is_never_asked_and_keeps_no_checks(ops: Ops) -
     assert merged(ops) == {}
 
 
+class Answers:
+    """The reader's client (`GitHubApp.graphql`), answering `data`."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+
+    async def graphql(self, _query: str, _variables: dict[str, Any]) -> SimpleNamespace:
+        return SimpleNamespace(data=self.data)
+
+
+def reads(ops: Ops, checks: str | None, *, switches: Any = ON, **pull: Any) -> None:
+    """The next read of the hub as a pass of the reader makes it: GitHub names `checks` at the head (None: no check),
+    with `pull` of the pull request changed. No build."""
+    ops.hub.clock.advance(2 * outside_read.QUIET_SECONDS)
+    rollup = None if checks is None else {"state": checks}
+    named = {"isDraft": False, "baseRefName": BASE, "headRefName": "feature/outside", "isCrossRepository": False}
+    commits = {"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": rollup}}]}
+    data = {
+        "repository": {
+            "guard": None,
+            "defaultBranchRef": {"name": BASE},
+            "pullRequest": {**ANSWER["repository"]["pullRequest"], **named, "commits": commits, **pull},
+        }
+    }
+    call = outside_read.read_due(
+        context(ops, switches),
+        Answers(data),
+        Installation(ops.desk.org),
+        outside_read.Budget(),
+        after=outside_merge.unchecked,
+    )
+    assert asyncio.run(call) == int(switches is not HUB_OFF)
+
+
+def test_the_read_says_that_a_finished_head_without_any_check_is_not_merged(
+    ops: Ops, builder: list[Any], frames_sent: list[str]
+) -> None:
+    """Review 2 of #4766: only green checks start a build, so without one nothing ever named the reason. No build is
+    seeded here: the read alone holds the head, once, tells the open page and asks nothing."""
+    kept(ops)
+    reads(ops, None)
+    assert shown(ops) == ("no_checks", "hub")
+    assert frames_sent == [str(ops.desk.org)]
+    assert build(ops) == 0
+    assert merged(ops) == {}
+    reads(ops, None)
+    assert (shown(ops), frames_sent) == (("no_checks", "hub"), [str(ops.desk.org)])
+    assert holds_audited(ops) == [("no_checks", "hub")]
+    assert asked(ops) == []
+
+
+@pytest.mark.parametrize("checks", ["PENDING", "FAILURE", "SUCCESS"])
+def test_the_hold_without_checks_ends_with_the_read_that_finds_one(ops: Ops, builder: list[Any], checks: str) -> None:
+    kept(ops)
+    reads(ops, None)
+    reads(ops, checks)
+    assert shown(ops) is None
+    assert builds(ops) == [(None, None, None, False)]
+    assert merged(ops) == {}  # nothing is asked without a build
+    reads(ops, "SUCCESS")
+    assert build(ops) == 1
+    assert merged(ops) == {"asked": 1}
+
+
+@pytest.mark.parametrize(
+    ("change", "who"),
+    [
+        ({"isCrossRepository": True}, "person"),
+        ({"baseRefName": "main"}, "person"),
+        ({"baseRefName": "feature/other"}, "person"),
+        ({"headRefName": "staging"}, "person"),
+        ({"headRefName": "feature/other"}, "hub"),
+    ],
+    ids=["fork", "release-base", "other-base", "path", "feature"],
+)
+def test_who_merges_a_head_without_checks_comes_from_the_read(ops: Ops, change: dict[str, Any], who: str) -> None:
+    kept(ops)
+    reads(ops, None, **change)
+    assert shown(ops) == ("no_checks", who)
+
+
+def test_an_off_leaves_a_head_without_checks_to_a_person(ops: Ops) -> None:
+    kept(ops)
+    set_to(ops, created_link(ops), "off")
+    reads(ops, None)
+    assert shown(ops) == ("no_checks", "person")
+    person_sets(ops, created_link(ops), "inherit")
+    assert shown(ops) == ("no_checks", "hub")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"isDraft": True}, {"mergeable": "CONFLICTING"}, {"state": "CLOSED"}, {"baseRefName": "a b"}],
+    ids=["draft", "conflict", "closed", "unread-base"],
+)
+def test_a_head_that_lacks_more_than_a_check_is_not_held_for_it(ops: Ops, change: dict[str, Any]) -> None:
+    kept(ops)
+    reads(ops, None, **change)
+    assert builds(ops) == [(None, None, None, False)]
+    reads(ops, None)
+    assert shown(ops) == ("no_checks", "hub")
+    reads(ops, None, **change)
+    assert shown(ops) is None
+
+
+def test_a_head_without_checks_waits_for_its_reviews_first(ops: Ops) -> None:
+    kept(ops, review2=False)
+    reads(ops, None)
+    assert shown(ops) is None
+
+
+def test_a_mergeability_github_still_computes_ends_no_hold(ops: Ops) -> None:
+    """Else each such read would end the hold and the next one audit it again."""
+    kept(ops)
+    for mergeable in ("MERGEABLE", "UNKNOWN", "MERGEABLE"):
+        reads(ops, None, mergeable=mergeable)
+        assert shown(ops) == ("no_checks", "hub")
+    assert holds_audited(ops) == [("no_checks", "hub")]
+
+
+def test_a_retargeted_head_without_checks_keeps_its_hold_at_the_new_base(ops: Ops) -> None:
+    kept(ops)
+    reads(ops, None)
+    reads(ops, None, baseRefName="main")
+    assert shown(ops) == ("no_checks", "person")
+    assert builds(ops) == [(HEAD, "main", "held:no_checks", True)]
+
+
+@pytest.mark.parametrize("switches", [HUB_OFF, EXECUTOR_OFF], ids=["hub-off", "executor-off"])
+def test_with_a_switch_off_no_read_holds_a_head_without_checks(ops: Ops, switches: Any) -> None:
+    kept(ops)
+    reads(ops, None, switches=switches)
+    assert builds(ops) == [(None, None, None, False)]
+
+
 @pytest.mark.parametrize(
     ("facts", "review2", "base", "reason"),
     [

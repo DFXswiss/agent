@@ -156,6 +156,7 @@ AUTO_MERGE_REASONS = (
     "approvals",
     "named_checks",
     "quiet_time",
+    "files_unread",
     "heavy_rows",
     "summary_missing",
     "ready_writer_unavailable",
@@ -212,6 +213,7 @@ AUTO_MERGE_NEXT = {
     "merge_method": (
         "a person allows a merge commit or a squash on the base in GitHub's settings, or the hub reads them again"
     ),
+    "files_unread": "the hub reads the changed files again; the task splits a pull request of 3,000 files or more",
     "heavy_rows": "the task enters the results of the heavy test runs",
     "summary_missing": "the task adds the summary to the text",
     "ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",
