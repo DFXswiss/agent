@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any, LiteralString
+from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -46,8 +46,8 @@ it."""
 _FOLLOWED = "r.unlisted_at IS NULL AND b.unlisted_at IS NULL AND b.head_sha IS NOT NULL AND " + IN_EFFECT
 FOLLOWED = (
     "SELECT b.id, b.org_id, b.repo_id, b.name, b.head_sha, b.light_state, h.seen_at, h.green_at, h.kinds, h.unsure,"
-    " r.github_id, lower(split_part(r.full_name, '/', 1)), u.id IS NOT NULL, u.tests_check, u.times_check,"
-    " u.list_branches, u.carriers, u.stuck_minutes, u.ignored_checks, u.lists_after_checks"
+    " h.green_kinds, r.github_id, lower(split_part(r.full_name, '/', 1)), u.id IS NOT NULL, u.tests_check,"
+    " u.times_check, u.list_branches, u.carriers, u.stuck_minutes, u.ignored_checks, u.lists_after_checks"
     " FROM hub.core_repo r JOIN hub.core_branch b ON b.repo_id = r.id"
     " LEFT JOIN hub.core_branch_head h ON h.branch_id = b.id AND h.head_sha = b.head_sha"
     " LEFT JOIN LATERAL (SELECT q.* FROM hub.core_branch_rule q WHERE q.repo = lower(r.full_name)"
@@ -281,8 +281,9 @@ def block(connection: Any, repo: UUID) -> UUID | None:
 @dataclass(frozen=True)
 class Standing:
     """One followed branch as it is stored: its head with that head's last verdict (`seen` false while the head has no
-    row), its last state, its open red phase, and the facts `rules.decide` judges. `came` holds the origin of each open
-    cause the hub did not know completely, looked up again."""
+    row) and the kinds of cause its green verdicts proved it free of (`proven`), its last state, its open red phase, and
+    the facts `rules.decide` judges. `came` holds the origin of each open cause the hub did not know completely, looked
+    up again."""
 
     id: UUID
     org_id: UUID
@@ -290,7 +291,7 @@ class Standing:
     head: str
     state: str | None
     seen: bool
-    green: bool
+    proven: frozenset[str]
     kinds: tuple[str, ...] | None
     unsure: frozenset[str]
     red: Episode | None
@@ -355,8 +356,8 @@ def standings(
     checks: dict[UUID, list[rules.Check]] = {}
     for row in connection.execute(CHECKS, (ids, list(ROLLUP_KINDS))).fetchall():
         checks.setdefault(row[0], []).append(rules.Check(*row[1:]))
-    rule = {row[0]: _rule(row[12:]) for row in rows}
-    params = {"ids": ids, "githubs": [row[10] for row in rows], "owners": [row[11] for row in rows]}
+    rule = {row[0]: _rule(row[13:]) for row in rows}
+    params = {"ids": ids, "githubs": [row[11] for row in rows], "owners": [row[12] for row in rows]}
     running: dict[UUID, list[datetime]] = {}
     ended: set[UUID] = set()
     for found, workflow, done, began in connection.execute(RUNS, params | {"heads": [r[4] for r in rows]}).fetchall():
@@ -387,7 +388,7 @@ def standings(
         )
         came = {} if red is None else _again(connection, red, facts)
         kinds = None if row[8] is None else tuple(row[8])
-        stand = (row[6] is not None, row[7] is not None, kinds, frozenset(row[9] or ()))
+        stand = (row[6] is not None, frozenset(row[10] or ()), kinds, frozenset(row[9] or ()))
         result.append(Standing(key, row[1], row[2], row[4], row[5], *stand, red, facts, came))
     return result
 
@@ -473,6 +474,11 @@ def _after(one: Standing, red: Episode, verdict: rules.Verdict) -> list[tuple[Ca
     return [(cause, _goes_on(one, cause, left[cause.kind])) for cause in red.causes if cause.kind in left]
 
 
+def _proves(verdict: rules.Verdict) -> frozenset[str]:
+    """The kinds of cause `verdict` proves its head free of for good: those a green one does not leave open."""
+    return frozenset(rules.KINDS) - verdict.unsure if verdict.state == rules.GREEN else frozenset()
+
+
 def news(one: Standing, verdict: rules.Verdict | rules.Wait) -> bool:
     """Whether `step` would write something: only then does the job lock the branch."""
     if not one.seen:
@@ -482,7 +488,7 @@ def news(one: Standing, verdict: rules.Verdict | rules.Wait) -> bool:
     green = verdict.state == rules.GREEN
     if (one.state, one.kinds, one.unsure) != (verdict.state, tuple(verdict.kinds), verdict.unsure):
         return True
-    if (green and not one.green) or (one.red is None) != green:
+    if not _proves(verdict) <= one.proven or (one.red is None) != green:
         return True
     if one.red is None:
         return False
@@ -495,19 +501,26 @@ def news(one: Standing, verdict: rules.Verdict | rules.Wait) -> bool:
     )
 
 
-def by_time(one: Standing, verdict: rules.Verdict) -> bool:
-    """Whether time alone brought what is new in `verdict`, so that no event could have announced it: a row of a list
-    expired on a head that had its verdict, or a run stayed open too long. The job's sweep finds these."""
-    begun = {cause.kind for cause in verdict.causes} - verdict.on
-    if any(held.kind in begun for held in one.facts.held):
-        return False  # a new defect in the place of an old one: a check or a list brought it
+def by_time(one: Standing, verdict: rules.Verdict, since: datetime, now: datetime) -> bool:
+    """Whether time alone brought what is new in `verdict` at `now`, so that no event could have announced it: a run
+    stayed open too long, or a row of a list expired on a head that had its verdict. The job's sweep finds these. Only
+    what a clock shows counts so: a row that expired since the last sweep, at `since`, and without which there would be
+    nothing new. Everything else - a check, a list, a commit, a pull request named late - an event brought."""
     held = {(held.kind, held.reason) for held in one.facts.held}
-    said = {(cause.kind, cause.reason) for cause in verdict.causes}
-    came, gone = said - held, held - said - {(held.kind, held.reason) for held in verdict.kept}
-    reasons = {reason for _kind, reason in came}
-    if rules.UNFINISHED in reasons:
+    stuck = [cause for cause in verdict.causes if cause.reason == rules.UNFINISHED]
+    if stuck and (one.kinds is None or any((cause.kind, cause.reason) not in held for cause in stuck)):
         return True
-    return one.kinds is not None and not gone and reasons <= {rules.ROW_EXPIRED}
+    if one.kinds is None:
+        return False
+    stored = {(row["list"], row["entry"]) for cause in (one.red.causes if one.red else ()) for row in cause.entries}
+    left = [
+        entry
+        for entry in one.facts.entries
+        if entry.expired_at is None or entry.expired_at < since or entry.key in stored
+    ]
+    if len(left) == len(one.facts.entries):
+        return False
+    return not news(one, rules.decide(replace(one.facts, entries=left), now))
 
 
 def _words(causes: Sequence[Cause] | Sequence[rules.Cause | rules.Held]) -> str:
@@ -714,13 +727,15 @@ def step(connection: Any, branch_id: UUID, now: datetime) -> UUID | None:
     green = verdict.state == rules.GREEN
     connection.execute(
         "UPDATE hub.core_branch_head SET kinds = %(kinds)s, unsure = %(unsure)s, green_at = CASE WHEN %(green)s"
-        " THEN COALESCE(green_at, %(now)s) ELSE green_at END WHERE branch_id = %(branch)s AND head_sha = %(head)s"
+        " THEN COALESCE(green_at, %(now)s) ELSE green_at END, green_kinds = COALESCE(%(proven)s::text[], green_kinds)"
+        " WHERE branch_id = %(branch)s AND head_sha = %(head)s"
         " AND (kinds IS DISTINCT FROM %(kinds)s::text[] OR unsure IS DISTINCT FROM %(unsure)s::text[]"
-        " OR (%(green)s AND green_at IS NULL))",
+        " OR green_kinds IS DISTINCT FROM COALESCE(%(proven)s::text[], green_kinds))",
         {
             "kinds": verdict.kinds,
             "unsure": sorted(verdict.unsure),
             "green": green,
+            "proven": sorted(one.proven | _proves(verdict)) if green else None,
             "now": now,
             "branch": one.id,
             "head": one.head,
@@ -744,21 +759,38 @@ def step(connection: Any, branch_id: UUID, now: datetime) -> UUID | None:
     return one.org_id if changed else None
 
 
-def close_unlisted(connection: Any, now: datetime) -> set[UUID]:
-    """End the red phases of the branches the hub no longer follows and forget their state: nothing says any more
-    whether they are red. The organizations of those."""
-    rows = connection.execute(
-        "SELECT b.id FROM hub.core_branch b JOIN hub.core_repo r ON r.id = b.repo_id WHERE b.light_state IS NOT NULL"
-        " AND NOT (" + _FOLLOWED + ") FOR NO KEY UPDATE OF b SKIP LOCKED"
-    ).fetchall()
-    orgs: set[UUID] = set()
+class Unlisted(NamedTuple):
+    """A branch the hub no longer follows, whose state it forgot; `red`: a red phase ended with it."""
+
+    id: UUID
+    org_id: UUID
+    repo_id: UUID
+    head: str | None
+    red: bool
+
+
+UNLISTED: LiteralString = (
+    "SELECT b.id, b.org_id, b.repo_id, b.head_sha FROM hub.core_branch b JOIN hub.core_repo r ON r.id = b.repo_id"
+    " WHERE b.light_state IS NOT NULL AND (%(repos)s::uuid[] IS NULL OR r.id = ANY(%(repos)s::uuid[]))"
+    " AND NOT (" + _FOLLOWED + ") FOR NO KEY UPDATE OF b SKIP LOCKED"
+)
+
+
+def close_unlisted(connection: Any, now: datetime, repos: Sequence[UUID] | None = None) -> list[Unlisted]:
+    """End the red phases of the branches the hub no longer follows, of `repos` alone or of every repository, and forget
+    their state: nothing says any more whether they are red."""
+    rows = connection.execute(UNLISTED, {"repos": None if repos is None else list(repos)}).fetchall()
     if not rows:
-        return orgs
-    for branch_id, light in _lights(connection.execute(LIGHT, ([row[0] for row in rows],)).fetchall()).items():
+        return []
+    stored = _lights(connection.execute(LIGHT, ([row[0] for row in rows],)).fetchall())
+    for light in stored.values():
         if light.red is not None:
             _close(connection, light.red, "unlisted", None, now)
-            orgs.add(light.red.org_id)
-        connection.execute(
-            "UPDATE hub.core_branch SET light_state = NULL, light_since = NULL WHERE id = %s", (branch_id,)
-        )
-    return orgs
+    connection.execute(
+        "UPDATE hub.core_branch SET light_state = NULL, light_since = NULL WHERE id = ANY(%s)", (list(stored),)
+    )
+    return [
+        Unlisted(branch, org, repo, head, stored[branch].red is not None)
+        for branch, org, repo, head in rows
+        if branch in stored
+    ]

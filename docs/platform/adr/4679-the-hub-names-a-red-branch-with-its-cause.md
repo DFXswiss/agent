@@ -22,11 +22,13 @@ The orders for open pull requests start from pull requests alone, and the note a
 ## Decision
 
 1. **The job `pulls.red_branches` judges every listed branch** (`agent_hub.pulls.redbranch`) from what the hub stores; it never asks GitHub.
-   A push, a result of a check, the end of a workflow run, a merge and a new list wake it for the branches of that repository.
+   A push, a result of a check, the end of a workflow run, a merge, a new list and a change of the listed branches wake it for the branches of that repository.
+   It ends the red phase of a branch taken off the list on that way too.
    Where a verdict only waits for a known time, the job is woken at that time.
    A sweep every minute stands behind it, because a row expires and a run gets stuck without any event.
    The sweep is a net and no way to the page: what it finds although an event brought it is logged as a defect of the event's path, with IDs only.
    What time alone brings, the first sweep after a start and an announcement still on its way are none.
+   Time alone brings only a run that stayed open too long and a row that expired since the last sweep, where nothing else is new.
 2. **Which branches:** the listed branches of a listed core repository in effect.
    The other covered repositories of [ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md) are none of them: the hub stores neither a branch nor a branch's checks of theirs.
 3. **No verdict without a result:** while a check or a workflow run of the head has not ended, the state before stays.
@@ -39,6 +41,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    That holds for a check that ended in an error without judging, unless another cause explains it.
 5. **A row that expires makes a green branch red**, since the next check of the branch fails for it.
    The hub compares the time a row stopped passing with the time the check of the lists ended or, if earlier, the time it first saw the head.
+   This one boundary opens the cause and ends it: a check that passed ends the cause of an expired row only on a head the hub saw after the row had expired.
 6. **Unknown closes nothing.**
    A head may leave a kind of cause open: the code behind a stopped run or behind a red list, the rows of a list the hub could not read.
    Such a head keeps an open cause of that kind until the checks or the list that named it pass, and it is no proof that a commit was free of the cause.
@@ -88,7 +91,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    |---|---|
    | one still fails | goes on; the rows that fail beside it are marked as late |
    | their list was not read and its check did not pass | goes on with them, and the head proves nothing about any other row |
-   | the check of their list passed after they failed | is over |
+   | the check of their list passed, and for an expired row on a head seen after it expired (point 5) | is over |
    | the check of their list has no result, and the list was read | is over once none of them fails there |
    | none of them is left, and a late row may still fail | is over; the late row begins a cause of its own |
    | no commit brought them, and a row fails beside them that did not expire | is over, because a commit brought that one |
@@ -99,6 +102,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    A cause `infrastructure`, and any other `unclear` one, goes on while the head names it by one of the same checks.
    The way back goes over `hub.core_branch_head`, from each head to the one a plain push named before it.
    An earlier head with a cause of the same kind need not have had this one, so its own stored checks tell: passed there, failed there, or not known.
+   A head that was green counts as free only of the kinds its green verdict did not leave open (`hub.core_branch_head.green_kinds`), so one that was green with an unknown list is no proof about its rows.
    An earlier head is free of a row where the check of its list passed there.
    Where that check failed, it had the cause only if the hub knows no row of the cause; else another row of the list may have failed there.
    Beside that the head judged before counts as free of a row only where the hub read the list there; else the way goes past that head.

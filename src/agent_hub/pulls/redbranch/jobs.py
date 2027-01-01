@@ -1,15 +1,16 @@
 """The job `pulls.red_branches` (ADR-4679): judges the listed branches from what the hub stores.
 
-An event is the trigger: a pass the announcement of a push, a check, the end of a workflow run, a merge or a list woke
-(`told`) judges the branches of these repositories alone, and so does one a time woke that a verdict waited for. Behind
-it, every `SWEEP_SECONDS` a pass judges every branch the hub follows, because a row of a list expires and a run stays
+An event is the trigger: a pass the announcement of a push, a check, the end of a workflow run, a merge, a list or a
+change of the listed branches woke (`told`) judges the branches of these repositories alone, and so does one a time woke
+that a verdict waited for. It first ends the red phases of those the hub no longer follows (`store.close_unlisted`).
+Behind it, every `SWEEP_SECONDS` a pass does both for every repository, because a row of a list expires and a run stays
 open too long without any event.
 
 **The sweep is a net and no way to the page** (E-105): what it finds although an event brought it is a defect of the
 event's path, and it logs one warning for it with the IDs of the repository, the branch and the commit. It logs nothing
-for what time alone brings (`store.by_time`), nothing at the first sweep after a start - the announcements before it
-were lost with the process - and nothing for an event whose announcement was only still on its way: a find is kept for
-`QUEUED` and dropped when the repository is announced in that time.
+for what time alone brought since the last sweep (`store.by_time`), nothing at the first sweep after a start - the
+announcements before it were lost with the process - and nothing for an event whose announcement was only still on its
+way: a find is kept for `QUEUED` and dropped when the repository is announced in that time.
 
 A pass reads all its branches in the same few statements without a lock and judges them in the process. Only a branch
 whose verdict differs from what is stored is judged again under its lock and written, in a transaction of its own. One
@@ -38,10 +39,10 @@ QUEUED = timedelta(seconds=10)
 
 
 class Find(NamedTuple):
-    """A verdict the sweep found first: the repository, the head and when."""
+    """A verdict, or the end of one, the sweep found first: the repository, the head and when."""
 
     repo: UUID
-    head: str
+    head: str | None
     at: datetime
 
 
@@ -57,17 +58,22 @@ class Passes:
         now = context.clock()
         announced = told.TOLD.take() | told.TOLD.due(now)
         self._report(announced, now)
-        first = self.swept_at is None
-        sweep = self.swept_at is None or now - self.swept_at >= timedelta(seconds=SWEEP_SECONDS)
+        before = self.swept_at
+        sweep = before is None or now - before >= timedelta(seconds=SWEEP_SECONDS)
         changed: set[UUID] = set()
         found: list[store.Standing] = []
         if sweep:
             self.swept_at = now
-            with transaction(context.pool) as connection:
-                changed |= store.close_unlisted(connection, now)
         if sweep or announced:
+            asked = None if sweep else sorted(announced)
             with transaction(context.pool) as connection:
-                found = store.standings(connection, now, None if sweep else sorted(announced))
+                ended = store.close_unlisted(connection, now, asked)
+            changed |= {gone.org_id for gone in ended if gone.red}
+            if sweep and before is not None:
+                missed = [gone for gone in ended if gone.repo_id not in announced]
+                self.finds |= {gone.id: Find(gone.repo_id, gone.head, now) for gone in missed}
+            with transaction(context.pool) as connection:
+                found = store.standings(connection, now, asked)
         for one in found:
             try:
                 verdict = rules.decide(one.facts, now)
@@ -82,8 +88,9 @@ class Passes:
                 continue
             if org is not None:
                 changed.add(org)
-            missed = isinstance(verdict, rules.Verdict) and not store.by_time(one, verdict)
-            if sweep and missed and not first and one.repo_id not in announced:
+            if not sweep or before is None or one.repo_id in announced or isinstance(verdict, rules.Wait):
+                continue
+            if not store.by_time(one, verdict, before, now):
                 self.finds[one.id] = Find(one.repo_id, one.head, now)
         changed |= self._block(context, None if sweep else sorted(announced))
         if changed:

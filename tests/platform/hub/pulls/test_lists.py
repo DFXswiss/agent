@@ -19,12 +19,13 @@ import pytest
 
 from agent_hub.db import migrate
 from agent_hub.http import maximum
-from agent_hub.measuring import plan, repositories, store
+from agent_hub.measuring import plan, renewal, repositories, store
 from agent_hub.pulls import graphql, list_entries, lists
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
 from agent_hub.pulls.lists import NEVER, RUN, TESTS, TIMES, UNREADABLE, ListUnreadable, Row, Spec, Wanted
 from agent_hub.pulls.reader import Reader
+from agent_hub.pulls.redbranch import told as red_told
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.pulls.github_double import blob_id
 from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - its fixtures
@@ -530,6 +531,21 @@ def test_a_refused_branch_keeps_no_list_of_the_same_answer(held: Scene, monkeypa
     assert held.one(lists_sha, repo.id)[1] != pushed
 
 
+def test_a_head_with_the_lists_of_the_one_before_is_told_once_its_lists_are_known(
+    held: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delivered push moved the head; the next read finds neither another head nor another list, but from now on the
+    lists belong to this head, and the judge of the red branches counts their rows (ADR-4679)."""
+    held.run()
+    repo = held.repo()
+    held.writer.execute("UPDATE hub.core_branch SET lists_sha = %s WHERE repo_id = %s", ("9" * 40, repo.id))
+    told: list[Any] = []
+    monkeypatch.setattr(red_told, "announce", told.extend)
+    for _ in range(2):
+        held.run(600)
+        assert told.count(repo.id) == 1
+
+
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:
     held.run()
     before = _files(held)
@@ -539,6 +555,24 @@ def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> Non
     assert _files(held) == before
     # the history holds only the three files' first `blob_sha`: no row was written twice
     assert held.one("SELECT count(*) FROM hub.row_history WHERE table_name LIKE 'core_list%%'") == (3,)
+
+
+def test_the_rows_that_wait_for_lists_hear_of_every_reconciliation(
+    held: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With whether an ID changed (ADR-2852, `agent_hub.measuring.renewal.seen`)."""
+    told: list[bool] = []
+    monkeypatch.setattr(renewal, "seen", lambda *_given, changed, effects: told.append(changed))
+    held.run()
+    assert told == [True]
+    told.clear()
+    held.run(60)
+    assert told
+    assert not any(told)
+    held.github.repos[NAME].files[("develop", TEST_PATH)] = TEST_HEADER + "b,0,0,,,\n"
+    told.clear()
+    held.run(60)
+    assert told.count(True) == 1
 
 
 def test_a_changed_list_is_read_at_most_every_five_minutes(held: Scene) -> None:

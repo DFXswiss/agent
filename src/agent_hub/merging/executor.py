@@ -80,8 +80,10 @@
   A refusal reads nothing at GitHub (KONZEPT E-93 points 3 and 8, Review 2 of #4187 at 515e2272): no read where no
   write was sent, and none after the write. A refusal that cannot hide a merge - the first attempt, and an answer that
   is GitHub's definite refusal of the write just sent or a refusal before any write - is recorded at once. One that may
-  hide a merge (`_hides`: an earlier write of the request may still have merged, or the answer to a sent enqueue
-  was unclear and GitHub's queue no longer held it, `queue_refused`) is decided by the hub's own facts alone, as
+  hide a merge (`_hides`: an earlier write of the request may still have merged, the answer to a sent enqueue
+  was unclear and GitHub's queue no longer held it, `queue_refused`, or a look at a sent enqueue found the pull request
+  no longer open while GitHub's read did not show the merge yet, `MERGED_BY_QUEUE`) is decided by the hub's own facts
+  alone, as
   `agent_hub.personacts.settle` decides a person's merge: the reader's row merged at exactly the pinned head and the
   mirror of GitHub's deliveries with its merge commit (`_MERGED_KNOWN`) end it `merged`; until they do it waits
   `queued` with `UNCONFIRMED` (no attempt, no write, looked at in every pass, also frozen or without a writer,
@@ -132,13 +134,14 @@
   `hub.pull_record_pull` (`requests.OUTSIDE_PULL` in `_facts`), and the assessor judges it on the hub's own build of
   that row (`agent_hub.records.outside_merge`).
 
-What stays open between the second check and the write (a cancel, a revoke, a freeze or a merge blocker recorded in that
-moment) is not honoured but for what the write rests on, asked again right before every send (`_proof`), nor is a push
-of the base the hub has not heard of when the write is sent, nor one while the request waits in GitHub's merge queue;
-GitHub's expected head still refuses a moved head. Where the check right before the send stops the write, that send
-never goes out, and a cancel that came meanwhile ends the request, or after an attempt leaves it to the hub's facts
-(`_settle`). Nothing here runs inside a request; every statement is keyed by an
-index (`20261218170000_merge_requests`).
+What stays open between the second check and the write (a revoke, a freeze or a merge blocker recorded in that moment)
+is not honoured but for what the write rests on, asked again right before every send (`_proof`), nor is a push of the
+base the hub has not heard of when the write is sent, nor one while the request waits in GitHub's merge queue; GitHub's
+expected head still refuses a moved head. A cancel in that moment is honoured where a check still follows: for a request
+of the hub's own paths the check of the base reads it, and nothing is written (`_based`); where the check right before
+the send stops the write, that send never goes out, and the cancel ends the request, or after an attempt leaves it to
+the hub's facts (`_settle`). One that comes after the last of these checks is not honoured for that write. Nothing here
+runs inside a request; every statement is keyed by an index (`20261218170000_merge_requests`).
 """
 
 from __future__ import annotations
@@ -157,6 +160,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.automerge import asked, mergerules, owners, release_hold, rulesrelease, selfmerge
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
+from agent_hub.mergepolicy import constraints, kept
 from agent_hub.merging import basetake, basewait, freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, ProofLost, Writer, Written
@@ -243,6 +247,11 @@ transaction (`_proven`)."""
 UNSETTLED_CODES = frozenset({"queue_refused"})
 """The writer's refusals that follow a sent write whose answer was unclear (`github_writer.AppWriter._settled`): GitHub
 may have merged the queue entry before the writer's read, so the refusal may hide a merge."""
+MERGED_BY_QUEUE = frozenset({"not_open"})
+"""The checks a look at an enqueued request fails when GitHub's merge queue merged it (`_look`, `_out_of_queue`): the
+reader's row of the pull request is no longer open. GitHub's read of the pull request may lag behind its queue's merge,
+so after a sent enqueue such a refusal may hide a merge even without an attempt, and the hub's facts settle it
+(ADR-1660 section 4; Review 1 of #4418, to-do 1). Before, the first enqueue ended `refused` `not_open`."""
 _MERGED_KNOWN = (
     "SELECT p.state = 'merged' AND p.head_sha = %(head)s, g.merge_sha FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
@@ -560,7 +569,7 @@ def _end(
 def _requeue(
     connection: Connection,
     row: tuple[Any, ...],
-    reason: str,
+    reason: str | None,
     now: datetime,
     *,
     attempt: bool,
@@ -742,7 +751,13 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
 
 
 def _settle(
-    connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...] = ()
+    connection: Connection,
+    row: tuple[Any, ...],
+    reason: str,
+    now: datetime,
+    reasons: tuple[str, ...] = (),
+    *,
+    sent: bool = False,
 ) -> str:
     """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`). The request `row` is
     the one its caller read under the row lock (`_fresh`): a cancel it carries comes first, as in `revalidate`, also
@@ -758,7 +773,8 @@ def _settle(
     landing after it, and before the hub's reader learns of that merge its row cannot show it (follow-up of #4907,
     point 1; before, it ended `cancelled` at once for good). Before the follow-up of #4837 (point 1), a freeze, an
     exemption that went or facts that moved put the request back to `queued` with its mark, and without a writer and
-    without proof it never ended."""
+    without proof it never ended. `sent`: a refusal of a request whose enqueue was sent may hide a merge GitHub's queue
+    made (`_hides`, `_out_of_queue`); a cancel keeps the rule above."""
     if row[CANCEL]:
         if _hides(row):
             return _unsettled_end(connection, row, now, MERGE_UNCONFIRMED, begins=True)
@@ -774,7 +790,7 @@ def _settle(
     if reason == policy.FACTS_PENDING:
         return _facts_gone(connection, row, now)
     state = "cancelled" if reason == "cancelled" else "refused"
-    return _conclude(connection, row, state, reason, now, reasons=reasons)
+    return _conclude(connection, row, state, reason, now, reasons=reasons, sent=sent)
 
 
 def _lock_base(connection: Connection, org: Any, repo: str, base: str) -> bool:
@@ -975,7 +991,8 @@ _SINCE_FACTS = "SELECT coalesce(facts_since, created_at) FROM hub.merge_request 
 def _within(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
     """Whether a request may still wait for the hub's facts of its head (`_facts_limit`): from its creation, or, where
     it waited because of its base, from the end of that wait (`facts_since`, `basetake`), which says nothing about the
-    facts. The primary key, read only once the limit from its creation passed."""
+    facts; where it was taken up again (`merging.resume`), from then on. The primary key, read only once the limit from
+    its creation passed."""
     since = now - timedelta(seconds=_facts_limit(connection, row))
     if cast(datetime, row[CREATED]) > since:
         return True
@@ -1249,6 +1266,43 @@ def _moved_since(
     return policy.FACTS_PENDING if _facts_moved(connection, row, assessment.generation, now) else None
 
 
+CONSTRAINTS_CAME = "constraints_came"
+"""What `_cleared` answers for a request whose only failing rule was `merge_criteria` when the constraints became
+current between its assessment and its end (`_came`): back to `queued` without an attempt and without a reason."""
+
+
+def _with_cause(reasons: tuple[str, ...], cause: constraints.Cause) -> tuple[str, ...]:
+    """The failing rules of a refused request with, right behind `merge_criteria`, why the hub keeps no current
+    constraints of the workgroup (`mergepolicy.kept.BLOCKERS`, whose sentence names the repair); unchanged when it
+    keeps them."""
+    if cause.state not in kept.BLOCKERS:
+        return reasons
+    at = reasons.index(constraints.CRITERIA) + 1
+    return (*reasons[:at], kept.BLOCKERS[cause.state], *reasons[at:])
+
+
+def _came(row: tuple[Any, ...], reasons: tuple[str, ...], cause: constraints.Cause) -> bool:
+    """Whether a publication made the workgroup's constraints current while the request was assessed, and nothing else
+    of it failed: the refusal would name a cause that is gone, and no later publication would take it up again
+    (`merging.resume`). Only for one that became current since shortly before the claim (`RECHECK_SECONDS`), so a
+    request the rule refuses for any other reason is refused."""
+    if cause.state != kept.CURRENT or cause.since is None or reasons != (constraints.CRITERIA,):
+        return False
+    return cause.since > cast(datetime, row[UPDATED]) - timedelta(seconds=RECHECK_SECONDS)
+
+
+def _ended(connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...]) -> str:
+    """Settle a request a check of `_cleared` failed. One that failed `merge_criteria` names why the hub keeps no
+    current constraints (`_with_cause`), or is assessed again when they came meanwhile (`_came`)."""
+    if constraints.CRITERIA in reasons:
+        cause = constraints.settled_cause(connection, cast(UUID, row[WG]))
+        if _came(row, reasons, cause):
+            _requeue(connection, row, None, now, attempt=False)
+            return CONSTRAINTS_CAME
+        reasons = _with_cause(reasons, cause)
+    return _settle(connection, row, reason, now, reasons)
+
+
 def _cleared(
     pool: Pool,
     clock: Callable[[], datetime],
@@ -1320,7 +1374,7 @@ def _cleared_now(
         elif reason is None and assessment is not None:
             reason, reasons = _since_assessed(connection, fresh, assessment, now, marked)
         if reason is not None:
-            return _settle(connection, fresh, reason, now, reasons)
+            return _ended(connection, fresh, reason, now, reasons)
         if assessment is not None:
             # the write follows: whether it rests on a merge owner's exemption or goes before its Review 2, checked
             # again at every look in GitHub's merge queue (`_look`)
@@ -1515,7 +1569,8 @@ def _out_of_queue(
             reason = policy.FACTS_PENDING
             _wait_queued(connection, out, now, reason)
         else:
-            reason = _settle(connection, out, reason, now, () if held is None else (held,))
+            sent = reason in MERGED_BY_QUEUE  # the enqueue was sent: GitHub's queue may have merged it (`_hides`)
+            reason = _settle(connection, out, reason, now, () if held is None else (held,), sent=sent)
     return _proven(pool, clock, row, reason)
 
 
@@ -1865,13 +1920,14 @@ def _released(row: tuple[Any, ...]) -> bool:
     return bool(row[ORIGIN] == release_text.ORIGIN)
 
 
-def _hides(row: tuple[Any, ...], code: str | None = None) -> bool:
+def _hides(row: tuple[Any, ...], code: str | None = None, *, sent: bool = False) -> bool:
     """Whether a refusal of the request may hide a merge (module docstring, "One write"): an earlier write of it may
     still have merged (an attempt before, `attempts`: an unclear answer, a lease that ran out, an enqueue GitHub
-    dropped), it waits for the hub's facts already (`UNCONFIRMED_WAITING`), or the answer to the enqueue it just sent
-    was unclear and the writer's read no longer found the entry (`UNSETTLED_CODES`). The first write's definite refusal,
-    and a refusal before any write, hide none."""
-    return int(row[ATTEMPTS]) > 0 or row[REASON] in UNCONFIRMED_WAITING or code in UNSETTLED_CODES
+    dropped), it waits for the hub's facts already (`UNCONFIRMED_WAITING`), the answer to the enqueue it just sent
+    was unclear and the writer's read no longer found the entry (`UNSETTLED_CODES`), or its enqueue was sent and the
+    check that stopped it is one GitHub's merge of that entry causes itself (`sent`, `MERGED_BY_QUEUE`). The first
+    write's definite refusal, and a refusal before any write, hide none."""
+    return sent or int(row[ATTEMPTS]) > 0 or row[REASON] in UNCONFIRMED_WAITING or code in UNSETTLED_CODES
 
 
 def _conclude(
@@ -1884,12 +1940,14 @@ def _conclude(
     reasons: tuple[str, ...] = (),
     code: str | None = None,
     told: dict[str, int | str] | None = None,
+    sent: bool = False,
 ) -> str:
     """The one place that ends a claimed request other than `merged` (the table of ADR-1660 section 4): a refusal that
-    may hide a merge (`_hides`) - of a check right before the write, of the scope, of the release's review or of GitHub
-    - is never recorded, it is settled by the hub's facts alone (`_unsettled_end`); every other end as asked. What it
-    came to: `reason`, or what `_unsettled_end` made of it. Its audit row keeps what GitHub said (`told`, `said`)."""
-    if state == "refused" and _hides(fresh, code):
+    may hide a merge (`_hides`, `sent` as there) - of a check right before the write, of the scope, of the release's
+    review or of GitHub - is never recorded, it is settled by the hub's facts alone (`_unsettled_end`); every other end
+    as asked. What it came to: `reason`, or what `_unsettled_end` made of it. Its audit row keeps what GitHub said
+    (`told`, `said`)."""
+    if state == "refused" and _hides(fresh, code, sent=sent):
         waiting = fresh[REASON] if fresh[REASON] in UNCONFIRMED_WAITING else UNCONFIRMED.get(reason, MERGE_UNCONFIRMED)
         return _unsettled_end(connection, fresh, now, cast(str, waiting), told=told)
     _end(connection, fresh, state, reason, now, reasons=reasons, told=told)

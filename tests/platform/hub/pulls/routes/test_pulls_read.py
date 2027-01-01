@@ -325,6 +325,36 @@ def test_the_summary_answers_blocked_as_it_is_stored(desk: Desk, seed: Seed) -> 
         assert (body["repos"][0]["blocked"], body["blocked"]) == (stored, int(stored))
 
 
+
+
+def test_the_branches_and_their_verdicts_are_one_state(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A verdict that commits on another connection between the read of the branches and the one of the verdicts is in
+    neither; the next read has it in both. Red on the old state: the CI of the old head stood beside the new verdict."""
+    repo, develop = seed.repo("dfxswiss/agent", reader="ok", reconcile_seconds=60), seed.id()
+    light = {"light_state": "green", "light_since": seed.now}
+    seed.branch(repo, "develop", id=develop, head_sha=SHA_A, ci="success", **light)
+    original = store.lights
+    meanwhile: list[str] = []
+
+    def written_between(*args: Any) -> Any:
+        seed.run(
+            "UPDATE hub.core_branch SET head_sha = %(head)s, ci = 'failure', light_state = 'red' WHERE id = %(id)s",
+            {"head": SHA_B, "id": develop},
+        )
+        meanwhile.append(develop)
+        return original(*args)
+
+    def shown() -> tuple[str, str, str]:
+        (branch,) = get(desk, "/summary")["repos"][0]["branches"]
+        return branch["head_sha"], branch["ci"], branch["light"]["state"]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(read, "lights", written_between)
+        assert shown() == (SHA_A, "success", "green")
+    assert meanwhile == [develop]
+    assert shown() == (SHA_B, "failure", "red")
+
+
 def test_the_summary_answers_a_repository_without_open_pull_requests(desk: Desk, seed: Seed) -> None:
     """A listed repository without any open pull request is answered with zero counts (`read.SUMMARY` joins the grouped
     counts to the listed repositories), and the caller's ignore rows on pull requests of an unlisted repository and of
