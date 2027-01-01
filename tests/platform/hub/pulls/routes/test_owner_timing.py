@@ -5,7 +5,8 @@ and each statement. The client's times are printed beside them, by the filter.
 
 The volume, seeded as marked fixture setup: `REPOS` repositories of the owner with both lists on both branches (`ROWS`
 rows each, 4,800 of one branch together, where production holds about 1,350, and as many rows that are gone), an
-assignment for every fifth row, times up to 645 ms, so that some are over the default maximum, `MARKERS` tests skipped in the code of each and as many that are gone, `PULLS` pull
+assignment for every fifth row, times up to 645 ms, so that some are over the default maximum,
+`MARKERS` tests skipped in the code of each and as many that are gone, `PULLS` pull
 requests for each repository, a tenth of them open, and an open release pull request with `CHECKS` checks at its head
 for each. The figures go to the job summary and to the log.
 
