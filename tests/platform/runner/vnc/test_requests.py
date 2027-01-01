@@ -357,8 +357,9 @@ def test_the_requests_time_and_an_unreachable_hub_end_the_connection() -> None:
             return None
 
     flow = FakeFlow({"kind": "login", "id": LOGIN})
-    flow.context.vnc_options = opts(connect=lambda url, headers: Refused())
+    flow.context.vnc_options = opts(connect=lambda url, headers: Refused(), pauses=(0.0, 0.0))
     assert _reason(flow, VncServer(), nobody) == "unreachable"
+    assert flow.log().count("join_failed error=OSError") == 2  # three tries, each signed anew
 
 
 def test_the_websockets_closed_signal_becomes_the_tunnels() -> None:

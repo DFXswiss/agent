@@ -23,7 +23,8 @@ Otherwise the device starts the sandbox's VNC server with a one-time password, d
 tunnel at the hub (`GET /v1/device/vnc/{request}`, signed like the device WebSocket), waits up to `pair_wait` for the
 client and then joins the VNC server (`workvm-vnc connect`) with the tunnel (`agent_runner.vnc.tunnel.splice`). The
 connection ends when the process the screen was offered for goes on or ends (`ended`: the check passed, the login or
-the browser session ended), after `idle` seconds without input (`idle`), when the viewer or the server closes it
+the browser session ended), after `idle` seconds without input (`idle`; by default the request's whole time, so
+`timeout` comes first), when the viewer or the server closes it
 (`closed`), when no client joined (`unpaired`) or when the request's time runs out (`timeout`). The VNC server is
 stopped on every path, one command of a screen after the other and never by the request a newer one of the same screen
 replaced (`Screens.start`, `Screens.stop`); the final response `{step: "done", reason}` names why. A server that does
@@ -35,8 +36,9 @@ session stays open and the session does not act in it (`Offer.hold`, ADR-106 sec
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,10 +60,14 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 BROWSER_ID_RE = re.compile(r"^br-[0-9a-f]{12}$")
 TARGET = "/v1/device/vnc/{request}"
 PAIRED = '{"type":"paired"}'
-IDLE_SECONDS = 120.0
+IDLE_SECONDS = 900.0
+"""The whole time of a request: a viewer sends nothing while its person only looks at a picture that does not change,
+so its silence ends nothing earlier (ADR-106 section 4c)."""
 PAIR_SECONDS = 120.0
 CHECK_SECONDS = 5.0
 MARGIN_SECONDS = 5.0
+JOIN_PAUSES = (1.0, 3.0)
+"""Seconds before the second and the third try to join the tunnel at the hub (`hub_end`)."""
 CLOSED = {"idle": "idle"}
 """Why `splice` ended, as the final response names it (everything else: the viewer or the server closed it)."""
 
@@ -74,6 +80,7 @@ class VncOptions:
     pair_wait: float = PAIR_SECONDS
     check: float = CHECK_SECONDS
     connect: Connect = websocket_connect
+    pauses: Sequence[float] = JOIN_PAUSES
 
 
 def options(context: Any) -> VncOptions:
@@ -168,6 +175,27 @@ class WsSocket:
             raise SocketClosed from None
 
 
+@contextlib.asynccontextmanager
+async def hub_end(flow: Flow, connect: Connect, pauses: Sequence[float]) -> AsyncIterator[WsSocket]:
+    """The device's end of the request's tunnel at the hub. A refused or lost upgrade is tried again after each of
+    `pauses`, signed anew; the last one raises (`OSError`, `WebSocketException`)."""
+    path = TARGET.format(request=flow.id)
+    client = flow.service.sync.client
+    waits = list(pauses)
+    async with contextlib.AsyncExitStack() as stack:
+        while True:
+            headers = client.signer.sign("GET", path, b"").headers
+            try:
+                raw = await stack.enter_async_context(connect(client.origin.ws_base_url + path, headers))
+                break
+            except (OSError, WebSocketException) as error:
+                if not waits:
+                    raise
+                _line(flow, f"join_failed error={type(error).__name__}")
+            await asyncio.sleep(waits.pop(0))
+        yield WsSocket(raw)
+
+
 async def _paired(socket: WsSocket) -> bool:
     try:
         return bool(await socket.recv() == PAIRED)
@@ -182,13 +210,9 @@ async def first_done(*futures: asyncio.Future[Any], timeout: float) -> set[async
 
 async def serve(flow: Flow, offer: Offer, key: bytes, opts: VncOptions) -> str:
     """Join the tunnel and the VNC server until the connection ends (module docstring); why it ended."""
-    path = TARGET.format(request=flow.id)
-    client = flow.service.sync.client
-    headers = client.signer.sign("GET", path, b"").headers
     ended = asyncio.ensure_future(offer.ended.wait())
     try:
-        async with opts.connect(client.origin.ws_base_url + path, headers) as raw:
-            socket = WsSocket(raw)
+        async with hub_end(flow, opts.connect, opts.pauses) as socket:
             paired = asyncio.ensure_future(_paired(socket))
             try:
                 done = await first_done(paired, ended, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))

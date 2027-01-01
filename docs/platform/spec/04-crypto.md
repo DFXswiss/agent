@@ -311,6 +311,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
 `deploy-target-sig\0` (§4.4b) and `deploy-entry\0` (the HPKE `info` of a mailbox box, §4.4c) **(new, ADR-849)**.
+`browser-secret\0` (the HPKE `info` of a vault value typed into a browser, §4.13a) **(new, ADR-5285)**.
 `subscription-address\0` (the AAD of a sealed address, §4.4d) **(new, ADR-1892 §6c)**.
 `owner-subscription-address\0` (the AAD of the address a record carries for its owner, §4.4d) **(new, ADR-1892 §6e)**.
 With ADR-563 the agent labels `agent-account\0` and
@@ -1248,6 +1249,18 @@ event, a log chunk or a checkpoint chunk.
 Implementations: `agent_hub.crypto.browserframe`, the runner's copy
 `agent_runner.crypto.browserframe`, the web's `src/core/crypto/browserframe.ts`; vectors
 `contracts/vectors/browserframe.json`.
+
+### 4.13a Vault value typed into a browser **(new, ADR-5285)**
+
+A person's tool that types a field of a vault item into a sandbox browser seals it to the browser's helper, so that the device carries ciphertext and no record holds the value:
+
+- the helper draws an X25519 key pair at its start and keeps it in its process only; the step `key` of `browser.operate` answers the public half (b64u, 32 B);
+- `sealed = b64u(HPKE(pk_helper, info=P‖"browser-secret\0", {"origin","value"}))`, mode base with the suite of §1, empty AAD; `origin` is the `https` origin of the item's `url`, `value` 1 to 4096 characters;
+- the helper opens it, types the value only into a field of a frame of exactly that origin, and masks it in every later answer.
+
+The public key has no signature.
+It comes through the encrypted tunnel from the session's device, which runs the browser's VM: whoever controls that device could give a key of its own and read the value, as it could read the page it is typed into.
+Implementations: `agent_platform.operate.seal_secret`, the helper `workvm-browser`; `tests/platform/images/test_workvm_browser.py` runs one against the other.
 
 ### 4.14 Attachment of a prompt **(new, ATT-01)**
 

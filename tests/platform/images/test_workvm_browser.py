@@ -27,6 +27,8 @@ from typing import Any
 
 import pytest
 
+from agent_platform.operate import Secret, seal_secret
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 HELPER = REPO_ROOT / "images" / "workvm" / "files" / "usr" / "local" / "bin" / "workvm-browser"
 PROVISION = REPO_ROOT / "images" / "workvm" / "provision.sh"
@@ -45,6 +47,7 @@ ANSWER_KEYS = {
     "masked",
     "result",
     "file",
+    "human_check",
 }
 """The answer is text: no picture of the page (ADR-085 amendment of 2026-12-12); `Helper.call` checks the exact keys."""
 DOWNLOAD = b"report bytes \x00\x01\x02 end\n"
@@ -76,6 +79,29 @@ PAGES: dict[str, tuple[str, bytes]] = {
     ),
     "/second": ("text/html", b"<!doctype html><title>Second</title><p>Second page</p>"),
     "/report.bin": ("application/octet-stream", DOWNLOAD),
+    "/signup": (
+        "text/html",
+        b"""<!doctype html><html><head><title>Sign up</title></head><body>
+<form action="/welcome" method="get">
+<label for="user">User</label><input id="user" name="user">
+<label for="pw">Password</label><input id="pw" name="pw" type="password">
+<label for="again">Repeat</label><input id="again" type="password">
+<button type="submit">Join</button>
+</form>
+<button onclick="document.getElementById('said').textContent =
+  pw.value === again.value ? 'same ' + pw.value.length : 'different'">Compare</button>
+<button onclick="pw.type = 'text'">Reveal</button>
+<button onclick="document.getElementById('said').textContent = 'It is ' + pw.value">Tell</button>
+<p id="said">nothing</p>
+</body></html>""",
+    ),
+    "/moment": ("text/html", b"<!doctype html><title>Just a moment...</title><p>Checking</p>"),
+    "/checked": (
+        "text/html",
+        b"""<!doctype html><title>Form</title><form><div class="g-recaptcha" style="width:300px;height:80px">
+<textarea name="g-recaptcha-response" style="display:none"></textarea></div></form>
+<button onclick="document.querySelector('textarea').value = 'passed'">Pass</button>""",
+    ),
 }
 
 
@@ -185,6 +211,7 @@ class Helper:
             WORKVM_BROWSER_DIR=str(state),
             WORKVM_BROWSER_SOCKET=str(socket),
             WORKVM_BROWSER_START="direct",
+            WORKVM_BROWSER_LOOPBACK="1",  # the site of these tests is http on 127.0.0.1
         )
 
     def run(self, *args: str, stdin: bytes = b"", timeout: float = 60) -> subprocess.CompletedProcess[bytes]:
@@ -473,3 +500,102 @@ def test_stream_prints_header_lines_and_jpeg_frames(helper: Helper, site: str) -
             process.kill()
             process.wait()
     assert helper.run("stream", "0", "60", "640").returncode == 2
+
+
+CANARY = 'Pw"1 <&+\u00fc/CANARY-42'
+"""A value whose forms in HTML, JSON, a URL and base64 all differ."""
+
+
+def sealed(helper: Helper, origin: str, value: str = CANARY) -> str:
+    """The value as the person's tool seals it, with the tool's own code: one implementation against the other."""
+    return seal_secret(helper.call("browser_key", snapshot=False)["result"], Secret(origin, value))
+
+
+def unseen(answer: dict[str, Any]) -> bool:
+    return "CANARY" not in json.dumps(answer) and "Pw" not in json.dumps(answer)
+
+
+def test_a_vault_secret_is_typed_twice_and_never_answered(helper: Helper, site: str) -> None:
+    """ADR-5285: password and confirmation from one sealed value; no answer holds it, whatever the page does."""
+    page = helper.call("browser_navigate", url=f"{site}/signup")
+    for name in ("Password", "Repeat"):
+        typed = helper.call("browser_type", target=ref(page["snapshot"], "textbox", name), secret=sealed(helper, site))
+        assert (typed["ok"], typed["masked"]) == (True, True), typed["error"]
+        assert unseen(typed)
+        page = helper.call("browser_snapshot")
+    compared = helper.call("browser_click", target="text=Compare")
+    assert f"same {len(CANARY)}" in compared["snapshot"]
+    refused = helper.call("browser_evaluate", expression="document.getElementById('pw').value")
+    assert refused["ok"] is False
+    assert "holds a secret of the vault" in refused["error"]
+    # the page shows the field as text: the answer masks it and the picture shows dots
+    revealed = helper.call("browser_click", target="text=Reveal")
+    assert re.search(r'textbox "Password" \[ref=e[0-9]+\] value="\u2022{4}"', revealed["snapshot"])
+    assert unseen(revealed)
+    assert helper.call("browser_screenshot")["ok"] is True
+    # the page writes it into its text: masked there, and no picture is taken
+    told = helper.call("browser_click", target="text=Tell")
+    assert "It is \u2022\u2022\u2022\u2022" in told["snapshot"]
+    assert unseen(told)
+    shot = helper.call("browser_screenshot")
+    assert (shot["ok"], shot["file"]) == (False, None)
+    assert "no screenshot is taken" in shot["error"]
+    # the form carries it in its address
+    sent = helper.call("browser_click", target="text=Join")
+    assert (sent["ok"], sent["title"]) == (True, "Welcome")
+    assert "pw=\u2022\u2022\u2022\u2022" in sent["url"]
+    assert unseen(sent)
+    read = helper.call("browser_evaluate", expression="[location.href, decodeURIComponent(location.search)]")
+    assert read["ok"] is True
+    assert unseen(read)
+
+
+def test_a_vault_secret_goes_only_to_its_own_site_and_browser(helper: Helper, site: str) -> None:
+    helper.call("browser_navigate", url=f"{site}/signup")
+    other = helper.call("browser_type", target="#pw", secret=sealed(helper, "https://shop.example"))
+    assert other["ok"] is False
+    assert other["error"] == f"The field belongs to {site}, not to the vault item's https://shop.example."
+    for broken in ("AAAA", sealed(helper, "http://shop.example"), sealed(helper, site)[:-4] + "AAAA"):
+        refused = helper.call("browser_type", target="#pw", secret=broken)
+        assert refused["ok"] is False
+        assert refused["error"].startswith("The secret was not sealed for this browser")
+    # a page that ran an expression could hand the value on: it is loaded again first
+    helper.call("browser_evaluate", expression="1")
+    scripted = helper.call("browser_type", target="#pw", secret=sealed(helper, site))
+    assert scripted["ok"] is False
+    assert "reload it" in scripted["error"]
+    helper.call("browser_navigate", history="reload")
+    sent = helper.call("browser_type", target="#pw", secret=sealed(helper, site), submit=True)
+    assert (sent["ok"], sent["title"]) == (True, "Welcome"), sent["error"]
+    assert unseen(sent)
+
+
+def test_a_check_for_humans_is_named_until_it_is_passed(helper: Helper, site: str) -> None:
+    """ADR-100, ADR-5285: nothing here answers a check; every answer names one that is open."""
+    assert helper.call("browser_navigate", url=f"{site}/")["human_check"] is None
+    assert helper.call("browser_navigate", url=f"{site}/moment")["human_check"] == "page"
+    assert helper.call("browser_navigate", url=f"{site}/checked", snapshot=False)["human_check"] == "widget"
+    assert helper.call("browser_click", target="text=Pass")["human_check"] is None
+
+
+def test_every_form_of_a_secret_is_masked_also_one_that_a_limit_cut(node_env: dict[str, str]) -> None:
+    script = """
+const { maskSecrets, secretForms } = require(process.argv[1]);
+const value = process.argv[2];
+const forms = secretForms(value);
+const seen = [value, JSON.stringify(value), JSON.stringify(JSON.stringify(value)), encodeURIComponent(value),
+  new URLSearchParams({ v: value }).toString(), Buffer.from(value).toString('base64'),
+  Buffer.from(value).toString('base64url')].map((form) => maskSecrets('a ' + form + ' b', forms));
+const cut = [value.slice(0, 12) + '\u2026', 'x ' + value.slice(0, 9)].map((form) => maskSecrets(form, forms));
+console.log(JSON.stringify({ seen, cut, kept: maskSecrets('a page without it\u2026', forms) }));
+"""
+    ran = subprocess.run(
+        ["node", "-e", script, str(HELPER), CANARY], env=node_env, capture_output=True, timeout=60, check=False
+    )
+    assert ran.returncode == 0, ran.stderr.decode()
+    found = json.loads(ran.stdout)
+    encoded = base64.b64encode(CANARY.encode()).decode()
+    for text in (*found["seen"], *found["cut"]):
+        assert "\u2022\u2022\u2022\u2022" in text
+        assert not any(part in text for part in ("Pw", "CANARY", encoded[:8])), text
+    assert found["kept"] == "a page without it\u2026"

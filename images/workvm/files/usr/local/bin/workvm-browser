@@ -295,7 +295,7 @@ function buildSnapshot(prefix) {
 // {origin, value} to it (HPKE base mode, X25519, HKDF-SHA256, AES-256-GCM: `agent_runner.crypto.hpke`), so nothing
 // between that tool and this process reads the value.
 
-const SECRET_INFO = Buffer.from('agent-browser-secret:v1');
+const SECRET_INFO = Buffer.from('agent.dfx.swiss/v1/browser-secret\0');
 const SECRET_LIMIT = 4096;
 const MASK = '••••';
 const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');

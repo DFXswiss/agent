@@ -4608,8 +4608,8 @@ and status only and not retried; the notification stays in the app.
 - ADR-1892 (switch `org_subscriptions`): an active admin's `claude.login`, `mailbox.check` and `vnc.open` of an organization's subscription name the organization (`org_id`, and `owner` in the sealed body, also in every follow-up).
   They go to, are delivered to and stay with a device that holds the organization's key while the sender is an active admin (`store.serves`), and the device end of such a `vnc.open` tunnel is admitted by the same rule.
 - Endpoint: `GET /v1/vnc/{request}` (WebSocket)
-  - Right: user (owner) of an active `vnc.open` root, connecting with a key that acts as the one who signed that root: the user, or the user's agent for a root it sent itself (ADR-106 §3b).
-    Every other key of the user needs the person's pass below, and an agent paired to a platform session is refused.
+  - Right: user (owner) of an active `vnc.open` or `browser.operate` root, connecting with a key that acts as the one who signed that root: the user, or the user's agent for a root it sent itself (ADR-106 §3b).
+    Every other key of the user needs the person's pass below (`vnc.open` only), and an agent paired to a platform session is refused a `vnc.open`, not its own `browser.operate`.
     That agent's `POST /v1/device-requests` of the kind `vnc.open` is `403 forbidden` with `detail.reason` `human_only`, for the hosted orchestrator a defect to be opened like the join above (ADR-4749 section 4, D2 and D3)
   - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise.
     The hub closes it with 1008 once the connecting key is revoked or its session ended (audit reason `key_ended`)
@@ -4625,6 +4625,11 @@ and status only and not retried; the notification stays in the app.
 A `vnc.open` (ADR-106) asks the device for a VNC connection to a screen that waits for a person; its tunnel joins the
 client's `GET /v1/vnc/{request}` and the device's `GET /v1/device/vnc/{request}` (§6.1) in the hub process's memory
 for at most the request's expiry, with the audit rows `vnc.connect` and `vnc.close {reason, seconds, bytes}`.
+
+A `browser.operate {session}` (ADR-5285; a slot of its own per request) asks the session's device for a conversation that operates the session's platform browser, 13-work-vm.md §13.4a.
+The device answers `{step: "operate", key}` and at the end `{step: "done", reason}` or `{step: "failed", code}`.
+It uses the same two endpoints and the same relay as `vnc.open`, with the audit rows `browser_operate.connect` and `browser_operate.close {reason, seconds, bytes}`.
+The hub sees and stores no step, page or file of it.
 
 A `terminal.attach {session, window, public_key}` (ADR-544, KONZEPT E-56; slot = the window) asks the session's
 device for the person's terminal on the session's tmux pane; its tunnel joins the person's
@@ -6956,7 +6961,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A pull with either filter records no drained scopes.
     A runner names the kinds it reads and `heads=true` in every pull and sets the cursor of a drained scope to its head (05-runner.md §2.3)
 - Endpoint: `GET /v1/device/vnc/{request}` (WebSocket)
-  - Right: device_addressed: the device of an active `vnc.open` root
+  - Right: device_addressed: the device of an active `vnc.open` or `browser.operate` root
   - Request → Response: the device's end of a VNC tunnel (ADR-106 §3, §4.10): `{"type":"paired"}` once the owner's client joined, then binary records relayed unchanged
 - Endpoint: `GET /v1/device/terminal/{request}` (WebSocket)
   - Right: device_addressed: the device of an active `terminal.attach` root

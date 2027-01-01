@@ -167,5 +167,5 @@ def test_screens_are_found_by_their_owner_only_and_end_when_withdrawn() -> None:
 
 
 def test_a_screen_error_names_its_reason() -> None:
-    assert ScreenError("vnc_start_failed").reason == "vnc_start_failed"
+    assert ScreenError("screen_gone").reason == "screen_gone"
     assert isinstance(Screens(), Screens)

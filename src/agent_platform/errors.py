@@ -1657,6 +1657,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub refused the file for good (the organisation's attachment quota, its size or the right to write the "
         "task); nothing was sent."
     ),
+    ("device_request_failed", "not_joined"): (
+        "The hub did not take this tool's end of the screen, also not at a second request: `hub_status` is its last "
+        "answer (0: none; 403: the request had ended), `failure` the device's own word (`waiting`: none). The sandbox "
+        "stays as it is; run the command again in a moment."
+    ),
     ("device_request_failed", "timeout"): (
         "The session's device did not answer in time; do it again in a moment (`agent-platform task show --task "
         "<task_id>` shows whether the session still runs)."
@@ -1685,8 +1690,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("browser_failed", "conversation_ended"): (
         "The connection to the session's device ended before the answer came; `failure` is the device's word for it. "
-        "With `may_have_run` true the step may have run: look at the page with `agent-platform browser snapshot "
-        "--session <session_id>` before you repeat it. The browser stays open until its idle time."
+        "`hub_status` is there when the hub refused this tool's end (0: no answer). With `may_have_run` true the step "
+        "may have run: look at the page with `agent-platform browser snapshot --session <session_id>` before you "
+        "repeat it. The browser stays open until its idle time."
     ),
     ("browser_failed", "session_not_started"): (
         "The sandbox did not start: `session_state` is how far it came and `failure` the platform's reason (for "

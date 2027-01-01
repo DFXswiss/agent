@@ -406,7 +406,8 @@ CLASSES = {
     "digits": string.digits,
     "symbols": "!#$%&*+-.:;<=>?@_~",
 }
-"""The kinds of characters of a generated password; its symbols are those most sites accept (`--symbols` names others)."""
+"""The kinds of characters of a generated password; the symbols are those most sites accept (`--symbols` names others).
+"""
 LENGTH_DEFAULT, LENGTH_MIN, LENGTH_MAX = 24, 12, 256
 
 
@@ -794,17 +795,7 @@ def _collection_options(sub: Any) -> None:
     sub.add_argument("--org", help="the collection of this organization")
 
 
-def register(tree: Tree) -> None:
-    group = tree.group("vault", "the agent vault: items sessions use without seeing them (never a plain value)")
-    sub = tree.command(
-        group,
-        "list",
-        list_items,
-        "the items of a collection: name, purpose, tags, kind, expiry, revocation, policy (never a value)",
-        example="agent-platform vault list --wg <wg_id>",
-        words="tresor geheimnisse zugänge auflisten vault secrets items list overview",
-    )
-    _collection_options(sub)
+def _register_add(tree: Tree, group: Any) -> None:
     sub = tree.command(
         group,
         "add",
@@ -834,6 +825,20 @@ def register(tree: Tree) -> None:
     sub.add_argument("--tag", action="append", help="a tag [a-z0-9][a-z0-9_-]{0,31} (repeatable, up to 20)")
     sub.add_argument("--expires", help="when it expires (YYYY-MM-DDTHH:MM:SS.mmmZ)")
     _collection_options(sub)
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("vault", "the agent vault: items sessions use without seeing them (never a plain value)")
+    sub = tree.command(
+        group,
+        "list",
+        list_items,
+        "the items of a collection: name, purpose, tags, kind, expiry, revocation, policy (never a value)",
+        example="agent-platform vault list --wg <wg_id>",
+        words="tresor geheimnisse zugänge auflisten vault secrets items list overview",
+    )
+    _collection_options(sub)
+    _register_add(tree, group)
     sub = tree.command(
         group,
         "rotate",

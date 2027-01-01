@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.sessions import moving, records
 from agent_runner.store.migrate import migrate
@@ -33,6 +34,7 @@ from .kit import OWNER, PAGE_URL, SESSION, START, TASK, World, browser_answer, p
 from .test_browser import conforms, events, make
 
 SEALED = "A" * 128
+UPLOAD = {"tool": "browser_upload", "arguments": {"target": "e1", "paths": ["a"]}}
 SHOT = {"path": "/var/lib/workvm-browser/screenshots/1-ab.png", "name": "1-ab.png", "bytes": 4}
 
 
@@ -94,13 +96,16 @@ async def served(
     flow: Flow | None = None,
     browsers: Browsers | None = None,
     local: Any = None,
+    wire: Wire | None = None,
     **limits: Any,
 ) -> tuple[Flow, Any]:
     """Run the handler for the session while `talk` holds the person's end; the flow and what `talk` returned."""
-    wire = Wire()
+    wire = wire or Wire()
     flow, found = flow or a_flow(), session() if local is None else local
     flow.context.pool = vms.deps.db
-    flow.context.operate_options = OperateOptions(**{"connect": wire.connector(DEVICE), "session_wait": 1.0, **limits})
+    flow.context.operate_options = OperateOptions(
+        **{"connect": wire.connector(DEVICE), "session_wait": 1.0, "pauses": (), **limits}
+    )
 
     async def get(_conn: Any, session_id: str) -> Any:
         return (found() if callable(found) else found) if session_id == SESSION else None
@@ -130,7 +135,11 @@ def final(flow: Flow) -> dict[str, Any]:
 def test_a_person_opens_operates_and_closes_the_browser_of_a_session(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    world.browser.script = [browser_answer(), browser_answer(human_check="widget"), browser_answer(ok=False, error="no")]
+    world.browser.script = [
+        browser_answer(),
+        browser_answer(human_check="widget"),
+        browser_answer(ok=False, error="no"),
+    ]
 
     async def talk(tool: Tool) -> list[Any]:
         found = [await tool.ask("browser_snapshot")]  # no browser is opened by an action
@@ -460,10 +469,10 @@ def test_a_step_outside_its_form_ends_the_conversation(world: World, monkeypatch
         {"tool": "browser_snapshot", "arguments": {}, "files": {}},
         {"tool": "browser_snapshot", "arguments": {}, "files": [{"name": "a", "bytes": 1}]},
         {"tool": "browser_upload", "arguments": {"target": "e1", "paths": ["a"]}},
-        {"tool": "browser_upload", "arguments": {"target": "e1", "paths": ["a"]}, "files": [{"name": "a"}]},
-        {"tool": "browser_upload", "arguments": {"target": "e1", "paths": ["a"]}, "files": [{"name": "b", "bytes": 1}]},
-        {"tool": "browser_upload", "arguments": {"target": "e1", "paths": ["a"]}, "files": [{"name": "a", "bytes": -1}]},
-        {"tool": "browser_upload", "arguments": {"target": "e1", "paths": ["a"]}, "files": [{"name": "a", "bytes": "1"}]},
+        {**UPLOAD, "files": [{"name": "a"}]},
+        {**UPLOAD, "files": [{"name": "b", "bytes": 1}]},
+        {**UPLOAD, "files": [{"name": "a", "bytes": -1}]},
+        {**UPLOAD, "files": [{"name": "a", "bytes": "1"}]},
     ],
 )
 def test_the_form_of_a_step_is_checked(message: dict[str, Any]) -> None:
@@ -526,6 +535,59 @@ def test_every_end_of_a_conversation_names_its_reason(world: World, monkeypatch:
         return found
 
     assert world.run(body) == ["idle", "timeout", "broken", "unpaired", "closed", "closed", "unreachable"]
+
+
+def test_the_device_joins_the_tunnel_at_a_later_try(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hub that did not take the first upgrade does not end the request: the device signs and asks again."""
+    flow, refused = a_flow(), [OSError("down"), TimeoutError()]
+
+    async def body(vms: WorkVms) -> Any:
+        wire = Wire()
+
+        @contextlib.asynccontextmanager
+        async def later(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
+            if refused:
+                raise refused.pop(0)
+            async with wire.connector(DEVICE)(url, headers) as socket:
+                yield socket
+
+        async def leave(tool: Tool) -> None:
+            await tool.channel.end()
+
+        return await served(monkeypatch, vms, leave, flow=flow, wire=wire, connect=later, pauses=(0.0, 0.0))
+
+    world.run(body)
+    assert final(flow) == {"step": "done", "reason": "closed"}
+    assert refused == []
+    assert flow.log().count("runner.vnc join_failed") == 2
+
+
+def test_an_opened_browser_names_the_state_of_the_sessions_own_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The browser has a VM of its own; the caller sees at once when the session's VM stands still."""
+
+    async def talk(tool: Tool) -> Any:
+        found = await tool.ask("open")
+        await tool.channel.end()
+        return found["result"]["session_vm"]
+
+    async def body(vms: WorkVms) -> list[Any]:
+        found = [(await served(monkeypatch, vms, talk))[1]]
+        async with vms.deps.db.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                " VALUES ('vm-0000000a', 'vm-0000000a', 'g', 'stopped', 'h', 1, 2048)"
+            )
+            await conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state)"
+                " VALUES (%s, %s, %s, %s, 'vm-0000000a', 'working')",
+                (SESSION, TASK, uuid7(), uuid7()),
+            )
+        found.append((await served(monkeypatch, vms, talk))[1])
+        return found
+
+    assert world.run(body) == [None, "stopped"]
 
 
 # -- the messages of a conversation (`agent_runner.vnc.messages`) ------------------------------------------------------

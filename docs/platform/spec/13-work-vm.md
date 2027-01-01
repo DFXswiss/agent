@@ -2270,6 +2270,25 @@ A failed action is `ok:false` with `error` (not a tool error).
 answer is `ok:false` with "Automated
 search is not switched on: open a search page with url, like a person."
 
+### 13.4a A person's tool operates the browser (`browser.operate`, ADR-5285)
+- Root `{session}`, `workvm/requests.py`.
+  The session must run on the device and its task belong to the user, else `failed no_session`; a session placed there a moment ago is awaited up to 60 s.
+- The device answers `{step: "operate", key}`, joins `GET /v1/device/vnc/{request}` and reads messages (`vnc/messages.py`): four bytes of length, one JSON object of at most 4 MiB, then the bytes it announces.
+- A step is `{tool, arguments, files?: [{name, bytes}]}`.
+  `tool` is a tool of §13.4 or one of:
+  - `open` `{url?, idle_seconds?: 60–3600}`: like `browser.open`, recorded `implicit: true`; the answer also has `closes_at` and `session_vm`, the device's state of the VM the session itself runs in;
+  - `close` `{}`: like `browser.close`;
+  - `key` `{}`: the public key of the browser's helper.
+- The answer is `{ok: true, result, file?: {name, bytes}}` or `{ok: false, error: {code, message}}`.
+  `result` is the answer of §13.4 with `idle_seconds`, `closes_at` and `human_check` (`widget`, `page` or null).
+- `browser_type` takes `secret` instead of `text`: `{origin, value}` sealed to the helper's key with HPKE (04-crypto.md §4.13a).
+  The helper types it only into a field of that origin, masks it in every later answer and refuses a screenshot that would show it; the record's text is `"••••"`.
+- The files of `browser_upload` follow the step, at most 100 MiB together; a download or a screenshot follows its answer.
+  Nothing of them reaches the session's workspace.
+- An action without an open browser is `not_found`; it opens none.
+- The conversation ends `closed` (the tool left), `idle` (120 s without a step), `timeout`, `unpaired`, `broken` or `unreachable`.
+  Nothing of a step is logged; the log lines `runner.operate offered|closed|failed` name the session, the request and the reason.
+
 ### 13.5 Events
 - `browser.action` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task`
   set), one per tool call: `{browser_id, seq, tool, action (≤ 64), target (≤ 1024, or null), text (≤ 1024, or null;

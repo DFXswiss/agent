@@ -219,6 +219,12 @@ Until the pull request that opens it lands, the code still behaves as described 
   A viewer that closed its connection itself shortens nothing, and neither does a refusal where the person starts the viewer.
 - A connection that does not say its version within 10 s is closed.
 
+### 4d. The same tunnel for the steps of an agent (amendment of 2027-01-01)
+- [ADR-5285](5285-a-persons-agent-operates-a-sandbox-browser.md) uses the tunnel of section 3 for `browser.operate` as well, and opens the screen with `browser handover`.
+- Both ends try a tunnel the hub did not take again, each time signed anew; `agent-platform vnc` then asks for the screen once more and names the hub's status and the device's word when it still fails.
+- A viewer's silence ends nothing before the request's 15 minutes: a person who only looks sends nothing.
+- A server that does not start is `screen_gone`, `screen_unreachable` or `screen_not_started`.
+
 ### 5. Audit (metadata only)
 - `device_request.*` as for every device request (kind `vnc.open`).
 - `vnc.connect` when both ends joined and `vnc.close {reason, seconds, bytes}` when the tunnel ends, actor the user,

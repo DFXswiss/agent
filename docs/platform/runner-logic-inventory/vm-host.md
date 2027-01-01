@@ -44,6 +44,7 @@
 `src/agent_runner/mac/screen.py` | VM-54
 `src/agent_runner/mac/cli.py` | VM-49, VM-55
 `src/agent_runner/vnc/__init__.py` | none - docstring only
+`src/agent_runner/vnc/messages.py` | none - message framing inside the tunnel
 `src/agent_runner/vnc/requests.py` | VM-54, VM-56
 `src/agent_runner/vnc/screens.py` | VM-54
 `src/agent_runner/vnc/screen.py` | none - helper calls, password
@@ -783,7 +784,7 @@
 - risk: high
 
 ### VM-54  Who may open a screen (`vnc.open`)
-- where: `src/agent_runner/vnc/requests.py` `vnc_open` (212), `session_offer` (108); `src/agent_runner/mac/screen.py` `mac_offer` (90); `src/agent_runner/vnc/screens.py` `Screens.find` (49)
+- where: `src/agent_runner/vnc/requests.py` `vnc_open` (212), `session_offer` (108); `src/agent_runner/mac/screen.py` `mac_offer` (90); `src/agent_runner/vnc/screens.py` `Screens.find` (49); `src/agent_runner/workvm/requests.py` `session_of` (the same right for the steps of `browser.operate`, ADR-5285)
 - names: `agent_runner.vnc.requests:vnc_open`, `agent_runner.vnc.requests:session_offer`, `agent_runner.mac.screen:mac_offer`, `agent_runner.vnc.screens:Screens.find`
 - kind: policy-check
 - decides: that only the owner of the session's task, or an active agent of that owner (ADR-106 section 3b), gets a screen.
@@ -813,7 +814,7 @@
 - where: `src/agent_runner/vnc/requests.py` `VncOptions` (61), `serve` (159), `_join` (188)
 - names: `agent_runner.vnc.requests:IDLE_SECONDS`, `agent_runner.vnc.requests:PAIR_SECONDS`, `agent_runner.vnc.requests:CHECK_SECONDS`, `agent_runner.vnc.requests:VncOptions`
 - kind: threshold
-- decides: a connection ends after 120 s without input, 120 s without a client, and the offer is rechecked every 5 s.
+- decides: a connection ends after 900 s without input (the request's whole time), 120 s without a client, and the offer is rechecked every 5 s.
 - inputs: constants.
 - hub knows today: `idle_seconds` passes through it sealed to the client; the hub itself cannot read it.
 - two devices differ: by release only.

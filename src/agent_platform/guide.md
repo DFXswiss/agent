@@ -1107,6 +1107,11 @@ agent-platform test log <run_id> --session <session_id> --output run.log        
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
 agent-platform browser show --session <session_id> [--browser <browser_id>] [--limit 20]   # the action record
 agent-platform browser frames --session <session_id> --output live [--kbps 1000] [--seconds 60]   # watch live
+agent-platform browser open --url https://example.com         # a sandbox browser you operate yourself: no prompt, no model
+agent-platform browser click --session <session_id> --target e12   # likewise navigate, snapshot, type, press, select, scroll, wait, ...
+agent-platform browser run --session <session_id> < steps.json     # several steps in one call
+agent-platform browser handover --session <session_id>        # a check for humans: your user does it, then you go on
+agent-platform browser close --session <session_id>           # at the end
 ```
 
 **Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else
@@ -1896,6 +1901,39 @@ writes each new picture as `live-<seq>.jpg`; pictures come only while someone wa
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
 
+**A browser you operate yourself** (ADR-5285).
+`browser open` starts a sandbox with a browser and answers its `session_id`; no prompt is sent and no model works in it.
+Every command names that session, and answers the page after it: `page_url`, `title`, `snapshot` with a ref per element, and `closes_at`.
+Each step starts the idle time again (600 s, or `--idle` 60 to 3600), so the browser stays open while you work.
+`browser open --session <session_id>` opens the browser of a session that exists.
+
+Give the steps of a form in one call:
+
+```sh
+agent-platform browser run --session <session_id> --file cv.pdf --output shots <<'EOF'
+[{"do": "type", "target": "#user", "text": "ada"},
+ {"do": "type", "target": "#password", "item": "<item_id>"},
+ {"do": "type", "target": "#confirm", "item": "<item_id>"},
+ {"do": "upload", "target": "#cv", "files": ["cv.pdf"]},
+ {"do": "screenshot", "output": "form.png"},
+ {"do": "click", "target": "text=Register"}]
+EOF
+```
+
+The names are those of the commands; all steps are checked first, and the first that fails ends the run with `step` and `steps`.
+A step names a file by its plain name: `--file` says which files it may read and `--output` the directory it writes to.
+
+A password never passes through you: `vault add --kind login --generate --url https://example.com` makes one and prints only its `item_id`, and `browser type --item <item_id>` types it, only on the site of that `url`.
+`--field username` types another field of the item.
+
+When the page shows a check for humans, the answer has `human_check` and `human_note`.
+Never try to solve one: run `browser handover --session <session_id>`.
+The browser opens on your user's screen; tell them what to do there and to close the viewer when they are done.
+The command then returns with the page as it is, and you go on in the same browser.
+It ends after 15 minutes at the latest; run it again when your user needs longer.
+
+A failure is `browser_failed` with a `reason` and its `next` step.
+
 **The to-do list of a task** (docs/platform/pull-request-records.md; only while the hub has `task_todos` switched on,
 else `hub_refused` `task_todos_off` and nothing is sent).
 An open to-do keeps its task from being finished: `task.complete` is refused and the hub does not book the task while
@@ -2380,6 +2418,7 @@ section "Agent vault" on the page Connections)
 ```sh
 agent-platform vault list --wg <wg_id>                           # a workgroup's collection; --org <org_id>; neither: yours
 printf '%s' "$FIELDS_JSON" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>
+agent-platform vault add --kind login --name shop --generate --username me@example.com --url https://example.com   # makes the password, prints only item_id
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id>    # new values; name and purpose stay
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id> --merge  # only these fields; the rest stays
 agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request # who may use it; what is not given stays

@@ -21,6 +21,12 @@ section 13): `browser open`, one command per action, `browser run` for several s
   field of that origin.
 - **A check for humans** is never answered here (ADR-100). The answer names it at once (`human_check`) with what to do
   (`HUMAN_NOTE`).
+- **The hand-over** (`browser handover`). The same browser opens on the user's screen, as with `agent-platform vnc`;
+  the command returns when the user closes the viewer, with the page as it is then, and the agent goes on in it. The
+  user has to do nothing to keep the screen open; it ends after the 15 minutes of its request at the latest.
+- **The actual state.** Whether a browser can be opened or operated is asked of the session's device, never read from
+  the states the hub shows, which may come late; the hub only names the device. A sandbox `browser open` made that
+  ends, or whose session the device does not have or has with a VM that stands still, is closed and replaced once.
 - **Lifetime.** Every step starts the browser's idle time again; `closes_at` says when it ends without a further one.
 """
 
@@ -37,7 +43,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from agent_platform import browser, refusals, tasks, vault
+from agent_platform import browser, refusals, tasks, vault, vnc
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import (
@@ -52,15 +58,15 @@ from agent_platform.devicereq import (
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, pull, uuid_argument
 from agent_platform.hub import segment
+from agent_platform.hubend import Unjoined, steady
 from agent_platform.orgs import find_org
 from agent_platform.sessions import session_row, task_close
 from agent_platform.terminal import device_features
 from agent_platform.vnc import PAIR_SECONDS, PAIRED
 from agent_platform.weblinks import task_url
-from agent_platform.wsclient import HandshakeFailed
 from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto import hpke
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode, parse_time
+from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
@@ -71,7 +77,7 @@ FEATURE = "browser.operate"
 """The feature of a device whose runner serves `browser.operate` (`agent_runner.sync.ws.FEATURES`)."""
 TITLE = "Browser of an agent"
 """The title of a task `browser open` creates; `browser close` knows the task by it (`_made_here`)."""
-SECRET_INFO = b"agent-browser-secret:v1"
+SECRET_INFO = P + b"browser-secret\x00"
 """The HPKE info of a sealed secret (`images/workvm/files/usr/local/bin/workvm-browser`)."""
 POLL_SECONDS = 0.5
 OFFER_SECONDS = 120.0
@@ -86,13 +92,12 @@ REASON_SECONDS = 5.0
 UPLOAD_BYTES = 100 * 1024 * 1024
 """The browser's limit of one upload (`agent_runner.workvm.browser.UPLOAD_BYTES`)."""
 MAX_STEPS = 100
-PENDING = frozenset({"requested", "starting", "resuming"})
 FINAL = frozenset({"stopped", "failed"})
 """The states of a session that will never have a browser (again)."""
 WIDGET, PAGE = "widget", "page"
 HUMAN_NOTE = (
     "The page shows a check for humans. The platform never answers one: let your user do it on the screen "
-    "(`agent-platform vnc --session {session}`), then go on."
+    "(`agent-platform browser handover --session {session}`), then go on in the same browser."
 )
 _TARGET = frozenset({"target"})
 STEPS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
@@ -406,11 +411,13 @@ def converse(
     if found["step"] != "operate":
         cause = str(found.get("code") or found.get("reason") or "timeout")
         raise PlatformError("browser_failed", reason="not_offered", failure=cause, request_id=prepared["id"])
-    url, headers = account.upgrade(f"/v1/vnc/{segment(prepared['id'])}")
+    path = f"/v1/vnc/{segment(prepared['id'])}"
+    connect = steady(lambda: account.upgrade(path), opts.connect)
+    url, headers = account.upgrade(path)
     tunnel = Tunnel(b64u_decode(found["key"], 32), prepared["id"], CLIENT)
 
     async def hold() -> dict[str, Any]:
-        async with opts.connect(url, headers) as socket:
+        async with connect(url, headers) as socket:
             if await asyncio.wait_for(socket.recv(), PAIR_SECONDS) != PAIRED:
                 raise Ended(False)
             channel = Channel(socket, tunnel)
@@ -420,7 +427,7 @@ def converse(
 
     try:
         return asyncio.run(hold())
-    except (Ended, HandshakeFailed, SocketClosed, OSError, TimeoutError) as error:
+    except (Ended, Unjoined, SocketClosed, OSError, TimeoutError) as error:
         sent = isinstance(error, Ended) and error.sent
         raise PlatformError(
             "browser_failed",
@@ -428,6 +435,7 @@ def converse(
             failure=_why(account, prepared, opts),
             request_id=prepared["id"],
             may_have_run=sent,
+            **({"hub_status": error.status} if isinstance(error, Unjoined) else {}),
         ) from None
 
 
@@ -526,12 +534,12 @@ def run(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _await_session(account: Account, session: str, deadline: float, options: Options) -> None:
-    """Wait until the session has a device; `browser_failed` `session_not_started` with its state and the hub's reason
-    when it ends or does not get one in time."""
+    """Wait until the session has a device, which knows its actual state; `browser_failed` `session_not_started` with
+    the session's state and the hub's reason when it ends or does not get one in time."""
     while True:
         answer = session_row(account, session)
         row = answer["session"]
-        if isinstance(row.get("device_id"), str) and row.get("state") not in PENDING | FINAL:
+        if isinstance(row.get("device_id"), str) and row.get("state") not in FINAL:
             return
         if row.get("state") in FINAL or options.clock() >= deadline:
             moves = answer.get("transitions")
@@ -546,36 +554,63 @@ def _await_session(account: Account, session: str, deadline: float, options: Opt
         options.sleep(options.poll * 2)
 
 
+STANDING = frozenset({"stopping", "stopped", "deleted"})
+"""The states of a session's VM in which it does not run (`session_vm` of the device's answer)."""
+
+
 def open_browser(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`browser open` (module docstring). When the browser does not open, the task created for it is closed again."""
     if not 1 <= args.wait <= OPEN_WAIT_MAX_S or (args.session is not None and args.wg is not None):
         raise PlatformError("invalid_argument")
-    opts = OPTIONS
-    deadline = opts.clock() + args.wait
+    deadline = OPTIONS.clock() + args.wait
     arguments = {"url": args.url, "idle_seconds": args.idle}
     step = Step("open", {name: value for name, value in arguments.items() if value is not None})
-    created: dict[str, Any] | None = None
     if args.session is not None:
         session = uuid_argument(args.session)
-    else:
-        wg = args.wg or home_wg(account)
-        if wg is None:
-            raise PlatformError("no_org")
-        created = tasks.task_create(account, wg, None, title=TITLE)
-        session = uuid_argument(str(created["session_id"]))
+        return {"session_id": session, **_opened(account, session, step, deadline)}
+    wg = args.wg or home_wg(account)
+    if wg is None:
+        raise PlatformError("no_org")
     try:
-        _await_session(account, session, deadline, opts)
+        found = _sandbox(account, wg, step, deadline)
+    except PlatformError as error:
+        if not _lost(error) or OPTIONS.clock() >= deadline:
+            raise
+    else:
+        if found.get("session_vm") not in STANDING or OPTIONS.clock() >= deadline:
+            return found
+        task_close(account, str(found["task_id"]))
+    return _sandbox(account, wg, step, deadline)
 
-        async def opening(talk: Talk) -> dict[str, Any]:
-            return await talk.ask(step, max(1.0, deadline - opts.clock()))
 
-        found = converse(account, session, opening, options=opts)
+def _sandbox(account: Account, wg: str, step: Step, deadline: float) -> dict[str, Any]:
+    """A new sandbox with its open browser; its task is closed again when that fails."""
+    created = tasks.task_create(account, wg, None, title=TITLE)
+    session = uuid_argument(str(created["session_id"]))
+    try:
+        found = _opened(account, session, step, deadline)
     except (PlatformError, KeyboardInterrupt) as error:
-        if created is not None:
-            _close_again(account, str(created["task_id"]), error)
+        _close_again(account, str(created["task_id"]), error)
         raise
-    place = {} if created is None else {name: created[name] for name in ("task_id", "url")}
-    return {"session_id": session, **place, **shown(session, {**found, "url": found.get("url")})}
+    return {"session_id": session, "task_id": created["task_id"], "url": created["url"], **found}
+
+
+def _opened(account: Account, session: str, step: Step, deadline: float) -> dict[str, Any]:
+    """Open the browser of the session and wait for it at most until `deadline`."""
+    _await_session(account, session, deadline, OPTIONS)
+
+    async def opening(talk: Talk) -> dict[str, Any]:
+        return await talk.ask(step, max(1.0, deadline - OPTIONS.clock()))
+
+    return shown(session, converse(account, session, opening))
+
+
+def _lost(error: PlatformError) -> bool:
+    """Whether the sandbox itself is gone, so that another one may work: its session ended before it had a browser, or
+    its device does not have it."""
+    found = error.fields
+    ended = found.get("reason") == "session_not_started" and found.get("session_state") in FINAL
+    return ended or (found.get("reason"), found.get("failure")) == ("not_offered", "no_session")
 
 
 def _close_again(account: Account, task: str, failure: BaseException) -> None:
@@ -618,10 +653,37 @@ def close(account: Account, args: Any, context: Context) -> dict[str, Any]:
         async def closing(talk: Talk) -> dict[str, Any]:
             return await talk.ask(Step("close", {}))
 
-        found = converse(account, session, closing)
+        try:
+            found = converse(account, session, closing)
+        except PlatformError as error:
+            if (error.fields.get("reason"), error.fields.get("failure")) != ("not_offered", "no_session"):
+                raise
+            found = {"closed": False, "browser_id": None, "reason": "session_ended"}  # the device knows it first
     if made:
         task_close(account, task)
     return {**place, **found, "task_closed": made}
+
+
+UNSEEN = frozenset({"unpaired", "not_opened", "handshake_failed", "refused"})
+"""The local ends of a screen the user never had (`vnc.bridge`)."""
+
+
+def handover(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`browser handover` (module docstring): `handed_over` says whether the user had the screen, `screen` how it ended;
+    the rest is the page afterwards."""
+    if not 1 <= args.wait <= 600:
+        raise PlatformError("invalid_argument")
+    session = uuid_argument(args.session)
+    device, keys = _device(account, session, session_row(account, session)["session"])
+    taken = vnc.take_over(account, "session", session, device, keys, seconds=args.wait)
+    screen = {name: taken[name] for name in ("reason", "local", "handshake") if name in taken}
+    page = perform(account, session, [Step("snapshot", {})])["last"]
+    return {
+        "session_id": session,
+        "handed_over": taken["local"] not in UNSEEN,
+        "screen": screen,
+        **{name: value for name, value in page.items() if name != "do"},
+    }
 
 
 # --- commands ---
@@ -703,12 +765,16 @@ _SNAP = "agent-platform browser snapshot --session <session_id>"
 _TARGET_HELP = "a ref of the last snapshot (e12) or a selector (text=Sign in, #user)"
 
 
-def register(tree: Tree) -> None:
-    group = tree.group("browser", browser.GROUP_HELP)
+@dataclass(frozen=True)
+class _Actions:
+    """Registers the commands that act in an open browser: what they have in common."""
 
-    def action(name: str, work: Any, text: str, example: str, words: str, then: str = _SNAP) -> Any:
-        sub = tree.command(
-            group,
+    tree: Tree
+    group: Any
+
+    def __call__(self, name: str, work: Any, text: str, *, example: str, words: str, then: str = _SNAP) -> Any:
+        sub = self.tree.command(
+            self.group,
             name,
             work,
             text,
@@ -717,10 +783,21 @@ def register(tree: Tree) -> None:
             then=then,
         )
         sub.add_argument("--session", required=True, help="the session whose browser is open (browser open names it)")
-        if name not in ("snapshot", "run", "close"):
+        if name not in ("snapshot", "run"):
             sub.add_argument("--no-snapshot", action="store_true", help="leave the page's snapshot out of the answer")
         return sub
 
+
+def register(tree: Tree) -> None:
+    group = tree.group("browser", browser.GROUP_HELP)
+    _register_sandbox(tree, group)
+    action = _Actions(tree, group)
+    _register_pages(action)
+    _register_input(action)
+    _register_files(action)
+
+
+def _register_sandbox(tree: Tree, group: Any) -> None:
     opened = tree.command(
         group,
         "open",
@@ -728,10 +805,10 @@ def register(tree: Tree) -> None:
         "open a sandbox browser you operate yourself, without a prompt and without a model; or that of a session",
         writes=True,
         example="agent-platform browser open --url https://example.com",
-        words="browser öffnen starten sandbox selbst bedienen steuern webseite aufrufen formular registrieren anmelden "
-        "open start operate myself website form sign up sign in register",
-        then="agent-platform browser snapshot --session <session_id>; at the end agent-platform browser close --session "
-        "<session_id>",
+        words="browser öffnen starten sandbox selbst bedienen steuern webseite aufrufen formular registrieren "
+        "anmelden open start operate myself website form sign up sign in register",
+        then="agent-platform browser snapshot --session <session_id>; at the end agent-platform browser close "
+        "--session <session_id>",
     )
     opened.add_argument("--url", help="the first page (http or https)")
     opened.add_argument("--session", help="open the browser of this session instead of a new sandbox")
@@ -750,45 +827,69 @@ def register(tree: Tree) -> None:
         words="browser schliessen schließen beenden sandbox close end stop",
     )
     closed.add_argument("--session", required=True, help="the session `browser open` named")
+    handed = tree.command(
+        group,
+        "handover",
+        handover,
+        "hand the browser to your user, for example for a check for humans, and go on in it when the user closed it",
+        example="agent-platform browser handover --session <session_id>",
+        words="browser übergeben übergabe mensch eingreifen captcha prüfung bestätigen bildschirm weiterarbeiten hand "
+        "over human check person take over continue screen",
+        then=_SNAP,
+    )
+    handed.add_argument("--session", required=True, help="the session whose browser is open")
+    handed.add_argument("--wait", type=int, default=vnc.DEFAULT_WAIT_S, help="seconds to wait for the device (1-600)")
+
+
+def _register_pages(action: _Actions) -> None:
     sub = action(
         "run",
         run,
         'several steps in one call: a JSON list on stdin, each {"do": <command>, ...}; stops at the first that fails',
-        " < steps.json",
-        "mehrere schritte formular ausfüllen auf einmal stapel batch form fill several steps at once",
+        example=" < steps.json",
+        words="mehrere schritte formular ausfüllen auf einmal stapel batch form fill several steps at once",
     )
     sub.add_argument("--file", action="append", help="a file the steps may upload, by its plain name (repeatable)")
     sub.add_argument("--output", help="the directory for the screenshots and downloads of the steps")
     sub = action(
-        "navigate", _navigate, "open a page, or go back, forward or reload", " --url https://example.com",
-        "seite aufrufen gehen zurück vor neu laden navigate go to url back forward reload",
+        "navigate", _navigate, "open a page, or go back, forward or reload", example=" --url https://example.com",
+        words="seite aufrufen gehen zurück vor neu laden navigate go to url back forward reload",
     )  # fmt: skip
     sub.add_argument("--url")
     sub.add_argument("--history", choices=("back", "forward", "reload"))
     sub.add_argument("--wait-until", choices=("load", "domcontentloaded", "networkidle"))
     action(
-        "snapshot", _snapshot, "read the page: its text and elements, each with a ref for the other commands", "",
-        "seite lesen inhalt elemente text read page content elements refs",
-        "agent-platform browser click --session <session_id> --target <ref>",
+        "snapshot", _snapshot, "read the page: its text and elements, each with a ref for the other commands",
+        example="",
+        words="seite lesen inhalt elemente text read page content elements refs",
+        then="agent-platform browser click --session <session_id> --target <ref>",
     )  # fmt: skip
+
+
+def _register_input(action: _Actions) -> None:
     sub = action(
-        "click", _click, "click an element, or a point of the 1280x800 page", " --target e12",
-        "klicken anklicken knopf button punkt click press point",
+        "click", _click, "click an element, or a point of the 1280x800 page", example=" --target e12",
+        words="klicken anklicken knopf button punkt click press point",
     )  # fmt: skip
     sub.add_argument("--target", help=_TARGET_HELP)
     sub.add_argument("--at", type=int, nargs=2, metavar=("X", "Y"), help="a point instead of an element")
     sub.add_argument("--double", action="store_true")
     sub.add_argument("--button", choices=("left", "right", "middle"))
     sub = action(
-        "hover", _hover, "move the mouse over an element", " --target e12", "maus zeigen menü hover mouse menu"
+        "hover",
+        _hover,
+        "move the mouse over an element",
+        example=" --target e12",
+        words="maus zeigen menü hover mouse menu",
     )
     sub.add_argument("--target", required=True, help=_TARGET_HELP)
     sub = action(
         "type",
         _type,
         "fill a field with a text, or with a field of a vault item that nobody sees (only on the site of its url)",
-        " --target e12 --item <item_id>",
-        "tippen eingeben ausfüllen passwort geheimnis tresor anmelden type fill enter password secret vault sign in",
+        example=" --target e12 --item <item_id>",
+        words="tippen eingeben ausfüllen passwort geheimnis tresor anmelden type fill enter password secret vault "
+        "sign in",
     )
     sub.add_argument("--target", required=True, help=_TARGET_HELP)
     sub.add_argument("--text", help="the text, - for stdin; never a secret (use --item)")
@@ -796,62 +897,78 @@ def register(tree: Tree) -> None:
     sub.add_argument("--field", help="the item's field (default password)")
     sub.add_argument("--submit", action="store_true", help="press Enter afterwards")
     sub = action(
-        "select", _select, "choose options of a list by value or label", " --target e12 --value CH",
-        "auswählen liste auswahl option dropdown select choose",
+        "select", _select, "choose options of a list by value or label", example=" --target e12 --value CH",
+        words="auswählen liste auswahl option dropdown select choose",
     )  # fmt: skip
     sub.add_argument("--target", required=True, help=_TARGET_HELP)
     sub.add_argument("--value", action="append", required=True, help="a value or label (repeatable)")
     sub = action(
-        "press", _press, "press a key or chord on the focused element", " --key Enter", "taste tastatur key keyboard"
+        "press",
+        _press,
+        "press a key or chord on the focused element",
+        example=" --key Enter",
+        words="taste tastatur key keyboard",
     )
     sub.add_argument("--key", required=True, help="Enter, Escape, Tab, Control+A, ...")
     sub = action(
-        "scroll", _scroll, "scroll the page, or an element into view", " --dy 600", "blättern rollen scrollen scroll"
+        "scroll",
+        _scroll,
+        "scroll the page, or an element into view",
+        example=" --dy 600",
+        words="blättern rollen scrollen scroll",
     )
     sub.add_argument("--target", help=_TARGET_HELP)
     sub.add_argument("--dy", type=int, help="pixels down, negative up")
     sub = action(
-        "wait", _wait, "wait for a text, its end, an address or a time", " --text Welcome",
-        "warten bis text erscheint wait until appears",
+        "wait", _wait, "wait for a text, its end, an address or a time", example=" --text Welcome",
+        words="warten bis text erscheint wait until appears",
     )  # fmt: skip
     sub.add_argument("--text")
     sub.add_argument("--gone", help="wait until this text is gone")
     sub.add_argument("--url", help="a part of the page's address")
     sub.add_argument("--ms", type=int, help="milliseconds (at most 20000)")
     sub.add_argument("--timeout-ms", type=int, help="give up after this long (at most 20000)")
+
+
+def _register_files(action: _Actions) -> None:
     sub = action(
-        "screenshot", _screenshot, "save a picture of the page to a file of this computer", " --output page.png",
-        "bildschirmfoto bild speichern screenshot picture save png",
+        "screenshot", _screenshot, "save a picture of the page to a file of this computer",
+        example=" --output page.png",
+        words="bildschirmfoto bild speichern screenshot picture save png",
     )  # fmt: skip
     sub.add_argument("--output", required=True, help="the PNG file (created or replaced, mode 0600)")
     sub.add_argument("--full-page", action="store_true")
     sub = action(
-        "tabs", _tabs, "list, open, select or close tabs", " --action list", "reiter tabs wechseln öffnen switch tab"
+        "tabs",
+        _tabs,
+        "list, open, select or close tabs",
+        example=" --action list",
+        words="reiter tabs wechseln öffnen switch tab",
     )
     sub.add_argument("--action", required=True, choices=("list", "new", "select", "close"))
     sub.add_argument("--index", type=int)
     sub.add_argument("--url")
     sub = action(
-        "upload", _upload, "put files of this computer into a file field", " --target e12 --file report.pdf",
-        "hochladen datei upload file attach",
+        "upload", _upload, "put files of this computer into a file field", example=" --target e12 --file report.pdf",
+        words="hochladen datei upload file attach",
     )  # fmt: skip
     sub.add_argument("--target", required=True, help=_TARGET_HELP)
     sub.add_argument("--file", action="append", required=True, help="a file (repeatable, at most 16, 100 MiB together)")
     sub = action(
         "download", _download, "download a file to this computer: what a link gives, or an address",
-        " --target e12 --output report.pdf", "herunterladen datei speichern download file save",
+        example=" --target e12 --output report.pdf", words="herunterladen datei speichern download file save",
     )  # fmt: skip
     sub.add_argument("--target", help=_TARGET_HELP)
     sub.add_argument("--url")
     sub.add_argument("--output", required=True, help="the file to write (created or replaced, mode 0600)")
     sub = action(
         "evaluate", _evaluate, "run a JavaScript expression in the page and read its value",
-        " --expression document.title", "javascript ausführen auswerten skript evaluate script",
+        example=" --expression document.title", words="javascript ausführen auswerten skript evaluate script",
     )  # fmt: skip
     sub.add_argument("--expression", required=True, help="the expression, - for stdin")
     sub = action(
-        "dialog", _dialog, "choose how the next dialogs of the page are answered", " --action accept",
-        "dialog meldung bestätigen alert confirm prompt accept dismiss",
+        "dialog", _dialog, "choose how the next dialogs of the page are answered", example=" --action accept",
+        words="dialog meldung bestätigen alert confirm prompt accept dismiss",
     )  # fmt: skip
     sub.add_argument("--action", required=True, choices=("accept", "dismiss"))
     sub.add_argument("--text", help="the answer of a prompt")

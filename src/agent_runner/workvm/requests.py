@@ -48,7 +48,16 @@ from agent_runner.sessions.moving import MOVING, effect_of, moves_of, session_mo
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.ws import websocket_connect
 from agent_runner.vnc.messages import Channel, ChannelEnded
-from agent_runner.vnc.requests import MARGIN_SECONDS, PAIR_SECONDS, PAIRED, TARGET, UUID_RE, WsSocket, first_done
+from agent_runner.vnc.requests import (
+    JOIN_PAUSES,
+    MARGIN_SECONDS,
+    PAIR_SECONDS,
+    PAIRED,
+    UUID_RE,
+    WsSocket,
+    first_done,
+    hub_end,
+)
 from agent_runner.vnc.tunnel import DEVICE, Connect, SocketClosed, Tunnel, TunnelBroken, new_key
 from agent_runner.workvm.browser import UPLOAD_BYTES, Browsers, Exchange
 from agent_runner.workvm.journal import BROWSER_RULES, arguments_valid
@@ -96,6 +105,7 @@ class OperateOptions:
     pair_wait: float = PAIR_SECONDS
     session_wait: float = SESSION_SECONDS
     connect: Connect = websocket_connect
+    pauses: Sequence[float] = JOIN_PAUSES
 
 
 def options(context: Any) -> OperateOptions:
@@ -176,6 +186,18 @@ async def awaited(flow: Flow, session_id: str, seconds: float) -> LocalSession |
     return found
 
 
+async def session_vm(context: Any, session_id: str) -> str | None:
+    """The state this device has for the VM the session itself runs in (None: none), named with an opened browser: the
+    browser has a VM of its own, but a session whose VM stands still is ended sooner or later and takes its browser
+    along, and the hub learns of it late."""
+    async with context.pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT v.state FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id WHERE s.id = %s", (session_id,)
+        )
+        row = await cursor.fetchone()
+    return None if row is None else str(row[0])
+
+
 def _refusal(code: str, message: str | None) -> dict[str, Any]:
     return {"ok": False, "error": {"code": code, "message": message or code}}
 
@@ -191,7 +213,8 @@ async def perform(
         return _refusal("unavailable", MOVING)
     try:
         if step.tool == OPEN:
-            result = await browsers.open_for(context, session, step.arguments)
+            opened = await browsers.open_for(context, session, step.arguments)
+            result = {**opened, "session_vm": await session_vm(context, session.id)}
         elif step.tool == CLOSE:
             result = await browsers.close_for(session)
         elif step.tool == KEY:
@@ -274,12 +297,8 @@ async def _paired(socket: WsSocket) -> bool:
 
 async def serve(flow: Flow, browsers: Browsers, session: LocalSession, key: bytes, opts: OperateOptions) -> str:
     """Join the tunnel and answer the tool's steps (module docstring); why it ended."""
-    path = TARGET.format(request=flow.id)
-    client = flow.service.sync.client
-    headers = client.signer.sign("GET", path, b"").headers
     try:
-        async with opts.connect(client.origin.ws_base_url + path, headers) as raw:
-            socket = WsSocket(raw)
+        async with hub_end(flow, opts.connect, opts.pauses) as socket:
             paired = asyncio.ensure_future(_paired(socket))
             try:
                 done = await first_done(paired, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))

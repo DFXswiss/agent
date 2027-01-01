@@ -7,12 +7,14 @@ from a real server. The static checks of the image wiring always run."""
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -127,8 +129,55 @@ def test_start_serves_the_display_for_the_one_time_password_only_on_the_loopback
 def test_a_password_of_the_wrong_form_starts_nothing(helper: Helper, password: bytes) -> None:
     refused = helper.run("start", stdin=password)
     assert refused.returncode == 1
-    assert json.loads(refused.stdout) == {"ok": False}
+    assert json.loads(refused.stdout) == {"ok": False, "reason": "server"}
     assert not (helper.state / "passwd").exists()
+
+
+@pytest.mark.parametrize(("display", "reason"), [(False, "display"), (True, "server")])
+def test_a_start_that_fails_names_what_is_missing(helper: Helper, tmp_path: Path, display: bool, reason: str) -> None:
+    """A server that never listens: the X display behind it is gone (the browser ended), or the server itself failed."""
+    (tmp_path / "fake-x11vnc").write_text(
+        f"#!{sys.executable}\nimport sys\nif sys.argv[1] == '-storepasswd':\n    open(sys.argv[3], 'w').close()\n",
+        encoding="utf-8",
+    )
+    sockets = Path(tempfile.mkdtemp(prefix="x11-", dir="/tmp"))  # a Unix socket path is short
+    helper.env["WORKVM_VNC_X11_DIR"] = str(sockets)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as screen:
+            if display:
+                screen.bind(str(sockets / "X99"))
+                screen.listen()
+            failed = helper.run("start", stdin=b"Ab3dEf7h\n")
+    finally:
+        shutil.rmtree(sockets)
+    assert failed.returncode == 1
+    assert json.loads(failed.stdout) == {"ok": False, "reason": reason}
+    assert not (helper.state / "passwd").exists()
+
+
+def test_a_start_waits_for_the_end_of_another_one(helper: Helper) -> None:
+    """The end of an earlier viewer stops the server beside the start for the next one: one after the other, or the stop
+    would end the new server (ADR-106 section 2)."""
+    helper.state.mkdir(mode=0o700)
+    with open(helper.state / "lock", "w", encoding="ascii") as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        waiting = subprocess.Popen(
+            [sys.executable, str(HELPER), "start"], env=helper.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        )
+        try:
+            assert waiting.stdin is not None
+            waiting.stdin.write(b"Ab3dEf7h\n")
+            waiting.stdin.flush()
+            with pytest.raises(subprocess.TimeoutExpired):
+                waiting.wait(timeout=1)
+            assert not (helper.state / "passwd").exists()
+            fcntl.flock(turn, fcntl.LOCK_UN)
+            answer, _ = waiting.communicate(timeout=30)
+        finally:
+            if waiting.poll() is None:
+                waiting.kill()
+                waiting.wait()
+    assert json.loads(answer) == {"ok": True}
 
 
 def test_usage_and_selftest(helper: Helper, tmp_path: Path) -> None:

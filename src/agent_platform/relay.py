@@ -114,6 +114,7 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
 OPERATE_COMMANDS = (
     "open",
     "close",
+    "handover",
     "run",
     "navigate",
     "snapshot",
