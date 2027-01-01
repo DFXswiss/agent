@@ -1006,8 +1006,8 @@ class Life:
 
 def _life(node: Any) -> Life:
     """The times of one pull request from its events. Its present state decides over events that contradict it (GitHub
-    answers only the newest 100): an open one was not closed last, and one that is not open ended at `closedAt`, the time
-    the hub's own row has as well, whatever its last event says."""
+    answers only the newest 100): an open one was not closed last, and one that is not open ended at `closedAt`, the
+    time the hub's own row has as well, whatever its last event says."""
     created, is_open = _time(node, "createdAt"), _text(node, "state") == "OPEN"
     events = [(_time(item, "createdAt"), _text(item, "__typename")) for item in _list(node, "timelineItems", "nodes")]
     opened, closed = [created], list[datetime]()

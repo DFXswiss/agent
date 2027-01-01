@@ -64,8 +64,10 @@ FROM hub.core_repo r CROSS JOIN generate_series(1, {ENDED}) n
 CROSS JOIN LATERAL (SELECT %(now)s::timestamptz - (3 + n %% 26) * interval '1 day' AS at) x WHERE r.org_id = %(org)s;
 ANALYZE hub.pull_life_repo, hub.pull_life, hub.core_pull, hub.pull_course_line
 """
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.task", "hub.core_pull_task", "hub.pull_life", "hub.pull_life_repo")
-SEEDED += ("hub.pull_course_line",)
+SEEDED = (
+    *("hub.core_repo", "hub.core_pull", "hub.task", "hub.core_pull_task"),
+    *("hub.pull_life", "hub.pull_life_repo", "hub.pull_course_line"),
+)
 
 
 def job(desk: Desk, monkeypatch: pytest.MonkeyPatch, what: str) -> None:
