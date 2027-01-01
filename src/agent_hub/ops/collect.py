@@ -174,14 +174,15 @@ def subscriptions_item(org: str | None, now: datetime) -> Item:
     )
 
 
-def items(connection: Connection, config: HubConfig, now: datetime) -> list[Item]:
-    """Every item of the kinds `KINDS`."""
+def items(connection: Connection, config: HubConfig, now: datetime, hub_now: datetime) -> list[Item]:
+    """Every item of the kinds `KINDS`, at the time `now` of the writer's turn. The backup and the subscriptions are
+    asked for at `hub_now`, the time of the hub's clock, which dated what this process holds of them."""
     return [
         _measured("hub", OK, GREEN, now, {"version": __version__, "commit": config.commit}),
         _measured("database", OK, GREEN, now),
         volume_item(config.data_volume_dir, now),
-        backup_item(config.backup_status_dir, now),
-        subscriptions_item(config.health_subscription_org, now),
+        backup_item(config.backup_status_dir, hub_now),
+        subscriptions_item(config.health_subscription_org, hub_now),
         *device_items(connection, now, config.device_online_seconds),
     ]
 

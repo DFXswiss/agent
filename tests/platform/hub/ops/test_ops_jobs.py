@@ -369,6 +369,34 @@ def test_a_state_that_comes_back_after_nothing_was_known_is_no_silent_one(
     assert lost(caplog) == ["backup"]
 
 
+@pytest.mark.parametrize("ahead", [-0.5, 0.5])
+def test_a_database_clock_half_a_second_off_hides_and_loses_nothing(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, ahead: float
+) -> None:
+    """The hub's clock dates what the process holds of the backup and the subscriptions, and the same clock says how old
+    it is: a failed backup and another number of waiting subscriptions show in the pass their events woke."""
+    monkeypatch.setattr(store, "clock", lambda _connection: watch.now() + timedelta(seconds=ahead))
+    monkeypatch.setattr(backup, "STATES", backup.StateStore())
+    monkeypatch.setattr(subscriptions, "STATES", subscriptions.StateStore())
+    context = context_of(watch.hub, backup_status_dir=tmp_path, health_subscription_org=watch.mine.id)
+    last, one = watch.now() - timedelta(hours=1), Waiting("unreadable", "manual", None)
+    for status, waiting, expected in (("ok", (), (GREEN, GREEN)), ("failed", (one,), (RED, YELLOW))):
+        watch.hub.clock.advance(1)
+        read_now = BackupState(status, (), last, None, None)
+        counted = SubscriptionState("waiting" if waiting else "ok", watch.now(), waiting)
+        monkeypatch.setattr(backup, "compute", lambda _directory, clock, found=read_now: (clock(), found))
+        monkeypatch.setattr(subscriptions, "compute", lambda *_args, found=counted, **_options: found)
+        health_jobs.refresh_backup_state(context)
+        health_jobs.refresh_subscription_state(context)
+        jobs.collect_items(context)
+        shown = colours(watch.hub)
+        assert (shown["backup"], shown["subscriptions"]) == expected
+    for _ in range(2):
+        watch.hub.clock.advance(1)
+        jobs.collect_items(context)
+    assert lost(caplog) == []
+
+
 def test_time_and_samples_are_no_lost_event(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

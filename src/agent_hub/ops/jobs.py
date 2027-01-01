@@ -70,7 +70,7 @@ def collect_items(context: Any) -> int:
     """One pass of `ops.collect`; how many items it found."""
     WATCHES[COLLECT_JOB].begin()
     with store.turn(context) as (connection, now):
-        found = collect.items(connection, context.config, now)
+        found = collect.items(connection, context.config, now, context.clock())
         written = store.write(connection, found, now, owns=collect.KINDS)
     WATCHES[COLLECT_JOB].ended(written)
     store.announce(written)

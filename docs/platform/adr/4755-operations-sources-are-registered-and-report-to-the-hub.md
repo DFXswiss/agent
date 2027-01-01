@@ -20,7 +20,7 @@ Amended on 2027-01-01 (#5107): a source says what it has, and a run names its si
 
 1. **A source is a row, never a file.**
    A platform operator registers a hub environment with its public origin, or the live tests, over the Agent API or its command (`agent-platform platform source add`).
-   No migration, setting, test or document names a real one, and the list is answered only to people with a platform role.
+   No migration, setting, test or document names a real one, and the list is answered only to platform admins.
 2. **The hub probes the public address.**
    The job `ops.probe` reads the two health routes of every live environment once a minute, never inside a request.
    `200` means that hub, database and tunnel are good, and `503 unavailable` in the hub's own error form that the hub answers while its database fails.
