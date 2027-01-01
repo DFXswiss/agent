@@ -30,9 +30,10 @@ class _Scene:
     session: str
 
 
-def _scene(desk: Desk) -> _Scene:
+def _scene(desk: Desk, own: _Own | None = None) -> _Scene:
+    """`own`: the writer's private organization where the scene has it already."""
     writer = desk.scene.writer
-    own = _own(desk)
+    own = own or _own(desk)
     item = _stored(writer, _record(writer, "cred", writer.id, kind="telegram_account"))
     assert _policy(writer, item, [own.wg], tools=["telegram"]).status_code == 200
     task, session = _placed(desk, own.wg, writer, own.device)

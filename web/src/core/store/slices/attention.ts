@@ -319,6 +319,10 @@ export interface AttentionGroup {
   readonly filter: GroupFilter;
   readonly ids: readonly string[];
   readonly nextBefore: string | null;
+  /** The number of the read the group started over with last (`core/lists/reads.ts`), 0 before the first one. */
+  readonly read: number;
+  /** That read has not answered or failed: the records held are those of an earlier one. */
+  readonly stale: boolean;
   readonly status: GroupStatus;
   readonly code: string | null;
 }
@@ -526,6 +530,8 @@ const emptyGroup = (org: string, category: ListKind, filter: GroupFilter): Atten
   filter,
   ids: [],
   nextBefore: null,
+  read: 0,
+  stale: false,
   status: 'idle',
   code: null,
 });
@@ -611,12 +617,19 @@ export function putAttentionRows(store: Store, org: string, rows: readonly Atten
   store.update('attention', (state) => applyRows(state, rows, org, null));
 }
 
-/** A group starts loading. */
-export function groupLoading(store: Store, org: string, category: ListKind, filter: GroupFilter = NO_FILTER): void {
+/** A group starts loading: a further page, or with `start`, the number of that read, its first page again. */
+export function groupLoading(
+  store: Store,
+  org: string,
+  category: ListKind,
+  filter: GroupFilter = NO_FILTER,
+  start: number | null = null,
+): void {
   store.update('attention', (state) => {
     const key = groupKey(org, category, filter);
     const group = state.groups[key] ?? emptyGroup(org, category, filter);
-    return { ...state, groups: { ...state.groups, [key]: { ...group, status: 'loading', code: null } } };
+    const over = start !== null && { read: start, stale: true };
+    return { ...state, groups: { ...state.groups, [key]: { ...group, ...over, status: 'loading', code: null } } };
   });
 }
 
@@ -656,7 +669,7 @@ export function groupPage(
     const kept = page.first ? [...ids, ...older] : [...group.ids, ...ids];
     const merged = sorted(page.category, rows, kept);
     const nextBefore = older.length > 0 ? group.nextBefore : page.nextBefore;
-    const updated: AttentionGroup = { ...group, ids: merged, nextBefore, status: 'ready', code: null };
+    const updated: AttentionGroup = { ...group, ids: merged, nextBefore, stale: false, status: 'ready', code: null };
     return { ...applied, groups: { ...applied.groups, [key]: updated } };
   });
 }

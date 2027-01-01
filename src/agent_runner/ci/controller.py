@@ -3995,7 +3995,7 @@ class Controller:
         elif isinstance(wg, str) and START_ID.fullmatch(wg) is not None:
             known.wg = wg
             if known.end == "taken":
-                known.end, known.served = None, ()
+                known.end = None  # `served` stays: a check that began for it is not ordered a second time
         else:
             del self.start_intents[ident]
 

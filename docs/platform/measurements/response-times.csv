@@ -1785,6 +1785,10 @@ WORK coordinator.carry_due,0,0,,500,
 
 WORK coordinator.next_steps,0,0,,500,
 
+WORK coordinator.next_steps_page,0,0,,500,
+
+WORK coordinator.saved_settings,0,0,,500,
+
 WORK coordinator.scope_due,0,0,,500,
 
 WORK coordinator.standstill,0,0,,500,
@@ -1908,6 +1912,10 @@ WORK overview_sync.pass_beside_pass,0,0,,500,
 WORK pr_outcomes.page_at_volume,0,0,,500,
 
 WORK pr_outcomes.statement_at_volume,0,0,,500,
+
+WORK pulls.course,0,0,,500,
+
+WORK pulls.lives,0,0,,500,
 
 WORK pulls.open_history,0,0,,500,
 

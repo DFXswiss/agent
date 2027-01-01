@@ -101,7 +101,7 @@ from agent_hub.audit.chain import (
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load, occupancy
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Candidate, Decision, NoPlacement, Placement
-from agent_hub.sessions import child_retry
+from agent_hub.sessions import child_retry, start_figures
 from agent_hub.sessions import jobs as sessions_jobs
 from agent_hub.sessions.derive import STOPPED
 from agent_hub.sessions.effects import Effects
@@ -157,6 +157,19 @@ def waiting_wgs(connection: Any, now: datetime, where: str = "", params: tuple[A
     `BY_WG`), as `wgs_sql` reads them."""
     found = connection.execute(wgs_sql(where), (now, *params))
     return [UUID(str(row[0])) for row in found.fetchall()]
+
+
+def next_due(connection: Any, after: datetime) -> datetime | None:
+    """When the next waiting session may be placed whose time (`not_before`) had not come at `after`, None without one
+    (`agent_hub.scheduler.jobs.sweep`): among the waiting sessions alone, through the partial index the sweep reads
+    them by (`FIRSTS_OUT`)."""
+    first = "" if load.child_anywhere() else FIRSTS_OUT
+    row = connection.execute(
+        "SELECT min(s.not_before) FROM hub.session s WHERE s.device_id IS NULL AND s.state = 'requested'"
+        " AND s.not_before > %s" + first,
+        (after,),
+    ).fetchone()
+    return None if row is None else row[0]
 
 
 def booked(found: list[Candidate], device_id: str) -> list[Candidate]:
@@ -489,6 +502,8 @@ def _one(
     # (rule E-78 point 6, `health.avoided`)
     avoid = health.avoided(connection, session_id)
     decision = _main(connection, task, wg, able, now, avoid=avoid, session=session_id)
+    if task.state_reason in {None, start_figures.ATTEMPT}:  # its first decision: how late it is, for the alarm (#5159)
+        start_figures.judged(connection, session_id, now)
     if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
         # the task waits for this reason already (a follow-up to a task whose former session never got a device): the
         # follow-up's new session still tells its author, once per prompt (`_told_waiting`)

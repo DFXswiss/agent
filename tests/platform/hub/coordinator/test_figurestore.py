@@ -800,9 +800,9 @@ def _older(ops: Ops, task: str, number: int, created: datetime) -> None:
     _change(ops, repo, number, created + timedelta(minutes=5), "head", SECOND, head)
 
 
-@pytest.mark.parametrize(("number", "heads"), [(NUMBER, {SECOND, "c" * 40}), (NUMBER + 1, set())])
+@pytest.mark.parametrize(("number", "heads"), [(NUMBER, frozenset({SECOND, "c" * 40})), (NUMBER + 1, frozenset())])
 def test_every_head_of_an_older_pull_request_with_a_number_of_the_period_is_read(
-    ops: Ops, number: int, heads: set[str]
+    ops: Ops, number: int, heads: frozenset[str]
 ) -> None:
     """The head it shares with the one of the period may be an earlier one; of another number none is needed."""
     since, until = _period(ops)

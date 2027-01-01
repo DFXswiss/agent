@@ -9,11 +9,12 @@
 //    names neither means "Mine" and "> 24h" (`filters.ts`). They hold for the whole page: no part of it reads or shows
 //    a figure of another person or age (`tests/ui/pulls-one-filter.test.tsx`);
 // 3. the one total of the set filter, which its label names;
-// 4. the main chart, a bar per responsible person (`PersonBars`), which add up to that total;
+// 4. the main chart, a bar per responsible person (`PersonBars`), which add up to that total, and below it, lower, the
+//    course of that total over time (`OpenPullHistory`, ADR-1516 section 17), whose last point it is;
 // 5. what holds them (`states`), who acts next (`next`), and their kind with those without a responsible task
 //    (`CountCard`), each card with the chosen age; below them the way to the repositories the hub counts (the
-//    setting's, the core ones and every other of a GitHub owner with an active webhook), and how many of them are in no
-//    figure (`Unreadable`);
+//    setting's, the core ones and every other of a GitHub owner with an active webhook), how many of them have no
+//    current count, as the link to exactly these (the hub names them), and how many are in no figure (`Unreadable`);
 // 6. the pull requests linked to tasks of the chosen workgroup (`Linked`), with the tabs of the workgroups: a different
 //    set, the only one with auto-merge, notices and obligations, and the ones whose state the hub does not know, with
 //    the reasons; its figures are read again whenever the hub stored a change of them (`useLinkQuery`). Those of no
@@ -21,8 +22,6 @@
 //    of the address that the organization's log does not confirm reaches no read;
 // 7. "Who worked on a pull request?" (`InvolvedLookup`), closed until asked for: it starts from an address and belongs to
 //    no list.
-//
-// The course over time stands on no part of the page until its past counts what the filter says (ADR-1516 section 16).
 //
 // Every figure is one stored value of the hub (`open-counts`, `core/repos/openCounts.ts`, and `counts` of the workgroup's
 // links), equal to the total of the list it leads to with the same person and age. The page adds, compares
@@ -66,13 +65,15 @@ import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice } from './
 import { type FormerList, formerState } from './FormerLists';
 import { LINK_FILTER_KEYS } from './LinkedPulls';
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
+import { OpenPullHistory } from './OpenPullHistory';
+import { type OpenHistoryRead, useOpenView } from './openView';
 import {
   allReposPath,
   Empty,
   type OpenCountsRead,
   PersonBar,
+  uncountedReposPath,
   Unreadable,
-  useOpenCounts,
   usePersonLabel,
   withPerson,
 } from './OpenPullsScreen';
@@ -86,7 +87,8 @@ const PAGE_FILTERS = [PERSON_KEY, AGE_KEY];
 const FORMER_EVERY = [...EVERY_FILTER_KEYS, EVERY_KEYS.next, EVERY_KEYS.sort];
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
-const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
+/** Closer together on a phone, where the page stands in one column and keeps the height of calm rule C2. */
+const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-3 md:gap-4';
 /** The link of a tile or a row that fills it. */
 const FILL =
   'after:absolute after:inset-0 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
@@ -182,7 +184,7 @@ function Complete() {
   // a workgroup that is not found has no list to lead to: the page stands and says so
   const former = meant !== 'open' && found.kind === 'not-found' ? null : meant;
   // one repository of the answer is read, and none shown: the figures count
-  const read = useOpenCounts(org, person, age, ready && former === null, 1);
+  const { counts: read, course } = useOpenView(org, person, age, ready && former === null, 1);
   useSectionScroll(found.kind === 'ready');
   if (former === 'open') return <FormerOpen org={org} wg={wg} others={others} />;
   if (former !== null && found.kind === 'ready') {
@@ -221,7 +223,7 @@ function Complete() {
       {(choice !== '' || ageChoice !== '') && counts?.total === 0 && counts.uncounted === 0 && (
         <NothingMatches aged={aged} />
       )}
-      <Figures org={org} read={read} age={age} wg={wg} choice={choice} />
+      <Figures org={org} read={read} course={course} age={age} wg={wg} choice={choice} />
       {scope !== null ? (
         <Linked key={scope.wg} scope={scope} person={person} age={age} ready={ready} choice={choice} />
       ) : (
@@ -445,16 +447,18 @@ function CountCard({
 }
 
 /** The figures of the open pull requests of the counted repositories (module comment, parts 3 to 5), all of one answer
- *  of the hub for exactly the set filter. */
+ *  of the hub for exactly the set filter, and the course that ends at their total (`useOpenView`). */
 function Figures({
   org,
   read,
+  course,
   age,
   wg,
   choice,
 }: {
   readonly org: string;
   readonly read: OpenCountsRead;
+  readonly course: OpenHistoryRead;
   readonly age: AgeChoice | null;
   /** The workgroup the address names, '' for the default one: it changes no figure here, and the links keep it. */
   readonly wg: string;
@@ -521,7 +525,8 @@ function Figures({
         testId="pulls.one.sum"
       />
       <Bars org={org} read={read} age={age} to={(person) => list({ [PERSON_KEY]: person })} />
-      <div className="grid min-w-0 items-start gap-4 md:gap-6 lg:grid-cols-3">
+      <OpenPullHistory org={org} age={age} read={course} />
+      <div className="grid min-w-0 items-start gap-3 md:gap-6 lg:grid-cols-3">
         <CountCard
           id="holds"
           title={t('pulls.one.holds.title')}
@@ -589,11 +594,16 @@ function Figures({
         >
           {t('pulls.one.repos')}
         </Link>
-        {/* no link: the hub has no list of exactly these repositories, and the client filters none */}
+        {/* the link to exactly these repositories: the hub names them (`show=uncounted`), the client filters none */}
         {counts !== null && counts.uncounted > 0 && (
-          <p className="min-w-0 text-yellow-800" data-testid="pulls.one.uncounted" data-count={counts.uncounted}>
+          <Link
+            className="inline-flex min-h-11 min-w-0 items-center text-yellow-800 underline md:min-h-6"
+            to={uncountedReposPath(addressWith(allReposPath(org), choices))}
+            data-testid="pulls.one.uncounted"
+            data-count={counts.uncounted}
+          >
             {t('pulls.one.uncounted', { count: formatNumber(counts.uncounted, locale) })}
-          </p>
+          </Link>
         )}
         {counts !== null && <Unreadable counts={counts} to={addressWith(allReposPath(org), choices)} />}
       </div>

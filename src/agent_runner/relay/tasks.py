@@ -12,10 +12,11 @@ desired state changed it takes what that state withdraws from the placed test ru
 (`secrets.refresh`), writes the pool's tokens into their `use: pool` records (`secrets.CentralSecrets.import_pool`) and
 runs the loop's pass (`loop.Relay.run_pass`); in between it writes what the HTTP threads observed every `FLUSH_S`
 seconds. The server listens before the first pass, which may wait for the hub for a minute: until a complete pass has
-loaded the book, also while passes fail, a token is answered `503`, never `401` (`server`, step 1). While no
-certificate names it (any more) the relay serves nothing (`loop.Relay.unload`) and answers the same `503`: no grant
-ended by that, and a certificate that comes back serves the same grants again. A failing step is logged and the loop
-goes on; the server stops with the daemon, and then the relay keeps what its test runs used (`loop.Relay.close`).
+loaded the book, also while passes fail, a token the book does not name is answered `503`, never `401` (`server`,
+step 1). A pass in which only the part for the test runs failed serves the sessions already. While no certificate names
+it (any more) the relay serves nothing (`loop.Relay.unload`) and answers every token the same `503`: no grant ended by
+that, and a certificate that comes back serves the same grants again. A failing step is logged and the loop goes on;
+the server stops with the daemon, and then the relay keeps what its test runs used (`loop.Relay.close`).
 
 `central_secrets(context)` is the executor's `secrets.CentralSecrets` (None on every other installation and while no
 certificate names the device): the relay, the DFX key issuer (`dfxkeys.issuer`) and the spend of the platform key

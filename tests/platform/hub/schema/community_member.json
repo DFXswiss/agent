@@ -6,5 +6,14 @@
     ["muted_at", "timestamp with time zone"],
     ["muted_by", "uuid"]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["community_member_reader", "A", ["row", "insert"], "community_reader_member"],
+    ["community_member_reader_moved", "A", ["row", "update"], "community_reader_member"]
+  ],
+  "notes": {
+    "triggers": [
+      "a join and a moved read position write the reader's figures (migration 20270101140428_community_reader)"
+    ]
+  }
 }

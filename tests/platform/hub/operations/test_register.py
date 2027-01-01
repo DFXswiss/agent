@@ -498,6 +498,10 @@ CORE_PULL_TABLES = (
     # a push was built on contained in the default branch of a listed core repository (`repo_id` references
     # `hub.core_repo`, `org_id` set), with the number of the pull request whose walk asked, SHAs and times only
     "core_default_answer",
+    # ADR-1516 section 13, CONTRIBUTING E-105 (migration `20270101172000_core_repo_worked`): when a pass last worked out
+    # every open pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set), a time
+    # only
+    "core_repo_worked",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset(
@@ -775,18 +779,19 @@ def test_no_pull_request_table(ops: Ops) -> None:
     the organization settings of `CORE_SETTINGS` (ADR-1516) and the hub-wide counts of `CORE_COUNTS` (ADR-2939) carry
     the prefix, each with exactly its columns and no reference, so no pull request state. Of the outcome comparison of
     ADR-1316 P8, `pr_link_outcome_compare` keys its rows by a link's opaque tag, `pr_link_outcome_compare_day` by day
-    and kind and `pr_link_outcome_compare_cycle` by the job's name. ADR-1316 D-2 (ADR-014
-    amendment of 2026-12-22) names one link table of any repository, `pr_link_pull`, with exactly its repository and
-    number in the clear (`NAMED_PULLS`). Everywhere else ADR-014 still holds, with two declared
-    exceptions: `pr_link_pull` and the GitHub mirror of ADR-2032 (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext
-    pull request data while the owner's decision O-2 of ADR-2032 is open. The records of
-    docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and `task_todo_item`
-    outside the name filter) keep clear facts of a pull request of a listed core repository (`CORE_REPO_REFERRERS`),
-    and from the concept's last step also of a pull request outside them, by its row of `pull_record_pull`. ADR-3819
-    names one more table, `person_pull`: a pull request of any repository a person named for an act of their own, with
-    the facts of one read. ADR-4518 names two more, `covered_pull` and `covered_pull_shown`: the display state of the
-    pull requests of every other repository of an owner whose webhook posts to the hub. Beside these there is no
-    other pull request table, and the other link tables hold no plaintext pull request data."""
+    and kind and `pr_link_outcome_compare_cycle` by the job's name. ADR-1316 D-2 (ADR-014 amendment of 2026-12-22) names
+    one link table of any repository, `pr_link_pull`, with exactly its repository and number in the clear
+    (`NAMED_PULLS`). Everywhere else ADR-014 still holds, with two declared exceptions: `pr_link_pull` and the GitHub
+    mirror of ADR-2032 (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext pull request data while the owner's decision
+    O-2 of ADR-2032 is open. The records of docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and
+    `task_todo_item` outside the name filter) keep clear facts of a pull request of a listed core repository
+    (`CORE_REPO_REFERRERS`), and from the concept's last step also of a pull request outside them, by its row of
+    `pull_record_pull`. ADR-3819 names one more table, `person_pull`: a pull request of any repository a person named
+    for an act of their own, with the facts of one read. ADR-4518 names two more, `covered_pull` and
+    `covered_pull_shown`: the display state of the pull requests of every other repository of an owner whose webhook
+    posts to the hub. ADR-1516 section 17 names `pull_life` and `pull_life_repo`, when the pull requests of both kinds
+    of repositories were open, and `pull_course` and `pull_course_line`, the counts of them over time. Beside these
+    there is no other pull request table, and the other link tables hold no plaintext pull request data."""
     tables = ops.desk.rows(
         HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
         " AND c.relname NOT LIKE 'core\\_%%'"
@@ -861,6 +866,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # organization and by its row of `hub.covered_repo`, and what the list shows of it
         ("covered_pull",),
         ("covered_pull_shown",),
+        # when each pull request of the counted repositories was open, and the course counted from it (ADR-1516 section
+        # 17, migration `20261231104300_pull_course`): repository, number, times and the task's ID, no title or name
+        ("pull_course",),
+        ("pull_course_line",),
+        ("pull_life",),
+        ("pull_life_repo",),
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])

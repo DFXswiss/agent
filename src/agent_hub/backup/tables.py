@@ -1017,6 +1017,11 @@ EXCLUDED: Mapping[str, str] = {
         "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
+    "core_repo_worked": (
+        "when a pass last worked out every open pull request of a core repository (migration"
+        " 20270101172000_core_repo_worked), derived: the restored hub's job coordinator.next_steps writes it again"
+        " within seconds"
+    ),
     "core_pull_figure": (
         "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
         " coordinator.next_steps counts them again within seconds"
@@ -1025,6 +1030,22 @@ EXCLUDED: Mapping[str, str] = {
         "those figures per responsible person over the workgroups a member reads (migration"
         " 20261231092500_pull_person_figures), derived: the restored hub's job coordinator.next_steps counts them"
         " again within seconds"
+    ),
+    "pull_life": (
+        "when each pull request of the counted repositories was open (migration 20261231104300_pull_course), derived"
+        " from GitHub and the exported pull requests: the restored hub's jobs pulls.lives and pulls.course fill it"
+        " again"
+    ),
+    "pull_life_repo": (
+        "when GitHub was last asked for these times (migration 20261231104300_pull_course): a restored hub asks again"
+    ),
+    "pull_course": (
+        "which repositories the chart of open pull requests counts (migration 20261231104300_pull_course), derived: the"
+        " restored hub's job pulls.course counts it again"
+    ),
+    "pull_course_line": (
+        "the lines of that chart (migration 20261231104300_pull_course), derived: the restored hub's job pulls.course"
+        " counts them again"
     ),
     "core_pull_open_slot": (
         "the slots of the chart of open pull requests (migration 20261229140500_pull_figures), derived: the restored"
@@ -1390,6 +1411,10 @@ EXCLUDED: Mapping[str, str] = {
         "what the kept merge constraints of a workgroup are worth now (KONZEPT E-101, migration"
         " 20261231214800_merge_constraints_state), derived from event and wg_merge_constraints: a restore's triggers"
         " fill it, and the admins of a workgroup that is not current are told once more"
+    ),
+    "community_reader": (
+        "the community figures of each reader (KONZEPT E-101, migration 20270101140428_community_reader), derived from"
+        " community_member and community_message: a restore's triggers fill it"
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"

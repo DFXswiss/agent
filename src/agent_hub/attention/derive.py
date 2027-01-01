@@ -64,18 +64,19 @@ record of rule 2b (ADR-4759):
    `unknown` → `unknown/device_silent` (the device that carries a part does not answer) or `unknown/test_unreported`
    (the runner of a test does not say whether it runs); neither names an object, and `since` is when the wait began,
    the device went away or the test was requested;
-3d. task `idle` and a subagent with something left to do waits for a model access that does not exist - a deleted
-   credential, a refused sign-in - (`Inputs.access_missing_since`, ADR-4686) → `blocked/model_access_missing` (ref: the
-   main session) with `since` the beginning of that wait and no time: it goes on by itself only once an access serves
-   it, which a person must provide; else task `idle` and the platform continues a turn the model provider refused - the
-   runner by the hub's schedule, or the hub (`agent_hub.sessions.model_wake`) - at a known time (`Inputs.retry_until`)
-   → `blocked/model_retry` (`MODEL_RETRY`, ADR-4686) with that time and `since` the stop: "Paused" and never
-   "In progress", for `agent_hub.sessions.work.RETRY_STARTS` past its time, while the turn starts. Such a task keeps
-   its state and the reason of its stop, which the hub's continuation finds it by; the wait stands in
-   `hub.task.waits` with the cause `model_retry`. A subagent without an access and an instruction that waits behind a
-   subagent that stands still are no wait that goes on by itself
-   (`agent_hub.sessions.derive.instruction_waits_sql`), so the task is `idle` and this rule or rule 6 names what holds
-   it;
+3d. task `idle`, or `pending` for nothing but the continuation of a refused turn, and a subagent with something left
+   to do waits for a model access that does not exist - a deleted credential, a refused sign-in -
+   (`Inputs.access_missing_since`, ADR-4686) → `blocked/model_access_missing` (ref: the main session) with `since` the
+   beginning of that wait and no time: it goes on by itself only once an access serves it, which a person must
+   provide; else the platform continues a turn the model provider refused - the runner by the hub's schedule, or the
+   hub (`agent_hub.sessions.model_wake`) - at a known time (`Inputs.retry_until`) → `blocked/model_retry`
+   (`MODEL_RETRY`, ADR-4686) with that time and `since` the stop: "Paused" and never "In progress", for
+   `agent_hub.sessions.work.RETRY_STARTS` past its time, while the turn starts. Such a task is `pending` with the
+   reason `model_retry`; the hub's continuation finds it in that state as well
+   (`agent_hub.sessions.derive.stands_still`), and the inputs name it `idle` with the class of its stop. A subagent
+   without an access and an instruction that waits behind a subagent that stands still are no wait that goes on by
+   itself (`agent_hub.sessions.derive.instruction_waits_sql`), so the task is `idle` and this rule or rule 6 names
+   what holds it;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `pending/queued`;
@@ -431,8 +432,9 @@ its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping
 it."""
 WAKE_PENDING: Outcome = (BLOCKED, "wake_pending")
 """Rule 6 (ADR-4685, KONZEPT E-106): a step the idle task waited for ended, and the hub is waking its main session for
-it. No agent works yet and the task is not finished: a wait of its own, which ends with the session's next turn or, once
-the attempts are used up, as `WAKE_UNDELIVERED`."""
+it. No agent works yet and the task is not finished: a wait of its own, which ends when the session's device confirms
+the wake or, once the attempts are used up, as `WAKE_UNDELIVERED`. A turn the hub heard of since does not end it: it may
+be one of before the wake."""
 WAKE_UNKNOWN: Outcome = (BLOCKED, "wake_unknown")
 """The same while the device of the main session is offline or retired: whether the agent works is unknown."""
 WAKES = frozenset({WAKE_PENDING, WAKE_UNKNOWN})
@@ -463,7 +465,7 @@ BEFORE_4759 = frozenset(
 MODEL_RETRY: Outcome = (BLOCKED, RETRY)
 """The platform continues by itself at `wait_until` a turn a refusal of the model provider ended (FIX-02 amendment
 2026-12-11, ADR-4686). Nothing works until then: a wait with its cause and its beginning, never "In progress" (KONZEPT
-E-106). The task is `pending` with that cause (rule 3c); its record stays the one of ADR-4686."""
+E-106). The task is `pending` with that cause; its record (rule 3d) stays the one of ADR-4686."""
 QUIET_WAITS = frozenset({WAKE_PENDING, WAKE_UNKNOWN, MODEL_RETRY})
 """Records of a wait that ends by itself: no occasion of theirs notifies a person (`agent_hub.attention.store`), wakes
 an orchestrator (`agent_hub.orchestration.events`) or closes the task (`agent_hub.tasks.completion`)."""
@@ -677,9 +679,10 @@ HUB_NEXT = (HUB_WORKS, HUB_CONTINUES, HUB_PERSON, HUB_MERGES, HUB_WATCHES, HUB_N
 gets a prompt nobody took yet or may still be woken for a result it has not read (`RESULT_UNREAD`), or which the hub is
 about to book as finished), `person` (a person has the next step),
 `merges` (the hub merges the pull request), `watches_pull` (the hub follows the resting task's open pull request),
-`nothing` (the hub starts nothing by itself) and `unknown` (nobody knows: the device it depends on is silent, or its
-runner does not say whether a test runs, `Inputs.untold`; also a record not derived since the column exists, for which
-nothing is stored)."""
+`nothing` (the hub starts nothing by itself; a task that rests may still be closed by it once its result counts as
+delivered, `agent_hub.tasks.delivered`, which nobody knows before) and `unknown` (nobody knows: the device it depends on
+is silent, or its runner does not say whether a test runs, `Inputs.untold`; also a record not derived since the column
+exists, for which nothing is stored)."""
 UNNAMED_REASONS = frozenset({IDLE, "pull_late_silent", "pull_undecided", "pull_unread"})
 """The reasons that do not say why a task stands still (ADR-4783): with open work such a record is a standstill without
 a named reason. The reasons of `working` are not among them: such a task works and stands nowhere (`Inputs.works`), and
@@ -1083,8 +1086,9 @@ def _by_state(inputs: Inputs) -> Attention:
 
 
 def _continues(inputs: Inputs) -> Attention | None:
-    """Rule 3d: an idle task goes on by itself at a time, or no time is known because a subagent has no model
-    access."""
+    """Rule 3d: a task that stands still goes on by itself at a time, or no time is known because a subagent has no
+    model access. The task is `pending` meanwhile; the inputs name it `idle` with the class of its stop, as it is once
+    nothing continues it (`agent_hub.attention.store`)."""
     if inputs.task_state != "idle":
         return None
     if inputs.access_missing_since is not None:
@@ -1162,7 +1166,9 @@ def hub_next(inputs: Inputs, record: Attention) -> str | None:
     unread = (record.category, record.reason) == RESULT_UNREAD
     waiting = record.wait_until is not None or word == "paused" or unread
     placed_later = inputs.task_state in ("scheduling", "starting")  # the scheduler tries again by itself
-    if record.category not in (BLOCKED, DONE) or waiting or placed_later:
+    # the hub hands a waiting prompt to the session of a stuck task, or of one whose end is not proven, as to any other
+    handed_on = record.category == BLOCKED and inputs.prompt_waits
+    if record.category not in (BLOCKED, DONE) or waiting or placed_later or handed_on:
         # what it waits for depends on a device: of a silent one nobody knows whether it goes on
         return HUB_CONTINUES if inputs.silent_since is None else HUB_UNKNOWN
     # a blocked one is stuck, or its end is not proven (`UNPROVEN`): whether a guard of its pull request wakes it
