@@ -257,11 +257,17 @@ def test_every_statement_of_the_merge_bases_and_links_stays_within_100_ms(
     _each_call("the heads without a merge base", lambda: mergebase.due(writer, [repo]))
     heads = iter(found)
     _each_call("the merge base of a head", lambda: mergebase.keep(writer, next(heads).id, "b" * 40))
+    writer.execute(
+        "UPDATE hub.ci_head h SET base_sha = %s FROM hub.ci_check c JOIN hub.ci_placement p ON p.check_id = c.id"
+        " WHERE c.head_id = h.id AND p.state = 'placed' AND h.base_sha IS NULL",
+        ("b" * 40,),
+    )
     unlinked = store.without_link(writer, now)
     assert len(unlinked) == PLACED
+    assert {item.base for item in unlinked} == {"b" * 40}
     _each_call("the placed checks without a link", lambda: store.without_link(writer, now))
     checks, links = iter(unlinked), store.Links("https://head.invented.example", "https://base.invented.example")
-    _each_call("the links of a check", lambda: store.keep_link(writer, next(checks).check, links, now))
+    _each_call("the links of a check", lambda: store.keep_link(writer, next(checks), links, now))
     assert len(store.device_orders(writer, device)) == PLACED
     _each_call("the orders of a device", lambda: store.device_orders(writer, device))
     again = iter(found)

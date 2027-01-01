@@ -268,7 +268,7 @@ def links(context: Any) -> int:
                 _tell([freed])
             continue
         with transaction(context.pool) as connection:
-            kept = store.keep_link(connection, wanted.check, found, now)
+            kept = store.keep_link(connection, wanted, found, now)
         if kept:
             count += 1
             _tell([wanted.device])

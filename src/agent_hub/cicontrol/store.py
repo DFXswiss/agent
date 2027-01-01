@@ -598,10 +598,13 @@ def without_link(connection: Connection, before: datetime) -> list[Unlinked]:
     return [Unlinked(*row) for row in rows]
 
 
-def keep_link(connection: Connection, check: UUID, links: Links, now: datetime) -> bool:
+def keep_link(connection: Connection, wanted: Unlinked, links: Links, now: datetime) -> bool:
+    """Keep the links on the check while its head still has the merge base they were fetched for: a new start may have
+    emptied or renewed it meanwhile (`_renew_base`), and the check then gets its links in a later pass."""
     done = connection.execute(
-        "UPDATE hub.ci_check SET url = %s, url_at = %s, base_url = %s WHERE id = %s AND state = 'queued'",
-        (links.url, now, links.base_url, check),
+        "UPDATE hub.ci_check c SET url = %s, url_at = %s, base_url = %s FROM hub.ci_head h"
+        " WHERE c.id = %s AND c.state = 'queued' AND h.id = c.head_id AND h.base_sha = %s",
+        (links.url, now, links.base_url, wanted.check, wanted.base),
     )
     return done.rowcount > 0
 

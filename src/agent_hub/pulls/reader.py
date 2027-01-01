@@ -115,18 +115,7 @@ from agent_hub.automerge import asked
 from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
-from agent_hub.pulls import (
-    core_repos,
-    derive,
-    etag_figures,
-    frames,
-    lists,
-    metrics,
-    rules,
-    store,
-    told,
-    underway,
-)
+from agent_hub.pulls import core_repos, derive, etag_figures, frames, lists, metrics, rules, store, told, underway
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard, named
 from agent_hub.pulls.graphql import (
     GUARD_FILE,

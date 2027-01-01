@@ -1177,6 +1177,29 @@ def test_a_rerun_reads_the_merge_base_of_the_head_again(scene: Scene) -> None:
     assert scene.github.compared == [f"develop...{HEAD}"] * 2
 
 
+def test_links_fetched_for_a_former_merge_base_are_not_kept(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new start gives the merge base up while GitHub answers: the checks wait for the links of the next one."""
+    fetched = jobs.Fetched.links
+
+    def started(self: jobs.Fetched, wanted: store.Unlinked) -> store.Links | None:
+        found = fetched(self, wanted)
+        assert found is not None
+        scene.desk.execute("UPDATE hub.ci_head SET base_sha = NULL")
+        return found
+
+    scene.review()
+    jobs.plan(scene.context)
+    assert scene.bases() == 1
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs.Fetched, "links", started)
+        assert jobs.links(scene.context) == 0
+    assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
+    scene.github.merge_base = "c" * 40
+    assert scene.bases() == 1
+    assert jobs.links(scene.context) == 2
+    assert [order["base"] for order in scene.orders()] == [{"sha": "c" * 40, "url": BASE_LINK}] * 2
+
+
 def test_queued_checks_begin_the_read_of_their_merge_base_and_that_the_links(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
