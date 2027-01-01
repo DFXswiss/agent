@@ -54,6 +54,8 @@ const PAIRS: Readonly<Record<string, Served>> = {
   'done/pull_late_carry_pending': served('pull', 'pull', 'no_agent', 'pull'),
   'done/pull_late_light_missing': served('pull', 'pull', 'no_agent', 'pull'),
   'done/pull_late_review2_unread': served('pull', 'pull', 'no_agent', 'pull'),
+  'done/pull_many_rounds': served('pull', 'pull', 'no_agent', 'pull'),
+  'done/pull_job_again': served('pull', 'pull', 'no_agent', 'pull'),
   'done/pull_draft': served('pull', 'pull', 'no_agent', 'pull'),
   'done/pull_conflict': served('pull', 'pull', 'no_agent', 'pull'),
   'done/pull_checks_red': served('pull', 'pull', 'no_agent', 'pull'),
