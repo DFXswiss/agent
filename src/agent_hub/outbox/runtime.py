@@ -15,6 +15,8 @@ consumed is written together at the end of the push (`ItemContext.together`, `ag
   still judged when the item runs (`agent_hub.billing.outbox.served_session`).
 - The market prices are append-only and never start in the past, so an entry added meanwhile starts after every
   interval that has ended.
+- On a platform device whose VMs are charged a second pipeline reads what the charges need, once the device's row and
+  the sessions are known (`agent_hub.billing.charges.read`), and the charges are written together as well.
 - `PushContext.quiet` names the items whose chain runs no statement of its own (`_quiet`): they need no savepoint.
 """
 
@@ -25,6 +27,7 @@ from datetime import datetime
 from uuid import UUID
 
 from agent_hub import vm_size
+from agent_hub.billing import charges
 from agent_hub.consumption import prices
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -54,7 +57,11 @@ def prepare_sent(push: PushContext, bodies: Mapping[int, RuntimeBody]) -> Callab
         sessions()
         if market is not None:
             push.market = market()
-        push.quiet.update(seq for seq, body in bodies.items() if _quiet(push, body))
+        quiet = {seq: body for seq, body in bodies.items() if _quiet(push, body)}
+        push.quiet.update(quiet)
+        charged = [body for body in quiet.values() if body.bearer_kind == "session"]
+        if charged and push.platform_device() and sells_vms(push):
+            push.charging = charges.read(push.connection, charged, push.now)
 
     return read
 
@@ -79,9 +86,10 @@ def _interval(body: RuntimeBody) -> tuple[datetime, ...]:
 def _quiet(push: PushContext, body: RuntimeBody) -> bool:
     """The item's chain writes nothing itself and reads only what the push read already, besides the device's view
     (`PushContext.view`, which holds no value of an item, so its failure is the hub's and fails the push): a VM that is
-    no dedicated Mac (its bookings), on a device whose VMs are not charged, of a known session or of no session. A new
-    handler of `runtime` items has to be judged here (`test_runtime_batch.py` names the chain)."""
-    if body.vm_kind == "mac" or (push.platform_device() and sells_vms(push)):
+    no dedicated Mac (its bookings), of a known session or of no session. Its charge, on a device whose VMs are charged,
+    is left for the end of the push like its consumption (`agent_hub.billing.charges`). A new handler of `runtime` items
+    has to be judged here (`test_runtime_batch.py` names the chain)."""
+    if body.vm_kind == "mac":
         return False
     return body.bearer_kind != "session" or body.bearer_id in push.sessions
 

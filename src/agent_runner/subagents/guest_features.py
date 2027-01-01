@@ -94,6 +94,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   addendum of 2026-12-21): `without_hub_read_at(answer)` leaves it out; the rest of the answer is the same.
   A guest before `TODO_TEXTS` knows neither `text` nor `text_state` of a to-do in the result of `task.todo_list`
   (#4476): `without_todo_texts(answer)` leaves both out, so its sessions get the list they always got.
+  A guest before `FORK_NOTICE` knows no `fork_notice` in the results of `github.create_branch` and
+  `github.create_pull_request` (HOT-33 addendum of 2026-12-31): `without_fork_notice(answer)` leaves it out.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -149,6 +151,20 @@ def without_vm_room(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer for a guest before `VM_ROOM_WAITING`: without a `waiting` of the reason it does not know."""
     waiting = answer.get("waiting")
     if isinstance(waiting, Mapping) and waiting.get("reason") == VM_ROOM:
+        return without_waiting(answer)
+    return dict(answer)
+
+
+SUBAGENT_START = "subagent_start"
+"""The reason of `waiting` of a `subagent.request` whose child does not run yet
+(contracts/changes/SUBAGENT-START-WAITING.md)."""
+
+
+def without_subagent_start(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer for a guest before `SUBAGENT_START_WAITING`: without a `waiting` of the reason it does not
+    know."""
+    waiting = answer.get("waiting")
+    if isinstance(waiting, Mapping) and waiting.get("reason") == SUBAGENT_START:
         return without_waiting(answer)
     return dict(answer)
 
@@ -274,7 +290,8 @@ async def answer_for(
     """An operation answer of an operation of `op_type` in the form the guest of `vm_id` accepts (`older_answer` before
     `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
-    `WAITING`, `without_vm_room` before `VM_ROOM_WAITING`, `without_push_before` before `PUSH_BEFORE`,
+    `WAITING`, `without_vm_room` before `VM_ROOM_WAITING`, `without_subagent_start` before `SUBAGENT_START_WAITING`,
+    `without_push_before` before `PUSH_BEFORE`,
     `without_sha256` before `SHA256`,
     `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before `RUN_LIFETIME`,
     `without_files` before `RUN_FILES`, `without_move_codes` without
@@ -283,8 +300,8 @@ async def answer_for(
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_question_codes` without
     `QUESTION_RULE`, `without_app_logins` before
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
-    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_todo_texts` before `TODO_TEXTS`),
-    in the order of
+    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_todo_texts` before `TODO_TEXTS`,
+    `without_fork_notice` before `FORK_NOTICE`), in the order of
     `older_forms`; `without_outdated_codes` names
     `runner_outdated` by `op_type`."""
     out = dict(answer)
@@ -320,6 +337,7 @@ def older_forms(
         (RUN_FILES, without_files),
         (WAITING, without_waiting),
         (VM_ROOM_WAITING, without_vm_room),
+        (SUBAGENT_START_WAITING, without_subagent_start),
         (VERIFICATION, without_verification),
         (PUSH_BEFORE, without_push_before),
         (PUSH_BASE, without_push_base),
@@ -330,6 +348,7 @@ def older_forms(
         (MERGE_REQUESTS, without_merge_request),
         (HUB_PULL_STATE, without_hub_read_at),
         (TODO_TEXTS, without_todo_texts),
+        (FORK_NOTICE, without_fork_notice),
     )
 
 
@@ -370,6 +389,8 @@ WAITING = Change("HOT-52-waiting")
 """The guest change that knows `waiting` in a `pending` operation answer (HOT-52)."""
 VM_ROOM_WAITING = Change("VM-ROOM-WAITING")
 """The guest change that knows the reason `vm_room` of that `waiting` (`VM_ROOM`)."""
+SUBAGENT_START_WAITING = Change("SUBAGENT-START-WAITING")
+"""The guest change that knows the reason `subagent_start` of that `waiting` (`SUBAGENT_START`)."""
 END_TURN = Change("CHECKPOINT-CAUSE")
 """The guest change that knows the control action `end_turn` and names the cause of a failed export
 (`contexts.checkpoint`)."""
@@ -676,6 +697,21 @@ def without_todo_texts(answer: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(result, dict) and isinstance(listed, list):
         kept = [{key: value for key, value in todo.items() if key not in TODO_TEXT_FIELDS} for todo in listed]
         out["result"] = {**result, "todos": kept}
+    return out
+
+
+FORK_NOTICE = Change("HOT-33-fork-notice")
+"""The guest change that knows `fork_notice` in the results of `github.create_branch` and `github.create_pull_request`
+(HOT-33 addendum of 2026-12-31)."""
+
+
+def without_fork_notice(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `FORK_NOTICE` accepts: a result without `fork_notice` (its `fork`
+    still names the fork); every other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "fork_notice" in result:
+        out["result"] = {key: value for key, value in result.items() if key != "fork_notice"}
     return out
 
 

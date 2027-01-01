@@ -45,12 +45,23 @@ BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5)
 
 
 class Histogram:
-    """A cumulative histogram per route (module docstring); thread-safe."""
+    """A cumulative histogram per route (module docstring), or per value of another `label`, described by `about`;
+    thread-safe."""
 
-    def __init__(self, name: str = NAME, buckets: Sequence[float] = BUCKETS, routes: Sequence[str] = ROUTES) -> None:
+    def __init__(
+        self,
+        name: str = NAME,
+        buckets: Sequence[float] = BUCKETS,
+        routes: Sequence[str] = ROUTES,
+        *,
+        label: str = "route",
+        about: str = "Duration of a read of the core pull requests (ADR-1137), by route.",
+    ) -> None:
         if list(buckets) != sorted(set(buckets)) or not buckets:
             raise ValueError("the buckets are distinct and ascending")
         self.name = name
+        self.label = label
+        self.about = about
         self.buckets = tuple(buckets)
         self.routes = tuple(routes)
         self._lock = threading.Lock()
@@ -69,7 +80,7 @@ class Histogram:
     def lines(self) -> list[str]:
         """The histogram in the Prometheus text format: every route, also one without a read yet."""
         lines = [
-            f"# HELP {self.name} Duration of a read of the core pull requests (ADR-1137), by route.",
+            f"# HELP {self.name} {self.about}",
             f"# TYPE {self.name} histogram",
         ]
         with self._lock:
@@ -78,9 +89,9 @@ class Histogram:
                 for bound, count in zip((*self.buckets, math.inf), self._counts[route], strict=True):
                     total += count
                     label = "+Inf" if bound == math.inf else repr(bound)
-                    lines.append(f'{self.name}_bucket{{route="{route}",le="{label}"}} {total}')
-                lines.append(f'{self.name}_sum{{route="{route}"}} {round(self._sums[route], 6)}')
-                lines.append(f'{self.name}_count{{route="{route}"}} {total}')
+                    lines.append(f'{self.name}_bucket{{{self.label}="{route}",le="{label}"}} {total}')
+                lines.append(f'{self.name}_sum{{{self.label}="{route}"}} {round(self._sums[route], 6)}')
+                lines.append(f'{self.name}_count{{{self.label}="{route}"}} {total}')
         return lines
 
 

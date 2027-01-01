@@ -29,12 +29,13 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from uuid import UUID
 
 from agent_hub.cicontrol import PLAN_JOB
 from agent_hub.jobs import wake
+from agent_hub.merging import basewait
 
 JOB = "pulls.ready"
 """The job `announce` wakes."""
@@ -151,13 +152,51 @@ TOLD = Told()
 """The set of the hub process."""
 
 
+_RELAY: list[Callable[[Iterable[Key]], object] | None] = [None]
+
+
+def relay(to: Callable[[Iterable[Key]], object] | None) -> None:
+    """In a process without the job `JOB` - the mirror process (`agent_hub.mirror.link`, ADR-4716) - `announce` tells
+    the hub's instead; None: this process's own."""
+    _RELAY[0] = to
+
+
 def announce(keys: Iterable[Key]) -> None:
     """The pull requests `keys` changed: keep them and begin the next pass of `JOB` now; without `keys` only the pass
     begins (a push to a base, which changed every open pull request of it). The hub's CI controller looks at the heads
-    now as well: a new head, a review or a new definition changes their checks. After the commit of the change."""
-    TOLD.tell(keys)
+    now as well: a new head, a review or a new definition changes their checks. While a merge request waits for the
+    place of a base merge or for work on its branch, the merge executor looks too: the event may have ended that wait
+    (`agent_hub.merging.basewait`). So does the job of the stored decisions: it decides each of `keys` again at once
+    (`decide.again`, KONZEPT E-105), also one that ended or opened again, and marks every other view that now rests on
+    outdated facts (`outdated`). After the commit of the change."""
+    to = _RELAY[0]
+    if to is not None:
+        to(keys)
+        return
+    named = tuple(keys)
+    TOLD.tell(named)
     wake(JOB)
     wake(PLAN_JOB)
+    basewait.moved()
+    from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports auto-merge, which imports this area
+
+    for key in named:
+        decide.again(*key)
+    outdated()
+
+
+def outdated() -> None:
+    """Something changed whether kept facts decide, a change of a pull request, of its base or of whether its repository
+    can be read: the job `evaluation.decide` marks the stored views that rest on facts that do not any more and decides
+    those again that do once more (`agent_hub.evaluation.decide.outdated`). In the mirror process the hub is told.
+    Memory only, after the commit."""
+    to = _RELAY[0]
+    if to is not None:
+        to(())
+        return
+    from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports auto-merge, which imports this area
+
+    decide.outdated()
 
 
 def again(key: Key, *, steady: bool = False) -> None:

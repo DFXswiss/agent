@@ -358,7 +358,7 @@ def _admitted(
     client is the same."""
     started = time.perf_counter()
     with hub.pool.connection() as connection, connection.transaction():
-        target = workstream.admitted(
+        _, target = workstream.admitted(
             connection, UUID(source), UUID(placement), phase=CALLS, role="source", now=hub.clock()
         )
     seconds = time.perf_counter() - started

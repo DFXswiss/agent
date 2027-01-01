@@ -56,13 +56,18 @@ describe('the overview', () => {
     expect(within(screen.getByTestId('milestones.open')).getAllByTestId('milestones.row')).toHaveLength(2);
     // no number of the rows beside the list's title: the tiles and "Show all" carry the hub's counts (rule E-58)
     expect(screen.queryByTestId('milestones.open.count')).toBeNull();
-    // the filter card: the search narrows the rows shown, no order to choose (the ten rows are a part), "Reset" only while set
+    // the filter card, once opened: the search narrows the rows shown, no order to choose (the ten rows are a part),
+    // "Reset" only while set
+    fireEvent.click(screen.getByTestId('milestones.filter.toggle'));
     expect(screen.queryByTestId('milestones.filter.reset')).toBeNull();
     expect(screen.queryByTestId('milestones.filter.sort')).toBeNull();
     fireEvent.change(screen.getByTestId('milestones.filter.search'), { target: { value: 'nothing like it' } });
     await waitFor(() => expect(screen.queryAllByTestId('milestones.row')).toHaveLength(0));
     fireEvent.click(screen.getByTestId('milestones.filter.reset'));
     await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    // "Reset" is gone, the focus stays in the card
+    expect(screen.queryByTestId('milestones.filter.reset')).toBeNull();
+    expect(screen.getByTestId('milestones.filter.search')).toHaveFocus();
     // the workgroup is the hub's filter
     expect(screen.getByTestId('milestones.filter.wg')).toHaveValue('');
     // a tile shows only the milestones of its state, as the filter card's state; a second click or "Clear" shows all
@@ -94,6 +99,7 @@ describe('the overview', () => {
       fireEvent.change(screen.getByTestId(`milestones.filter.${field}`), { target: { value } });
     await waitFor(() => expect(titles()).toEqual(['Title e2', 'Title e1']));
     expect(router.state.location.search).toBe('');
+    fireEvent.click(screen.getByTestId('milestones.filter.toggle'));
     choose('wg', t.wg);
     await waitFor(() => expect(lastList(t)).toBe(`${listPath(t)}?state=open&wg=${t.wg}&limit=10`));
     await waitFor(() => expect(screen.getByTestId('milestones.filter.wg')).toHaveValue(t.wg));
@@ -108,6 +114,68 @@ describe('the overview', () => {
     choose('search', '');
     await waitFor(() => expect(titles()).toHaveLength(2));
     expect(router.state.location.search).toBe('');
+  });
+
+  it('keeps the filter card closed until the magnifier of the head opens it, and a filter set while closed', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t, { id: M2 }), milestoneRow(t)]);
+    t.client.on(`GET ${listPath(t)}`, () => answer);
+    const { router } = open(t, `/o/${t.org}/milestones`);
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    const toggle = screen.getByTestId('milestones.filter.toggle');
+    const panel = screen.getByTestId('milestones.filter.panel');
+    // no card and nothing in its place between the head and the figures
+    expect(panel).toBeEmptyDOMElement();
+    expect(panel).not.toBeVisible();
+    expect(screen.getByTestId('milestones.head').nextElementSibling).toBe(panel);
+    expect(panel.nextElementSibling).toBe(screen.getByTestId('milestones.tiles'));
+    expect(screen.getByTestId('milestones.head')).toContainElement(toggle);
+    // the (i) stands where the stylesheet keeps its target clear of the magnifier's
+    expect(screen.getByTestId('milestones.info').parentElement).toHaveClass('filter-head-lead');
+    const reads = t.client.of(`GET ${listPath(t)}`).length;
+    fireEvent.click(toggle);
+    expect(screen.getByRole('search', { name: 'Filter milestones' })).toBeVisible();
+    expect(screen.getByTestId('milestones.filter.wg')).toBeVisible();
+    const search = screen.getByTestId('milestones.filter.search');
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: 'e1' } });
+    fireEvent.keyDown(search, { key: 'Escape' });
+    // closed by Escape: the search still narrows the rows and stays in the address, and the button names it
+    expect(screen.queryByTestId('milestones.filters')).toBeNull();
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAccessibleName('Search and filters (1 active)');
+    expect(screen.getByTestId('milestones.filter.mark')).toHaveTextContent('1');
+    expect(screen.getAllByTestId('milestones.row')).toHaveLength(1);
+    expect(router.state.location.hash).toBe('#q=e1');
+    // opening and closing asked the hub for nothing
+    expect(t.client.of(`GET ${listPath(t)}`)).toHaveLength(reads);
+  });
+
+  it.each([
+    ['a search', () => '#q=pay', '1'],
+    ['a workgroup', (wg: string) => `?wg=${wg}`, '1'],
+    ['both and a state', (wg: string) => `?wg=${wg}&state=open#q=pay`, '2'],
+  ])('opens the filter card when the address names %s, and marks it once closed', async (_name, rest, mark) => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t)]);
+    t.client.on(`GET ${listPath(t)}`, () => answer);
+    open(t, `/o/${t.org}/milestones${rest(t.wg)}`);
+    await screen.findByTestId('milestones.tiles');
+    expect(screen.getByTestId('milestones.filters')).toBeVisible();
+    fireEvent.click(screen.getByTestId('milestones.filter.toggle'));
+    expect(screen.queryByTestId('milestones.filters')).toBeNull();
+    expect(screen.getByTestId('milestones.filter.mark')).toHaveTextContent(mark);
+  });
+
+  it('keeps the filter card closed and unmarked with a state alone, which its tile shows', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t)]);
+    t.client.on(`GET ${listPath(t)}`, () => answer);
+    open(t, `/o/${t.org}/milestones?state=at_risk`);
+    await screen.findByTestId('milestones.tiles');
+    expect(screen.queryByTestId('milestones.filters')).toBeNull();
+    expect(screen.queryByTestId('milestones.filter.mark')).toBeNull();
+    expect(screen.getByTestId('milestones.filter.toggle')).toHaveAccessibleName('Search and filters');
   });
 
   it('names the hub\'s number of the open list in "Show all {n}" and of the ended ones on their line', async () => {

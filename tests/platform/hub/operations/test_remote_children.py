@@ -36,6 +36,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.operations import placement, remote
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL, DEVICE_WAITING_REFUSAL, TASK_LIVE_REFUSAL
+from agent_hub.outbox import parts, process
 from agent_hub.scheduler import delivery, diskroom, jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
@@ -47,6 +48,7 @@ from agent_hub.usage import binding
 from agent_runner.subagents import remote as runner_remote
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import item
@@ -647,7 +649,8 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     ) == [(ops.device.id,)]
     assert hints(published, ops.scene.other_device, "session.start") == [{"type": "session.start", "session_id": child}]
     assert hints(published, ops.device, "session.start") == []
-    assert reconciled(published) == [ops.device.id]
+    # the parent's device reads its state after the registration, and again once the child's access is decided
+    assert reconciled(published) == [ops.device.id] * 2
     # the child's device starts it with the request as its first instruction
     listed = {entry["session_id"]: entry for entry in _state(ops, ops.scene.other_device)["sessions"]}
     params = ops.desk.rows("SELECT params_event_id::text FROM hub.operation WHERE id = %s", operation)[0][0]
@@ -1196,6 +1199,130 @@ def test_an_instruction_to_an_ended_child_is_recorded_without_effect(ops: Ops) -
     instruct = ops.decide(parent, "subagent.instruct")[0]
     assert _route(ops, instruct, child)[0][1] == "ok"
     assert ops.desk.rows("SELECT accepted_at FROM hub.child_prompt WHERE operation_id = %s", instruct) == [(None,)]
+
+
+@pytest.mark.parametrize("first", ["accepted", "refused"])
+def test_only_the_first_answer_of_an_instruction_tells_the_parents_device(
+    ops: Ops, published: MemoryPublisher, first: str
+) -> None:
+    """The child's device answers again with every reconcile while the hub still lists the instruction. A hint for each
+    repetition made the parent's device reconcile and answer its own ones again (production, 2026-12-31)."""
+    _task, _parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    row = "SELECT accepted_at, refusal FROM hub.child_prompt WHERE operation_id = %s"
+
+    def answer(step: str) -> list[Any]:
+        code = {"code": "timeout"} if step == "refused" else {}
+        body = {"operation_id": request, "session_id": child, "step": step, "at": ops.outbox.now(-0.01), **code}
+        return ops.outbox.statuses(item(ops.outbox.position(other) + 1, "child_prompt", body), device=other)
+
+    published.clear()
+    assert answer(first) == [(1, "ok", None)]
+    assert reconciled(published) == [ops.device.id]
+    [(accepted_at, refusal)] = kept = ops.desk.rows(row, request)
+    assert (accepted_at is not None, refusal) == ((True, None) if first == "accepted" else (False, "timeout"))
+    published.clear()
+    assert [answer(step)[0][1:] for step in ("accepted", "refused")] == [("ok", None)] * 2
+    assert reconciled(published) == []
+    assert ops.desk.rows(row, request) == kept
+
+
+def test_the_answers_of_instructions_share_a_part_with_events(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each run of them ended two parts of a push, so a push stored few items (`agent_hub.outbox.process`, rule 2)."""
+    counts = parts.Pushes()
+    monkeypatch.setattr(parts, "PUSHES", counts)
+    _task, _parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    session = ops.outbox.session(other)[1]
+    body = {"operation_id": request, "session_id": child, "step": "accepted", "at": ops.outbox.now(-0.01)}
+    items = [
+        ops.outbox.output(seq, session, other) if seq % 2 else item(seq, "child_prompt", body) for seq in range(1, 12)
+    ]
+    assert ops.outbox.statuses(*items, device=other) == [(seq, "ok", None) for seq in range(1, 12)]
+    assert {number: count for number, count in counts.snapshot()[0].items() if count} == {1: 1}
+    assert ops.desk.rows("SELECT accepted_at IS NOT NULL FROM hub.child_prompt WHERE operation_id = %s", request) == [
+        (True,)
+    ]
+
+
+@pytest.mark.parametrize("kind", ["subagent.instruct", "subagent.stop"])
+def test_a_routed_instruction_shares_a_part_with_events(
+    ops: Ops, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The step `routed` takes the child's task and session behind the audit lock of the part and has the effects it has
+    alone: an instruction is recorded and announced to the child's device, a stop ends the child."""
+    counts = parts.Pushes()
+    monkeypatch.setattr(parts, "PUSHES", counts)
+    _task, parent, _request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    operation = ops.decide(parent, kind)[0]
+    session = ops.outbox.session()[1]
+    first = ops.outbox.position() + 1
+    body = {"operation_id": operation, "session_id": child, "step": "routed", "at": ops.outbox.now(-0.01)}
+    before = counts.snapshot()[0]
+    published.clear()
+    items = [
+        ops.outbox.output(first, session),
+        item(first + 1, "child_prompt", body),
+        ops.outbox.output(first + 2, session),
+    ]
+    assert ops.outbox.statuses(*items) == [(first + at, "ok", None) for at in range(3)]
+    after = counts.snapshot()[0]
+    assert {number: after[number] - before[number] for number in after if after[number] > before[number]} == {1: 1}
+    [(accepted,)] = ops.desk.rows(
+        "SELECT accepted_at IS NOT NULL FROM hub.child_prompt WHERE operation_id = %s", operation
+    )
+    stopped = kind == "subagent.stop"
+    assert (accepted, ops.desk.session(child)["state"] == "stopping") == (stopped, stopped)
+    assert (other.id in reconciled(published)) is not stopped
+    assert hints(published, other, "session.control") == (
+        [{"type": "session.control", "session_id": child, "action": "stop"}] if stopped else []
+    )
+
+
+def test_the_instructions_of_a_part_with_events_count_as_its_reports(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`REPORTS_MOST` bounds them together with the other reports: the audit row over it begins the next part."""
+    counts = parts.Pushes()
+    monkeypatch.setattr(parts, "PUSHES", counts)
+    _task, _parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    session = ops.outbox.session(other)[1]
+    body = {"operation_id": request, "session_id": child, "step": "accepted", "at": ops.outbox.now(-0.01)}
+    most = process.REPORTS_MOST
+    full = [ops.outbox.output(1, session, other), *(item(seq, "child_prompt", body) for seq in range(2, most + 2))]
+    assert ops.outbox.ok(*full, device=other)["acked_through"] == most + 1
+    assert {number: count for number, count in counts.snapshot()[0].items() if count} == {1: 1}
+    over = [
+        ops.outbox.output(most + 2, session, other),
+        *(item(seq, "child_prompt", body) for seq in range(most + 3, 2 * most + 3)),
+        ops.outbox.audit(
+            2 * most + 3, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device"
+        ),
+    ]
+    assert ops.outbox.ok(*over, device=other)["acked_through"] == 2 * most + 3
+    assert {number: count for number, count in counts.snapshot()[0].items() if count} == {1: 1, 2: 1}
+
+
+def test_an_answer_beside_an_event_waits_for_the_audit_lock_without_the_instructions_row(ops: Ops) -> None:
+    """The next attempt of a refused child writes that row behind the audit lock: it can never wait for the push that
+    waits for this lock, and no append of the workgroup waits for the push either."""
+    _task, _parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    session = ops.outbox.session(other)[1]
+    body = {"operation_id": request, "session_id": child, "step": "accepted", "at": ops.outbox.now(-0.01)}
+    items = [ops.outbox.output(1, session, other), item(2, "child_prompt", body)]
+    answers: list[int] = []
+    pushing = threading.Thread(target=lambda: answers.append(ops.outbox.push(*items, device=other).status_code))
+    pool = ops.hub.pool
+    with pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        pushing.start()
+        until_waiting(pool, what="the push (for the audit lock)")
+        with pool.connection() as beside, beside.transaction():
+            beside.execute("SELECT 1 FROM hub.child_prompt WHERE operation_id = %s FOR UPDATE NOWAIT", (request,))
+            beside.execute("SELECT seq FROM hub.scope_head WHERE scope_id = %s FOR UPDATE NOWAIT", (ops.desk.wg,))
+    pushing.join(30)
+    assert answers == [200]
 
 
 def test_a_stop_of_the_parent_stops_the_child_on_its_device(ops: Ops, published: MemoryPublisher) -> None:

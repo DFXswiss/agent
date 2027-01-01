@@ -1,6 +1,9 @@
 """The stream of a placed run between its two devices, over their device sockets (ADR-1776 section 4; rule E-67, rule
 E-92, ADR-1191).
 
+Two devices whose runners know the relay process of the hub use it instead (`agent_hub.relay.paths`): the hub then only
+admits their ends, and nothing below but the forms of the frames and the admission applies to them.
+
 No hub API call carries a transfer. The two ends are the devices' own sockets `GET /v1/device/ws` (03-api.md section
 6.2, an open call of ADR-1191 section 5 that this change does not make slower): each end sends text frames `run.*` on
 it, and the hub hands each frame of one end to the other as background work of the two sockets, never inside an HTTP
@@ -12,10 +15,11 @@ and answers `run.paired` and `run.closed`; `agent_runner.runplace.stream` is the
 
 - `run.open {placement, phase, role}`: the end joins the phase `workspace` or `result` of the attempt in the role it
   names (`source` or `target`). The hub checks it once against the attempt's recorded row (`admitted`: the device holds
-  that role, the phase is open, the lease lives), in a worker thread, and refuses it with `run.closed {reason:
-  not_found}` otherwise; a second end of a role is refused (`role_taken`). Once both ends joined, both get `run.paired`.
-  An end that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`; beyond the places below an end is
-  refused `busy`.
+  that role, the phase is open, the lease lives), together with the other ends that ask at the moment and beside the
+  other streams of the socket (`agent_hub.stream.backlog`), and refuses it with `run.closed {reason: not_found}`
+  otherwise; a second end of a role is refused (`role_taken`). Once both ends joined, both get `run.paired`. An end
+  that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`; beyond the places below an end is refused
+  `busy`.
 - `run.credit {placement, phase, role, n}`: the receiving end grants the other end `n` more fragments. An end holds at
   most `WINDOW` fragments of credit; the hub counts it together with the fragments that still wait for the receiver,
   and a grant beyond that ends the transfer (`flow`).
@@ -86,7 +90,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -99,7 +103,7 @@ CALLS = "calls"
 PHASES = ("workspace", "result", CALLS)
 ROLES = ("source", "target")
 PEER = {"source": "target", "target": "source"}
-FRAME_TYPES = frozenset({"run.open", "run.data", "run.credit", "run.close"})
+FRAME_TYPES = frozenset({"run.open", "run.data", "run.credit", "run.close", "run.renew", "run.began", "run.ended"})
 FRAGMENT_BYTES = 40 * 1024
 """The most raw bytes of one fragment: its base64url and the frame's fields stay under the device socket's own frame
 bound (`agent_hub.stream.ws.MAX_FRAME_BYTES`, 64 KiB), which this change leaves as it is."""
@@ -169,6 +173,8 @@ def parse(frame: Mapping[str, Any], *, calls: bool = False) -> tuple[str, UUID, 
         keys |= {"data", "more"}
     elif kind == "run.credit":
         keys |= {"n"}
+    elif kind == "run.ended":
+        keys |= {"reason", "seconds", "bytes"}
     elif kind not in FRAME_TYPES:
         raise FrameInvalid("type")
     if set(frame) != keys:
@@ -240,6 +246,14 @@ class Channels:
         self.transfers: dict[tuple[UUID, str], Transfer] = {}
         self.ends: list[End] = []
         """Every end that holds a place: joined, or with frames that still wait (`_full` drops the others)."""
+
+    def holds(self, placement: UUID, phase: str) -> bool:
+        """Whether an end of the phase is joined here, so that its peer has to join here as well."""
+        return (placement, phase) in self.transfers
+
+    def refuse(self, sink: Sink, placement: UUID, phase: str, role: str, reason: str) -> None:
+        """Refuse an end that was admitted nowhere (`agent_hub.stream.service`)."""
+        self._refuse(sink, placement, phase, role, reason)
 
     async def frame(
         self, sink: Sink, frame: Mapping[str, Any], *, admit: Admit, audit: Audit, calls: bool = False
@@ -455,14 +469,18 @@ CHANNELS = Channels()
 """The hub process's transfers of placed runs."""
 
 
-def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> store.Attempt:
+def admitted(
+    connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime, renewing: bool = False
+) -> store.Attempt:
     """The attempt an end may join, judged only from the authenticated device, the role its frame names and the
     attempt's recorded row - never from the pairing state or the order of the ends (rule E-92: a placement on the
     session's own device is judged exactly like one on two devices). `not_found` unless: the device is the attempt's
     recorded `source` (role `source`) or `target` (role `target`) - one device that is both may join as either, each
     role once (`Channels` refuses a second end of a role); the phase is open - the workspace while the attempt is placed
     or accepted, the result while it runs or within `store.RESULT_KEEP` after it ended after its start; and a live
-    attempt's lease has not run out. One or two statements over the primary key. The phase `calls` belongs to a placed
+    attempt's lease has not run out. With `renewing` (a stream on the relay that goes on, ADR-4674) the result stays
+    open `STREAM_SECONDS` longer, as a stream that began in time lasts on the device sockets. One or two statements over
+    the primary key. The phase `calls` belongs to a placed
     work VM (`agent_hub.workplace.stream.admitted`), never to a run."""
     if role not in ROLES or phase not in PHASES or phase == CALLS:
         raise HubError("not_found")
@@ -473,8 +491,9 @@ def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role
         raise HubError("not_found")
     if phase == "workspace" and found.state not in ("placed", "accepted"):
         raise HubError("not_found")
+    kept = now - timedelta(seconds=STREAM_SECONDS) if renewing else now
     if phase == "result" and not (
-        found.state == "running" or (found.state == "ended" and store.ended_within(connection, found.id, now))
+        found.state == "running" or (found.state == "ended" and store.ended_within(connection, found.id, kept))
     ):
         raise HubError("not_found")
     return found

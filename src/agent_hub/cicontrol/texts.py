@@ -110,5 +110,21 @@ def ended(state: str, reason: str | None, duration_ms: int, counts: Mapping[str,
     return f"{text}: {', '.join(shown)}" if shown else text
 
 
-def no_room(cpus: int, since: datetime) -> str:
-    return f"no room for a {cpus}-core CI VM on any device since {since.astimezone(UTC):%H:%M} UTC"
+def _at(time: datetime) -> str:
+    return f"{time.astimezone(UTC):%H:%M} UTC"
+
+
+def waiting(cpus: int, asked_at: datetime, waits: Mapping[str, Any] | None) -> str:
+    """Why a check waits for a device. Only a judgement of the devices (`room`) says that none has room. A check run is
+    public, so it says nothing about the devices themselves: no ID, no number of them and no reason of a single one
+    (CONTRIBUTING.md, "Which machines exist is data of the hub"). `queue` and `busy` share their words: a check may
+    change between the two with every round, and each change of the words is a write to GitHub."""
+    why = None if waits is None else waits.get("why")
+    if waits is not None and why == "room":
+        judged = _at(datetime.fromisoformat(waits["since"]))
+        said = f"no device had room for a {cpus}-core CI VM at {judged}"
+    elif why in ("queue", "busy"):
+        said = "not judged now: earlier checks or other work of the hub went first"
+    else:
+        said = "in the queue for the next round of placements"
+    return f"{said}; waits since {_at(asked_at)}"

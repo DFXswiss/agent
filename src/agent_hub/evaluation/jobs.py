@@ -2,12 +2,14 @@
 
 `evaluation.decide` keeps the stored decision of every open pull request of a core repository every
 `INTERVAL_SECONDS` (`agent_hub.evaluation.decide`, KONZEPT E-93, ADR-1869 part 1), while the switch
-`e93_agent_db_authority` is on; off, it reads and writes nothing.
+`e93_agent_db_authority` is on; off, it reads and writes nothing. A new review record begins its next pass at once
+(wakeable, `decide.again`), a change that outdates kept facts within `decide.SPACING_SECONDS` (`decide.outdated`), and
+the end of the validity of the next stored view when it comes (`decide.run`).
 """
 
 from __future__ import annotations
 
-from agent_hub.evaluation.decide import INTERVAL_SECONDS, sweep
+from agent_hub.evaluation.decide import INTERVAL_SECONDS, JOB, run
 from agent_hub.jobs import Job
 
-JOBS = (Job("evaluation.decide", INTERVAL_SECONDS, sweep, initial_delay_seconds=INTERVAL_SECONDS),)
+JOBS = (Job(JOB, INTERVAL_SECONDS, run, initial_delay_seconds=INTERVAL_SECONDS, wakeable=True),)

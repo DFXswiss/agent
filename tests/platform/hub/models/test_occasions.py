@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -28,6 +29,7 @@ from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
@@ -125,8 +127,8 @@ def _on_file(keys: Keys, device: Actor, applied: bool = True) -> str:
 
 def test_the_periodic_job_gives_a_session_on_a_token_file_a_new_order(keys: Keys) -> None:
     """ADR-538 as amended on 2026-12-27: a token file is no access any more. A session whose order still names one gets
-    a new order by the normal walk within one pass of the periodic job - the subscription with the most free quota, or
-    no access where nothing else serves it -, its device reconciles, and the next pass changes nothing more. A leftover
+    a new order by the normal walk within one pass of the periodic job - the subscription KONZEPT E-73 names, or no
+    access where nothing else serves it -, its device reconciles, and the next pass changes nothing more. A leftover
     snapshot that reads the file free keeps no session on it."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
@@ -643,9 +645,8 @@ def test_a_renewed_record_locks_every_task_row_after_the_audit_lock_before_its_f
     monkeypatch.setattr(occasions, "lock_task", lock_task)
     assert sorted(_stored(keys, writer)) == sorted([one, other])
     tasks = sorted([_task_of(keys, one), _task_of(keys, other)])
-    # both task rows before the rows `renewed`, then each session's own decision with its task row first
-    decided = [_task_of(keys, session) for session in sorted([one, other])]
-    assert locked == [(tasks[0], False), (tasks[1], True), *((task, False) for task in decided)]
+    # both task rows before the rows `renewed`; each session is then looked at without a lock, and its order stays
+    assert locked == [(tasks[0], False), (tasks[1], True)]
     assert [[row["cause"] for row in _switches(keys, session)] for session in (one, other)] == [["renewed"]] * 2
 
 
@@ -838,7 +839,7 @@ def test_a_further_subscription_that_changes_is_an_occasion(keys: Keys) -> None:
     assert _current(keys, waiting)[1:5] == ("subscription", SHARED, first, None)
     # the release of the record ends (its use is sealed in the record and mirrored with it): the sessions on it are
     # moved at once - also the session of another owner
-    second = _further(keys, writer, 25)
+    second = _further(keys, writer, 80)  # less than a third of the first one's 80, on which two sessions run
     other = _session(keys, model_id=OPUS)
     keys.execute("UPDATE hub.session SET owner_id = %s WHERE id = %s", keys.bill.scene.reader.id, other)
     assert _decide(keys, other, _now(keys), applied=True) == Order("subscription", SHARED, first)
@@ -1032,6 +1033,39 @@ def test_the_review_looks_without_a_lock_and_decides_only_what_changes(
     settings.unbind()
     with hub.pool.connection() as connection, connection.transaction():
         assert not access.changes(connection, session, _now(keys))
+
+
+def test_a_held_audit_lock_neither_holds_the_review_nor_loses_a_decision(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: the session whose order would change, and the organization whose admins are to be told, are
+    left over within a moment and come first in the next pass."""
+    hub = keys.hub
+    _settings(keys, "subscription")
+    first = _further(keys, keys.bill.scene.reader.id, 20)
+    second = _further(keys, keys.bill.scene.reader.id, 30)
+    session, _order = _placed(keys)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", first)
+    with held(hub.pool):
+        assert brief(lambda: occasions.review(hub)) == 1
+    assert _current(keys, session)[0] == 1
+    assert [str(key) for key in occasions.REVIEWED.left()] == [session]
+    org = keys.rows("SELECT org_id FROM hub.session WHERE id = %s", session)[0][0]
+    told: list[Any] = []
+
+    def once_held(_connection: Any, asked: Any, *_rest: Any) -> list[Notification]:
+        told.append(asked)
+        if len(told) == 1:
+            raise psycopg.errors.LockNotAvailable
+        return []
+
+    monkeypatch.setattr(occasions, "waiting_orgs", lambda _connection: [org])
+    monkeypatch.setattr(occasions, "outage", once_held)
+    assert occasions.review(hub) == 1
+    assert _current(keys, session)[:4] == (2, "subscription", SHARED, second)
+    assert (occasions.REVIEWED.left(), occasions.TOLD.left()) == ({}, {org: 1})
+    occasions.review(hub)
+    assert (told, occasions.TOLD.left()) == ([org, org], {})
 
 
 def test_the_platform_log_is_verified_once_per_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

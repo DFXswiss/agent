@@ -53,7 +53,7 @@ SELDOM = timedelta(hours=1)
 FORGOTTEN = timedelta(days=15)
 """How long: GitHub ends an unfinished check run itself after 14 days."""
 ROOM_AFTER = timedelta(seconds=60)
-"""How long a check waits for a device before its status says so."""
+"""How long a check waits for a device before its check run says why."""
 HEADS = 500
 """The heads one read looks at. A pass goes on until it has seen every one, so heads without a change never hide a later
 one that has one."""
@@ -68,7 +68,7 @@ _DUE = (
 _CHECKS = (
     "SELECT DISTINCT ON (c.head_id, c.name) c.head_id, c.place, c.id, c.name, c.cpus, c.attempt, c.held,"
     " c.state, c.reason, c.duration_ms, c.counts, c.posted, p.state, p.created_at,"
-    " COALESCE(p.started_at, c.started_at) FROM hub.ci_check c"
+    " COALESCE(p.started_at, c.started_at), p.waits - 'devices' FROM hub.ci_check c"
     " LEFT JOIN hub.ci_placement p ON p.check_id = c.id"
     " WHERE c.head_id = ANY(%s::uuid[]) ORDER BY c.head_id, c.name, c.n DESC"
 )
@@ -122,6 +122,15 @@ class Check:
     placement: str | None
     asked_at: datetime | None
     started_at: datetime | None = None
+    waits: Mapping[str, Any] | None = None
+    """Why it has no device yet (`agent_hub.ciplace.store`, "Why one of them waits"), without the devices: what is
+    written here is public."""
+
+    def long(self, now: datetime) -> bool:
+        """It waits for a device for so long that its check run says why. One placed after a judgement without room
+        keeps those words, which name their time, until a device claims it: a refusal then changes nothing."""
+        waits = self.placement == "requested" or (self.placement == "placed" and self.waits is not None)
+        return waits and self.asked_at is not None and self.asked_at <= now - ROOM_AFTER
 
 
 @dataclass(frozen=True)
@@ -142,8 +151,8 @@ def _of_check(head: Head, check: Check, now: datetime, records: bool) -> tuple[s
 
 
 def _waits(check: Check, now: datetime) -> str:
-    if check.placement == "requested" and check.asked_at is not None and check.asked_at <= now - ROOM_AFTER:
-        return texts.no_room(check.cpus, check.asked_at)
+    if check.asked_at is not None and check.long(now):
+        return texts.waiting(check.cpus, check.asked_at, check.waits)
     if check.reason is not None and check.placement is None:  # the run before ended with it
         return f"retry {check.attempt}/{ci_retry.ATTEMPTS} after {check.reason}"
     return "queued"
@@ -340,26 +349,44 @@ def _status(writes: Writes, turn: Turn, entry: Entry, url: str) -> None:
         _keep(connection, turn.head, entry)
 
 
+def _beside(writes: Writes, turn: Turn, entry: Entry, url: str) -> NotShown | None:
+    """The commit status of the entry where one is owed; the refusal of it that holds up no check run."""
+    if not turn.stale(entry):
+        return None
+    try:
+        _status(writes, turn, entry, url)
+    except NotShown as error:
+        if error.code == RATE_LIMITED:
+            raise
+        return error
+    return None
+
+
 def _say(writes: Writes, turn: Turn, target: Target) -> None:
     """Every write the head owes; `Later` or `NotShown` at the first that does not get through. A status GitHub refuses
-    holds up no check run, so it is told last."""
+    holds up no check run, so it is told last. A creation nothing proves anything about (`checkruns.UNPROVEN`) holds up
+    its own name and the aggregate, which comes last and says no more than the checks do; the other checks go on, and
+    so do the ends of the ones the head no longer names."""
     refused: NotShown | None = None
+    held: NotShown | None = None
     for entry in turn.entries:
+        if held is not None and entry.context == texts.AGGREGATE:
+            break
         if turn.ahead(entry) is not None:
-            checkruns.show(writes, target, entry, turn.of(entry.context), create=not turn.late)
-        if turn.stale(entry):
             try:
-                _status(writes, turn, entry, target.url)
+                checkruns.show(writes, target, entry, turn.of(entry.context), create=not turn.late)
             except NotShown as error:
-                if error.code == RATE_LIMITED:
+                if error.code != checkruns.UNPROVEN:
                     raise
-                refused = error
+                held = error
+                continue
+        refused = _beside(writes, turn, entry, target.url) or refused
     named, gone = {entry.context for entry in turn.entries}, turn.gone
-    for run in gone:
-        checkruns.retire(writes, target, run)
-    for run in turn.owed:
-        if run.name not in named and run not in gone:
-            checkruns.end(writes, target, run)
+    held = checkruns.each(gone, lambda run: checkruns.retire(writes, target, run)) or held
+    left = [run for run in turn.owed if run.name not in named and run not in gone]
+    held = checkruns.each(left, lambda run: checkruns.end(writes, target, run)) or held
+    if held is not None:
+        raise held
     if refused is not None:
         raise refused
 
@@ -397,7 +424,8 @@ def write(context: Any, *, led: bool = True) -> int:
     now, records = context.clock(), context.config.features.enabled(RECORDS_DECIDE)
     owing: list[tuple[int, Turn]] = []
     due = _every_due(context, now, records)
-    writes = Writes(context, WRITER[0], live.PACE[0])  # after the read: no start it saw is later than the pass's time
+    # after the read: no start it saw is later than the time of the writes, and none it did not see is before `now`
+    writes = Writes(context, WRITER[0], live.PACE[0], read_at=now)
     for head, turn, rank in due:
         if turn is None:
             _move(context, head, head.post_after, now + AGAIN)

@@ -1,8 +1,8 @@
 """U-HUB-personacts (timing, ADR-3726, ADR-3819, ADR-1191): every request of a person's acts on GitHub and every
 statement of its jobs stays within 100 ms on every single call, in the hub's process on a real PostgreSQL: the page's
-read, the act itself, one act alone, the name of the account and the one GitHub named, the central executor's question
-and its answer, the release page with what the person may do, the release approval that carries the act, and the
-approval that rolls out a release merged on GitHub.
+read, also of a release, the act itself, one act alone, the name of the account and the one GitHub named, the central
+executor's question and its answer, the release page with what the person may do, the release approval that carries the
+act, and the approval that rolls out a release merged on GitHub.
 
 Volume: `ROWS` pull requests of the measured repository with their mirrored rows, `ROWS` acts of the organization, a
 tenth of them on the measured pull request, each with its answered device request, `MEMBERS` members of the organization
@@ -25,16 +25,17 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.http import limits
 from agent_hub.personacts import outside, rights, settle
-from agent_hub.personacts.store import KIND, RUN_UNREAD
+from agent_hub.personacts.store import KIND, RUN_UNREAD, SHOWN
 from agent_hub.stepconfirm.person import LIST_LIMIT
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import local_client, repo_id
 from tests.platform.hub.personacts.support import ACCOUNT, GITHUB, KEPT, NUMBER, Acts, conditions_of, named, worked_out
-from tests.platform.hub.personacts.test_release_own import MERGED, Release
+from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, Release
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.release.support import NUMBER as RELEASED
 from tests.platform.hub.release.test_release_timing import CALLS, _measure
 from tests.platform.hub.stepconfirm.test_step_confirmation import Person, required
 
@@ -90,6 +91,17 @@ INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at)
 SELECT r.id, a.account_id, r.org_id, 'write', %(now)s FROM hub.core_repo r CROSS JOIN hub.github_account a
   WHERE a.account_id < 900000 ON CONFLICT DO NOTHING
 """
+FACTS = """
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, jsonb_build_object('fork', false, 'filling',
+  (SELECT jsonb_agg(md5(p.number || '-' || i)) FROM generate_series(1, 120) i)), true, %(now)s, %(now)s
+  FROM hub.core_pull p WHERE p.repo_id = %(repo)s ON CONFLICT (repo_id, number) DO NOTHING;
+UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('filling',
+  (SELECT jsonb_agg(md5(i::text)) FROM generate_series(1, 1000) i))
+  WHERE repo_id = %(repo)s AND number = %(number)s
+"""
+"""The kept facts of every pull request of the repository; those of the measured one are stored out of line."""
 SEEDED = (
     "hub.core_pull",
     "hub.gh_pull",
@@ -104,13 +116,23 @@ SEEDED = (
 )
 
 
-def _seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], database: HubDatabase, device: Any) -> None:
+def _seed(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    database: HubDatabase,
+    device: Any,
+    *,
+    name: str = KEPT,
+    number: int = NUMBER,
+    more: str = "",
+) -> None:
+    """The volume around pull request `number` of `name`, and the statements of `more` after it."""
     named = {
         "org": checkpoints.outbox.desk.org,
-        "repo": repo_id(checkpoints, name=KEPT),
-        "github": GITHUB[KEPT],
-        "name": KEPT,
-        "number": NUMBER,
+        "repo": repo_id(checkpoints, name=name),
+        "github": GITHUB[name],
+        "name": name,
+        "number": number,
         "account": ACCOUNT,
         "user": checkpoints.scene.writer.id,
         "device": device.id,
@@ -119,7 +141,7 @@ def _seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], database: Hu
         "rows": ROWS,
         "members": MEMBERS,
     }
-    for statement in VOLUME.split(";"):
+    for statement in [*VOLUME.split(";"), *filter(None, more.split(";"))]:
         owner.execute(statement, named)
     quiet(database, *SEEDED)
 
@@ -313,6 +335,52 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
 
 
 @pytest.mark.timing
+def test_the_release_of_rules_documents_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An admin's release (ADR-4767) beside the kept releases of every other pull request and of older heads of the
+    measured one, each time the first of its head, the same one again, and one refused for the missing right."""
+    acts = Acts(checkpoints, role="admin")
+    more = f"""
+INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at, released_at)
+SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(first)s + n END,
+  md5(n::text) || repeat('0', 8), %(user)s, %(account)s, %(now)s, %(now)s FROM generate_series(1, %(rows)s) n
+"""
+    _seed(checkpoints, owner, migrated_db, acts.device, more=FACTS + ";" + more)
+    quiet(migrated_db, "hub.core_pull_facts", "hub.rules_release")
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', 'only') WHERE number = %s",
+        (NUMBER,),
+    )
+    timer = _timer(checkpoints, monkeypatch)
+    # written out: `scripts/measure_response_time.py` finds the test by it
+    address = f"/v1/orgs/{acts.org}/pulls/DFXswiss/services/{NUMBER}/rules-release"
+    heads = itertools.count(1)
+    current: dict[str, Any] = {}
+
+    def moved() -> None:
+        current["head"] = f"{next(heads):040x}"
+        for table in ("core_pull", "core_pull_facts"):
+            owner.execute(f"UPDATE hub.{table} SET head_sha = %s WHERE number = %s", (current["head"], NUMBER))
+
+    def given() -> None:
+        sent = acts.writer.browser.post(address, json={"head_sha": current["head"]})
+        assert sent.status_code == 200, sent.text
+
+    def refused() -> None:
+        sent = acts.writer.browser.post(address, json={"head_sha": current["head"]})
+        assert sent.json()["detail"] == {"reason": rights.MISSING}, sent.text
+
+    measured = {
+        "POST rules-release": _measure(timer, given, moved),
+        "POST rules-release (again)": _measure(timer, given),
+    }
+    owner.execute("UPDATE hub.github_right SET role = 'write' WHERE account_id = %s", (ACCOUNT,))
+    measured["POST rules-release (no admin)"] = _measure(timer, refused)
+    _within(measured)
+
+
+@pytest.mark.timing
 def test_the_open_confirmations_of_acts_stay_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -431,6 +499,39 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
                     if statement == outside._AGAIN:
                         assert ran.rowcount == outside.REFRESH_ROWS
     _within(measured)
+
+
+@pytest.mark.timing
+def test_the_page_of_a_release_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person's acts on `staging` -> `main` of DFXswiss/agent, read and asked for: beside the others these answers
+    read whether the kept facts call it a fork's, and the workgroup it is approved in. The volume is of that repository,
+    with the kept facts of each of its pull requests (`FACTS`)."""
+    release = Release(checkpoints)
+    worked_out(release.hub)
+    _seed(checkpoints, owner, migrated_db, release.device, name=AGENT, number=RELEASED, more=FACTS)
+    quiet(migrated_db, "hub.core_pull_facts")
+    timer = _timer(checkpoints, monkeypatch)
+    browser, scene = release.writer.browser, checkpoints.scene
+    pull = {"repo": "DFXswiss/agent", "number": RELEASED}
+
+    def whole(sent: Any) -> None:
+        assert sent.status_code == 200, sent.text
+        assert (sent.json()["release_wg"], len(sent.json()["newest"])) == (str(scene.wg), SHOWN)
+
+    def page() -> None:
+        whole(browser.get(f"/v1/orgs/{scene.org}/person-acts", params=pull))
+
+    def name() -> None:
+        whole(browser.post(f"/v1/orgs/{scene.org}/person-pulls", json=pull))
+
+    _within(
+        {
+            "GET person-acts (of a release)": _measure(timer, page),
+            "POST person-pulls (of a release)": _measure(timer, name),
+        }
+    )
 
 
 @pytest.mark.timing

@@ -8,6 +8,7 @@ repository and night, in every organization that has set the task of its runs.
   develop. So a push at that hour costs no night: the next pass starts the run at the newer head. From `LAST` on the
   night gets its run all the same, which the page shows: one that cannot be planned within `plan.LISTS_WITHIN`, or not
   even started (`plan.unread`), ends with the reason. Only a repository whose develop the hub never read has none.
+  A list the hub refused holds the night back until then too, since a push may repair the file; its run ends at once.
 - A run by hand under way holds the night back until it ended. One that was stopped by hand does not start again.
 - Only the hub of `ENVIRONMENT` has a night, so no repository gets two pull requests.
 - A night that passes without a run is kept with its reason (`agent_hub.measuring.nights`), of every organization that
@@ -79,7 +80,8 @@ def _start(
                 return True, None
     assert reason is not None  # a start that gave no run names the reason
     LOG.info("measuring: the night's run of repository %s waits: %s", repo_id, reason)
-    return False, reason
+    # `hub.measuring_night` takes the reasons of `nights.REASONS` alone; the run from `LAST` on names the refusal
+    return False, plan.LISTS_NOT_READ if reason == plan.LISTS_REFUSED else reason
 
 
 def _starts(

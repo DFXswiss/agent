@@ -28,6 +28,7 @@ from agent_hub.coordinator import carry, scope
 from agent_hub.coordinator.machine import Found
 from agent_hub.device import features as device_features
 from agent_hub.errors import HubError
+from agent_hub.evaluation import decide
 from agent_hub.features import Switches
 from agent_hub.operations import register, review_records, reviews
 from agent_hub.operations.device_state import API
@@ -642,13 +643,17 @@ def test_a_record_puts_its_pull_request_into_the_readers_queue_after_its_commit(
 
 def test_the_signal_of_a_record_queues_the_pull_request_and_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
     """`pulls.signals.on_recorded`, as `agent_hub.signals` delivers it: the key of the pull request with the reason
-    `review` into the dirty queue (`handoff.enqueue`), in memory, no statement; the signal is the area's subscriber."""
+    `review` into the dirty queue (`handoff.enqueue`) and once to the next pass of the stored decisions
+    (`decide.again`, KONZEPT E-101), in memory, no statement; the signal is the area's subscriber."""
     waiting = DirtyQueue()
     monkeypatch.setattr(handoff, "QUEUE", waiting)
+    named: list[tuple[UUID, int]] = []
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append((repo_id, number)))
     repo = UUID(str(uuid7()))
     pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})
     pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})  # coalesced into one read
     assert waiting.take() == [Item(Key.pull(repo, 7), frozenset({"review"}))]
+    assert named == [(repo, 7)] * 2
     assert dict(pull_signals.SUBSCRIBERS) == {pull_signals.RECORDED: [pull_signals.on_recorded]}
 
 

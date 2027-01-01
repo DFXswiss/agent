@@ -37,6 +37,8 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `Decision.capture`), another one with `existing` when one was open already;
 - `ci_rerun` (ADR-889): for a `ci.rerun` that passed the local checks, the pull request, its head and the names of the
   checks that run again (`ci_rerun.fields`), from which the hub stores the start (`Decision.ci_start`).
+- `rules_release` (ADR-4767): for a `github.release_rules` that passed the local checks, the pull request and the head
+  the person released (`rules_release.fields`), which the hub stores (`Decision.rules_release`).
 - `pull_note` (ADR-2925): for a `pull.note` or `pull.note_list` that passed the local checks, the pull request, the
   note's class and head or the page's cursor in plaintext (`pull_note.fields`); the note's text stays sealed. The hub's
   answer is the stored note or the page of notes (`note`, `Decision.note`), which the pipeline keeps with the checks;
@@ -194,6 +196,7 @@ from agent_runner.operations import (
     review_pull,
     review_record,
     rules,
+    rules_release,
 )
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import CheckFailed, known_code
@@ -275,6 +278,8 @@ class Decision:
     """`pull.note` and `pull.note_list` (ADR-2925): the stored note, or the page of notes without their texts."""
     ci_start: dict[str, Any] | None = None
     """`ci.rerun` (ADR-889): the stored start of the named checks, or the error it was refused with."""
+    rules_release: dict[str, Any] | None = None
+    """`github.release_rules` (ADR-4767): the stored release, or the error it was refused with."""
     child_access: Order | None = None
     """The access order of the child of a `subagent.request` (ADR-818 section 5); None also when the hub made no
     decision (`child_access_named` tells the two apart)."""
@@ -583,6 +588,7 @@ async def build(
             | todo_fields(op.type, params, complete=todo_facts, texts=todo_texts)
             | pull_note.fields(op.type, params)
             | ci_rerun.fields(op.type, params)
+            | rules_release.fields(op.type, params)
             | page_field(op.type, params, enabled=page_facts)
             | rights.field(op.type, params, enabled=mirror_targets)
             | rerun_facts.field(op.type, noted, enabled=rerun_targets)
@@ -908,6 +914,7 @@ DECISION_FIELDS = frozenset(
         CAPTURE_ANSWER,
         pull_note.ANSWER,
         ci_rerun.ANSWER,
+        rules_release.ANSWER,
         merge_release.ANSWER,
         MAC_BOOKING,
         dispatch_pull.DATA,
@@ -986,7 +993,7 @@ def parse_booking(value: object) -> dict[str, Any] | None:
 
 def _mapping(value: object) -> Mapping[str, Any] | None:
     """An answer object of the decision (`milestone`, `todo`, `merge_request`, `capture`, `note`,
-    `ci_start`), None when absent;
+    `ci_start`, `rules_release`), None when absent;
     ValueError for one that is no object."""
     if value is not None and not isinstance(value, Mapping):
         raise ValueError("decision")
@@ -1017,7 +1024,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):
             raise ValueError("decision")  # the contract's const true, only with the child
-        milestone, todo, merged, assigned, noted, started = (
+        milestone, todo, merged, assigned, noted, started, released = (
             _mapping(data.get(name))
             for name in (
                 "milestone",
@@ -1026,6 +1033,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
                 CAPTURE_ANSWER,
                 pull_note.ANSWER,
                 ci_rerun.ANSWER,
+                rules_release.ANSWER,
             )
         )
         booked = parse_booking(data.get(MAC_BOOKING))
@@ -1053,6 +1061,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             capture=None if assigned is None else dict(assigned),
             note=None if noted is None else dict(noted),
             ci_start=None if started is None else dict(started),
+            rules_release=None if released is None else dict(released),
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
             ready_target=ready_target.parse(data.get(ready_target.DATA)),

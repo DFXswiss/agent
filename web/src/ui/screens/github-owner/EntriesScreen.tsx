@@ -1,9 +1,10 @@
 // The rows behind the figures of a GitHub owner's overview page (ADR-2895): `/github/:owner/tests`, `.../endpoints` and
 // `.../ignored` (the ignored ones of both lists), each the shared sub-page shell (`FullListPage`) with filters by
-// repository, state and branch in the address. The hub filters, orders and pages (`GET /v1/orgs/{org}/github/{owner}/
-// entries`), and says how many rows match; the page sorts and counts nothing. It names the repositories whose list is
-// absent or not up to date, so a missing row is never read as "none". The state `skipped` of the test runs answers every
-// ignored test of `develop`: the ignored runs and the tests the code skips, each with its file and line (ADR-3234).
+// repository, state and branch in the address, without a search and an order to choose (ADR-2895 point 13). The hub
+// filters, orders the worst first and pages (`GET /v1/orgs/{org}/github/{owner}/entries`), and says how many rows match;
+// the page counts nothing. It names the repositories whose list is absent or not up to date, so a missing row is never
+// read as "none". The state `skipped` of the test runs answers every ignored test of `develop`: the ignored runs and the
+// tests the code skips, each with its file and line (ADR-3234).
 import '../../../core/i18n/lazy/github-owner';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';

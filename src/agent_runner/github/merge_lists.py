@@ -69,6 +69,10 @@ class Form:
         """The headers a file may have, the longest first."""
         return tuple(dict.fromkeys((self.header + self.fixed, self.header, self.header[:-1])))
 
+    def widths(self, header: tuple[str, ...]) -> set[int]:
+        """The numbers of fields a row below this header may have: those of `fixed` only a header with them allows."""
+        return {len(one) for one in self.headers if len(one) <= max(len(header), len(self.header))}
+
     @property
     def until(self) -> int:
         """The place of `ignored_until` among the values of a row."""
@@ -160,8 +164,12 @@ FORMS = (TESTS, TIMES)
 """Every generated list the platform merges by its rows: the one place that names them, for every repository."""
 
 
+def _head(text: str) -> tuple[str, ...]:
+    return tuple(text.partition("\n")[0].split(","))
+
+
 def _form(text: str) -> Form | None:
-    head = tuple(text.partition("\n")[0].split(","))
+    head = _head(text)
     return next((form for form in FORMS if head in form.headers), None)
 
 
@@ -177,8 +185,7 @@ def _text(data: bytes) -> str | None:
 def _rows(text: str, form: Form) -> Rows | None:
     """The rows by name, with or without blank lines between them; None for one of another form or a name twice."""
     rows: Rows = {}
-    widths = {len(header) for header in form.headers}
-    width = max(widths)
+    widths, width = form.widths(_head(text)), len(form.headers[0])
     try:
         lines = list(csv.reader(io.StringIO(text), strict=True))
     except csv.Error:
@@ -276,8 +283,7 @@ def merge(o: bytes | None, a: bytes, b: bytes, *, now: datetime | None = None) -
         return None
     both = texts[:2]
     blank = any("\n\n" in text for text in both) or all(len(text.splitlines()) < 3 for text in both)
-    heads = [tuple(text.partition("\n")[0].split(",")) for text in both]
-    return _written(form, merged, max(heads, key=len), blank=blank)
+    return _written(form, merged, max(map(_head, both), key=len), blank=blank)
 
 
 def merge_text(

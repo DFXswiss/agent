@@ -15,6 +15,7 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   the same database splits every limit and sends reminders and frames twice (AUD-01 D-03).
   Run `agent-hub serve`
   (one uvicorn worker, the default) under a supervisor that restarts it; never start workers or replicas.
+  The mirror process of §3.1 is no hub process and may run beside it.
 - The hub holds no secret content (zero knowledge, ADR-003), except the query text and, in memory only, the result of
   a `loki.query` (ADR-775), and the state of the core repositories' pull requests, which it reads itself and keeps in the clear (ADR-1137, rule E-83, §2.1).
   Its own secrets are the signing seed `AGENT_HUB_SIGNING_KEY`, the database credentials
@@ -62,6 +63,7 @@ ADR-074 §7), `COMMIT` (the full SHA of the commit the hub image was built from;
 argument, never in the host's environment file; unset or malformed is reported as `unknown` by `GET /v1/health` and
 never stops the start; a hub from before this setting refuses it, so an environment's image build sets it only once
 the environment's branch contains it, [platform-release.md §0.1](platform-release.md#01-which-commit-runs)).
+`RELAY_ORIGIN` (optional; `wss://<host>` of the hub's relay process, §2.6; without it the data between two devices passes the device sockets of this process).
 `OWNER_DATABASE` is for `migrate` and `restore` only and refused in the hub process.
 Any other `AGENT_HUB_*` name is refused; the
 error names the variable and the rule, never the value.
@@ -71,6 +73,8 @@ There
 are three hubs - DEV (`https://dev-agent.dfx.swiss`, branch `develop`), STG (`https://stg-agent.dfx.swiss`, branch
 `staging`) and production (`https://agent.dfx.swiss`, branch `main`) -, each with its own database and its own
 values; DEV and STG never get a secret, a key or data of production.
+The report token of an operations source (§2.7, [ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md) point 5) does not break this rule: it lies with the reporter on the host of the environment, never in the hub process of that environment or its settings (`AGENT_HUB_*`).
+It only writes the results of its own source at the hub that made it, and it reads nothing.
 An operator registers for a new environment:
 
 - What: `PUBLIC_URL`
@@ -313,7 +317,7 @@ The rules of the code the order rests on:
 - A delivery of an `app` hook is stored and fed to the devices but is not handed to the pull reader until package S5 (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`), and only an `owner` hook makes its owner live for the devices (`store.FEED_HOOKS`).
 - `check_run` `rerequested` and `requested_action` and `check_suite` `requested` and `rerequested` reach only the App's webhook (the table above, plan section 7).
   So the App's webhook stays signed with an `owner` hook's secret until the production hub runs the code of S5 that hands an `app` hook's deliveries to the pull reader: everything handed to the pull reader today stays handed on.
-- The switch `github_hook_kinds` changes nothing for a delivery signed with an `owner` hook (`agent_hub.webhooks.routes._app_path`), and every hook of production is one today.
+- The switch `github_hook_kinds` changes nothing for a delivery signed with an `owner` hook (`agent_hub.webhooks.intake._app_path`), and every hook of production is one today.
   While the hub reports it off, an `app` hook is checked as an `owner` hook of the account the App belongs to.
 - The binding an `app` hook's delivery needs (`store.BOUND_LOCK`) is no binding of a webhook: it is an organization's choice of the installation the hub acts with through the App (`hub.github_app.installation_id` and `account_id`, ADR-1759 section 1, `agent_hub.dfx_app.binding`), and an `app` hook's delivery of an installation no public organization chose is refused with the reason `installation`.
   For the provider's organization (the hub's setting `AGENT_HUB_CORE_REPOS_ORG`) the provider checks that choice at every verification (`agent_hub.dfx_app.provider.DfxAppProvider.verify`).
@@ -443,6 +447,14 @@ The estimate counts the hour before's asks as if they were spread evenly, so a r
 A gap is asked at most 5 times, after waits of 2 minutes, 15 minutes, 2 hours and 12 hours, and nothing below the budget floor; a burst of 2 000 missing deliveries of an App's webhook therefore takes about 8.3 hours, and more than 2 000 ask for an import instead.
 An ask is counted before its request leaves and its answer recorded after; every answer is in `hub.gh_redelivery`, and an ask whose answer was never recorded (a pass that ended between the two) is recorded `unrecorded` by the next pass.
 An answer that is the webhook's (`unauthorized`, `forbidden`, `rate_limited`, `server_error`) holds the webhook's asks and spends no ask of the gap.
+Amended on 2026-12-31 (#4715): 15 minutes after the fifth ask the job reads the delivery with its content from GitHub (`GET /app/hook/deliveries/{id}`), within the same bounds, and stores it through the route's checks.
+A delivery the route would refuse for good closes its gap `settled`; one GitHub says it has no more closes it `expired`, and the reader reads its repository once more.
+An answer that cannot be read closes nothing: the hub reads again after an hour, until GitHub's three days end.
+The delivery is judged by the hook whose secret signed the App's webhook when GitHub sent it, an `owner` hook today: the one that verified accepted deliveries GitHub lists both before and after it, with none of another hook between them (`hub.gh_hook_health.signing`).
+So a gap of a repository of another owner closes `settled` with the reason `owner`, 4 a pass and without anybody's work.
+Without that proof, or once the proven hook is retired, nothing is read: the gap counts `no_hook`, the reader reads its repository once more, and the gap is looked at again an hour later until it expires after GitHub's three days.
+A gap from before #4715 has a proof only where the walks since then still reach accepted deliveries on both sides of it; the others expire.
+`agent_hub_github_delivery_contents_total` counts what the reads came to.
 It asks only while GitHub names this hub's public webhook address for the App's webhook (`GET /app/hook/config`, read once an hour); otherwise the route shows `redelivery.address` `foreign_address` and nothing is asked.
 A failed read of that address counts as the hour's read and lets nothing be asked until a later read finds this hub's address; the route then shows no `redelivery.address`.
 A read that a busy provider (`provider_busy`) or the source's own hold (`throttled`) kept from leaving is no read: nothing is recorded and the next pass reads again.
@@ -464,7 +476,10 @@ At that bound it stops like below the floor (`throttled`) and goes on by itself 
   With the redelivery on, the job asks for the refused deliveries itself once it sees a later delivery accepted, so the redelivery from GitHub's list is needed only for a gap it no longer asks.
 - The reason `missing`: deliveries GitHub could not deliver are open (the route names them); it stays until each arrives or is older than GitHub's three days.
   Check that the route answers GitHub (§6, the hub's health), then redeliver them from GitHub's "Recent Deliveries"; the reader's reconciliation (§2.1) keeps the core repositories current meanwhile.
-  With the redelivery on, the job asks for them itself within its bounds; a gap whose `ask_at` is absent after 5 asks is not asked again, so redeliver it from GitHub's "Recent Deliveries" after the cause is fixed.
+  With the redelivery on, the job asks for them itself within its bounds; after 5 asks it reads the delivery's content instead (`ask_at` is then the time of that read).
+  A gap that stays open beyond that has an outcome `no_hook`, `no_answer` or `not_sent` in `agent_hub_github_delivery_contents_total`, or its webhook is held; redeliver it from GitHub's "Recent Deliveries" after the cause is fixed.
+  `no_hook` grows by one a gap and hour while no active hook verified accepted deliveries on both sides of it.
+  Of a delivery sent after the newest accepted one it ends once the next is accepted by the same hook; of one sent around a change of the webhook's secret from one hook to another it stays.
 - `agent-hub-github-redelivery-refused`: GitHub refused a redelivery within the last hour (`refused`, `unauthorized`, `forbidden`, `rate_limited`, `server_error` in `agent_hub_github_redeliveries_total`).
   `refused` is the gap's: it is asked again after its wait (2 minutes, 15 minutes, 2 hours, 12 hours), at most 5 times; read GitHub's answer in `hub.gh_redelivery` (`http_status`).
   The other four are the webhook's: its asks are held (the route's `redelivery.held_until`) until GitHub's `Retry-After` or reset, else 5 minutes doubling with each hold in a row up to an hour, and the gap keeps its asks.
@@ -487,6 +502,45 @@ At that bound it stops like below the floor (`throttled`) and goes on by itself 
 - `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: it did not arrive within GitHub's three days) or an import was asked for (`import`: more than 2 000 missing (failed or unstored) in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
   Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
 
+### 2.6 The relay process (ADR-4674)
+
+The relay carries the data between two devices, so that it takes no time of the hub's main process ([ADR-4674](../adr/4674-data-between-two-devices-passes-a-process-of-its-own.md)).
+It is a process of the hub from the same image, started as `python -m agent_hub.relay.server`, with a processor limit of its own.
+Its settings are `AGENT_RELAY_ORIGIN` (`wss://<host>`, the same value as the hub's `AGENT_HUB_RELAY_ORIGIN`), `AGENT_RELAY_HUB_KEY` (the public key of the hub's `SIGNING_KEY`, 64 hex digits), `AGENT_RELAY_HOST` (default `0.0.0.0`) and `AGENT_RELAY_PORT` (default 8790).
+None of them is a secret; a missing or malformed one ends the start with exit code 2 and the name of the setting.
+
+- Order: start the relay and see `GET /health` answer at its origin, from where the devices connect, then set `AGENT_HUB_RELAY_ORIGIN` at the hub.
+- A new `SIGNING_KEY` of the hub needs the new `AGENT_RELAY_HUB_KEY` at the relay in the same step; until then the relay refuses every ticket (`relay.refused`).
+- `GET /health` answers `{"status","ends","pairs"}`; the log has `relay.started`, one `relay.closed` with reason, seconds and bytes for each stream, `relay.refused` and `relay.renewal_refused`.
+- Release: leave the relay running while the hub is released, so that its streams go on; give it a new image only when `src/agent_hub/relay/` changed or the image needs a security fix.
+- A restart ends the open streams, and the devices open them again.
+- The hub may be away for about four minutes: the ends renew their tickets every minute, and a stream whose ticket runs out after five minutes ends (`expired`).
+- Back to the device sockets: take `AGENT_HUB_RELAY_ORIGIN` from the hub and restart it.
+
+### 2.7 The operations sources (ADR-4755)
+
+The page `/platform/operations/sources` shows how each registered hub environment and the live tests are doing.
+All names here are invented; the real ones are entered with the command and never into a file of the repository.
+
+1. A platform operator registers an environment at the hub that shows the page, and the live tests as a source of their own.
+   `agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example`
+   `agent-platform platform source add --kind live_tests --name live-a`
+2. Each command prints the report token once.
+   Put it on the host of that environment into a file only the reporter can read, never into the hub process of that environment or its settings (`AGENT_HUB_*`), a repository or a log.
+   It writes the results of this one source and reads nothing, so the rule of section 2 for DEV and STG holds.
+3. The hub reads the public health of the environment by itself within a minute; hub, PostgreSQL, tunnel and backup need no reporter.
+4. A reporter on the host sends the rest to `POST /v1/ops/reports` with the header `Authorization: Bearer <token>`; every time is UTC with milliseconds.
+   - The host every 60 seconds: `{"kind":"host","at":"2026-01-01T00:00:00.000Z","cpu_ratio":0.25,"mem_used_bytes":4,"mem_total_bytes":8,"disk_used_bytes":10,"disk_total_bytes":100}`
+   - The log access every 5 minutes: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
+   - The live tests after each run, from the place that runs them:
+     `{"kind":"live_tests","environment":"hub-env-a","started_at":"2026-01-01T00:00:00.000Z","ended_at":"2026-01-01T00:05:00.000Z","exit_code":0,"passed":12,"failed":0}`
+5. `200` with `stored` is good, and `superseded` means that the hub has a newer measurement.
+   `401` means that the token is wrong or ended, or that the source may not send this kind; the answer does not say which.
+6. A token that is lost or read by somebody else: `agent-platform platform source retire <id>`, then register the source again under the same name.
+
+A grey result says that nothing current is known: nothing was reported yet, the last result is too old, or it is not measured there.
+The page is down when its own hub is down, so keep the outside monitor of `GET /v1/health`.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
@@ -506,6 +560,51 @@ At that bound it stops like below the floor (`throttled`) and goes on by itself 
    The web client is served from `STATIC_DIR` (`index.html` no-cache, hashed assets immutable).
 4. After a release, check that `commit` of `GET /v1/health` is the release commit ([platform-release.md
    §0.1](platform-release.md#01-which-commit-runs)), and compare the build hash on `/security` with the published one.
+
+### 3.1 The mirror process (ADR-4716)
+
+`python -m agent_hub.mirror.server` runs the five jobs a build of merge facts depends on apart from the hub: `ghmirror.project`, `ghmirror.compare`, `deliveryledger.compare`, `pulls.reconcile` and `github_budgets.fold` ([ADR-4716](../adr/4716-the-mirror-runs-in-a-process-of-its-own.md)).
+It is no second hub process: it answers no request of the Agent API and sends no reminder, and the rule of §1 stays.
+
+**The service.**
+
+- Image and environment: those of the hub of the same release, unchanged, with the hub's key socket and its textfile directory mounted at the same paths.
+  It reads the same settings; two more are its own and optional: `AGENT_MIRROR_HOST` (default `127.0.0.1`) and `AGENT_MIRROR_PORT` (default 8791), the address of its health check alone.
+- Command: `python -m agent_hub.mirror.server`, with a processor limit and a memory limit of its own; no published port.
+- Health: `GET /health` answers 200 with `status` `active` (it runs the jobs), `standby` (another mirror process runs them) or `waiting` (the one App is not verified yet), and 503 when it no longer looks at its duties or a pass is stuck.
+- Stop: SIGTERM; it waits up to 20 s for the running passes, so the grace period of the container is 30 s.
+- Restart policy: always unless stopped, since it ends itself (exit code 4) when a pass runs beyond its bound.
+
+**Who runs the jobs.**
+
+- The hub runs them itself, on threads and connections of their own, while no mirror process is ready, and gives them up within a second or two when one is.
+  When the mirror process ends, however it ends, the hub takes them back by itself.
+  So the service may be added, stopped, restarted or removed at any time, and nothing is set for it at the hub.
+- `agent_hub_mirror_duty{holder="hub"}` or `{holder="mirror"}` is 1 for the process that runs them now.
+  In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process and the keys 1 to 5 by the process that runs each job.
+- Each takeover stands in the log of the process: `mirror duty: role=<hub or mirror> took <job>`, and `left` or `gave up` when it ends.
+- A second mirror process is a standby: it takes over the moment the first one ends.
+  During a release, start the new one before the old one stops.
+
+**Release order.**
+
+1. Release the hub as always; it runs the jobs itself from its start.
+2. Add the service of the same release, or replace it by the one of the new release.
+3. Check `status` `active` of its health check and `agent_hub_mirror_duty{holder="mirror"}` 1 within two minutes.
+
+The way back is to stop the service.
+A mirror process and a hub of two releases may run side by side for the length of a release, as two hubs do during their switch.
+
+**Its alarms.**
+
+- `agent-hub-mirror-process-gone`: the service ran within the last day and does not now.
+  The hub does the work meanwhile, slower under load; read the service's log and start it again.
+- `agent-hub-mirror-projector-late`: the projector is behind the stored deliveries.
+  Read which process holds the duty and its log for `job ghmirror.project failed`; without an error the process has too little processor time or the database is slow (§7).
+- `agent-hub-mirror-reconciliation-late`: the named repository was not reconciled for more than two minutes.
+  The log of the process that holds the duty names the failed read; a paused quota or a refused read has an alarm of its own (§2.1).
+- `agent-hub-github-reports-unfolded`: reports of the executors wait to be folded.
+  Read `job github_budgets.fold` in the same log, and what holds the audit lock: `SELECT pid, state, xact_start, left(query, 80) FROM pg_stat_activity WHERE pid IN (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objid = 742180101 AND granted)`.
 
 ## 4. Rate limits and many users behind one address
 
@@ -591,6 +690,14 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
+| alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
+
+The alert `agent-hub-coordinator-standstill` comes when the count of a cause stayed above 0 for 5 minutes, not always for the same pull request.
+The attention list of the task shows only the late starts, so read the hub's log line of the cause:
+
+- `silent`: `coordinator task=… pull=… step=… waits without a reason`.
+- `review_late` and `light_late`: `coordinator task=… pull=…` with that word.
+- `step_failed`: `coordinator task=… pull=… failed` with the error; a failure of the whole task reads `coordinator.sweep task=… failed` or `coordinator.step task=… failed`.
 
 ## 7. Durations of requests and statements (the 100 ms rule)
 
@@ -647,12 +754,14 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
   While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
 - `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).
-  Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=24 device_threads_busy=8 device_threads_queued=23 report_threads_busy=0 report_threads_queued=0`
+  Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=28 device_threads_busy=8 device_threads_queued=23 report_threads_busy=0 report_threads_queued=0 start_threads_busy=0 start_threads_queued=0`
   `pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 general_pool_size=3 general_pool_available=2 general_pool_waiting=0 general_pool_max=10 http_connections=63`
   `loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
-  The connections have two lanes and the worker threads three: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
+  The connections have two lanes and the worker threads four: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
   The outbox push (`POST /v1/device/outbox`), which reports the states of the sessions, has worker threads of its own, `report_threads_*`, and borrows its connections from `pool_*`: it waits for no thread behind the other device calls.
-  So a hub process opens at most 20 pooled connections plus the live bus's own; with the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
+  The work starts (`POST /v1/device/work-start`) have worker threads of their own as well, `start_threads_*`, and borrow from `pool_*`: a long queue there means that many starts wait for a VM.
+  So a hub process opens at most 20 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 6 more with one for their duty (§3.1); a mirror process opens at most 7, two of them during a release 14.
+  With the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.
 - `hub.memory`: every 30 s, the job `health.memory_release` gives the memory glibc holds free in the arenas of the hub's threads back to the system (`agent_hub.health.memory`).

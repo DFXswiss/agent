@@ -70,7 +70,7 @@ def formed(params: dict[str, Any]) -> dict[str, Any]:
 def plain(answer: Json) -> Json:
     """An answer of `open-counts` without the split of its total, the time of the check and the repositories no total
     names (`test_covered_pulls`)."""
-    left = ("figures", "counted_at", "unreadable_total", "unreadable")
+    left = ("figures", "counted_at", "unreadable_total", "unreadable", "pending_total", "pending")
     return {key: value for key, value in answer.items() if key not in left}
 
 
@@ -103,7 +103,7 @@ def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: 
     assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None, "list_pending": None}
     # no repository: no total (a dash, never a false zero) and none uncounted
     nothing: Json = {"repos": [], "total": None, "uncounted": 0, "figures": None, "counted_at": None}
-    nothing |= {"unreadable_total": 0, "unreadable": None}
+    nothing |= {"unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
     assert get(desk, counts_path(desk)) == nothing
     assert count(desk) == 0
     assert get(desk, counts_path(desk)) == nothing
@@ -264,7 +264,8 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
         "release": (1, 1),
     }
     whole = found["figures"]["all"]
-    assert {state: value for state, value in whole["states"].items() if value} == {"draft": 1, "review_missing": 5}
+    states = {state: value for state, value in whole["states"].items() if value}
+    assert states == {"draft": 1, "review_missing": 4, "waiting": 1}  # no review is due for the release
     assert {actor: value for actor, value in whole["next"].items() if value} == {"author": 5, "release": 1}
     # the reconciliation completes: the count of exactly its written pull requests, no longer a dash
     seed.pull(recovering, 2)
@@ -385,7 +386,7 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     )
     assert refused.status_code == 404
     with desk.hub.pool.connection() as connection:
-        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)))
+        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)), now=seed.now)
         # the title match itself, also where a read reaches the row of such a repository directly
         title_task = connection.execute(
             "SELECT t.id FROM hub.core_pull p"
@@ -798,7 +799,8 @@ def test_a_person_without_a_workgroup_is_that_person_in_the_default_workgroup(de
     assert alone == get(desk, counts_path(desk) + named, actor=desk.scene.admin)
     # every member reads the default workgroup until that access is withdrawn
     member = get(desk, f"{counts_path(desk)}?person={w['writer']}&form=2")
-    assert (member, alone["unreadable"]) == ({**alone, "unreadable": None}, [])
+    assert (alone["unreadable"], alone["pending"]) == ([], [])  # the names are the admin's alone (ADR-3765)
+    assert member == {**alone, "unreadable": None, "pending": None}
     seed.run(
         "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s",
         {"wg": default, "user": desk.scene.reader.id},

@@ -535,7 +535,22 @@ def test_no_end_joins_a_socket_whose_sending_failed(monkeypatch: pytest.MonkeyPa
         monkeypatch.setattr(store, "served", lambda _now: None)
         features = SimpleNamespace(enabled=lambda _name: True)
         context = SimpleNamespace(clock=lambda: FIXED_NOW, config=SimpleNamespace(features=features))
-        hub = SimpleNamespace(context=context, _admit_run_end=net.admit, _audit_run_stream=net.record)
+
+        async def relayed(_socket: Any, _frame: Any) -> bool:
+            return False
+
+        async def room() -> None:
+            return None
+
+        hub = SimpleNamespace(
+            context=context,
+            _admit_run_end=net.admit,
+            _audit_run_stream=net.record,
+            _record=lambda _socket, *row: net.record(*row),
+            _relayed=relayed,
+            _rows=SimpleNamespace(room=room),
+            _beats=set(),
+        )
         source, at_source = net.device(1)
         await at_source.read()
         wire = Failing()

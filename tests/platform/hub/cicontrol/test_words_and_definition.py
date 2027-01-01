@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -76,6 +77,23 @@ def test_a_check_another_writer_of_the_hub_reports_makes_the_definition_invalid(
 def test_the_stamp_stands_in_front_and_the_text_keeps_githubs_bound() -> None:
     assert texts.stamped("0123456789ab", "2 of 2 passed") == "[0123456789ab] 2 of 2 passed"
     assert len(texts.stamped("0123456789ab", "x" * 500)) == texts.DESCRIPTION_MAX
+
+
+def test_a_waiting_check_says_no_room_only_after_a_judgement_of_the_devices() -> None:
+    asked = datetime(2026, 12, 31, 11, 59, tzinfo=UTC)
+    judged = {"why": "room", "devices": {"a": "cpu", "b": "disk"}, "since": "2026-12-31T12:03:00+00:00"}
+    said = {
+        None: "in the queue for the next round of placements",
+        # the same words: a check that changes between the two with every round writes nothing to GitHub
+        "queue": "not judged now: earlier checks or other work of the hub went first",
+        "busy": "not judged now: earlier checks or other work of the hub went first",
+    }
+    for why, text in said.items():
+        waits = None if why is None else {"why": why, "since": asked.isoformat()}
+        assert texts.waiting(4, asked, waits) == f"{text}; waits since 11:59 UTC"
+    # public: nothing about the devices, not even how many there are
+    room = "no device had room for a 4-core CI VM at 12:03 UTC; waits since 11:59 UTC"
+    assert texts.waiting(4, asked, judged) == room
 
 
 @pytest.mark.parametrize(

@@ -23,6 +23,9 @@ reaches it. All registries live on the event loop; publishers and the bus thread
 - A `close_keys` frame (`agent_hub.stream.publish.CLOSE_KEYS`, from any process) ends the user's streams opened with
   one of its keys (a revoked agent, an ended browser session; KOR-24) and the screens held with one of them (ADR-106
   section 3b, `agent_hub.vnc.relay`); it is never sent to a browser.
+- The streams of placed VMs and runs (`agent_hub.stream.backlog`): a device socket handles the frames of its streams and
+  its heartbeats side by side, the admissions of all sockets are judged together, and their audit rows are written by
+  one task. None of the two takes a thread or a connection of the device calls.
 - `close_all()` (shutdown): every stream gets `resync {hub_restart}` and ends, every device socket is closed with
   1012; new streams are refused with `503 unavailable` and new sockets with 1012 from then on. The command `agent-hub`
   calls it before uvicorn waits for open connections (`close_streams`), so the hub stops promptly with open streams.
@@ -35,11 +38,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import logging
 import math
 import threading
-from collections.abc import AsyncIterator, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, NamedTuple, TypeVar, cast
 from uuid import UUID
 
@@ -47,13 +52,13 @@ import psycopg
 from fastapi import FastAPI
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audits, prepare
 from agent_hub.auth.keys import resolver_for
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool
 from agent_hub.device import runner_version
-from agent_hub.device.features import SELF_PULL
+from agent_hub.device.features import RUN_RELAY, SELF_PULL
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
@@ -61,16 +66,21 @@ from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.jobs import wake as wake_job
+from agent_hub.jobs.turns import bound
+from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
 from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
-from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
+from agent_hub.stream.backlog import Asked, Backlog, Rows
+from agent_hub.stream.bus import RELAY_JOB, Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import (
     BROWSER_LIVE_REF,
     CLOSE_KEYS,
     LIVE,
     UNCONSUMED,
+    UNUSABLE,
     Audience,
     Published,
     hint,
@@ -88,7 +98,7 @@ from agent_hub.stream.sse import (
     readable_scopes,
     watchable,
 )
-from agent_hub.stream.ws import HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
+from agent_hub.stream.ws import BEATS, HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
 from agent_hub.vnc.relay import TUNNELS
 from agent_hub.workplace import stream as workstream
 
@@ -99,6 +109,10 @@ writes a closed stream starts, which outlive the stream's request."""
 KEYS_OWNER = "live.keys"
 """The owner of the lookups of the keys after a gap (`task live.keys`, `StreamService._check_keys`)."""
 KEYS_RETRY_SECONDS = 1.0
+ENDS_OWNER = "live.ends"
+"""The owner of the admissions of the ends of a stream (`task live.ends`, `StreamService._judged`)."""
+ROWS_OWNER = "live.audit"
+"""The owner of the audit rows of the streams (`task live.audit`, `StreamService._write_rows`)."""
 FLUSH_SECONDS = 5.0
 EVENT_FRAMES = frozenset({watched_kinds.EVENT_FRAME, *watched_kinds.FRAMES})
 """Frames announced for events: every process learns of them through `hub_events`, never through `hub_stream`."""
@@ -113,6 +127,33 @@ class Place(NamedTuple):
 
     first: int
     last: int
+
+
+class EndAsked(NamedTuple):
+    """An end of a stream that opens, or that goes on (`renewing`), and waits for its admission."""
+
+    device: UUID
+    placement: UUID
+    phase: str
+    role: str
+    renewing: bool
+
+
+def work_failed(socket: DeviceSocket, error: BaseException) -> None:
+    """End a socket whose backlog failed: a frame that breaks the form as in `receive_loop`, all else as a failure of
+    the hub, named in the log."""
+    if isinstance(error, (ValueError, TypeError)):
+        socket.close(POLICY)
+        return
+    LOG.error("device socket %s failed", socket.device_id, exc_info=error)
+    socket.close(INTERNAL)
+
+
+def go_on(running: set[asyncio.Task[None]], backlog: Backlog) -> None:
+    """Keep in `running` that work of `backlog` is still open, until it has ended."""
+    task = asyncio.create_task(backlog.drained())
+    running.add(task)
+    task.add_done_callback(running.discard)
 
 
 def ended_keys(context: HubContext, keys: Collection[str]) -> set[str]:
@@ -156,6 +197,9 @@ class StreamService:
         self.by_org: dict[UUID, set[BrowserStream]] = {}
         self.by_user: dict[UUID, set[BrowserStream]] = {}
         self.devices: dict[UUID, DeviceSocket] = {}
+        origin = context.config.relay_origin
+        self.relay = None if origin is None else relay_paths.Paths(origin, context.config.signer().sign)
+        """The way through the relay process (`agent_hub.relay.paths`); None without its address."""
         self._connected: dict[UUID, datetime] = {}
         self._orgs: frozenset[UUID] = frozenset()
         self.browser_watchers: dict[UUID, set[BrowserStream]] = {}
@@ -169,6 +213,12 @@ class StreamService:
         self._swept = browser.Swept()
         """Where this process's next sweep of the leases and frames starts (`agent_hub.stream.browser.sweep`)."""
         self._tasks: set[asyncio.Task[None]] = set()
+        self._ends = Asked(ENDS_OWNER, self._judged)
+        """The ends that wait for their admission, of all device sockets (`_admitted_peer`)."""
+        self._rows = Rows(ROWS_OWNER, self._write_rows)
+        """The audit rows of the streams that are not written yet (`_audit_run_stream`)."""
+        self._beats: set[asyncio.Task[None]] = set()
+        """The heartbeats of sockets that ended, still being recorded (`_serve`)."""
         self._renewer: asyncio.Task[None] | None = None
         self._keys_asked = False
         """Whether a gap waits for its lookup of the open keys, and whether a check runs (`_ask_key_check`)."""
@@ -185,6 +235,8 @@ class StreamService:
             on_message=self._on_message,
             on_gap=self._on_gap,
             connect=connect,
+            # a committed webhook delivery of GitHub: this process's relay hands it on now (`agent_hub.webhooks.jobs`)
+            on_delivery=functools.partial(wake_job, RELAY_JOB),
         )
 
     # --- lifecycle ---
@@ -213,6 +265,9 @@ class StreamService:
             self._renewer.cancel()
             await asyncio.gather(self._renewer, return_exceptions=True)
         await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self._beats and (late := (await asyncio.wait(self._beats, timeout=FLUSH_SECONDS))[1]):
+            LOG.error("live service: the last heartbeats of %d sockets are not recorded", len(late))
+        await self._rows.flushed(FLUSH_SECONDS)
         try:
             await asyncio.to_thread(self._transaction, browser.release_instance, self.instance, self.context.clock())
         except Exception:
@@ -364,6 +419,10 @@ class StreamService:
             self._end_keys(keys, self._browsers(item.audience))
             return
         if item.audience.kind == "device":
+            if item.frame in ("decertified", UNUSABLE):
+                self._end_relayed(item.audience.id)
+            if item.frame == UNUSABLE:
+                return
             socket = self.devices.get(item.audience.id)
             if socket is None:
                 return
@@ -655,6 +714,7 @@ class StreamService:
             runner=runner,
         )
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
+            self._end_relayed(device_id)
             await websocket.close(POLICY)
             return
         # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section 7)
@@ -665,7 +725,10 @@ class StreamService:
             return
         await websocket.accept()
         self_pull = SELF_PULL in features
-        socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull)
+        socket = DeviceSocket(
+            device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self._arrival
+        )
+        socket.run_relay = RUN_RELAY in features
         previous = self.devices.get(device_id)
         self.devices[device_id] = socket
         socket.offer("hello", {"hub_time": format_time(now)})
@@ -694,55 +757,164 @@ class StreamService:
         self._connected[device_id] = now
         return now
 
-    async def _admit_run_end(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
-        """Whether an end may join a placed run's stream (`agent_hub.runplace.stream.admitted`), checked in a worker
-        thread with the statements of a short call; never while the switch `placed_test_runs` is off (no statement).
-        An end of the phase `calls` belongs to a placed work VM instead (`_admit_call_end`)."""
-        if phase == runstream.CALLS:
-            return await self._admit_call_end(device, placement, role)
-        if not self.context.config.features.enabled(PLACED_TEST_RUNS):
+    def _arrival(self) -> datetime:
+        """The time of a heartbeat that arrives now. Its arrival shows that the hub is reachable, not its record, which
+        may follow long after: a lease of a placed run is judged only after a whole lease of this (in memory)."""
+        now = self.context.clock()
+        runplace_store.served(now)
+        return now
+
+    async def _relayed(self, socket: DeviceSocket, frame: Any) -> bool:
+        """Handle a `run.*` frame of a stream that goes through the relay process (`agent_hub.relay.paths`); False for
+        one that belongs to the device sockets, whose handling is unchanged. With the switch `work_vm_anywhere` off the
+        renewal of a stream of calls is refused like any end, and its reports are still taken."""
+        kind = frame.get("type") if isinstance(frame, Mapping) else None
+        if kind not in ("run.open", "run.renew", "run.began", "run.ended"):
             return False
-        try:
-            await asyncio.to_thread(
-                self._transaction,
-                runstream.admitted,
-                device,
-                placement,
-                phase=phase,
-                role=role,
-                now=self.context.clock(),
-            )
-        except HubError:
+        calls = kind != "run.open" or self.context.config.features.enabled(WORK_VM_ANYWHERE)
+        kind, placement, phase, role = runstream.parse(frame, calls=calls)
+        if kind == "run.ended":
+            detail = relay_paths.ended(frame)
+            known = None if self.relay is None else self.relay.ended(socket.device_id, placement, phase)
+            if known is not None:
+                if known.unrecorded:  # it was paired, only the word of its beginning got lost
+                    await self._record(socket, "run_stream.connect", socket.device_id, placement, {"phase": phase})
+                await self._record(socket, "run_stream.close", socket.device_id, placement, detail)
+            return True
+        if kind == "run.began":
+            if self.relay is not None and self.relay.began(socket.device_id, placement, phase):
+                await self._record(socket, "run_stream.connect", socket.device_id, placement, {"phase": phase})
+            return True
+        if kind == "run.renew":
+            await self._renewed(socket, placement, phase, role)
+            return True
+        if kind != "run.open" or self.relay is None or not socket.run_relay:
             return False
+        return await self._relayed_open(self.relay, socket, placement, phase, role)
+
+    async def _relayed_open(
+        self, relay: relay_paths.Paths, socket: DeviceSocket, placement: UUID, phase: str, role: str
+    ) -> bool:
+        """Admit an end that opens and send it to the relay; False when it joins on the device sockets, where it is
+        then admitted and hinted as before."""
+        if runstream.CHANNELS.holds(placement, phase):
+            return False
+        peer = await self._admitted_peer(socket.device_id, placement, phase, role, opening=False)
+        if peer is None:
+            runstream.CHANNELS.refuse(socket, placement, phase, role, "not_found")
+            return True
+        other = self.devices.get(peer)
+        # the check ran in a thread: the peer may have joined on the device sockets meanwhile
+        if runstream.CHANNELS.holds(placement, phase) or not relay.relayed(
+            placement, phase, peer=None if other is None else other.run_relay
+        ):
+            return False
+        sent = self._send_ticket(relay, socket, (placement, phase, role), peer=peer)
+        if sent and phase == runstream.CALLS and role == "source":
+            hint(peer, workstream.HINT, {"placement_id": str(placement)})
         return True
 
-    async def _admit_call_end(self, device: UUID, placement: UUID, role: str) -> bool:
-        """Whether an end may join a placed work VM's calls stream (`agent_hub.workplace.stream.admitted`), one
-        statement in a worker thread; never while the switch `work_vm_anywhere` is off (no statement; `on_frame`
-        refuses the phase before already). A source's end hints the target (`work.call`), whose runner then joins its
-        end within the pairing time; the hint carries the placement's ID only."""
-        if not self.context.config.features.enabled(WORK_VM_ANYWHERE):
+    @staticmethod
+    def _send_ticket(
+        relay: relay_paths.Paths,
+        socket: DeviceSocket,
+        end: tuple[UUID, str, str],
+        *,
+        peer: UUID | None = None,
+        renewing: UUID | None = None,
+    ) -> bool:
+        """Send an admitted `end` (placement, phase, role) its ticket and remember it; neither when its socket takes no
+        frame any more. One that leaves too many frames unread loses its socket, as for a refusal
+        (`Channels.refuse`)."""
+        if not socket.takes_data():
+            if socket.close_code is None:
+                raise runstream.FrameInvalid("refusals")
             return False
-        try:
-            target = await asyncio.to_thread(
-                self._transaction,
-                workstream.admitted,
-                device,
-                placement,
-                phase=runstream.CALLS,
-                role=role,
-                now=self.context.clock(),
-            )
-        except HubError:
-            return False
-        if role == "source":
-            hint(target, workstream.HINT, {"placement_id": str(placement)})
-        return True
+        return socket.offer_data(relay.frame(socket.device_id, *end, peer=peer, renewing=renewing))
+
+    async def _renewed(self, socket: DeviceSocket, placement: UUID, phase: str, role: str) -> None:
+        """Answer `run.renew`: the open end is admitted again and gets a fresh ticket; a refusal ends its stream. The
+        target gets no hint, since it holds its end already."""
+        peer = None
+        if self.relay is not None:
+            peer = await self._admitted_peer(socket.device_id, placement, phase, role, opening=False, renewing=True)
+        if self.relay is None or peer is None:
+            runstream.CHANNELS.refuse(socket, placement, phase, role, "not_found")
+            return
+        self._send_ticket(self.relay, socket, (placement, phase, role), renewing=peer)
+
+    def _end_relayed(self, device: UUID) -> None:
+        """End the relayed streams of a device that may no longer be used: the other end is told and leaves the relay.
+        Called when the device is decertified, whether it is connected or not, and when its heartbeat or its connection
+        finds it unusable, also one the signature gate refuses (`UNUSABLE`). An end that cannot be told ends with the
+        other one's ticket."""
+        if self.relay is None:
+            return
+        for peer, placement, phase, role in self.relay.peers(device):
+            other = self.devices.get(peer)
+            if other is not None:
+                with contextlib.suppress(runstream.FrameInvalid):  # too many refusals wait there: the next end is told
+                    runstream.CHANNELS.refuse(other, placement, phase, role, "not_found")
+
+    async def _admit_run_end(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
+        return await self._admitted_peer(device, placement, phase, role) is not None
+
+    async def _admitted_peer(
+        self, device: UUID, placement: UUID, phase: str, role: str, *, opening: bool = True, renewing: bool = False
+    ) -> UUID | None:
+        """The device of the other end when an end may join a placed run's stream, or a placed work VM's for the phase
+        `calls`, else None; answered with the other ends that ask now (`_judged`). Never while the switch of the
+        phase, `placed_test_runs` or `work_vm_anywhere`, is off (no statement).
+        A source's end of `calls` that opens hints the target (`work.call`), whose runner then joins its end within the
+        pairing time; the hint carries the placement's ID only."""
+        calls = phase == runstream.CALLS
+        if not self.context.config.features.enabled(WORK_VM_ANYWHERE if calls else PLACED_TEST_RUNS):
+            return None
+        peer = await self._ends.ask(EndAsked(device, placement, phase, role, renewing))
+        if calls and peer is not None and role == "source" and opening:
+            hint(peer, workstream.HINT, {"placement_id": str(placement)})
+        return peer
+
+    def _judged(self, ends: Sequence[EndAsked]) -> list[UUID | None]:
+        """The peer of each end that may join, None for one that may not (`agent_hub.runplace.stream.admitted`,
+        `agent_hub.workplace.stream.admitted`: one or two reads over the primary key each), in one transaction. The end
+        of a device that may no longer be used joins nothing: the heartbeat that ends its socket may still wait."""
+        return self._transaction(self._judge, ends)
+
+    def _judge(self, connection: psycopg.Connection[Any], ends: Sequence[EndAsked]) -> list[UUID | None]:
+        now = self.context.clock()
+        usable = presence.usable(connection, [end.device for end in ends])
+        peers: list[UUID | None] = []
+        for device, placement, phase, role, renewing in ends:
+            if device not in usable:
+                peers.append(None)
+                continue
+            try:
+                if phase == runstream.CALLS:
+                    source, target = workstream.admitted(connection, device, placement, phase=phase, role=role, now=now)
+                else:
+                    found = runstream.admitted(
+                        connection, device, placement, phase=phase, role=role, now=now, renewing=renewing
+                    )
+                    source, target = found.source, found.target
+            except HubError:
+                peers.append(None)
+            else:
+                peers.append(target if role == "source" else source)
+        return peers
+
+    def _write_rows(self, rows: Sequence[AuditRow], wait_ms: int) -> None:
+        self._transaction(self._append_rows, rows, wait_ms)
+
+    @staticmethod
+    def _append_rows(connection: psycopg.Connection[Any], rows: Sequence[AuditRow], wait_ms: int) -> None:
+        bound(connection, wait_ms)
+        append_audits(connection, rows)
 
     async def _audit_run_stream(self, action: str, device: UUID, placement: UUID, detail: Any) -> None:
-        """One audit row of a placed run's stream (`run_stream.connect`, `run_stream.close`), written in a worker
-        thread; the device is the actor and the attempt the target (a placed work VM's placement for the phase
-        `calls`)."""
+        """One audit row of a placed run's stream (`run_stream.connect`, `run_stream.close`), checked here and written
+        soon after with the time of now (`agent_hub.stream.backlog.Rows`); the device is the actor and the attempt the
+        target (a placed work VM's placement for the phase `calls`)."""
         entry = AuditRow(
             at=self.context.clock(),
             actor_kind="device",
@@ -754,46 +926,69 @@ class StreamService:
             target_id=str(placement),
             detail=dict(detail),
         )
-        await asyncio.to_thread(self._transaction, append_audit, entry)
+        self._rows.add(prepare(entry))
+
+    async def _record(self, socket: DeviceSocket, action: str, device: UUID, placement: UUID, detail: Any) -> None:
+        """`_audit_run_stream` for a frame of `socket`, which is then read no further while too many rows wait."""
+        socket.wrote_rows = True
+        await self._audit_run_stream(action, device, placement, detail)
 
     async def _serve(self, socket: DeviceSocket, window: float) -> None:
-        async def on_heartbeat(capacity: dict[str, Any]) -> bool:
-            # the hub is reachable: a lease of a placed run is judged only after a whole lease of this (in memory)
-            runplace_store.served(self.context.clock())
+        async def on_heartbeat(capacity: dict[str, Any], states: dict[str, str] | None, arrived: datetime) -> bool:
             result = await asyncio.to_thread(
                 self._transaction,
                 presence.heartbeat,
                 socket.device_id,
                 instance=self.instance,
                 connected_at=socket.connected_at,
-                now=self.context.clock(),
+                now=arrived,  # a device that reports late is not fresher for it
                 capacity=capacity,
-                states=socket.states,
+                states=states,
+                clock=self.context.clock,
             )
+            if result.revoked:
+                self._end_relayed(socket.device_id)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current
 
-        async def on_frame(frame: Any) -> None:
-            runplace_store.served(self.context.clock())
+        async def handle(frame: Any) -> None:
+            if await self._relayed(socket, frame):
+                return
             await runstream.CHANNELS.frame(
                 socket,
                 frame,
                 admit=self._admit_run_end,
-                audit=self._audit_run_stream,
+                audit=partial(self._record, socket),
                 calls=self.context.config.features.enabled(WORK_VM_ANYWHERE),
             )
 
+        async def on_frame(frame: Any) -> None:
+            """An end that opens or renews waits for its admission beside the other streams of the device; the frames of
+            one stream keep their order. A fragment never waits in memory: the socket is read no further before it."""
+            runplace_store.served(self.context.clock())
+            kind, key = frame.get("type"), (str(frame.get("placement")), str(frame.get("phase")))
+            if kind == "run.data":
+                await backlog.settled(key)
+            if kind in ("run.open", "run.renew") or (kind != "run.data" and backlog.waits(key)):
+                await backlog.add(key, partial(handle, frame))
+            else:
+                await handle(frame)
+            if socket.wrote_rows:  # by this frame, or by one that waited; a socket that ends here loses none of them
+                socket.wrote_rows = False
+                await self._rows.room()
+
+        backlog = Backlog(partial(work_failed, socket), kept=BEATS)
         sender = asyncio.create_task(socket.send_loop())
-        receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat, on_frame))
+        receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat, on_frame, backlog))
         try:
-            done, _ = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({sender, receiver, backlog.broken}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
             # meanwhile would stay on a socket that sends nothing more
             socket.close(INTERNAL)
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
-        if receiver in done and receiver.exception() is None:
+        if backlog.broken in done or (receiver in done and receiver.exception() is None):
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(asyncio.shield(sender), FLUSH_SECONDS)
         for task in (sender, receiver):
@@ -808,6 +1003,10 @@ class StreamService:
         if socket.close_code is not None and not gone:
             with contextlib.suppress(Exception):
                 await socket.websocket.close(socket.close_code)
+        # what the device reported of its streams before it left is recorded first; its heartbeats would hold up the
+        # word that it is offline, so they go on beside it (`end_channels`)
+        go_on(self._beats, backlog)
+        await backlog.drained(without=BEATS)
 
 
 def service_of(app: FastAPI) -> StreamService | None:

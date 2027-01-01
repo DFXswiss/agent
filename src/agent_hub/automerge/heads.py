@@ -30,7 +30,9 @@ The heads the branch had in between play no part, so forcing a branch back or de
 nothing. A merge of the default branch by the owner's task keeps the proof (the base's commits are not walked).
 A head that never got a row (a lost report, a runner from before this change, a push made directly on GitHub) stops the
 proof only until the owner's task pushes again: its own commits are passed over then. A commit no task made stays a
-boundary for good: a push or GitHub's "Update branch" merge made on GitHub, or the hub's write path for employees.
+boundary for good: a push or GitHub's "Update branch" merge made on GitHub, or the hub's write path for employees. The
+hub's own merge of the base gets its row from the hub, once it proved the commit to be that and nothing else
+(`agent_hub.automerge.takenin`, addendum of 2026-12-31).
 A row is decided at once: after the commit the hub has auto-merge decide the pull requests of its repository again
 (`decide_again`, `hubdecide.again`), without a person or a device.
 
@@ -69,8 +71,10 @@ no new question, only an unbroken chain of confirmed tips:
 - a read confirms the chain when it began after the newest kept read, asked exactly its tip and found it contained in
   the tip it found (or the same tip): it becomes the newest kept read and keeps its answers;
 - a read breaks it when the asked tip is outside the tip it found, or it names another GitHub ID or default branch
-  than the hub kept, or no default branch: every answer kept before is void for good (`ancestry_void_at`), the read
-  becomes the newest kept read with what it found, keeps no answer and is a sign itself;
+  than the hub kept, or no default branch: every answer kept before is void for good (`ancestry_void_at`, the latest
+  of the hub's time, the break's start and the newest kept read's start, so a reader's clock ahead of the hub's
+  keeps no answer alive; follow-up of #4558), the read becomes the newest kept read with what it found, keeps no
+  answer and is a sign itself;
 - a read that can tell neither (the comparison of the moved tip null, a first page asked again without comparisons,
   a REST compare that failed) keeps nothing and confirms nothing;
 - a sign that the branch may have gone back only suspends the answers (`ancestry_doubt_at`, the time of the newest
@@ -138,7 +142,7 @@ update), so the head they make reaches the hub with the push that publishes it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -180,8 +184,9 @@ asks only what has none; 16 compare fields keep the first page of a reconciliati
 measured with them, close to the page without them. The lowest open pull request gets at least 14 of them (`LANES`:
 the first two turns go to the bases that waited longest), so a proof of 200 heads with 200 bases has all its answers
 after at most ceil(200 / 14) = 15 reads, 13 while no other base waits; where GitHub takes no commit as `headRef` only
-the `REST_MAX` REST compares answer, at least two of them for that pull request, so after at most 100, 50 while no
-other base waits."""
+the `REST_MAX` REST compares answer: with a tip that stays at least two of them for that pull request, so after at
+most 100 confirming reads, 50 while no other base waits; with a tip that moves the kept tip takes one of them, so at
+least one, after at most 200, 67 while no other base waits (ADR-695)."""
 PULLS_PER_READ = 5
 """The open pull requests a read walks the way back of (`wanted`, after `hub.core_repo.ancestry_cursor`, then from the
 start): every open pull request is walked again after at most ceil(open / 5) reads, a round (`cycle`); a base of a push
@@ -221,23 +226,29 @@ LANES = ("pushed", "waited", "lowest")
 """The three turns of a read (`wanted`, `_OPEN`): the base a push named that waited longest, the base of all that waited
 longest, then the bases of the lowest open pull request."""
 _OPEN = (
-    "(" + _DUE.format(lane="pushed") + " AND a.number IS NULL ORDER BY a.due_at NULLS FIRST, a.base LIMIT %(n)s)"
+    "(" + _DUE.format(lane="pushed") + " AND a.number IS NULL"
+    " ORDER BY COALESCE(a.due_at, a.named_at) NULLS FIRST, a.base LIMIT %(n)s)"
     " UNION ALL (" + _DUE.format(lane="waited") + " ORDER BY COALESCE(a.due_at, a.named_at) NULLS FIRST, a.base"
     " LIMIT %(n)s) UNION ALL (" + _DUE.format(lane="lowest") + " AND a.number IS NOT NULL"
     " ORDER BY a.number, a.due_at NULLS FIRST, a.base LIMIT %(n)s)"
 )
 """The bases without a valid answer whose time has come (as before the follow-up of #4526; `_TRIM` bounds them), in the
-three turns of `LANES`: those only a push named by the oldest wait (`core_default_answer_due`), all of them by the time
+three turns of `LANES`: those only a push named by the time each became due, as the second turn (measured as a
+sequential scan of the repository's answers; Review 2 of #4558, point 2), all of them by the time
 each became due - its `due_at`, or its first naming (`named_at`) while it was never asked (`core_default_answer_waited`,
 hub migration `20261230180001_core_default_one_window`) - and those an open pull request needs by the lowest one, never
 asked and asked longest ago first within each (`core_default_answer_due`). Three ranges (follow-up of #4526, point R1:
 however many bases of lower or closed pull requests wait or stay unanswered, the base that waited longest is asked at
-every read)."""
+every read), each of which gives at most `BASES_PER_READ` + 1 rows but steps over every answer of its range that is
+valid, or of a lower pull request and not due yet, before it finds them: up to every answer the repository keeps
+(`ANSWERS_MAX`, and the ones a read or a push adds before the next trim), measured by
+`test_merge_owners_timing.py::test_the_turns_of_a_read_step_over_the_kept_answers` (follow-up of #4558)."""
 NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', true)"
 """JIT off for the rest of the read's transaction (`wanted`), as `hubdecide.NO_JIT` for its probes, a guard only: the
 measured plan of the walk (`_WALK`) costs about 16,500, below PostgreSQL's default `jit_above_cost` of 100,000, and
 runs in about 5 ms with JIT on or off; so JIT does not explain the 124.8 ms of one run against 3.8 ms of the next
-(follow-up of #4526, point R5), a cold cache does."""
+(follow-up of #4526, point R5). What does is not measured: a cold cache is a guess, no figure shows it (follow-up of
+#4558)."""
 _KNOWN = "SELECT a.base FROM hub.core_default_answer a WHERE a.repo_id = %(repo)s AND a.base = ANY (%(bases)s)"
 """Which of the bases a walk found have a row, by the primary key."""
 _WRITE = (
@@ -282,7 +293,8 @@ _KEEP = (
     "UPDATE hub.core_repo SET ancestry_cursor = %(cursor)s,"
     " ancestry_cycle = NULLIF(GREATEST(COALESCE(ancestry_cycle, 0), %(cycle)s), 0),"
     " ancestry_doubt_at = CASE WHEN %(broken)s THEN GREATEST(ancestry_doubt_at, %(now)s) ELSE ancestry_doubt_at END,"
-    " ancestry_void_at = CASE WHEN %(broken)s THEN GREATEST(ancestry_void_at, %(now)s) ELSE ancestry_void_at END,"
+    " ancestry_void_at = CASE WHEN %(broken)s"
+    " THEN GREATEST(ancestry_void_at, %(now)s, %(began)s::timestamptz, ancestry_read_at) ELSE ancestry_void_at END,"
     " ancestry_read_at = CASE WHEN %(moved)s THEN %(began)s ELSE ancestry_read_at END,"
     " ancestry_github_id = CASE WHEN %(moved)s THEN %(github_id)s::bigint ELSE ancestry_github_id END,"
     " ancestry_branch = CASE WHEN %(moved)s THEN %(branch)s::text ELSE ancestry_branch END,"
@@ -290,7 +302,13 @@ _KEEP = (
     " WHERE id = %(repo)s"
 )
 """Every read, by the primary key: where the next walk goes on and its round; a break at the hub's time the read keeps
-it (a sign that voids the answers before); and a read that confirmed or broke the chain becomes the newest kept read."""
+it (a sign that voids the answers before); and a read that confirmed or broke the chain becomes the newest kept read.
+The void of a break is the latest of the hub's time, the break's own start and the start of the newest kept read before
+it (the right-hand `ancestry_read_at` is the old value): an answer counts only while its read's start (`contained_at`,
+by the reader's clock) lies after the void, so no answer kept before survives the break even where the start of a read
+lies after the hub's time of the break - two hub processes with different clocks, or a clock set back; in one process
+both come from the same clock (follow-up of #4558). A read that confirms the new chain begins after the break and
+keeps its answers."""
 _ANSWER = (
     "UPDATE hub.core_default_answer a SET asked_at = %(began)s,"
     " contained_at = CASE WHEN u.state THEN %(began)s WHEN u.state IS NULL THEN a.contained_at END,"
@@ -344,15 +362,22 @@ _DOUBTED = (
 """A delivery that may mean the default branch went back (`doubted`), by the primary key: the newest such time by the
 hub's clock."""
 _EXPIRE = (
-    "UPDATE hub.core_repo SET ancestry_doubt_at = ancestry_read_at - make_interval(secs => %(window)s)"
-    " + interval '1 microsecond'"
-    " WHERE ancestry_read_at < %(now)s - make_interval(secs => %(age)s)"
-    " AND (ancestry_doubt_at IS NULL OR ancestry_doubt_at + make_interval(secs => %(window)s) <= ancestry_read_at)"
+    "WITH due AS MATERIALIZED (SELECT r.id FROM hub.core_repo r"
+    " WHERE r.ancestry_read_at < %(now)s - make_interval(secs => %(age)s)"
+    " AND (r.ancestry_doubt_at IS NULL"
+    " OR r.ancestry_doubt_at + make_interval(secs => %(window)s) <= r.ancestry_read_at)"
+    " ORDER BY r.id FOR NO KEY UPDATE)"
+    " UPDATE hub.core_repo r SET ancestry_doubt_at = r.ancestry_read_at - make_interval(secs => %(window)s)"
+    " + interval '1 microsecond' FROM due WHERE r.id = due.id"
 )
 """The repositories whose newest kept read began more than `MAX_AGE_S` seconds ago and are not suspended yet (`expire`):
 the sign `WINDOW_S` seconds less a microsecond before that read began, by the reader's own clock, so that read counts no
 more and any later read that confirms the chain gives the answers back, whatever the clock of the process that expires
-it; written once per kept read, over the listed core repositories of the hub (a few dozen rows)."""
+it; written once per kept read, over the listed core repositories of the hub (a few dozen rows). The rows are locked in
+the order of their id (`due`), the order in which the signs of one delivery take the repositories it names
+(`agent_hub.pulls.handoff.listed_repos`, `doubted`), so this statement and those signs never lock two repositories in
+opposite orders (follow-up of #4558). It orders only these rows: locks the caller's transaction or the relay's holds
+besides them are not ordered by it."""
 
 
 def before(written: Any) -> tuple[str | None, bool]:
@@ -494,6 +519,7 @@ def answered(
     began: datetime,
     now: datetime,
     confirm: bool = True,
+    default: bool = True,
 ) -> bool:
     """Keep what the hub's read of the repository found (`agent_hub.pulls.reader`, first in the transaction that writes
     the read, before the rows of the repository and its branches; module docstring): GitHub's ID of the repository,
@@ -502,11 +528,17 @@ def answered(
 
     Every read keeps the bases its walk found, where the next walk goes on, and removes the answers beyond
     `ANSWERS_MAX`. A read that broke the chain (the asked tip outside the tip found, another GitHub ID or default
-    branch than the hub kept, no default branch) voids every answer before at `now` and is a sign; a read that confirmed
+    branch than the hub kept, no default branch) voids every answer before - from the latest of `now`, its own start and
+    the start of the newest kept read before it (`_KEEP`) - and is a sign; a read that confirmed
     it keeps its answers; either becomes the newest kept read when it began after the one before. True when it
     confirmed the chain (whether a proof counts is `hub.core_head_chain`'s to say): the caller has auto-merge decide the
     repository's pull requests again after the commit (`decide_again`). Without `confirm` (a partial answer whose rest
-    GitHub failed, `agent_hub.pulls.reader`) it keeps a break and never a confirmation (follow-up of #4526, S5)."""
+    GitHub failed, `agent_hub.pulls.reader`) it keeps a break and never a confirmation (follow-up of #4526, S5).
+    Without `default` (GitHub failed on the default branch or its tip, `graphql.Chain.default_read`,
+    `graphql.Page.default_read`) `tip` and `answers` say nothing and `branch` is the name GitHub still gave or None:
+    another GitHub ID or another name than the hub kept breaks the chain, keeps that name (else the kept one) and no
+    tip, so the next read starts the chain again after the doubt; the same ID and name tell nothing and confirm nothing
+    (follow-up of #4558; Review 2 of #4558, point 3; Review 1 of #4589)."""
     row = connection.execute(_LOCKED, (repo,)).fetchone()
     if row is None:
         return False
@@ -516,15 +548,21 @@ def answered(
     states = dict(answers)
     if tip is not None and tip in ask.asked:
         states[tip] = True  # the tip GitHub names is contained in itself
-    other = (kept_id is not None and named != kept_id) or branch != kept_branch
-    other = other or (answer_id is not None and named != answer_id)
+    other_id = (kept_id is not None and named != kept_id) or (answer_id is not None and named != answer_id)
+    other = other_id or branch != kept_branch
     other = other or (answer_branch is not None and branch != answer_branch)
     # the asked tip in the tip found: True links every answer kept before to it, False breaks the chain, None tells
     # nothing; the first read of all starts the chain
     link = (True if kept_tip is None else None) if ask.tip is None else states.get(ask.tip)
     broken = other or tip is None or branch is None or link is False
+    if not default:  # GitHub failed on the default branch or its tip: never a confirmation; another ID or another
+        # branch name breaks the chain, keeps the name (the one named, else the kept one) and no tip, which the next
+        # read starts the chain from again; the same ID and name tell nothing (Review 1 of #4589)
+        renamed = branch is not None and branch != kept_branch
+        renamed = renamed or (branch is not None and answer_branch is not None and branch != answer_branch)
+        broken, link, branch, tip = other_id or renamed, None, branch or answer_branch, None
     newer = read_at is None or read_at < began
-    confirmed = confirm and not broken and link is True and newer and kept_tip == ask.tip
+    confirmed = confirm and default and not broken and link is True and newer and kept_tip == ask.tip
     values = {"repo": repo, "cursor": ask.cursor, "cycle": ask.cycle, "broken": broken, "now": now, "began": began}
     values |= {"moved": newer and (broken or confirmed), "github_id": named, "branch": branch, "tip": tip}
     connection.execute(_KEEP, values)
@@ -563,9 +601,22 @@ def expire(connection: Connection, now: datetime) -> None:
     connection.execute(_EXPIRE, {"now": now, "window": WINDOW_S, "age": MAX_AGE_S})
 
 
+_RELAY: list[Callable[[UUID], object] | None] = [None]
+
+
+def relay(to: Callable[[UUID], object] | None) -> None:
+    """In a process that decides nothing - the mirror process (`agent_hub.mirror.link`, ADR-4716) - `decide_again` tells
+    the hub instead; None: this process decides."""
+    _RELAY[0] = to
+
+
 def decide_again(repo: UUID) -> None:
     """After the commit of a new row or answer: the pull requests of `repo` that waited for the proof of their head are
-    decided again at once (`hubdecide.again`, memory only, no statement)."""
+    decided again at once (`hubdecide.again`, memory only, no statement), by the hub (`relay`)."""
+    to = _RELAY[0]
+    if to is not None:
+        to(repo)
+        return
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - auto-merge imports the outbox's neighbours
 
     hubdecide.again(repo=repo)

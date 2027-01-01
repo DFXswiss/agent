@@ -720,6 +720,16 @@ def test_a_held_guard_read_is_raised() -> None:
     assert run(guard.guarded(GuardRead(guard_cases.Api({})), "o/r", 7, pull, head)).draft_hold == "none"
 
 
+def test_the_guard_asks_the_review_rules_at_the_tip_the_build_names() -> None:
+    """#4601: `rules_at` reaches the read of REVIEW.md; without it the recorded base is asked as before."""
+    repo, number, head = guard_cases.REPO, guard_cases.NUMBER, guard_cases.HEAD
+    tip, pull = "1" * 40, guard_cases.pull(head, False)
+    api = guard_cases.Api({f"/repos/{repo}/contents/REVIEW.md?ref={tip}": guard_cases.RateLimit()})
+    with pytest.raises(GitHubAppError):
+        run(guard.guarded(GuardRead(api), repo, number, pull, head, rules_at=tip))
+    assert run(guard.guarded(GuardRead(api), repo, number, pull, head)).review1 == "missing"
+
+
 def test_a_failing_file_list_and_a_policy_that_does_not_load(monkeypatch: pytest.MonkeyPatch) -> None:
     repo, number = guard_cases.REPO, guard_cases.NUMBER
     api = guard_cases.Api({f"/repos/{repo}/pulls/{number}/files": RuntimeError("x")})

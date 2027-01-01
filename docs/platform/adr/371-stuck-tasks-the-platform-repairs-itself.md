@@ -8,6 +8,7 @@ Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (section 7): the watchd
 Amended (2026-12-27, #3392), section 1: the cause of a sign-in the platform could not use holds for both agent programs: `model_access_unavailable`, and `combination_unavailable` with the detail `credential` of a pinned task, when the owner holds a credential that serves the task (`agent_hub.sessions.model_kinds`).
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26, addendum below): a start that gets no VM goes on on another device within minutes, and a subagent whose start stalls gets a next attempt.
 Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): a placed test run or work VM asks a device with repeated start failures last and does not leave it out.
+Amended by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) (2026-12-31): a resting session with open work below it gets its last instruction again for every cause of section 1, and also when its device failed; a task whose working mode has a driver of its own stays as it was.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
@@ -379,7 +380,7 @@ smallest ID, so mostly on the device it had just failed on.
 - The runner's notice callers (pull request watch, moved target, auto-fix; the keeper until ADR-1316 P9a) resume only a `suspended` session and skip a `resuming` one.
 
 ### Decision
-- When the watchdog ends a main session in `resuming` whose newest turn ended with an `idle` that is no cut while a subagent or an operation below it was at work (`recovery.open_below`), the attempt takes its last instruction again, as for a cut turn, unless a prompt reached the hub after the rest began (`recovery._repeats_open`).
+- When the watchdog ends a main session in `resuming` whose newest turn ended with an `idle` that is no cut while a subagent or an operation below it was at work (`recovery.open_below`), the attempt takes its last instruction again, as for a cut turn, unless a prompt reached the hub after the rest began (`recovery.repeats_open`).
 - Such a session with nothing open only rests, like a session whose agent exited after its turn: the task is `idle`, not `failed` (`recovery.resume_stalled`, `taskstate.RESTING_FAILURES`).
 - A session `suspended` after its turn for a reason other than the idle timer, `device_restart` or `vm_lost` (a credit, budget, model-quota or model-switch pause) does not rest: its device resumes it for a continuation it keeps on the device only, so the task stays `failed`, as ADR-076 says for a session suspended with `credit_exhausted`.
 - The attempt after a resume the watchdog ended avoids that device while another one is eligible, also when the session had worked; it is no start failure and is not counted (`health.STALLED_RESUME`).
@@ -396,7 +397,7 @@ smallest ID, so mostly on the device it had just failed on.
 - The addendum of 2026-12-14 to ADR-076 (#1198) kept such a task `failed` on purpose, because nothing would wake it; the addendum above repeats the instruction only for a resume the watchdog ended.
 
 ### Decision
-- A main session that fails `agent_exited` from `idle`, or from a `suspended` after its turn, while a subagent or an operation below it was at work when its rest began (`recovery.open_below`), is started again like a stalled resume: the attempt takes its last instruction again, once per failure (`recovery._repeats_open`), unless a prompt reached the hub after the rest began, which replaces it.
+- A main session that fails `agent_exited` from `idle`, or from a `suspended` after its turn, while a subagent or an operation below it was at work when its rest began (`recovery.open_below`), is started again like a stalled resume: the attempt takes its last instruction again, once per failure (`recovery.repeats_open`), unless a prompt reached the hub after the rest began, which replaces it.
 - A pause for a credit, budget, model quota or model switch after the turn keeps the task `failed`, as above; without work below it the session only rests, as before.
 
 ### Consequences
@@ -519,14 +520,114 @@ smallest ID, so mostly on the device it had just failed on.
 ### Decision
 - **`reported_states` keeps what each frame names for 45 s** (`NAMED_KEPT_SECONDS`, three heartbeats), as `[state, time]` by the hub's clock, until a later frame names the session again; it holds the 2,000 sessions named last at most, as `worked_at` does (`KEPT_SESSIONS`).
   The frames carry no mark that says which of them belong together, and a new one would need a new runner; the time needs neither a runner nor a contract nor a migration.
-- **A session no frame of a connection named yet is not judged for the first 45 s of that connection** (`Heard.works`); one a frame names is judged at once.
+- **A session no frame of a connection named yet is not judged for the first 45 s of that connection** (`Heard.works`; narrowed by the fourth addendum); one a frame names is judged at once.
 - **The 10 s count from the end of the last known turn alone** (`Judged.prompt_behind`): the prompt's arrival and the heartbeat's time are both the hub's own.
 - A device's clock that runs ahead dates that end later than it was; it counts at the hub's time of its report at the latest, as before the second addendum.
 
 ### Consequences
 - A session its device has no more is judged by what a frame last named of it for up to 45 s.
-- A device that connects anew again and again within 45 s holds back the sessions it does not name for as long.
-- While two releases of the hub run side by side, the one before reads an entry of the new form as a state other than its own, so it holds a limit back and ends nothing early; the new one reads the entries of the one before and replaces them with the next frame.
+- A device that connects anew again and again within 45 s holds back the sessions it does not name for as long (ended by the fourth addendum).
+- No release of the hub reads the form without the time: `main` got neither it nor the column before the time was added on `develop`.
+  The release before them does not read the column at all, so it reads neither form differently.
+
+## Fourth addendum (2026-12-31): a reconnect renews no protection
+
+The fifth addendum below replaces the rules of a silence, of the 45 s and of what ends an unsteady contact; no release had them.
+The keys `frame` and `before`, the bound of 60 min, the 5 min of a device that was away and the word from before a connection stay.
+
+### Finding
+- Every connect cleared `reported_states` and began 45 s in which a session no frame names was not judged.
+  A device that connected every 30 s kept a session it had lost for good, although its complete heartbeats left the session out.
+- Only a heartbeat dropped old entries from the row, so the watchdog still read one that was older than 45 s between two heartbeats.
+
+### Decision
+- **Only a heartbeat frame is a word of the device, a connect is none.**
+  The hub stores a connect before any heartbeat arrives, also of a connection that ends without one, and `last_heartbeat_at` moves with it.
+  So `reported_states` keeps the time of the newest frame itself (`presence.FRAME`), and a connect keeps every entry, moved to the key `before` (`presence.BEFORE`).
+- **While a connected device sent no frame for 30 s, no session of it is judged**, only a stop as before (`presence.SILENT_SECONDS`, two heartbeats; `Heard.silent`).
+- **After such a silence, a session no frame names is not judged for 45 s from the first frame** (`presence.BACK`), because that frame may name only a part of the sessions.
+- **Both end once the device's contact was unsteady for 60 min** (`presence.UNSTEADY`, `HELD_SECONDS`), so neither connects without a frame nor frames after ever new silences hide a lost session for good while they come within 5 min of each other.
+  That time begins with a connect or a frame after a silence, and frames that come for 45 s without a silence end it.
+  A device without any contact for 5 min was away and not unsteady: its next connect begins the time anew (`presence.AWAY_SECONDS`, the default time of the failover).
+- **While a device is silent, its last frame stays its word**, up to 60 min: a session it named within 45 s before that frame counts as named, so an unsteady device keeps the sessions it goes on naming.
+- **A word from before the connection ends nothing** (`Heard.before`): the session is judged once the new connection names it or that word is too old.
+- **The watchdog judges the age of an entry itself**, before the locks and with the locked row (`Heard.of`).
+
+### Consequences
+- A session its device has no more is judged 45 s after the last frame that named it, or after the first frame that followed a silence.
+  On a device whose contact stays unsteady it is judged 60 min after that began, or, when a frame still named it within that time, up to 60 min after that frame.
+- A device whose contacts are over 5 min apart and whose connections end within 45 s begins that time anew with each; its sessions are held back while it is connected.
+- After these 60 min a session of such a device that its frames name only in part may be judged between two frames of one heartbeat.
+- Once the connection ended, the rules for devices that are away count.
+- While a release with the third addendum runs beside one with this addendum, neither ends a session for what the other wrote.
+  The old watchdog does not read `before`, so it holds back a session no frame of the connection named for the first 45 s, as after a connect of its own.
+  A row the old release wrote has no `unsteady`; the new watchdog holds such a session back for 45 s from the connect too (`watchdog._heard_sql`).
+  A device that connects again and again through the old release therefore hides a lost session until the rollout ends.
+
+## Fifth addendum (2026-12-31): only a complete heartbeat says that a device lost a session
+
+### Finding
+- Any frame counted as contact, also one that named a part of the sessions before its connection broke off.
+  A session at work, named at 0 s, was ended at 46 s, after such a frame at 21 s and a reconnect at 45 s, before the new connection could name it.
+- Protection hung on the time since a connect or a frame, so a pattern of connections could renew it.
+  In cycles of 90 s with frames for 45 s, every pass of the watchdog fell into a protected time, each cycle began the 60 min anew, and a lost session stayed for good.
+
+### Decision
+- **A heartbeat is complete once the first frame of the next regular one came over the same connection** (`presence.BACK`).
+  Only the first frame of a regular heartbeat carries the load measurement (03-api.md section 6.2), and a connection handles its frames in order.
+  So that frame proves that every frame of the heartbeat before arrived, however far apart they came.
+  Devices send a regular heartbeat every 15 s; an early one after a change of the VMs counts with the one before it.
+  The proof needs two regular heartbeats with a measurement over one connection.
+  An early heartbeat right after a connect does not count as the first of them, and a measurement that fails, as the first one after the start of a runner does, delays the proof by 15 s.
+- **A session is judged as of the newest complete heartbeat** (`presence.WHOLE`, the time of its first frame), and a connect keeps that time.
+  What a complete heartbeat said stays said, however the device connects; a frame that broke off, a connect and a silence say nothing.
+- **What a frame named of a session holds until complete heartbeats left it out**: until the newest complete one is 30 s younger than that frame (`presence.NAMED_KEPT_SECONDS`, two heartbeats).
+  In a steady contact that is 45 s after the frame, as before; no time alone ends it.
+- **For a session no frame names, the limit runs out later by the age of the newest complete heartbeat** (`Heard.late`).
+  A session of a device that sent no complete heartbeat yet is not judged.
+- **Once no heartbeat was complete for 60 min** (`presence.UNSTEADY`, `HELD_SECONDS`), the newest frame counts instead, or the present when that frame is as old.
+  That time counts from the last proof of a complete heartbeat, or from the first connect after 5 min without contact.
+
+### Consequences
+- A lost session of a device whose connections carry complete heartbeats is ended however often it connects; in steady contact at most about 30 s later than its limit.
+- A device whose connections all end before a second regular heartbeat with a measurement hides a lost session up to 60 min; a session it goes on naming stays safe.
+  After these 60 min a session its frames name only in part may be judged between two frames of one heartbeat.
+- A device that is away over 5 min between such connections begins the 60 min anew with each; while it is away, the rules for devices that are away count.
+- A device that cannot measure its load proves no heartbeat complete, so it hides a lost session up to 60 min as well.
+  The placement gives it no new session either (ADR-819), except a child bound to its parent's device (`agent_hub.operations.placement`): in a test workgroup with one shared VM, or of a task with a dedicated Mac.
+  Such a child whose start hangs there unnamed is held back up to 60 min.
+- In a row a hub process of an older release wrote there is no `whole`: the watchdog then holds a session no frame names back for 45 s from the connect, as that release does.
+- One more key in the JSON of `reported_states`; no migration, no change of the runner or of the contract.
+
+### Alternatives
+- **A new mark in the frames that says which belong together**: it needs a new runner on every device, and the load measurement already marks the first frame.
+- **A time between two frames, such as 10 s, as the border of two heartbeats**: the frames of one heartbeat may come further apart, for example at a hub under load, and a session at work was judged between them.
+- **Longer times**: a longer protection covers more broken heartbeats, and hides a lost session in more patterns of connections.
+
+## Sixth addendum (2026-12-31): a device that cannot read its sessions says so
+
+### Finding
+- When the read of the sessions failed on a device, its heartbeat carried an empty list.
+  The hub took it for a complete heartbeat that left every session out, so after 45 s of failed reads a session at work was judged like a lost one.
+
+### Decision
+- **`sessions` null in a heartbeat says that the device could not read its sessions** (03-api.md section 6.2, contracts/changes/HEARTBEAT-UNKNOWN.md).
+  A complete heartbeat whose frames name no session says that it has none; an empty list in one frame of a split heartbeat says nothing by itself.
+- **Such a heartbeat takes no session's word away.**
+  It is contact, carries the load measurement and proves the regular heartbeat before it complete, but is never complete itself (`presence.BACK` stays null) and does not count as the newest frame.
+  So after such heartbeats a proof needs again a regular one whose list is known, also an empty one, and the next regular one with a measurement, whose list may be null.
+- The bound of the fifth addendum stays: once no heartbeat was complete for 60 min, a session no frame named for so long is judged by the hub's own times.
+
+### Consequences
+- A device whose store fails keeps its sessions at work and hides a lost one, both for at most 60 min.
+- The hub goes out before the runners, because an older hub refuses the null and closes the connection.
+  An older runner goes on sending the empty list until its next release.
+- No migration and no new key in `reported_states`.
+
+### Alternatives
+- **No heartbeat when the read fails**: the hub would take the device for offline after 30 s and move its sessions.
+- **The list of the last read that worked**: the hub would hear old states as new ones and could not tell the failure.
+- **No bound for the unknown**: a device whose store stays broken would hide a lost session for good.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

@@ -331,11 +331,11 @@ WITH_HEAVY = json.dumps(
 """A definition on the base that still names a heavy check, which never runs (ADR-4552)."""
 
 
-def left_behind(state: str, context: str = "agent/coverage") -> Answers:
-    """The read of a finished head under `WITH_HEAVY` with a status `context` in `state` beside the green ones."""
+def left_behind(state: str, context: str = "agent/coverage", definition: str = WITH_HEAVY) -> Answers:
+    """The read of a finished head under `definition` with a status `context` in `state` beside the green ones."""
     read = with_statuses(finished(), ((context, state), *((name, "success") for name in GREEN)))
-    read.files[gate.PATH] = WITH_HEAVY
-    digest = gate.version_of(WITH_HEAVY.encode("utf-8"))
+    read.files[gate.PATH] = definition
+    digest = gate.version_of(definition.encode("utf-8"))
     return listing(read, [posted("success", digest=digest)])
 
 
@@ -416,6 +416,113 @@ def test_a_heavy_status_counts_where_the_definition_does_not_read(rules: JudgedR
     facts = build(read)
     assert facts["checks"] == "failure"
     assert leftovers.KEY not in facts
+
+
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+def test_a_check_the_base_names_heavy_since_the_recorded_base_holds_no_head(rules: JudgedRules, word: str) -> None:
+    """#4601: `coverage` was no heavy check yet at the commit GitHub's `base.sha` still names, and is one at the tip.
+    Its leftover holds no head. Before, the names were read at `base.sha`, which does not follow the branch, so a red
+    one held the head for ever."""
+    left = left_behind("failure")
+    left.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
+    read = AtSha(left, {TIP: A_DEFINITION, MOVED: WITH_HEAVY}, tips=(MOVED,))
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == ("success", True)
+    assert read.refs == [MOVED, MOVED]
+
+
+def checks_named(**kinds: str) -> str:
+    """A definition with the checks `kinds` names, each of its kind."""
+    return json.dumps({"checks": [{"name": n, "command": "true", "cpus": 1, "kind": k} for n, k in kinds.items()]})
+
+
+WITHOUT_HEAVY = checks_named(format="light", checks="light")
+"""`WITH_HEAVY` after the base removed its heavy check."""
+NOW_LIGHT = checks_named(format="light", checks="light", coverage="light")
+"""`WITH_HEAVY` after the base made its heavy check a light one."""
+
+
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+@pytest.mark.parametrize("state", ["error", "failure", "pending"])
+def test_a_heavy_check_the_base_removed_since_the_recorded_base_holds_no_head(
+    rules: JudgedRules, state: str, word: str
+) -> None:
+    """#4601: `coverage` was heavy at the commit `base.sha` still names and is no check at the tip any more. No
+    controller posts on its context again, so its leftover would hold the head for ever by the tip's names alone."""
+    left = left_behind(state, definition=WITHOUT_HEAVY)
+    left.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
+    read = AtSha(left, {TIP: WITH_HEAVY, MOVED: WITHOUT_HEAVY}, tips=(MOVED,))
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == ("success", True)
+    assert facts[leftovers.KEY] == ["agent/coverage"]
+    assert read.refs == [MOVED, MOVED, TIP]
+
+
+@pytest.mark.parametrize(
+    ("at_tip", "at_base", "context", "refs"),
+    [
+        (NOW_LIGHT, WITH_HEAVY, "agent/coverage", [MOVED, MOVED]),
+        (WITHOUT_HEAVY, NOW_LIGHT, "agent/coverage", [MOVED, MOVED, TIP]),
+        (WITHOUT_HEAVY, WITH_HEAVY, "agent/other", [MOVED, MOVED, TIP]),
+        ("{", WITH_HEAVY, "agent/coverage", [MOVED, MOVED]),
+    ],
+    ids=["light at the tip", "light before", "no check of either", "the tip defines nothing"],
+)
+def test_a_red_status_the_recorded_base_does_not_excuse_holds_the_head(
+    rules: JudgedRules, at_tip: str, at_base: str, context: str, refs: list[str]
+) -> None:
+    """Only a check that was heavy at `base.sha` and that the tip does not define is left out besides the tip's own
+    heavy ones; what the tip names light is judged as such, whatever it was before."""
+    left = left_behind("failure", context, at_tip)
+    left.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    read = AtSha(left, {TIP: at_base, MOVED: at_tip}, tips=(MOVED,))
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == ("failure", False)
+    assert read.refs == refs
+
+
+def test_a_head_without_a_leftover_reads_the_definition_at_the_tip_alone(rules: JudgedRules) -> None:
+    """A green status of a removed check holds nothing, so the recorded base costs no request."""
+    read = AtSha(
+        left_behind("success", definition=WITHOUT_HEAVY), {TIP: WITH_HEAVY, MOVED: WITHOUT_HEAVY}, tips=(MOVED,)
+    )
+    assert build(read)["checks"] == "success"
+    assert read.refs == [MOVED, MOVED]
+
+
+def test_a_ready_leaves_out_a_heavy_check_the_base_removed() -> None:
+    left = left_behind("failure", definition=WITHOUT_HEAVY)
+    found = left.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]
+    found["mergeable_state"] = "unstable"
+    read = Again(left, {TIP: WITH_HEAVY, MOVED: WITHOUT_HEAVY}, tips=(MOVED,))
+    job = SimpleNamespace(pull=SimpleNamespace(full_name=JUDGED, number=NUMBER))
+    tips = (("develop", MOVED),)
+    drafted = SimpleNamespace(pull=readied.digest(found), merge=None, base="develop", tips=tips)
+    answer = asyncio.run(hubfacts._ready_answer(cast(Any, read), cast(Any, job), cast(Any, drafted)))
+    assert answer is not None
+    assert answer[0] is True
+    assert read.refs == [MOVED, TIP]
+
+
+@pytest.mark.parametrize(
+    ("repo", "word", "refs"),
+    [(JUDGED, "unstable", [MOVED]), (JUDGED, "clean", []), (OTHER, "unstable", [])],
+    ids=["judged at the tip", "clean asks nothing", "the platform runs no light checks"],
+)
+def test_a_ready_leaves_out_the_checks_heavy_at_the_tip(repo: str, word: str, refs: list[str]) -> None:
+    """The short answer after a Ready (`hubfacts._ready_answer`) takes the tip the build of the draft stood on, and only
+    where GitHub says `unstable`: at `base.sha` the leftover of the heavy check would still count."""
+    left = left_behind("failure") if repo == JUDGED else finished(repo)
+    found = left.answers[f"/repos/{repo}/pulls/{NUMBER}"]
+    found["mergeable_state"] = word
+    read = Again(left, {TIP: A_DEFINITION, MOVED: WITH_HEAVY}, tips=(MOVED,))
+    job = SimpleNamespace(pull=SimpleNamespace(full_name=repo, number=NUMBER))
+    tips = (("develop", MOVED),)
+    drafted = SimpleNamespace(pull=readied.digest(found), merge=None, base="develop", tips=tips)
+    answer = asyncio.run(hubfacts._ready_answer(cast(Any, read), cast(Any, job), cast(Any, drafted)))
+    assert answer is not None
+    assert answer[0] is (repo == JUDGED)
+    assert (read.refs, read.tip_reads) == (refs, 0)
 
 
 DEFINITIONS = (
@@ -569,7 +676,7 @@ def test_the_names_of_the_heavy_checks_stand_on_the_base_s_proven_tip(
     and hold no build back from being remembered after the base moved on."""
     noted = Noted(finished())
     asyncio.run(hubfacts._definition(noted, JUDGED, tip))
-    asyncio.run(hubfacts._heavy(noted, JUDGED, tip))
+    asyncio.run(hubfacts._heavy(noted, JUDGED, tip, {}, None))
     tips = {} if proven is None else {"develop": proven}
     job = cast(hubfacts._Job, SimpleNamespace(held=mirrored_with(mirror_status(77)), tips=tips))
     read = cast(hubfacts.AppRead, None)
@@ -827,10 +934,10 @@ class Reported(Answers):
         return await super().get(path, params) if self.full is None else {"check_runs": self.full}
 
 
-def heavy_run(conclusion: str | None, word: str, app: dict[str, Any] = APP) -> Answers:
-    """A finished head under `WITH_HEAVY` with a check run of its heavy check by `app` and no status of it; GitHub's
-    word for the head is `word`."""
-    read = left_behind("success", "agent/format")
+def heavy_run(conclusion: str | None, word: str, app: dict[str, Any] = APP, definition: str = WITH_HEAVY) -> Answers:
+    """A finished head under `definition` with a check run of the check `coverage` by `app` and no status of it;
+    GitHub's word for the head is `word`."""
+    read = left_behind("success", "agent/format", definition)
     run = {**reported(conclusion, app=app), "name": "agent/coverage"}
     read.answers[f"/repos/{JUDGED}/commits/{HEAD}/check-runs"] = {"check_runs": [run]}
     read.answers[f"/repos/{JUDGED}/check-runs/{run['id']}/annotations"] = []
@@ -852,6 +959,32 @@ def test_a_check_run_of_a_heavy_check_neither_passes_nor_holds_a_head(
 
 def test_a_check_run_of_another_app_named_like_a_heavy_check_still_holds_a_head(rules: JudgedRules) -> None:
     facts = build(heavy_run("failure", "unstable", OTHER_APP))
+    assert (facts["checks"], facts["mergeable"]) == ("failure", False)
+
+
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+@pytest.mark.parametrize("conclusion", [None, "cancelled", "failure"])
+def test_a_check_run_of_a_heavy_check_the_base_removed_holds_no_head(
+    rules: JudgedRules, conclusion: str | None, word: str
+) -> None:
+    """#4601: as `test_a_heavy_check_the_base_removed_since_the_recorded_base_holds_no_head`, for a controller that
+    reports check runs."""
+    left = heavy_run(conclusion, word, definition=WITHOUT_HEAVY)
+    read = AtSha(left, {TIP: WITH_HEAVY, MOVED: WITHOUT_HEAVY}, tips=(MOVED,))
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == ("success", True)
+    assert facts[leftovers.KEY] == ["agent/coverage"]
+    assert read.refs == [MOVED, MOVED, TIP]
+
+
+@pytest.mark.parametrize(
+    ("app", "at_tip"), [(OTHER_APP, WITHOUT_HEAVY), (APP, NOW_LIGHT)], ids=["another app", "light at the tip"]
+)
+def test_a_red_check_run_the_recorded_base_does_not_excuse_holds_the_head(
+    rules: JudgedRules, app: dict[str, Any], at_tip: str
+) -> None:
+    left = heavy_run("failure", "unstable", app, at_tip)
+    facts = build(AtSha(left, {TIP: WITH_HEAVY, MOVED: at_tip}, tips=(MOVED,)))
     assert (facts["checks"], facts["mergeable"]) == ("failure", False)
 
 
@@ -1006,6 +1139,11 @@ def check_run(conclusion: str | None, *, ident: int = 700, **named: Any) -> dict
     return {**reported(conclusion, ident=ident, **named), "name": CHECK}
 
 
+def unnamed(conclusion: str | None) -> dict[str, Any]:
+    """A check run of the App without an ID."""
+    return {**check_run(conclusion), "id": None}
+
+
 UNAVAILABLE = GitHubAppError("unavailable", 502)
 
 
@@ -1023,10 +1161,14 @@ UNAVAILABLE = GitHubAppError("unavailable", 502)
         ([check_run("success"), check_run("failure", ident=701)], None, "failure", 0, []),
         ([check_run("success")], None, "success", 0, []),
         ([check_run("cancelled", app=OTHER_APP), check_run("success", ident=701)], None, "failure", 0, []),
+        ([check_run("cancelled"), unnamed("failure")], [check_run("cancelled"), check_run("success", ident=701)],
+         "failure", 1, []),
+        ([check_run("success"), unnamed("cancelled")], None, "failure", 1, [hubfacts.UNREAD]),
     ],
     ids=[
         "a newer passed one", "a newer running one", "a newer failed one", "itself the newest", "not named",
         "no answer", "both listed", "a newer failed one listed", "no cancelled one", "one of another App stays",
+        "a failed one without an ID stays", "a cancelled one without an ID stays",
     ],
 )  # fmt: skip
 def test_of_the_check_runs_of_a_check_the_newest_by_its_id_counts(
@@ -1040,6 +1182,37 @@ def test_of_the_check_runs_of_a_check_the_newest_by_its_id_counts(
         read.answers[f"/repos/{JUDGED}/check-runs/{item['id']}/annotations"] = []
     facts, noted = built_with_faults(read)
     assert (facts["checks"], len(read.asked_checks), noted) == (state, asked, faults)
+
+
+@pytest.mark.parametrize("sha", [HEAD, MERGE], ids=["head", "merge commit"])
+@pytest.mark.parametrize("turn", [1, -1], ids=["as listed", "turned"])
+@pytest.mark.parametrize(
+    ("runs", "state"),
+    [
+        ([check_run("failure", ident=42), unnamed("neutral")], "failure"),
+        ([check_run(None, ident=42), unnamed("neutral")], "pending"),
+        ([check_run("failure", ident=42), unnamed("success")], "failure"),
+        ([check_run("failure", ident=42), unnamed(None)], "failure"),
+        ([check_run("success", ident=42), unnamed("failure")], "failure"),
+        ([check_run("success", ident=42), unnamed("neutral")], "success"),
+        ([unnamed("failure"), unnamed("neutral")], "failure"),
+        ([unnamed("failure"), unnamed("success")], "failure"),
+        ([unnamed(None), unnamed("success")], "pending"),
+    ],
+    ids=[
+        "failed, neutral without", "running, neutral without", "failed, passed without", "failed, running without",
+        "passed, failed without", "passed, neutral without", "both without, neutral", "both without, passed",
+        "both without, running",
+    ],
+)  # fmt: skip
+def test_a_check_run_without_an_id_replaces_no_other_and_is_replaced_by_none(
+    rules: JudgedRules, runs: list[dict[str, Any]], state: str, turn: int, sha: str
+) -> None:
+    """A `neutral` one says nothing and is left out. Taken for the newest it hid the failed one: the head passed."""
+    read, path = Reported([reported("success")], []), f"/repos/{JUDGED}/commits/{sha}/check-runs"
+    read.answers[path] = {"check_runs": [*read.answers[path]["check_runs"], *runs[::turn]]}
+    read.answers[f"/repos/{JUDGED}/check-runs/42/annotations"] = []
+    assert build(read)["checks"] == state
 
 
 def mirror_run(app: int | None = APP["id"], status: str = "completed") -> ci.Run:
@@ -1301,6 +1474,13 @@ class AtSha(Answers):
         return {**(await self.get(path)), **self.change}
 
 
+class Again(AtSha):
+    """The same world with the read that asks GitHub anew and keeps the answer (`hubfacts.AppRead.again`)."""
+
+    async def again(self, path: str) -> Any:
+        return await self.get(path)
+
+
 def stamped_by(
     definition: str,
     by_ref: dict[str, str],
@@ -1375,11 +1555,6 @@ def test_a_check_made_heavy_after_the_recorded_base_no_longer_counts(rules: Judg
 )
 def test_a_ready_takes_the_heavy_checks_at_the_proven_tip(before: str, after: str, merges: bool) -> None:
     """The facts of a draft carried over its Ready judge GitHub's word `unstable` by the tip the build stood on."""
-
-    class Again(AtSha):
-        async def again(self, path: str) -> Any:
-            return await self.get(path)
-
     given = kind_changed(before, after)
     read = Again(given, given.by_ref)
     answer = read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]
@@ -1442,7 +1617,8 @@ def test_a_base_without_the_file_counts_the_digest_of_none(rules: JudgedRules) -
 )
 def test_a_tip_that_does_not_read_holds_the_head_as_unread(rules: JudgedRules, tip: object) -> None:
     """Without the tip nothing says under which definition the aggregate must stand: the head is held, and the build is
-    built again soon (`UNREAD`). Nothing is read at GitHub's `base.sha` in its place, so no check is known as heavy."""
+    built again soon (`UNREAD`). GitHub's `base.sha` never stands in for the tip, neither for the digest nor for the
+    names of the heavy checks (`hubfacts._heavy`), so no definition is read."""
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION}, tips=(tip,))
     facts, faults = built_with_faults(read)
     assert (facts["checks"], held(facts)) == ("pending", [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]])

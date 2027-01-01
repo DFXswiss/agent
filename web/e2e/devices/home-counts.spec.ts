@@ -109,10 +109,11 @@ test('the situations show one overview of all tasks, each counted once, a tile l
   await expect(page.getByTestId('home.org-card.open')).toHaveAttribute('data-count', '4', { timeout: 20_000 });
   await expect(page.getByTestId('overview')).toHaveCount(0);
   await expect(page.getByTestId('attention.item')).toHaveCount(0);
-  // the page is an overview (ADR-3861): the period of its charts, the tile of the deploy requests first, no single task
+  // the page is an overview (ADR-3861): the tile of the deploy requests first, no single task; the period of its charts
+  // stands in the header (ADR-4707)
+  await expect(page.getByTestId('shell.header').getByTestId('home.filters')).toHaveCount(1);
   expect(await sections(page)).toEqual([
     'home.head',
-    'home.filters',
     'home.deploys.first',
     'home.new',
     'home.org-card',

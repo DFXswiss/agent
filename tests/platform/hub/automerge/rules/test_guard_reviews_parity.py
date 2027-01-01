@@ -617,6 +617,84 @@ def test_the_facts_of_a_failing_read_and_a_rate_limit() -> None:
         )
 
 
+def test_the_review_rules_bind_at_the_tip_of_the_base_the_build_names() -> None:
+    """#4601: GitHub's `base.sha` does not follow the branch, so whether REVIEW.md binds is asked at the tip where the
+    build knows it. The history of a reviewed head stays compared with the recorded base, after which every commit of
+    the pull request is."""
+    tip = "1" * 40
+    review = {"id": 1, "user": {"id": AUTHOR}, "created_at": COMMITTED, "body": SECOND_RUNS[0].replace(HEAD64, OTHER)}
+    asked: list[str] = []
+
+    class Noting(Api):
+        async def aget(self, path: str) -> tuple[int, Any]:
+            asked.append(path)
+            return await super().aget(path)
+
+    api = Noting(
+        {
+            f"/repos/{REPO}/commits/{HEAD}": commit(COMMITTED),
+            f"/repos/{REPO}/commits/{OTHER}": commit("2026-12-15T08:00:00Z"),
+            f"/repos/{REPO}/contents/REVIEW.md?ref={tip}": (200, {}),
+            f"/repos/{REPO}/compare/{OTHER}...{HEAD}": compare("ahead", (PY,)),
+            f"/repos/{REPO}/compare/{BASE}...{OTHER}": compare("ahead", ()),
+        }
+    )
+    H.guard_reviews(
+        api.aget,
+        REPO,
+        HEAD,
+        hub.Snapshot(AUTHOR, HEAD, BASE),
+        comments=[review],
+        files=[PY],
+        guard_user_id=GUARD,
+        model=None,
+        rules_at=tip,
+    )
+    assert asked[0] == f"/repos/{REPO}/contents/REVIEW.md?ref={tip}"
+    assert f"/repos/{REPO}/compare/{BASE}...{OTHER}" in asked
+    assert [path for path in asked if tip in path] == asked[:1]
+
+
+@pytest.mark.parametrize(
+    ("at_tip", "at_base", "bound"),
+    [(404, 200, [True]), (404, 404, [False]), (404, 500, []), (200, 404, [True]), (500, 200, [])],
+    ids=["tip lags", "no rules", "base unread", "rules new at the tip", "tip unread"],
+)
+def test_a_tip_without_the_review_rules_binds_as_the_recorded_base(
+    monkeypatch: pytest.MonkeyPatch, at_tip: int, at_base: int, bound: list[bool]
+) -> None:
+    """#4601: right after a push GitHub may answer `404` for a file that is there, and the hub keeps that answer for the
+    commit. So a `404` at the tip alone never lifts the rules; an answer that does not read judges no review."""
+    tip = "1" * 40
+    seen: list[bool] = []
+    select = copy.select_review_comment
+
+    def noting(*args: Any, **named: Any) -> Any:
+        seen.append(named["rules_bound"])
+        return select(*args, **named)
+
+    monkeypatch.setattr(hub, "select_review_comment", noting)
+    answers = {
+        f"/repos/{REPO}/commits/{HEAD}": commit(COMMITTED),
+        f"/repos/{REPO}/commits/{tip}": (200, {}),
+        f"/repos/{REPO}/commits/{BASE}": (200, {}),
+        f"/repos/{REPO}/contents/REVIEW.md?ref={tip}": (at_tip, {}),
+        RULES: (at_base, {}),
+    }
+    H.guard_reviews(
+        Api(answers).aget,
+        REPO,
+        HEAD,
+        hub.Snapshot(AUTHOR, HEAD, BASE),
+        comments=[],
+        files=[PY],
+        guard_user_id=GUARD,
+        model=None,
+        rules_at=tip,
+    )
+    assert seen == bound
+
+
 def test_a_review_the_visual_carry_keeps_counts_for_the_merge_and_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1525 while the switch `records_decide` is off: a review comment of an earlier head the visual baseline carry
     keeps counts as before, and `carried_review` says that it is none of exactly the head, so that no approval of a

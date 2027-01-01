@@ -13,13 +13,14 @@ Now the hub also decides a link whose pull request may be finished by its own re
   executor (`merging.policy.hands_over`; otherwise nothing is read).
 - **Which links** (`_FINISHED_PULLS`, then `_LINKS_OF`): a link without an outcome, without a live attempt (no state,
   `waiting`, or `merging` with an attempt handed to the executor whose request ended, `_ENDED_ATTEMPT`: the executor's
-  end is taken without a device's report, also when it refused a head that was pushed over meanwhile), of an open
+  end is taken without a device's report, also when it refused a head that was pushed over meanwhile; or `stopped` at
+  an older head), of an open
   pull request that is no draft and may be finished by the reader's rows
   (`hubfacts.FINISHED`: Review 1 and Review 2 of exactly its head without a defect, no failed check), in a listed,
   coordinated repository, whose kept facts are of that head, without a failure, at most `hubfacts.MAX_AGE_S` old and
-  built after the reader's newest change, and which comes from an admin or lies where an admin's merge order is open
-  (`BY_ADMIN`), so the pull requests a person merges take no place of the others. This only chooses what to decide: the
-  decision itself is the report's.
+  built after the reader's newest change, and which comes from an admin, lies where an admin's merge order is open or
+  has an admin's release of its rules documents (`BY_ADMIN`), so the pull requests a person merges take no place of the
+  others. This only chooses what to decide: the decision itself is the report's.
 - **The same decision** (`_decide_one`): one transaction per link with the report's locks in the report's order - a
   key share of the link's row, then the audit lock (`agent_hub.contexts.watch._lock`), then the link's state `FOR
   UPDATE` (`store.prefetch`) - and the report's `store.decide` with no attempt reported: the same conditions, merge
@@ -38,10 +39,13 @@ Now the hub also decides a link whose pull request may be finished by its own re
   the pass counts no refusal of its own queue and stops no link for it. A refusal keeps its facts and `MAX_REFUSALS`
   of one head stop the link (`store._against_head`; a refusal for the missing permission `workflows` counts nothing
   and, where the hub watches the grant, waits for a newer verification instead, `automerge.granted`), so the same
-  head is never ordered again in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695
-  section 7).
+  head is never ordered again in a loop, and a `stopped` link stays stopped for that head until a person sets it again
+  (ADR-695 section 7); a new head is decided anew (`store.Link.moved`).
   Any other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it
-  alone delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
+  alone delivers is marked delivered. Only why the link waits is stored afterwards in the same transaction, with an
+  audit row when the head has none of that reason yet (`store.name_wait`, ADR-695 addendum of 2026-12-31): its page
+  names what holds it without a device's report. The links of a pull request no pass selects are named after a
+  build that changed it (`name_waits`). A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
   the hub writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the
   task, while this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch
   `hub_self_merge` is on (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts
@@ -97,20 +101,23 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
 import psycopg
+from psycopg_pool import PoolTimeout
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import heads, hubfacts, metrics, owners, selfmerge, store, unlinked
+from agent_hub.automerge import heads, hubfacts, metrics, owners, rulesrelease, selfmerge, store, unlinked
+from agent_hub.coordinator import noted
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
-from agent_hub.merging.requests import EXECUTE_JOB
+from agent_hub.merging.requests import EXECUTE_JOB, HEAD_MOVED
 
 LOG = logging.getLogger("agent_hub.automerge")
 Connection = psycopg.Connection[Any]
@@ -260,10 +267,11 @@ _ORDERED = (
     "EXISTS (SELECT 1 FROM hub.auto_merge_order ao WHERE ao.ended_at IS NULL AND ao.repo = p.full_name"
     " AND ao.base = p.base)"
 )
-BY_ADMIN = "(" + owners.ADMIN_OR_OWNER + " OR " + _ORDERED + ")"
+BY_ADMIN = "(" + owners.ADMIN_OR_OWNER + " OR " + _ORDERED + " OR " + rulesrelease.CORE + ")"
 """The hub may merge the pull request by itself: it comes from an admin or from a person whose pull requests it merges
-at once (`agent_hub.automerge.owners`), or an admin's merge order is open for its repository and base (whether that
-order covers it, the decision says: `orders.COVERING`)."""
+at once (`agent_hub.automerge.owners`), an admin's merge order is open for its repository and base (whether that
+order covers it, the decision says: `orders.COVERING`), or an admin of the repository released its rules documents at
+its head (`agent_hub.automerge.rulesrelease`; one range of the unique key of `hub.rules_release`, asked last)."""
 FINISHED_WINDOW_LIMIT = 100
 """The most keys one call of a statement of the link path walks (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`,
 `_REVIEWED_ONCE`, their window, `_walk`): the next ones of its partial index after the statement's cursor in the order
@@ -307,7 +315,7 @@ _OK = "f.built_at IS NOT NULL AND r.unlisted_at IS NULL AND r.coordinated" + _WI
 task link (`_WITH_TASK`)."""
 _FINISHED_PULLS = (
     "SELECT p.repo_id, p.number, p.built_at, p.ok AND " + BY_ADMIN + " AS mine FROM ("
-    f"SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, r.full_name, ({_OK}) AS ok"
+    f"SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, p.head_sha, r.full_name, ({_OK}) AS ok"
     + _walk("p.state = 'open' AND NOT p.draft AND " + hubfacts.FINISHED)
     + _FINISHED_FACTS
     + ") p ORDER BY p.repo_id, p.number"
@@ -326,8 +334,8 @@ _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
 `core_pull_finished_draft`."""
 _REVIEWED_ONCE = (
     "SELECT p.repo_id, p.number, p.built_at,"
-    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND {_ORDERED})) AS mine FROM ("
-    "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls,"
+    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND ({_ORDERED} OR {rulesrelease.CORE}))) AS mine FROM ("
+    "SELECT p.org_id, p.repo_id, p.number, p.base, p.head_sha, r.full_name, f.built_at, mr.pulls,"
     f" (mr.org_id IS NOT NULL AND {_OK}) AS ok"
     + _walk(
         "p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
@@ -339,7 +347,8 @@ _REVIEWED_ONCE = (
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
 and base (`agent_hub.automerge.mergerules`; without such a rule a key does not qualify): a clean Review 1 is enough,
 but for a head whose Review 2 has defects: the decision holds it, so it takes no place of another one. Whose they are
-is asked as above (`BY_ADMIN`; under a rule for `admins` a merge order does not stand in for it), of its window alone.
+is asked as above (`BY_ADMIN`; under a rule for `admins` neither a merge order nor a release of rules documents stands
+in for it, since Review 2 then follows no merge of a member's pull request), of its window alone.
 Read only while the switch `hub_self_merge` is on, through the partial index `core_pull_review1_clean`. Before its
 window it asked the 1,000 newest of all fresh ones and so hid an older one until its facts were renewed."""
 FINISHED_STATEMENTS = {"pulls": _FINISHED_PULLS, "drafts": _FINISHED_DRAFTS, "reviewed": _REVIEWED_ONCE}
@@ -412,10 +421,10 @@ NO_JIT: LiteralString = (
 """The statements of `_unlinked` run without JIT compilation and with a plan of their own values on every call, local to
 the caller's transaction (one statement, so psycopg may prepare it). Their estimate of a window with a question per pull
 request can pass `jit_above_cost`, and compiling costs more than the read of a window takes (as
-`agent_hub.models.access.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs). And a connection that
-prepared them (psycopg's `prepare_threshold`) built a generic plan on their eleventh call: that one call took up to
-79 ms in the measuring run of #3829, every other one of the same connection 2 to 16 ms (as
-`agent_hub.monitoring.rollup.OWN_PLANS` keeps its own plans)."""
+`agent_hub.monitoring.capacity._no_jit` found for its own). And a connection that prepared them (psycopg's
+`prepare_threshold`) built a generic plan on their eleventh call: that one call took up to 79 ms in the
+measuring run of #3829, every other one of the same connection 2 to 16 ms (as `agent_hub.monitoring.rollup.OWN_PLANS`
+keeps its own plans)."""
 _UNLINKED_FACTS = (
     " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
     " WHERE f.repo_id = p.repo_id AND f.number = p.number"
@@ -481,18 +490,20 @@ _LINKS_OF = (
     " CROSS JOIN LATERAL (SELECT ct.id FROM hub.core_pull_task ct WHERE ct.repo_id = d.repo AND ct.number = d.number"
     f" ORDER BY ct.at DESC LIMIT {ROWS_PER_PULL}) ct"
     " CROSS JOIN LATERAL (SELECT i.wg_id, i.epoch, i.tag FROM hub.pr_involvement i WHERE i.id = ct.id OFFSET 0) i"
-    " CROSS JOIN LATERAL (SELECT l.outcome, s.wg_id, s.state, s.attempt, s.handed FROM hub.pr_link l"
+    " CROSS JOIN LATERAL (SELECT l.outcome, s.wg_id, s.state, s.attempt, s.handed, s.head_sha FROM hub.pr_link l"
     " LEFT JOIN hub.auto_merge_state s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
     " WHERE l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag OFFSET 0) s"
-    f" WHERE s.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting' OR {_ENDED_ATTEMPT})"
+    f" WHERE s.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting' OR {_ENDED_ATTEMPT}"
+    f" OR (s.state = 'stopped' AND {HEAD_MOVED.format(repo='d.repo', number='d.number', state='s')}))"
     " GROUP BY i.wg_id, i.epoch, i.tag ORDER BY turn, i.wg_id, i.epoch, i.tag LIMIT %(limit)s"
 )
 """The links of the pull requests a pass reads by name (`_candidates`, at most `SCAN_LIMIT`, in the order of the
 waiting list: `turn` is the place of the pull request in it) without an outcome and without a live attempt (or with a
-handed one whose request ended, `_ENDED_ATTEMPT`), by their `ROWS_PER_PULL` newest task links each: at most
-`SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of open pull requests or of a pull request's task
-links (a statement of its own, so each stays within 100 ms). The links come in the order of their pull requests in the
-list, so the first due pull request is gone through first; a link of two of them is named once, with the earlier.
+handed one whose request ended, `_ENDED_ATTEMPT`, or one the hub stopped at an older head, `HEAD_MOVED`), by their
+`ROWS_PER_PULL` newest task links each: at most `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of
+open pull requests or of a pull request's task links (a statement of its own, so each stays within 100 ms). The links
+come in the order of their pull requests in the list, so the first due pull request is gone through first; a
+link of two of them is named once, with the earlier.
 Each table is read by its key, one probe per row before it, whatever the statistics say: the task links of a pull
 request (`core_pull_task_pull`), their involvement (`pr_involvement_pkey`), then the link and its state (`pr_link_pkey`,
 `auto_merge_state_pkey`), each a lateral read the planner neither joins the other way round nor gives a condition of the
@@ -1006,13 +1017,31 @@ def _dropped(key: Key, answer: dict[str, Any], events: list[str]) -> None:
         )
 
 
-def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[bool]) -> list[str] | None:
+def _shows_new(before: store.State | None, answer: dict[str, Any]) -> bool:
+    """Whether a kept decision shows another state or reason than the link had."""
+    return (answer["state"], answer["reason"]) != (None if before is None else (before.state, before.reason))
+
+
+Told = tuple[UUID, UUID]
+"""An organization whose pages are told and the workgroup of a link that shows something new (`_tell_pages`)."""
+
+
+def _told_of(known: store.Prefetched, key: Key) -> Told:
+    """`Told` of the link `key`."""
+    link = known.links[key]
+    return link.org_id, link.wg_id
+
+
+def _decide_one(
+    connection: Connection, key: Key, now: datetime, tried: list[bool], changed: set[Told]
+) -> list[str] | None:
     """Decide one link as a report decides it (module docstring, "The same decision"), inside the caller's
     transaction; the events of a kept order, None when the decision was rolled back. `tried`: the hand-overs this pass
     tried so far, shared by its links. Neither lock is waited for (ADR-1191: a job waits for no lock another transaction
     holds, as `capacity.rebalance` since #2058): the link's row raises `LockNotAvailable` while a writer holds it, the
     audit lock `AuditHeld` (`audit.chain.try_audit_lock`). A link removed since the candidates were read is not decided
-    (`REMOVED`)."""
+    (`REMOVED`). `changed` gets the link's organization and workgroup when what the link shows changed
+    (`_tell_pages`)."""
     if connection.execute(_KEY_SHARE, key).fetchone() is None:
         return REMOVED
     try_audit_lock(connection)
@@ -1031,7 +1060,12 @@ def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[boo
                 _dropped(key, answer, events)
                 raise _Undo
     except _Undo:
+        # nothing of the decision is kept, but why the link waits is shown at once (`store.name_wait`)
+        if store.name_wait(connection, key, before, now=now, known=prefetched, tried=True):
+            changed.add(_told_of(prefetched, key))
         return None
+    if _shows_new(before, answer):
+        changed.add(_told_of(prefetched, key))
     return events
 
 
@@ -1042,19 +1076,158 @@ READY_JOB = "prflow.ready"
 """The job that writes the hub's Ready (`agent_hub.prflow.ready.JOB`)."""
 
 
-def _decided(pool: Any, key: Key, now: datetime, tried: list[bool], *, patient: bool) -> list[str] | None:
+def _decided(
+    pool: Any, key: Key, now: datetime, tried: list[bool], *, patient: bool, changed: set[Told]
+) -> list[str] | None:
     """`_decide_one` in a transaction of its own; `patient`: again after each wait of `PATIENCE` while another
-    transaction holds the audit lock or the link's row."""
+    transaction holds the audit lock or the link's row. `changed` gets the pages of a change it committed."""
+    found: set[Told] = set()
+    events = _patiently(pool, lambda connection: _decide_one(connection, key, now, tried, found), patient=patient)
+    changed |= found
+    return events
+
+
+def _tell_pages(told: set[Told]) -> None:
+    """After the commits of a pass or of `name_waits`: the open pages of the organizations of `told`, of which a link
+    shows another reason now, learn of it as of a device's report. The lists read the rows of the job
+    `contexts.link_states`, so it begins now and sends one frame `pulls` per organization once those of the named
+    workgroups are stored (`linkstates.wake_to_tell`). Nothing without a change."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - `contexts` reaches this module through its imports
+
+    if told:
+        linkstates.wake_to_tell(told)
+
+
+def _patiently[T](pool: Any, work: Callable[[Connection], T], *, patient: bool) -> T:
+    """`work` in a transaction of its own (`_decided`, `name_waits`)."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
 
     for wait in PATIENCE if patient else ():
         try:
             with transaction(pool) as connection:
-                return _decide_one(connection, key, now, tried)
+                return work(connection)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             time.sleep(wait)  # outside the transaction: nothing is held meanwhile
     with transaction(pool) as connection:
-        return _decide_one(connection, key, now, tried)
+        return work(connection)
+
+
+_UNNAMED: dict[Pull, int] = {}
+"""The pull requests of which a link is still to be named, the oldest first, each with its failed tries (`NAME_TRIES`):
+another transaction held a lock, or the links read at once did not reach it (`_name_links`), or an error ended its name
+after a build or in a sweep (`_name_pulls`). The next sweep names them (`_name_left`). Memory only, under
+`_WAITING_LOCK`, at most `WAITING_MAX`; one forgotten there, after its tries or by a restart is named by its next
+changed build or a device's report."""
+NAME_TRIES = 12
+"""How often an error may end the name of a pull request's link before the sweeps leave it (`_name_pulls`), about a
+minute of sweeps: a failure that passes is repaired, a lasting one is not tried and logged for ever. A held lock, a
+pool without a free connection and links that could not be read are no try of the link."""
+
+
+def _name_one(connection: Connection, key: Key, now: datetime) -> Told | None:
+    """`store.name_wait` of one link with the locks of `_decide_one`, none of them waited for; whose pages are told of a
+    link that changed."""
+    if connection.execute(_KEY_SHARE, key).fetchone() is None:
+        return None
+    try_audit_lock(connection)
+    known = store.prefetch(connection, [key], now)
+    named = store.name_wait(connection, key, known.locked.get(key), now=now, known=known)
+    return _told_of(known, key) if named else None
+
+
+def name_waits(pool: Any, clock: Any, pulls: Collection[Pull], *, patient: bool = False, passed: bool = False) -> int:
+    """Name why the links of `pulls` wait after a build that changed them, for the pull requests no pass decides - one
+    with a red check or a merge blocker of Review 2 is not finished (`_FINISHED_PULLS`) -, so their pages show it
+    without a device's report (`store.name_wait`: it decides, orders and tells nothing). `passed`: a pass just read
+    them (`decide_finished` with `pulls`), so those in the waiting list are named or due already. The links that
+    changed; the first error of a link is raised once every other link had its turn, and the sweeps try its pull request
+    again (`_name_pulls`)."""
+    with _WAITING_LOCK:
+        wanted = {pull: 0 for pull in pulls if not (passed and pull in WAITING)}
+    return _name_pulls(pool, clock, wanted, patient=patient)
+
+
+def _name_pulls(pool: Any, clock: Any, pulls: Mapping[Pull, int], *, patient: bool = False) -> int:
+    """Name the links of `pulls`, each with its failed tries so far (`_name_links`): the number of those that changed.
+    One with a link whose name failed waits for the next sweep, behind the others, up to `NAME_TRIES`, and the first
+    error is raised; all of them wait when the links could not be read."""
+    try:
+        named, failed = _name_links(pool, clock, list(pulls), patient=patient)
+    except Exception:
+        for pull, tries in pulls.items():
+            _unnamed(pull, tries)
+        raise
+    for pull, error in failed.items():
+        tries = pulls.get(pull, 0) + (0 if isinstance(error, PoolTimeout) else 1)
+        if tries < NAME_TRIES:
+            _unnamed(pull, tries)
+    if failed:
+        raise next(iter(failed.values()))
+    return named
+
+
+def _name_links(
+    pool: Any, clock: Any, pulls: list[Pull], *, patient: bool = False
+) -> tuple[int, dict[Pull, Exception]]:
+    """Name the links of `pulls` (`name_waits`), at most `SCAN_LIMIT` at once: the number of those that changed, and the
+    pull requests with a link whose name failed, each with its first error. An error ends only the name of its own link,
+    so a lasting one hides no other link; without a free connection of the pool none of the rest is tried. The pull
+    requests the links read do not reach in full, and those of a held lock, wait for the next sweep (`_unnamed`)."""
+    if not pulls or not merging_policy.hands_over():
+        return 0, {}
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
+
+    now = clock()
+    of = {"repos": [pull[0] for pull in pulls], "numbers": [pull[1] for pull in pulls], "limit": SCAN_LIMIT}
+    with transaction(pool) as connection:
+        connection.execute(NO_JIT)
+        rows = connection.execute(_LINKS_OF, of).fetchall()
+    if len(rows) >= SCAN_LIMIT:
+        # cut off at the pull request of the last link (its place counts from 1), which may have more; of each one at
+        # most `ROWS_PER_PULL` links are read, so every call gets through some
+        for pull in pulls[int(rows[-1][3]) - 1 :]:
+            _unnamed(pull)
+    named: list[Told] = []
+    failed: dict[Pull, Exception] = {}
+    try:
+        for place, (wg, epoch, tag, _turn, repo, number) in enumerate(rows):
+            pull = (repo, int(number))
+            work = partial(_name_one, key=(str(wg), int(epoch), str(tag)), now=now)
+            try:
+                told = _patiently(pool, work, patient=patient)
+            except (AuditHeld, psycopg.errors.LockNotAvailable):
+                _unnamed(pull)
+            except PoolTimeout as error:
+                for left in rows[place:]:
+                    failed.setdefault((left[4], int(left[5])), error)
+                break
+            except Exception as error:  # the first one is raised by the caller once every other link had its turn
+                LOG.exception("automerge.hub_decide name of %s#%d failed", *pull)
+                failed.setdefault(pull, error)
+            else:
+                if told is not None:
+                    named.append(told)
+    finally:
+        _tell_pages(set(named))
+    return len(named), failed
+
+
+def _unnamed(pull: Pull, tries: int = 0) -> None:
+    """Keep `pull` with its failed tries for the next sweep (`_UNNAMED`)."""
+    with _WAITING_LOCK:
+        _UNNAMED[pull] = tries
+        while len(_UNNAMED) > WAITING_MAX:
+            del _UNNAMED[next(iter(_UNNAMED))]
+
+
+def _name_left(pool: Any, clock: Any) -> int:
+    """Name the links an earlier call left (`_UNNAMED`), at most `SCAN_LIMIT` pull requests; without any no
+    statement."""
+    with _WAITING_LOCK:
+        left = dict(itertools.islice(_UNNAMED.items(), SCAN_LIMIT))
+        for pull in left:
+            del _UNNAMED[pull]
+    return _name_pulls(pool, clock, left)
 
 
 def wake_writers(events: Collection[str]) -> None:
@@ -1064,6 +1237,15 @@ def wake_writers(events: Collection[str]) -> None:
         wake(READY_JOB)
     if "ordered" in events:
         wake(EXECUTE_JOB)
+
+
+def note_end(pull: Pull, events: Collection[str]) -> bool:
+    """After the commit of a decision of a link of `pull`: whether its `events` took the outcome of an attempt or
+    stopped the link (`OUTCOMES`). The coordinator's next step of the pull request is due then (`noted.note_pull`)."""
+    if not OUTCOMES.intersection(events):
+        return False
+    noted.note_pull(pull)
+    return True
 
 
 def _settle(
@@ -1174,7 +1356,11 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
     # before the snapshot: what another pass settles after it is kept (`_settle`); a build's pass voids skipped links
     mark = _mark(() if pulls is None else pulls)
     read = _read_pass(transaction, pool, now, mark, pulls)
-    went = _decide_links(pool, read, now, pulls=pulls, patient=patient)
+    changed: set[Told] = set()
+    try:
+        went = _decide_links(pool, read, now, pulls=pulls, patient=patient, changed=changed)
+    finally:
+        _tell_pages(changed)  # also of those committed before an error ends the pass
     _settle(read, went.decided, went.ordered, now, generation, mark=mark, ended=went.ended)
     handed = went.handed + _decide_unlinked(transaction, pool, now, pulls)
     if handed:
@@ -1215,8 +1401,11 @@ def _read_pass(transaction: Opener, pool: Any, now: datetime, mark: int, pulls: 
         return _candidates(connection, now, pulls)
 
 
-def _decide_links(pool: Any, read: Read, now: datetime, *, pulls: Collection[Pull] | None, patient: bool) -> _Went:
-    """Decide the links the pass read, in their order (`decide_finished`), until a bound or a lock ends the pass."""
+def _decide_links(
+    pool: Any, read: Read, now: datetime, *, pulls: Collection[Pull] | None, patient: bool, changed: set[Told]
+) -> _Went:
+    """Decide the links the pass read, in their order (`decide_finished`), until a bound or a lock ends the pass;
+    `changed` gets the pages of the links that show something new (`_tell_pages`)."""
     went = _Went()
     # the first place of a sweep (`_taken`): the newest build, set aside at a lock or its share of hand-overs
     first = read.taken[0] if pulls is None and len(read.taken) > 1 else None
@@ -1231,7 +1420,7 @@ def _decide_links(pool: Any, read: Read, now: datetime, *, pulls: Collection[Pul
                 continue
             break
         try:
-            events = _decided(pool, key, now, went.tried, patient=patient)
+            events = _decided(pool, key, now, went.tried, patient=patient, changed=changed)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             # another transaction holds the audit lock or the link's row: this link's transaction is rolled back; the
             # next pass (`SWEEP_SECONDS`) decides it and the rest of this one, which stay due at their place. A lock
@@ -1250,7 +1439,7 @@ def _count(went: _Went, pull: Pull, events: list[str]) -> None:
     """Note what one kept decision of the pass did (`_decide_links`)."""
     for event in events:
         metrics.count(event)
-    if OUTCOMES.intersection(events):
+    if note_end(pull, events):
         went.ended.add(pull)  # this pass took the outcome of an attempt of it: settled here whoever settled it before
     if "ordered" not in events:
         # a Ready, nothing more to decide until the reader sees it out of draft; or an outcome taken that orders
@@ -1275,4 +1464,6 @@ def _decide_unlinked(transaction: Opener, pool: Any, now: datetime, pulls: Colle
 
 def sweep(context: Any) -> int:
     """The job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
-    return decide_finished(context.pool, context.clock)
+    handed = decide_finished(context.pool, context.clock)
+    _name_left(context.pool, context.clock)
+    return handed

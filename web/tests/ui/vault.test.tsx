@@ -938,6 +938,12 @@ describe('VaultSection', () => {
     expect(rows).toHaveAttribute('data-total', '12');
     expect(screen.getByTestId('vault.all.collection')).toHaveTextContent('Personal');
     expect(screen.getByTestId('vault.all.count')).toHaveTextContent('12');
+    // the names are sealed: the browser orders by them
+    const names = () =>
+      [...screen.getByTestId('vault.all.rows').children].map((row) => /Item \d+/.exec(row.textContent!)![0]);
+    await waitFor(() => expect(names().slice(0, 4)).toEqual(['Item 0', 'Item 1', 'Item 2', 'Item 3']));
+    fireEvent.change(screen.getByTestId('vault.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(names().slice(0, 4)).toEqual(['Item 0', 'Item 1', 'Item 10', 'Item 11']));
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'seventh' } });
     await waitFor(() => expect(screen.getByTestId('vault.all.rows').children).toHaveLength(1));
     expect(screen.getByTestId(`vault.item.${TWELVE[7]}`)).toBeVisible();

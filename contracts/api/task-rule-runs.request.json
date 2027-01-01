@@ -10,6 +10,14 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by the ID of the run, which begins with its time: newest first (the order without it) or the other way round (LISTS-VIEWS-TIMES); before is then the cursor of this order (any other 400 request_invalid, pointer /before)"
     }
   },
   "additionalProperties": false

@@ -1693,8 +1693,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-73
   - Ref: [E-73](../KONZEPT.md#e-73)
   - Rule (short): The hub, not the device, chooses for every session which subscription - and in general which model access - it runs on, and decides everything that follows: the move when a subscription is used up, blocked, withdrawn or no longer released, the waits and pauses, the consequences of the quota readings and the reasons people see.
-    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the one with the highest product of the share left of its 5-hour window and of its week wins (ADR-818 amendment 2026-12-16).
-    A window a readable reading does not report counts as whole (ADR-818 amendment 2026-12-21).
+    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the rule of E-73 decides; it is defined only there.
     A runner device only carries the decision out and contains no choice, ranking, estimate or fallback order; every decision is logged centrally and visible on the session.
     The first built part of E-76 (a device decides nothing).
   - Status: gebaut
@@ -1917,6 +1916,16 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Anything that alters what the user sees must appear in the open app within one second, pushed from the source to the page and never fetched by an interval; a periodic comparison may only detect lost events, and a Reload has to start a fresh comparison with the source immediately.
   - Status: offen
   - Where: `CONTRIBUTING.md` ("Hard rule: every event reaches the user in under one second, event-based"), `REVIEW.md` ("Hard rule: every event reaches the user in under one second"), `README.md`
+- ID: E-106
+  - Ref: [E-106](../KONZEPT.md#e-106)
+  - Rule (short): The state "working" of a task, a session or a subagent needs proof that a turn or an operation is running at that moment; a wait appears as a wait, with its cause and its beginning, never as work, as idle or as finished; what the platform does not know appears as unknown; and all surfaces agree.
+  - Status: offen
+  - Where: `CONTRIBUTING.md` ("Hard rule: a wait is never presented as work", "Priority 1 owner rules"), `REVIEW.md` ("Hard rule: a wait is never presented as work (E-106)")
+- ID: E-108
+  - Ref: [E-108](../KONZEPT.md#e-108)
+  - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes no file that is no rules document, and each such pull request needs an admin's release of exactly its head; there is no general release.
+  - Status: built
+  - Where: `docs/a38.md` ("Rules documents"); the hub's reasons `rules_mixed` and `rules_release` (pull request #4767)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

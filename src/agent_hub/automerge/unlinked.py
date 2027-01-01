@@ -19,23 +19,34 @@ account, or whose task ended, has no link auto-merge would still take and so was
   request holds it (`merging.requests.off_at`), a release base too (`RELEASE`), and so do the conditions of a link
   that outlived its task (`merging.requests.CONDITIONS`: required approvals, a quiet time, named checks;
   `link_conditions`), which this path does not judge. A finished draft gets the hub's Ready
-  (`agent_hub.operations.readying.ordered`, once per head key); a head that misses nothing is handed to the merge
-  executor (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key `KEY` of the
-  head), which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head, assessment) and
-  asks again for a link that is open again, the merge account and a link's conditions (`merging.requests.owner_hold`)
-  and for the merge owner's authority right before the write (`merging.executor._owner_gone`).
+  (`agent_hub.operations.readying.ordered`, `paced`: the next one of a head only once the one before ended without the
+  write, after a failure that passes by itself only once its growing wait ended, or once the reader recorded a change
+  back to draft after a written one); a head that misses nothing is handed to the merge executor
+  (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key `key_of` the head),
+  which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head,
+  assessment) and asks again for a link that is open again, the merge account and a link's conditions
+  (`merging.requests.owner_hold`) and for the merge owner's authority right before the write
+  (`merging.executor._owner_gone`).
 - **Once per head** (`head_asked`): while a request of the head waits or runs, after it merged, after a person's cancel
   and after a refusal of exactly the head (`LASTING`, `store.HEAD_REFUSALS`, the distinction a link's decision makes)
   this path asks nothing more for it, and a link's decision orders nothing for it either (`store._HELD`), also when a
   link appears later; such a head is merged by a person or after a new push. A refusal whose reason passes (a new
   policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again,
-  with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops.
+  with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops. A
+  request GitHub gave no answer (`PASSING`) says nothing about the head and is none of them: the next one follows at
+  the pace of the executor's growing waits (`merging.executor`). A request of the hub that gave way to the merge a
+  person asked for (`merging.requests.GAVE_WAY`) says nothing about the head either and is none of them: once the
+  person's request ended without the merge for a reason that says nothing about the head (the grant ended), the next
+  pass asks again; after the person's cancel of it, or a refusal of exactly the head, it asks nothing more, as before.
 - **Left alone** (`LEFT`, `LEFT_OUT`): a pull request decided without an order is left out of the selections of
   `hubdecide` on the same build of its facts for `LEFT_SECONDS`, before their limit, so pull requests that wait take no
   place of a finished older one and are not decided again under the audit lock with every pass (as `hubdecide.WAITING`
   does for the link path, kept apart from it).
 - **Why it waits**: audited `pr.merge_held` on the pull request (`target_kind` `pull`) with the reason and who can merge
-  it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more).
+  it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more). A
+  draft waits for the hub (`draft`) only while a further Ready may follow: a person's hold (`draft_hold`), used up
+  attempts (`attempts_exhausted`) and a written Ready the reader saw no way back from (`ready_final`) wait for a
+  person (`readying.PERSON_GOES_ON`).
 - **Bounds**: each hubdecide statement reads and asks whose of a window of at most `hubdecide.UNLINKED_ASKED_LIMIT`
   pull requests after its cursor, in the order of their keys, and the cursor never passes one of this path the pass did
   not go through (`hubdecide._UNLINKED_AFTER`), so none is hidden behind the others; at most `PER_PASS` are
@@ -81,7 +92,8 @@ _TOLD_LOCK = threading.Lock()
 
 LASTING: LiteralString = (
     "('github_refused', 'workflows_permission_missing', 'stale_head', 'base_mismatch', 'not_open', 'branch_protected',"
-    " 'checks_not_green', 'approvals_missing')"
+    " 'checks_not_green', 'approvals_missing', 'base_rounds', 'base_unwritable', 'base_unverified', 'base_refused',"
+    " 'base_unknown', 'base_occupied', 'base_unsent', 'base_lost')"
 )
 """The ends of a request that refuse exactly the head (`store.HEAD_REFUSALS`, the same set as SQL): after one of them,
 or a person's cancel, this path asks nothing more for the head. Every other end passes (`policy_changed`,
@@ -89,29 +101,36 @@ or a person's cancel, this path asks nothing more for the head. Every other end 
 `store.MAX_REFUSALS` times per head, as a link's decision counts its unclear ends."""
 _REFUSALS: LiteralString = "3"
 """`store.MAX_REFUSALS` as SQL (a test keeps them equal)."""
+PASSING: LiteralString = "('unclear', 'read_failed')"
+"""`merging.requests.PASSING_ENDS` as SQL (a test keeps them equal): the ends `failed` that count for no head."""
 
 
 def head_asked(repo: LiteralString) -> LiteralString:
     """The head of the pull request `p` (with `org_id`, `number` and `head_sha`; `repo` its full name) needs no request
-    of this path (module docstring, "Once per head"): a request of another origin exists, or one of this path waits,
-    runs, merged, was cancelled or refused for a lasting reason (`LASTING`), or `store.MAX_REFUSALS` of this path
-    ended. One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from turning the `EXISTS` into one
-    hashed read of every merge request (it did so in the window of `hubdecide._UNLINKED_PULLS`, 3,000 rows of the
-    measuring run of #3829, growing with all requests)."""
-    of_head: LiteralString = (
-        "FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(" + repo + ") AND m.number = p.number"
-        " AND m.head_sha = p.head_sha"
-    )
+    of this path (module docstring, "Once per head"): a request of it waits, runs, merged, was cancelled or refused for
+    a lasting reason (`LASTING`), one of another origin exists, or `store.MAX_REFUSALS` of this path ended with an
+    answer (not `PASSING`). A request of the hub that gave way to the merge a person asked for
+    (`merging.requests.GAVE_WAY`) is none of these, and where the head had one, the request of another origin that took
+    its place needs no other than a live, merged, cancelled or lasting one either: a grant that ended (`grant_revoked`)
+    says nothing about the head. One range of `merge_request_newest`, read by one aggregate, which the planner never
+    turns into a hashed read of every merge request (it did so with an `EXISTS` in the window of
+    `hubdecide._UNLINKED_PULLS`, 3,000 rows of the measuring run of #3829, growing with all requests)."""
     return (
-        "(EXISTS (SELECT 1 "
-        + of_head
-        + " AND (m.origin <> 'owner' OR m.state IN ('queued', 'running', 'merged', 'cancelled') OR m.reason IN "
+        "(SELECT count(*) FILTER (WHERE m.state IN ('queued', 'running', 'merged') OR (NOT "
+        + merge_requests.GAVE_WAY
+        + " AND (m.state = 'cancelled' OR m.reason IN "
         + LASTING
-        + ") OFFSET 0) OR (SELECT count(*) "
-        + of_head
-        + " AND m.origin = 'owner') >= "
+        + "))) > 0 OR (count(*) FILTER (WHERE m.origin <> 'owner') > 0 AND count(*) FILTER (WHERE "
+        + merge_requests.GAVE_WAY
+        + ") = 0) OR count(*) FILTER (WHERE m.origin = 'owner' AND NOT "
+        + merge_requests.GAVE_WAY
+        + " AND (m.state = 'failed' AND m.reason IN "
+        + PASSING
+        + ") IS NOT TRUE) >= "
         + _REFUSALS
-        + ")"
+        + " FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower("
+        + repo
+        + ") AND m.number = p.number AND m.head_sha = p.head_sha)"
     )
 
 
@@ -148,7 +167,7 @@ its head needs a request (`head_asked`) and it is an owner's (`owners.CORE`). As
 keeps in one expression and ends at the first false: a finished pull request usually has an open link, so the link path
 decides it and neither the merge requests nor the tasks and memberships of `CORE` are read for it. The links are probed
 by the keys of the pull request (`core_pull_task_pull`); with `OFFSET 0` the planner read them from the open tasks
-instead, twice the blocks in the measuring run of #3829, so only `head_asked` carries it."""
+instead, twice the blocks in the measuring run of #3829, so they carry none."""
 
 ROW: LiteralString = (
     "SELECT p.org_id, o.default_wg, r.full_name, p.base, p.head_sha, p.id, f.head_sha, "
@@ -237,8 +256,8 @@ WAITS_FOR_THE_HUB = frozenset(  # `link_conditions` waits for a person: the link
 )
 """The reasons after which the hub goes on by itself once they pass (`merged_by` `hub`), `busy` among them (the
 executor's queue was locked when the pass asked, `_hand_over`: the next pass asks again); every other one waits for a
-person's step (an `off`, a draft hold, the switch, a missing merge account, a release base, a conflict, a review with a
-defect)."""
+person's step (an `off`, a draft the hub marks ready no more, `readying.PERSON_GOES_ON`, the switch, a missing merge
+account, a release base, a conflict, a review with a defect)."""
 
 
 def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: datetime, attempt: int) -> str | None:
@@ -317,9 +336,12 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
     missing = first_missing(decided, conditions, now, enabled=bool(enabled), account=bool(account))
     if missing is not None:
         if ready_wanted(decided, conditions, now, missing):
-            outcome = readying.ordered(connection, repo_id, number, str(head), head_key=decided.head_key, now=now)
-            if outcome == readying.HELD:
-                missing = "draft_hold"
+            # no link's state marks the head readied: its newest hub Ready says whether the next one waits (`paced`)
+            outcome = readying.ordered(
+                connection, repo_id, number, str(head), head_key=decided.head_key, now=now, paced=True
+            )
+            # no further Ready of the head follows by itself: the audit names why, and that a person goes on
+            missing = readying.PERSON_GOES_ON.get(outcome, missing)
         _told(connection, row, number, missing, now)
         return False, built
     reason = _hand_over(connection, row, number, now, int(attempts) + 1)

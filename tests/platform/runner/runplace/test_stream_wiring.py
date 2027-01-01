@@ -246,9 +246,14 @@ def test_a_fragment_of_another_form_or_beyond_the_record_bound_breaks_the_end() 
     big.take({"type": "run.data", "data": b64u_encode(b"z"), "more": True})
     assert big.broken == "record_too_large"
     wide = paired()
-    wide.take({"type": "run.credit", "n": stream.WINDOW + 1})
-    wide.take({"type": "run.credit", "n": True})
-    assert wide.credit == 0
+    wide.take({"type": "run.credit", "n": stream.WINDOW})
+    assert (wide.credit, wide.broken) == (stream.WINDOW, None)
+    wide.take({"type": "run.credit", "n": 1})
+    assert (wide.credit, wide.broken) == (stream.WINDOW, "flow")
+    for amount in (0, -1, stream.WINDOW + 1, True, "4", None):
+        other = paired()
+        other.take({"type": "run.credit", "n": amount})
+        assert (other.credit, other.broken) == (0, "flow")
     channel.deliver({"type": "run.data", "placement": "other", "phase": "workspace", "role": "target"})
 
 

@@ -70,6 +70,18 @@ function history(age: string) {
   };
 }
 
+/** The workgroup's links and their figures for an age; `items` are the rows. */
+const linksOf = (t: TaskWorld, age: string, items: readonly unknown[] = []) => ({
+  items,
+  next_cursor: null,
+  total: OPEN[age],
+  counts: { open: OPEN[age], conflict: 0, untold: 0, waiting: 0, stale: OPEN[age] === 0 ? 0 : 1 },
+  // the hub names nobody who has none
+  stale_people: OPEN[age] === 0 ? [] : [{ person_id: t.me.id, count: 1 }],
+  open_people: OPEN[age] === 0 ? [] : [{ person_id: t.me.id, count: OPEN[age] }],
+  open_people_total: OPEN[age] === 0 ? 0 : 1,
+});
+
 /** A setting of one repository, the chart and the figures of the workgroup's links, each answering per age; `items` are
  *  the rows of the workgroup's lists. */
 function scene(t: TaskWorld, items: readonly unknown[] = []) {
@@ -100,16 +112,7 @@ function scene(t: TaskWorld, items: readonly unknown[] = []) {
     next: null,
   }));
   on(`/v1/orgs/${t.org}/pulls/open-history`, history);
-  on(`/v1/workgroups/${t.wg}/pr-links`, (age) => ({
-    items,
-    next_cursor: null,
-    total: OPEN[age],
-    counts: { open: OPEN[age], conflict: 0, untold: 0, waiting: 0, stale: OPEN[age] === 0 ? 0 : 1 },
-    // the hub names nobody who has none
-    stale_people: OPEN[age] === 0 ? [] : [{ person_id: t.me.id, count: 1 }],
-    open_people: OPEN[age] === 0 ? [] : [{ person_id: t.me.id, count: OPEN[age] }],
-    open_people_total: OPEN[age] === 0 ? 0 : 1,
-  }));
+  on(`/v1/workgroups/${t.wg}/pr-links`, (age) => linksOf(t, age, items));
 }
 
 /** The targets of the reads of the page. */
@@ -310,6 +313,44 @@ describe('the age filter on the list pages', () => {
     await waitFor(() => expect(said()).not.toBe(aged));
     expect(said()).not.toBeNull();
     expect(counted()).toBeNull();
+  });
+
+  it.each([
+    ['obligations', 'pulls.empty'],
+    ['people', 'pulls.people.empty'],
+  ])('says an age without a row once when it is chosen again, not after its read as well: %s', async (page, empty) => {
+    const t = await taskWorld();
+    scene(t);
+    switches(t, true);
+    let gate = Promise.resolve();
+    let release: () => void = () => undefined;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, async (_body: unknown, target: string) => {
+      await gate;
+      return linksOf(t, ageIn(target));
+    });
+    const at = `/o/${t.org}/w/${t.wg}/pulls/${page}`;
+    const { router } = mount(t, ROUTES, `${at}?age=7d`);
+    expect(await screen.findByTestId(empty)).toBeInTheDocument();
+    const said = () => screen.getByTestId(`pulls.${page}.changed`).firstElementChild;
+    expect(said()).toBeNull();
+    await act(() => router.navigate(at));
+    await waitFor(() => expect(said()).not.toBeNull());
+    const all = said();
+    const asked = () => reads(t, '/pr-links?').filter((target) => ageIn(target) === '7d').length;
+    const before = asked();
+    // the age is chosen again: what the hub said of it stands while it is read once more
+    gate = new Promise((resolve) => (release = resolve));
+    await act(() => router.navigate(`${at}?age=7d`));
+    await waitFor(() => expect(said()).not.toBe(all));
+    expect(asked()).toBeGreaterThan(before);
+    const once = said();
+    expect(once).not.toBeNull();
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.getByTestId(empty)).toBeInTheDocument();
+    expect(said()).toBe(once);
   });
 });
 

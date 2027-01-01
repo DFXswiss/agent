@@ -15,6 +15,7 @@ that came back without a run holds its own, and the hub keeps nothing else of th
 - `texts`: the text of a file with its entries.
 - `parse`: the rows of a file. A row that has another form, or stands twice, is kept as `unreadable`, never left out; a
   file with another header, or a row without a name the hub can keep, is refused as a whole (`ListUnreadable`).
+- `row_of`, `fields`, `written`: a single line of a file, by the same reader.
 - `write`: the rows of a file into `hub.core_list_row`; a row the file no longer has gets `gone_at` and stays (E-66).
 - `refuse`: a file that was not taken over; the rows of the last one that was stay.
 
@@ -87,6 +88,10 @@ RESULTS = frozenset({"pass", "fail"})
 REFUSALS = frozenset({"unreadable", "too_large"})
 _UNTIL = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 _CORES = re.compile(r"[0-9]{1,6}")
+_ONE_LINE = re.compile(r"[^\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+_WRITTEN = r'(?:"(?:[^"]|"")*"|[^",]*)'
+_FIELDS = re.compile(f"{_WRITTEN}(?:,{_WRITTEN})*")
+_FIELD = re.compile(f"(?:^|,)({_WRITTEN})")
 
 
 class ListUnreadable(ValueError):
@@ -170,6 +175,13 @@ def identity(blob: str | None, tree: str | None, production: str | None = None) 
     return hashlib.sha1(named.encode(), usedforsecurity=False).hexdigest()
 
 
+def refusal(name: str, sha: str) -> str:
+    """What `hub.core_list.refused_sha` keeps of a refused file of the list `name` with the ID `sha`: that ID together
+    with the columns this hub reads. A hub that reads other columns, a later one or the one before after a rollback,
+    knows the mark as none of its own and reads the file once more."""
+    return hashlib.sha1(f"{sha} {','.join(HEADERS[name])}".encode(), usedforsecurity=False).hexdigest()
+
+
 def texts(name: str, text: str, entries: Mapping[str, str], production: str = "") -> str:
     """The text of the file of the list `name` with its entries, by the text of its values of production (module
     docstring)."""
@@ -232,14 +244,53 @@ def _ignored(text: str) -> tuple[datetime | None, bool]:
     return found, found is None
 
 
-def _row(name: str, fields: Sequence[str]) -> Row:
+def _row(name: str, fields: Sequence[str], columns: int) -> Row:
+    """The row of a line below a header of so many `columns`: one with a maximum stands only below a header with it."""
     entry, width = fields[0], len(FORMS[name].header)
-    if len(fields) not in map(len, _columns(name)):
+    if len(fields) not in map(len, _columns(name)) or len(fields) > max(columns, width):
         return Row(entry, UNREADABLE)
     values = fields[1 : width - 1]
     found = _test(entry, values) if name == TESTS else _measurement(entry, values)
     until, wrong = _ignored(fields[width - 1] if len(fields) >= width else "")
     return Row(entry, found.state, found.at, found.duration, found.cores, found.result, until, wrong)
+
+
+def _named(entry: str) -> bool:
+    return storable(entry) and 1 <= len(entry.encode()) <= MAX_ENTRY_BYTES
+
+
+def one_line(text: str) -> bool:
+    """Whether a text is one line and nothing else: not empty, and without any character that ends a line or a record
+    somewhere, or any other control character."""
+    return _ONE_LINE.fullmatch(text) is not None
+
+
+def fields(line: str) -> tuple[str, ...] | None:
+    """The fields of a single line of a list as `parse` reads them, None for a text that is not exactly one line with
+    one readable record. Whoever judges a line reads it by this alone, so nobody sees another row in it than `parse`."""
+    if not one_line(line):
+        return None
+    try:
+        found = list(csv.reader(io.StringIO(line, newline=""), strict=True))
+    except csv.Error:
+        return None
+    return tuple(found[0]) if len(found) == 1 and found[0] else None
+
+
+def written(line: str) -> tuple[str, ...] | None:
+    """The `fields` of a line as they are written there, with their quotes; None as well where the two do not agree."""
+    read = fields(line)
+    if read is None or _FIELDS.fullmatch(line) is None:
+        return None
+    found = tuple(_FIELD.findall(line))
+    plain = tuple(one[1:-1].replace('""', '"') if one.startswith('"') else one for one in found)
+    return found if plain == read else None
+
+
+def row_of(name: str, line: str) -> Row | None:
+    """The row of a single line of the list `name`, None when the hub cannot read it (`fields`)."""
+    found = fields(line)
+    return None if found is None or not _named(found[0]) else _row(name, found, len(HEADERS[name]))
 
 
 def parse(name: str, text: str) -> tuple[Row, ...]:
@@ -248,18 +299,19 @@ def parse(name: str, text: str) -> tuple[Row, ...]:
     count = 0
     try:
         reader = csv.reader(io.StringIO(text, newline=""), strict=True)
-        if tuple(next(reader, ())) not in _columns(name):
+        header = tuple(next(reader, ()))
+        if header not in _columns(name):
             raise ListUnreadable
-        for fields in reader:
-            if not fields:
+        for record in reader:
+            if not record:
                 continue
             count += 1
             if count > MAX_ROWS:
                 raise ListUnreadable("too_large")
-            entry = fields[0]
-            if not storable(entry) or not 1 <= len(entry.encode()) <= MAX_ENTRY_BYTES:
+            entry = record[0]
+            if not _named(entry):
                 raise ListUnreadable
-            found[entry] = Row(entry, UNREADABLE) if entry in found else _row(name, fields)
+            found[entry] = Row(entry, UNREADABLE) if entry in found else _row(name, record, len(header))
     except csv.Error:
         raise ListUnreadable from None
     return tuple(found.values())
@@ -302,7 +354,7 @@ def see(
                 (repo.org_id, repo.id, spec.branch, spec.list, spec.path, sha, seen_at if same else now),
             )
             changed = True
-        if sha is not None and sha not in (blob, refused):
+        if sha is not None and sha != blob and refusal(spec.list, sha) != refused:
             wanted.append(Wanted(spec, sha))
     return changed, tuple(wanted)
 
@@ -391,8 +443,9 @@ def write(connection: Any, repo: Any, wanted: Wanted, rows: Sequence[Row], now: 
 
 
 def refuse(connection: Any, repo: Any, wanted: Wanted, code: str) -> None:
-    """Keep that the file `wanted` was not taken over, and why (`REFUSALS`); its ID is not read again."""
+    """Keep that the file `wanted` was not taken over, and why (`REFUSALS`); a hub that reads the same columns does not
+    read its ID again (`refusal`)."""
     connection.execute(
         "UPDATE hub.core_list SET refused_sha = %s, refused = %s WHERE repo_id = %s AND branch = %s AND list = %s",
-        (wanted.sha, code, repo.id, wanted.spec.branch, wanted.spec.list),
+        (refusal(wanted.spec.list, wanted.sha), code, repo.id, wanted.spec.branch, wanted.spec.list),
     )

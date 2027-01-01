@@ -25,8 +25,14 @@ def pushes(monkeypatch: pytest.MonkeyPatch) -> parts.Pushes:
     return found
 
 
+@pytest.fixture(autouse=True)
+def apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An `audit` item stands apart from events here, as every item does that is none of `FREE_KINDS`."""
+    monkeypatch.setattr(process, "FREE_KINDS", process.FREE_KINDS - {"audit"})
+
+
 def alternating(outbox: Outbox, count: int) -> list[Json]:
-    """`count` items that take a part each: an event and an item that waits for the audit lock, in turn."""
+    """`count` items that take a part each: an event and an item that never shares a part with one, in turn."""
     session = outbox.session()[1]
     return [
         outbox.output(seq, session) if seq % 2 else outbox.audit(seq, "runner.alert", ALERT, target_kind="device")

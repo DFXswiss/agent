@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-fleet.request.json",
   "title": "GET /v1/platform/fleet request",
-  "description": "query parameters: `limit` (1 to 200) at most that many devices, of each at most that many VMs, with `devices_total` and `vms_total`; `part=devices` one page of the devices, `part=vms` one page of the VMs and `part=queue` one page of the starts that wait on `device` for a VM, each with `before` and `limit`; `part=summary` the figures alone; `part=overview` the figures with the first `limit` devices and the first `limit` devices that central work starts wait for; `part=device` the one `device` with the first `limit` VMs of each group. The devices come by ID descending without `sort`, the VMs by kind and then ID. `devices` takes `device`, `presence`, `kind`, `attention`, `sort`, `dir` (with `sort`) and `q`, `vms` takes `device`, `group`, `state` and `q`, `queue` takes `device` (required) and `kind`, `overview` takes `state`, `kind`, `sort` and `dir`, `device` takes `device` (required) and `state`; neither of these two has a `before`; `orgs` takes `device` (required) (LISTS-ADMIN)",
+  "description": "query parameters: `limit` (1 to 200) at most that many devices, of each at most that many VMs, with `devices_total` and `vms_total`; `part=devices` one page of the devices, `part=vms` one page of the VMs and `part=queue` one page of the starts that wait on `device` for a VM, each with `before` and `limit`; `part=summary` the figures alone; `part=overview` the figures with the first `limit` devices and the first `limit` devices that central work starts wait for; `part=device` the one `device` with the first `limit` VMs of each group. The devices come by ID descending without `sort`, the VMs by kind and then ID. `devices` takes `device`, `presence`, `kind`, `attention`, `sort`, `dir` (with `sort`) and `q`, `vms` takes `device`, `group`, `state`, `sort`, `dir` (with `sort`) and `q`, `queue` takes `device` (required) and `kind`, `overview` takes `state`, `kind`, `sort` and `dir`, `device` takes `device` (required) and `state`; neither of these two has a `before`; `orgs` takes `device` (required) and `sort` (LISTS-ADMIN)",
   "type": "object",
   "properties": {
     "part": {
@@ -56,6 +56,7 @@
       "type": "string",
       "enum": [
         "name",
+        "kind",
         "state",
         "status",
         "load",
@@ -63,9 +64,11 @@
         "cpu",
         "disk_use",
         "active",
-        "vms"
+        "vms",
+        "newest",
+        "oldest"
       ],
-      "description": "the order of the devices, ascending without `dir`; `name` is the host name or else the hardware name, since a label is sealed; `status` is the one state of the device in its precedence (offline, paused, restricted, online) and `load` its one load figure; a device without the figure comes first"
+      "description": "the order of the devices, ascending without `dir`; `name` is the host name or else the hardware name, since a label is sealed; `status` is the one state of the device in its precedence (offline, paused, restricted, online) and `load` its one load figure; a device without the figure comes first; with `part=vms` only `kind`, the order as without `sort` and without a direction, and `memory`, the share of its memory a VM has in use, one without the figure last in both directions; with `part=orgs` only `newest` and `oldest`, the organization created last or first in front, `oldest` as without `sort` (LISTS-VIEWS-DEVICES)"
     },
     "dir": {
       "type": "string",

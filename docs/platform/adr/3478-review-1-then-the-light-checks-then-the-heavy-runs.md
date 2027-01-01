@@ -48,7 +48,7 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
    - the head only takes the base branch in, also with a conflict in nothing but Markdown and CSV files ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md));
    - its own commits since the reviewed head change nothing but CSV files (point 6);
    - it changes only screenshot baselines that a visual review approved ([ADR-1525](1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md));
-   - the hub recorded the carry in the working mode `coordinator` ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)).
+   - the hub recorded the carry in the working mode `coordinator` ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)), since 2026-12-31 only while the review comments decide.
 6. A commit that only enters rows is the second of these cases, in the owner's words: «messzeilen sind csv dateien, csv datein zählen nicht als änderung. auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
    Its head needs the light checks again, the reviews are carried; the heavy runs do not run again for it.
 7. The three kinds of pull request whose light checks start without a Review 1 stay as they are: a release pull request a bot opened, that of a measuring run ([ADR-2852](2852-the-hub-measures-develop-every-night.md)) and one no task leads (ADR-1921).
@@ -115,7 +115,7 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
      A shorter time hidden does not stop these minutes, so the job may have been listed for less than 15 minutes when the session is replaced.
      While the job is hidden, the state names the read reason of the facts, as in the step `checks`.
      Facts that stay stale for `CHECKS_WAIT` (6 hours) end the wait as in that step: the hub withdraws the job and gives the job `ask`.
-     That holds for the head of a fork too: its light checks ran before the job came, so its wait without a limit ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum on forks) is over.
+     That holds for the head of a fork too: its light checks ran before the job came, so its own wait for their first run ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum on forks) is over.
      A hidden job holds back no job `hand_back` of another pull request of the task.
      Once the light checks are green again and the rows still open, it comes again in the same round.
      The hub looks for no earlier heavy work when it offers the job again: the report names only the runs whose row is not in the branch yet, and the text of the job tells the session to start none of them that already runs.
@@ -126,7 +126,7 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
 10. Review 2 waits for the light checks in the working mode `coordinator` too ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
     After a clean Review 1 the hub orders no Review 2 while the light checks are queued, run, have not started or cannot be read, at most `CHECKS_WAIT`; a red one gives the fix first.
     A gate that holds the head until those checks are green says so already while they run, so the facts name a running check of their own (`checks_running`), and only a head without one counts as held.
-    Three heads do not wait, because nothing would end the wait: that of a fork whose light checks nobody started, one whose checks are held without a red or running one, and, by review comments, a draft whose label `ci` comes only with the job of Review 2.
+    Three heads do not wait, because nothing would end the wait: that of a fork of which at least one required light workflow still has no run, one whose checks are held without a red or running one, and, by review comments, a draft whose label `ci` comes only with the job of Review 2.
 11. The light checks of a push to `develop`, `staging` and `main` read the rows as before.
     No Review 1 and no heavy run of a pull request waits for them.
     The amendment on open runs below changes nothing here: on such a push the lists are judged whole, so a run without a renewed row, also one still open, is red there.

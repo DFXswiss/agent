@@ -7,9 +7,9 @@ Four scenes, each the worst of one part of the read: `loose` - no session has a 
 deleted, so the open sessions of each of them are entries and the read asks for each VM - and `unlisted` - the
 device of the `VMS` VMs left the org, so the VMs are the entries, and the `CARRYING` newest of them carry every open
 session, so the read of the sessions on a page's VMs finds thousands and cuts them.
-Measured are the first page of 10 rows, the first page of 200 rows and the 200 rows after the first page of 10, the
-first request of each included. The statement budget of the test run fails the test on any statement over 100 ms as
-well."""
+Measured are, newest and oldest first, the first page of 10 rows, the first page of 200 rows and the 200 rows after the
+first page of 10, the first request of each included. The statement budget of the test run fails the test on any
+statement over 100 ms as well."""
 
 from __future__ import annotations
 
@@ -78,27 +78,32 @@ def test_a_page_of_the_unassigned_entries_answers_every_request_within_100_ms(
     lines: list[str] = []
     totals: set[int] = set()
     over = 0
-    after: str | None = None
-    for limit, follows in ((10, False), (200, False), (200, True)):
+    cursors: dict[str, str] = {}
+    pages = ((10, False), (200, False), (200, True))
+    for order, limit, follows in (
+        *(("newest", *page) for page in pages),
+        *(("oldest", *page) for page in pages),
+    ):
         start = len(hub_time.seconds)
         for _ in range(TRIES):
             params = {"org": desk.org, "part": "unassigned", "limit": str(limit)}
+            if order == "oldest":
+                params["sort"] = order
             if follows:
-                assert after is not None
-                params["before"] = after
+                params["before"] = cursors[order]
             response = browser.get(ROUTE, params=params)
             assert response.status_code == 200, response.text
         body = response.json()
         totals.add(body["total"])
-        after = after or body["next_before"]  # the cursor of the first page of 10 rows, which no scene ends with
-        if scene == "unlisted":
+        cursors.setdefault(order, body["next_before"])  # of the first page of 10 rows, which no scene ends with
+        if scene == "unlisted" and order == "newest":
             # a page of VMs alone, whose sessions are more than it names (`read.CHILDREN_MAX`)
             assert (len(body["vms"]), len(body["sessions"]), body["truncated"]) == (limit, read.CHILDREN_MAX, True)
         found = hub_time.seconds[start:]
         over += sum(value > BOUND for value in found)
         lines.append(
-            f"unassigned {scene} limit {limit} follows {follows}: {len(body['vms'])} VMs, {len(body['sessions'])}"
-            f" sessions, {len(body['workvms'])} work VMs, largest {max(found) * 1000:.1f} ms;"
+            f"unassigned {scene} {order} limit {limit} follows {follows}: {len(body['vms'])} VMs,"
+            f" {len(body['sessions'])} sessions, {len(body['workvms'])} work VMs, largest {max(found) * 1000:.1f} ms;"
             f" every request ms {[round(value * 1000, 1) for value in found]}"
         )
     print("\n".join(lines))

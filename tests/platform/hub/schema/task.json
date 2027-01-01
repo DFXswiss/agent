@@ -45,7 +45,8 @@
     ["spent_seconds", "integer"],
     ["count_xid", "bigint"],
     ["open_todos", "integer"],
-    ["opener_id", "uuid"]
+    ["opener_id", "uuid"],
+    ["agent_program", "text"]
   ],
   "unique": [
     "org_id, number"
@@ -82,7 +83,8 @@
   "defaults": [
     ["status", "'inProgress'::text"],
     ["urgency", "'normal'::text"],
-    ["open_todos", "0"]
+    ["open_todos", "0"],
+    ["agent_program", "'claude-code'::text"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
@@ -127,7 +129,9 @@
       "the time spent, the sum of the live work logs kept by the trigger `work_log_spent` (ADR-1191, migration",
       "20261222131500_task_spent_seconds)",
       "the transaction that last changed state, status or urgency (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
-      "the person or agent who opened the task, written with it (ADR-1010 section 3, migration 20261226141110_task_opener)"
+      "the person or agent who opened the task, written with it (ADR-1010 section 3, migration 20261226141110_task_opener)",
+      "the agent program the task runs, kept by the default and the trigger `task_combination_program` (KONZEPT E-101,",
+      "migration 20261231053644_task_agent_program)"
     ],
     "unique": [
       "KOR-52"
@@ -162,7 +166,9 @@
       "KOR-77, migration 0044 (ADR-107)"
     ],
     "defaults": [
-      "KOR-77: the previous hub code inserts agent tasks"
+      "KOR-77: the previous hub code inserts agent tasks",
+      "agent_program: the first program, which a task without a combination runs, also for an insert of the previous hub",
+      "code (migration 20261231053644_task_agent_program)"
     ],
     "triggers": [
       "the numbering of tasks and subagents before an insert (KOR-52, migration 0037; 4 = insert)",

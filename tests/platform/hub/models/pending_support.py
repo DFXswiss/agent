@@ -32,13 +32,15 @@ def drained(keys: Keys) -> list[str]:
 
 def left(keys: Keys, write: Write) -> list[str]:
     """`write` the open rows in a transaction of their own, as a route does, and decide them (`drained`); the sessions
-    decided. A write that left a row records the signal of the worker once, else nothing."""
+    decided. A write that left a row records the signal of its lane once, else nothing."""
     effects = Effects()
     with keys.hub.pool.connection() as connection, connection.transaction():
         before = open_count(keys)
         write(connection, effects)
         written = connection.execute("SELECT count(*) FROM hub.access_pending WHERE decided_at IS NULL").fetchone()
-    assert effects.signals == ([(pending.SIGNAL, {})] if written != (before,) else [])
+        newest = connection.execute("SELECT trigger FROM hub.access_pending ORDER BY pos DESC LIMIT 1").fetchone()
+    name = pending.CHILD_SIGNAL if newest == (access.CHILD,) else pending.SIGNAL
+    assert effects.signals == ([(name, {})] if written != (before,) else [])
     return drained(keys)
 
 

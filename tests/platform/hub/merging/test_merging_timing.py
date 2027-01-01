@@ -331,8 +331,8 @@ VALUES (%(expired)s, %(org)s, %(wg)s, 'dfxswiss/agent', 502, 'b-expired', repeat
   %(now)s, %(now)s);
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at, merge_sha)
-SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true, "heavy_rows_v2": "success"}}'::jsonb, true,
-  %(now)s, %(now)s,
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base,
+  '{{"open": true, "heavy_rows_v2": "success", "rules_files": "none"}}'::jsonb, true, %(now)s, %(now)s,
   md5(p.number::text) || repeat('0', 8)
   FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.org_id = %(org)s
   AND r.full_name = 'dfxswiss/agent';
@@ -492,6 +492,8 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         "requests._GIVES_WAY": (requests._GIVES_WAY, (MEASURED_REQUEST,)),
         "requests._REFUSED_NOW": (requests._REFUSED_NOW, ("act_refused", "act_refused", now, now, MEASURED_REQUEST)),
         "requests._HIDES": (requests._HIDES, (now, MEASURED_REQUEST)),
+        # after each claimed request and each cancel (`requests.note_ended`)
+        "requests._ENDED_PULL": (requests._ENDED_PULL, (MEASURED_REQUEST,)),
         "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
         # the same read with the review columns, while the switch `records_decide` is on
         "mergepolicy.engine._ROW_RECORDED": (merge_engine._ROW_RECORDED, (MEASURED_REQUEST,)),

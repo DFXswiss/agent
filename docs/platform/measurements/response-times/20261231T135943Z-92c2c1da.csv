@@ -1,0 +1,15 @@
+92c2c1da,2026-12-31T13:56:24.362Z,3.5,,DELETE /v1/me/credentials/{kind}
+92c2c1da,2026-12-31T13:54:07.901Z,2.3,,GET /v1/me
+92c2c1da,2026-12-31T13:55:34.902Z,3.4,,GET /v1/me/attention/summary
+92c2c1da,2026-12-31T13:55:57.303Z,1.4,,GET /v1/me/credentials
+92c2c1da,2026-12-31T13:56:55.058Z,1.2,,GET /v1/me/credentials/{kind}
+92c2c1da,2026-12-31T13:57:13.220Z,2.0,,GET /v1/me/devices
+92c2c1da,2026-12-31T13:57:44.829Z,7.6,,GET /v1/me/github-identities
+92c2c1da,2026-12-31T13:36:15.465Z,1.6,,GET /v1/workgroups/{wg}/deploy-targets
+92c2c1da,2026-12-31T13:56:03.114Z,9.5,,POST /v1/me/credentials/rotate
+92c2c1da,2026-12-31T13:57:54.940Z,14.0,,POST /v1/me/pr-involvement
+92c2c1da,2026-12-31T13:53:56.470Z,10.1,,PUT /v1/mailboxes/{id}
+92c2c1da,2026-12-31T13:57:01.797Z,12.9,,PUT /v1/me/credentials/{kind}
+92c2c1da,2026-12-31T13:57:33.363Z,2.0,,PUT /v1/me/github-account
+92c2c1da,2026-12-31T13:57:49.823Z,4.0,,PUT /v1/me/model-credentials/{kind}
+92c2c1da,2026-12-31T13:58:56.229Z,12.7,,PUT /v1/me/settings

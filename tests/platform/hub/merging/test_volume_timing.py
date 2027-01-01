@@ -3,7 +3,10 @@ work had no bound stay below 100 ms on every call at a volume far above producti
 
 - 1,000 requests of ONE pull request (499 `merged` at other heads and at the head asked for, 500 `refused`, one live):
   the record of the merge at a head (`requests._MERGED_AT`, partial index `merge_request_merged_head`), the lock of the
-  live request (`requests._LIVE_LOCK`) and the queued request the facts prove (`requests._PROVEN_WAITING`);
+  live request (`requests._LIVE_LOCK`) and the queued request the facts prove (`requests._PROVEN_WAITING`); and, with
+  `TEXTS` + 1 release texts ordered with each of the 499 records, the texts of every record of the merge at a head
+  (`approvals._HOLDING`, Review 2 of #4614) and the same read of the trigger `release_request_one_rollout` (migration
+  `20261231094851_release_request_one_rollout_every_record`) in the write of a text that refers to the merge;
 - 50,000 queued requests with an attempt and without a proof: the executor's window (`executor._TRIED_AFTER`, partial
   index `merge_request_tried` in its order, no sort) at the start and in the middle, and the proof of one window
   (`executor._TRIED_PROVEN`, `TRIED_WINDOW` IDs);
@@ -14,8 +17,9 @@ work had no bound stay below 100 ms on every call at a volume far above producti
 
 The cost of the gesture migration (`20261230080000_release_gesture`) is printed, not bounded: its parse of 10,000 stored
 signatures (`hub.release_gesture_r`) in one statement, which is how long it holds the approval tables
-(`SHARE ROW EXCLUSIVE` of its triggers) at that many rows. Each of `CALLS` calls of every statement stays below 100 ms
-(ADR-1191 section 1); the 99th percentile and the median are printed only as an aid."""
+(`SHARE ROW EXCLUSIVE` of its triggers) at that many rows. The first execution of every statement, before any plan or
+repeated call, and each of the `CALLS` calls after it stay below 100 ms (ADR-1191 section 1); the 99th percentile and
+the median are printed only as an aid."""
 
 from __future__ import annotations
 
@@ -48,6 +52,10 @@ FINGERPRINT = "SHA256:" + "A" * 43
 USUAL = "SHA256:" + "B" * 42 + "1"
 """A key with 100 stored approvals, all of them read by the database (`PARSED` of 500 keys): the usual case."""
 HEAD = "a" * 40
+TEXTS = 20
+"""The release texts that refer to each `merged` record of the pull request, beside its owner: all expired."""
+OPEN_TEXT = UUID("01a2c47a-0000-7000-8000-00000000b002")
+"""An open release text of the pull request, whose write to refer to the merge the trigger judges."""
 _COLUMNS = (
     "id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id, policy_version,"
     " idempotency_key, state"
@@ -73,8 +81,24 @@ SELECT %(fingerprint)s, sha256(convert_to('unparsed ' || n, 'UTF8')), gen_random
   false FROM generate_series(1, {UNPARSED}) n;
 INSERT INTO hub.release_gesture (fingerprint, gesture, approval_id, org_id, wg_id, at)
 SELECT 'SHA256:' || lpad(to_hex(n %% 500), 43, 'B'), sha256(convert_to('parsed ' || n, 'UTF8')), gen_random_uuid(),
-  %(org)s, %(org)s, %(now)s FROM generate_series(1, {PARSED}) n
+  %(org)s, %(org)s, %(now)s FROM generate_series(1, {PARSED}) n;
+INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,
+  proposal_sig, issued, not_after, state, merge_request_id, merge_owner, created_by, created_at, updated_at)
+SELECT gen_random_uuid(), encode(sha256(convert_to(m.id || ' ' || k, 'UTF8')), 'hex'), %(org)s, %(org)s, 7,
+  repeat('b', 40), m.head_sha, repeat('d', 40), %(org)s, row_number() OVER (), 'text', 'sig', %(now)s,
+  %(now)s - interval '1 hour', 'ordered', m.id, k = 0, %(org)s, %(now)s, %(now)s
+  FROM hub.merge_request m CROSS JOIN generate_series(0, {TEXTS}) k
+  WHERE m.repo = 'dfxswiss/onepull' AND m.state = 'merged';
+INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,
+  proposal_sig, issued, not_after, state, created_by, created_at, updated_at)
+VALUES (%(open)s, repeat('e', 64), %(org)s, %(org)s, 7, repeat('b', 40), %(head)s, repeat('d', 40), %(org)s, 1,
+  'text', 'sig', %(now)s, %(now)s + interval '1 hour', 'open', %(org)s, %(now)s, %(now)s)
 """
+REFERS = (
+    "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %(merge)s, merge_owner = false,"
+    " updated_at = %(now)s WHERE id = %(open)s RETURNING id"
+)
+"""The write of a text that refers to the merge, which the trigger `release_request_one_rollout` judges."""
 
 
 def _string(data: bytes) -> bytes:
@@ -91,10 +115,15 @@ def _signed() -> str:
     return sshsig.armor(blob)
 
 
-def _measured(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]]) -> dict[str, list[float]]:
+def _measured(
+    writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]], first: dict[str, list[float]]
+) -> dict[str, list[float]]:
+    """Each statement's `CALLS` calls after its first execution (`_found`), with that first one in front: the printed
+    maximum, 99th percentile and median and the bound all count it (follow-up of #4837, point 5; before, the bound
+    counted it and the printed maximum did not)."""
     measured: dict[str, list[float]] = {}
     for name, (sql, params) in statements.items():
-        durations = []
+        durations = list(first[name])
         for _ in range(CALLS):
             with writer.transaction(force_rollback=True):
                 started = time.perf_counter()
@@ -105,21 +134,85 @@ def _measured(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, 
     return measured
 
 
+def _found(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]]) -> dict[str, list[float]]:
+    """What each statement finds at the volume, and the time of its first execution with its fetch - before any plan
+    or repeated call warmed it, so a slow first plan or first call of the trigger counts against the bound as every
+    later call does (follow-up of #4614 and #4730, point 4)."""
+    first: dict[str, list[float]] = {}
+
+    def timed(name: str) -> list[Any]:
+        started = time.perf_counter()
+        rows = writer.execute(*statements[name]).fetchall()
+        first[name] = [time.perf_counter() - started]
+        return rows
+
+    with writer.transaction(force_rollback=True):
+        found = timed("requests._MERGED_AT (1,000 requests of one pull)")
+        assert [(row[6], row[14]) for row in found] == [(HEAD, "merged")]
+        texts = timed("approvals._HOLDING (every record of a head, 10,479 texts)")
+        merged_at_head = 499 // 50  # the records of the head asked for, each with its owner and `TEXTS` referrers
+        assert sorted(owned for owned, _until in texts) == [False] * (merged_at_head * (TEXTS + 1) - 1) + [True]
+        refers = timed("trigger release_request_one_rollout (the same texts)")
+        assert refers == [(OPEN_TEXT,)]  # every text expired: the trigger lets it pass
+        timed("requests._LIVE_LOCK (1,000 requests of one pull)")
+        timed("requests._PROVEN_WAITING (1,000 requests of one pull)")
+        timed("executor._TRIED_AFTER (start of 50,000 tried)")
+        assert len(timed("executor._TRIED_AFTER (middle of 50,000 tried)")) == 200
+        assert timed("executor._TRIED_PROVEN (a window of 50,000 tried)") == []
+        unread = timed("approvals._UNPARSED (10,000 unread of one key)")
+        assert len(unread) == approvals.UNPARSED_BOUND + 1
+        assert timed("approvals._UNPARSED (a key without unread, 60,000 stored)") == []
+    assert set(first) == set(statements)
+    for name, (took,) in first.items():
+        print("ms first", name, round(took * 1000, 1))
+    return first
+
+
+WHOLE = ("merge_request", "release_gesture", "release_request")
+"""The tables no measured statement reads whole."""
+
+
+def _planned(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]]) -> None:
+    """Each statement reads by its index, never a whole table of `WHOLE`."""
+    for name, (sql, params) in statements.items():
+        nodes = _plan(writer, sql, params)
+        print("plan", name, sorted({str(node.get("Index Name")) for node in nodes if node.get("Index Name")}))
+        if name == "approvals._UNPARSED (10,000 unread of one key)":
+            continue  # every row qualifies, so any read stops after the bound (`LIMIT`): the time below bounds it
+        scans = [node for node in nodes if node["Node Type"] == "Seq Scan"]
+        assert [node for node in scans if node.get("Relation Name") in WHOLE] == [], (name, nodes)
+        if name.startswith("executor._TRIED_AFTER"):  # the index gives the order: the read stops after the window
+            assert "merge_request_tried" in {node.get("Index Name") for node in nodes}, (name, nodes)
+            assert [node for node in nodes if node["Node Type"] == "Sort"] == [], (name, nodes)
+        if name.startswith("approvals._HOLDING"):  # the records of the head, then the texts of each by their index
+            used = {node.get("Index Name") for node in nodes}
+            assert {"merge_request_merged_head", "release_request_merge", "release_request_refers"} <= used, nodes
+        if name.startswith("approvals._UNPARSED"):  # the key's rows alone, by an index that begins with the key
+            gesture = {str(node.get("Index Name")) for node in nodes if node.get("Index Name")}
+            gesture = {index for index in gesture if index.startswith("release_gesture")}
+            assert gesture, (name, nodes)
+            assert gesture <= {"release_gesture_unparsed", "release_gesture_pkey"}, (name, nodes)
+
+
 @pytest.mark.timing
 def test_the_statements_without_a_bound_stay_below_100_ms_at_volume(
     owner: psycopg.Connection[Any], writer: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     for statement in VOLUME.split(";"):
-        owner.execute(statement, {"org": ORG, "now": NOW, "head": HEAD, "fingerprint": FINGERPRINT})
-    quiet(migrated_db, "hub.merge_request", "hub.release_gesture")
+        owner.execute(statement, {"org": ORG, "now": NOW, "head": HEAD, "fingerprint": FINGERPRINT, "open": OPEN_TEXT})
+    quiet(migrated_db, "hub.merge_request", "hub.release_gesture", "hub.release_request")
     tried = owner.execute(
         "SELECT id, created_at FROM hub.merge_request WHERE repo = 'dfxswiss/tried' ORDER BY created_at, id"
     ).fetchall()
     middle = tried[TRIED // 2]
     window = [row[0] for row in tried[: executor.TRIED_WINDOW]]
     pull = (ORG, "dfxswiss/onepull", 7)
+    [record] = owner.execute(requests._MERGED_AT, (*pull, HEAD)).fetchall()
+    holding = {"merge": record[0], "release": OPEN_TEXT}
     statements: dict[str, tuple[str, Any]] = {
         "requests._MERGED_AT (1,000 requests of one pull)": (requests._MERGED_AT, (*pull, HEAD)),
+        "approvals._HOLDING (every record of a head, 10,479 texts)": (approvals._HOLDING, holding),
+        "trigger release_request_one_rollout (the same texts)": (REFERS, {**holding, "now": NOW, "open": OPEN_TEXT}),
         "requests._LIVE_LOCK (1,000 requests of one pull)": (requests._LIVE_LOCK, pull),
         "requests._PROVEN_WAITING (1,000 requests of one pull)": (requests._PROVEN_WAITING, pull),
         "executor._TRIED_AFTER (start of 50,000 tried)": (
@@ -143,32 +236,10 @@ def test_the_statements_without_a_bound_stay_below_100_ms_at_volume(
             (USUAL, approvals.UNPARSED_BOUND + 1),
         ),
     }
-    with writer.transaction(force_rollback=True):  # what each finds
-        found = writer.execute(*statements["requests._MERGED_AT (1,000 requests of one pull)"]).fetchall()
-        assert [(row[6], row[14]) for row in found] == [(HEAD, "merged")]
-        assert len(writer.execute(*statements["executor._TRIED_AFTER (middle of 50,000 tried)"]).fetchall()) == 200
-        assert writer.execute(*statements["executor._TRIED_PROVEN (a window of 50,000 tried)"]).fetchall() == []
-        unread = writer.execute(*statements["approvals._UNPARSED (10,000 unread of one key)"]).fetchall()
-        assert len(unread) == approvals.UNPARSED_BOUND + 1
-        usual = statements["approvals._UNPARSED (a key without unread, 60,000 stored)"]
-        assert writer.execute(*usual).fetchall() == []
-    for name, (sql, params) in statements.items():
-        nodes = _plan(writer, sql, params)
-        print("plan", name, sorted({str(node.get("Index Name")) for node in nodes if node.get("Index Name")}))
-        if name == "approvals._UNPARSED (10,000 unread of one key)":
-            continue  # every row qualifies, so any read stops after the bound (`LIMIT`): the time below bounds it
-        scans = [node for node in nodes if node["Node Type"] == "Seq Scan"]
-        whole = [node for node in scans if node.get("Relation Name") in ("merge_request", "release_gesture")]
-        assert whole == [], (name, nodes)
-        if name.startswith("executor._TRIED_AFTER"):  # the index gives the order: the read stops after the window
-            assert "merge_request_tried" in {node.get("Index Name") for node in nodes}, (name, nodes)
-            assert [node for node in nodes if node["Node Type"] == "Sort"] == [], (name, nodes)
-        if name.startswith("approvals._UNPARSED"):  # the key's rows alone, by an index that begins with the key
-            gesture = {str(node.get("Index Name")) for node in nodes if node.get("Index Name")}
-            gesture = {index for index in gesture if index.startswith("release_gesture")}
-            assert gesture, (name, nodes)
-            assert gesture <= {"release_gesture_unparsed", "release_gesture_pkey"}, (name, nodes)
-    measured = _measured(writer, statements)
+    first = _found(writer, statements)
+    _planned(writer, statements)
+    measured = _measured(writer, statements, first)
+    assert all(measured[name][0] == first[name][0] for name in statements)  # the first execution counts in each
     durations = []
     for _ in range(CALLS):  # the whole check of an approval, its parse of the stored texts included
         with writer.transaction(force_rollback=True):

@@ -6,19 +6,21 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
-from agent_hub.automerge import holds, hubfacts, ignores, review_columns
+from agent_hub.automerge import holds, hubfacts, ignores, review_columns, unchanged
 from agent_hub.automerge.rules import checks, draft_hold
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
 from agent_hub.prflow import facts, jobs, live, plan, start, store
+from agent_hub.prflow.events import View
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
@@ -63,6 +65,30 @@ def test_light_follows_the_gate_s_facts_not_every_check() -> None:
     # only the verdict on A38 is red: no light check failed, so nothing is re-run
     assert facts.assessment_of(replace(CLASSED, checks="failure", red_checks=False), NOW).light == "pending"
     assert facts.assessment_of(replace(CLASSED, checks="none"), NOW).light == "pending"
+
+
+@pytest.mark.parametrize(
+    ("triage", "planned", "named"),
+    [
+        ({"rerun": [[50, 1], [51, 2]], "going": False}, ["ci_rerun"], (50, 51)),
+        ({"rerun": [], "going": False}, ["fix_checks"], ()),  # cancelled by a person, a gate, or not all read
+        ({"rerun": [], "going": True}, [], ()),  # neither before the red run ended
+        (None, ["fix_checks"], ()),  # facts without a triage prove nothing
+        ({"rerun": [[50, 1], ["51", 1]], "going": False}, ["fix_checks"], ()),  # nor does one out of form
+        ({"rerun": [[50, 1], []], "going": False}, ["fix_checks"], ()),
+    ],
+)
+def test_only_a_run_the_triage_names_is_re_run(triage: object, planned: list[str], named: tuple[int, ...]) -> None:
+    """Red before: every red run counted as one the hub may re-run, also one a person had cancelled."""
+    red = replace(CLASSED, checks="failure", red_checks=True, draft=True)
+    kept = {checks.ROWS: "success", **({} if triage is None else {"triage": triage})}
+    found = facts.assessment_of(red, NOW, kept)
+    view = View("o/r", 7, HEAD, "develop", "feature", "open", draft=True, fork=False, labels=(), at=NOW)
+    chain = Chain.of(("develop", "staging", "main"))
+    intents = plan.plan(view, found, chain, plan.Done(), now=NOW, budget=10).intents
+    assert [intent.kind for intent in intents if intent.kind in ("ci_rerun", "fix_checks")] == planned
+    # the same right before the write, which names these runs alone
+    assert (live.RECHECK["ci_rerun"](found), found.light_reruns) == (bool(named), named)
 
 
 @pytest.mark.parametrize(
@@ -251,6 +277,48 @@ def test_the_assessor_reads_fresh_facts_of_exactly_the_head(owner: psycopg.Conne
     found = facts.FactsAssessor().assess(owner, pull)
     assert found is not None
     assert (found.head_sha, found.merge_allowed) == (HEAD, True)
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_the_facts_of_a_quiet_head_prove_more_with_every_build_and_renewal(
+    owner: psycopg.Connection[Any], records: bool
+) -> None:
+    """The row of the pull request does not change, so its time stands still; what the build proves counts and, after a
+    renewal, what the mirror proves by then, however much later the build was taken: a walk of the ledger over several
+    passes leaves any distance between them. A renewal the mirror proves nothing newer for adds nothing, and facts that
+    name no such time prove nothing. Red before: a fixed time before the build, longer or shorter than the walk."""
+    pull, minute = _seed(owner, built_ago=timedelta(minutes=1)), timedelta(minutes=1)
+    row = owner.execute(
+        "SELECT now(), GREATEST(read_at, changed_at) FROM hub.core_pull WHERE repo_id = %s", (pull.repo_id,)
+    ).fetchone()
+    assert row is not None
+    at, read = row
+    due = hubfacts.Due(pull.repo_id, 7, pull.full_name, read)
+    built = hubfacts.Built(HEAD, "develop", _kept_facts(), hubfacts.Checked(read=True))
+
+    def proven() -> datetime | None:
+        found = facts.FactsAssessor(records=records).assess(owner, pull)
+        assert found is not None
+        return found.proven_at
+
+    assert proven() is None  # facts a hub from before the column kept
+    for later, proof in ((timedelta(), at - 30 * minute), (5 * minute, at - 4 * minute)):
+        assert hubfacts.keep(owner, ORG, due, at + later, built=built, failure=None, proven_at=proof)
+        assert proven() == proof
+    stood: Any = None
+    taken = at + 5 * minute
+    seen = unchanged.Seen("", "", HEAD, None, None, True, (), "develop", stood, taken, taken, finished=False)
+    for mirror, kept, proof in (
+        (at - 5 * minute, taken, at - 4 * minute),
+        (at + minute, taken, at + minute),
+        (at + 7 * minute, at + 7 * minute, at + 7 * minute),
+    ):
+        done = unchanged.renew(
+            owner, (pull.repo_id, 7), seen, at + 9 * minute, read, proven_at=mirror, aged_s=hubfacts.REBUILD_S
+        )
+        assert (done, proven()) == (kept, proof)
+    assert hubfacts.keep(owner, ORG, due, at + 10 * minute, built=built, failure=None)
+    assert proven() is None
 
 
 @pytest.mark.parametrize("records", [False, True])
@@ -548,14 +616,26 @@ def _record_only(owner: psycopg.Connection[Any]) -> tuple[store.Pull, store.Pull
 
 def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
-    switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
+    switch, but for the columns both statements got since (`last`); only with it on the same statement with the review
+    columns (`review_columns.COLUMNS`, `NAMED`)."""
+    asked: list[str] = []
+
+    def execute(statement: str, _values: object) -> Any:
+        asked.append(statement)
+        return SimpleNamespace(fetchone=lambda: None)
+
+    connection = SimpleNamespace(execute=execute)
+    for records in (False, True):
+        assert facts.FactsAssessor(records=records).read(connection, UUID(int=1), 7, "develop") is None
+    assert asked == [facts._FACTS, facts._FACTS_RECORDED]
     columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
     assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
-    unchanged = f", {coordinator.UNCHANGED}, r.full_name"  # the repository's name last (`facts._REPO`)
-    assert columns.endswith(unchanged)
-    columns = columns.removesuffix(unchanged) + ", " + review_columns.COLUMNS
+    # the time of the proof and the repository's name last, read from the end of both (`facts._PROVEN`, `facts._REPO`)
+    last = f", {coordinator.UNCHANGED}, f.proven_at, r.full_name"
+    assert columns.endswith(last)
+    columns = columns.removesuffix(last) + ", " + review_columns.COLUMNS
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
-    assert columns + scope + unchanged + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
+    assert columns + scope + last + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.replace(holds.FACTS, "").split(" FROM ", 1)[0]
     assert (
@@ -1032,8 +1112,14 @@ def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owne
     assert limited() == (41, 42)
     assert limited({}) == ()  # a build that names none
     assert limited({"check_details": {"time_limit": [41]}}) == ()  # another red run beside it
+    # a runner or GitHub ended one of them, the time limit the other one (`check_details.runner`)
+    helpers = {"helpers": ["cancel older runs"]}
+    assert limited({"check_details": {**helpers, "time_limit": [41], "runner": [42]}}) == (41, 42)
+    assert limited({"check_details": {**helpers, "runner": [41, 42]}}) == (41, 42)
+    assert limited({"check_details": {**helpers, "runner": [42]}}) == ()
     _red_check(owner, pull, "types", 45)
     assert limited() == ()
+    assert limited({"check_details": {"runner": [41, 42]}}) == ()
 
 
 def _led(owner: psycopg.Connection[Any], repo_id: UUID, number: int) -> None:
@@ -1055,13 +1141,15 @@ def _led(owner: psycopg.Connection[Any], repo_id: UUID, number: int) -> None:
     )
 
 
-def test_the_passes_start_a_timed_out_light_run_once_more_and_then_order_the_fix(
-    owner: psycopg.Connection[Any],
+@pytest.mark.parametrize("ended", ["time_limit", "runner"])
+def test_the_passes_start_a_light_run_a_limit_or_a_runner_ended_once_more_and_then_order_the_fix(
+    owner: psycopg.Connection[Any], ended: str
 ) -> None:
     """End to end on `jobs.decide` while the hub leads: one marked `ci_recover` with the reason `time_limit`, live;
-    nothing while it is waited for, no `ci_lost`, and the fix job once it had its time."""
+    nothing while it is waited for, no `ci_lost`, and the fix job once it had its time. Red before for `runner`: the
+    fix job at once, for a check the change did not break."""
     _comment_only, record_only = _record_only(owner)
-    details = {"not_started": [], "helpers": [], "time_limit": [41]}
+    details = {"not_started": [], "helpers": [], "time_limit": [], ended: [41]}
     _facts_set(owner, [record_only.repo_id], {"checks": "failure", "red_checks": True, "check_details": details})
     _red_check(owner, record_only, "unit", 41)
     # the check's row is a change of the pull request: the facts are those of a build after it

@@ -246,10 +246,13 @@ async def deliver(
     again: bool = False,
     retry: bool = False,
     registered: Callable[[AsyncConnection[Any], str], Awaitable[None]] | None = None,
+    sending: Callable[[AsyncConnection[Any]], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
-    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`).
+    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`). `sending` runs in a
+    transaction of its own right before the registration goes to the guest, and never when none goes: the caller keeps
+    what the prompt holds, so a restart after the hand-over still knows it (`notices.delivery.taken`, #4699).
 
     With `still` (the hub's continuation of an early stop, `notices.delivery.IDLE_ONLY`) the prompt belongs to one turn
     end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
@@ -290,6 +293,9 @@ async def deliver(
         goes, turn = await _with_turn(env, row, turn, bind, again=again, retry=retry)
         if not goes:
             return False
+        if sending is not None:
+            async with env.transaction() as conn:
+                await sending(conn)
         try:
             async with await env.client(row) as guest:
                 await speaker.register(

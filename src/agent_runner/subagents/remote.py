@@ -35,7 +35,7 @@ never stop, suspend, read or report it.
   the start of each instruction's turn (`MARK_REASON`, `mark_accepted`) and, where it ends that turn itself
   (`instructions.turn_ended`), its end (`END_REASON`, `mark_ended`); the end mark naming the instruction above its
   start mark ends that instruction's turn (`turn_end_of`). A `Stop` or `StopFailure` of the child ends nothing here:
-  a turn a retryable model error ended (`StopFailure` with a `stop_error` of `model.retry.RETRYABLE`) is continued on
+  a turn a retryable model error ended (`StopFailure` with a `stop_error` of `model.retry.retryable`) is continued on
   the child's device and stays the instruction's turn until the continued turn ends (`model.retry`, `session_state`);
   when the retry is given up, the child's device ends the turn with its end mark and fails the child. The turn is
   closed and the parent pinged `subagent.finished` with the ping ID of the instruction only once that end settled
@@ -278,6 +278,17 @@ def listed_here(desired: Mapping[str, Any] | None, *, apart: bool = False) -> se
         str(item["session_id"])
         for item in (sessions if isinstance(sessions, list) else [])
         if isinstance(item, Mapping) and "session_id" in item and (not apart or item.get("parent_elsewhere") is True)
+    }
+
+
+def parents_rest(desired: Mapping[str, Any] | None) -> set[str]:
+    """The suspended children the hub lists with `parent_rests` (ADR-093 addendum PR-4761): their parent and every
+    ancestor rest and nothing waits for them, wherever they run. An older hub names none."""
+    sessions = (desired or {}).get("sessions")
+    return {
+        str(item["session_id"])
+        for item in (sessions if isinstance(sessions, list) else [])
+        if isinstance(item, Mapping) and item.get("parent_rests") is True
     }
 
 
@@ -655,6 +666,15 @@ class Remote:
         """The children whose end `reconcile` recorded and whose end ping waits for the end to settle (`tick`), with
         the ID of their newest instruction; it lives in memory only, so the first `tick` of a daemon fills it again from
         the store (`_restore`)."""
+        self.released: set[str] = set()
+        """The children that began to end while they were `suspended` and that no `subagent.stop` of their parent ended:
+        their device ended them for a VM move (`turns.Turns.release`, ADR-093 addendum PR-4761), or something else did
+        that the hub's list does not tell apart and the parent does not know of either. Their end is pinged
+        with an ID of its own (`turns.released_ping_id`) and wakes nobody, as for a local child. In memory only: after
+        a restart in between, the end repeats the ID of the last turn's ping, and `view` answers `stopped` all the
+        same."""
+        self.asked: set[str] = set()
+        """The children a `subagent.stop` of their parent ends (`stop`)."""
         self.restored = False
         """Whether `tick` took up the end pings of the children that ended before this daemon started (`_restore`)."""
         self.done: set[str] = set()
@@ -709,9 +729,26 @@ class Remote:
         the child started (any state but `requested`), as a local start answers once the start ran. A child whose
         device failed it (`failed`, e.g. `agent_start_failed` after `PARAMS_WAIT_S`) or that ended fails the request -
         unless a device refused it for capacity and the hub lists its next attempt (`retries`): the request then follows
-        the attempt and answers the first child's ID."""
+        the attempt and answers the first child's ID. While it waits, the request's `pending` answer says why
+        (`_say_waiting`)."""
         await self.c.turns.record_request(ctx.operation, child.session_id, child.parent_id)
         self.line(f"placed child_session_id={child.session_id} parent_session_id={child.parent_id}")
+        try:
+            return await self._started(ctx.operation.id, child)
+        finally:
+            self._say_waiting(ctx.operation.id, None)
+
+    def _say_waiting(self, operation_id: str, said: str | None) -> None:
+        """Hand the sentence why the start of a request waits to the pipeline (`Pipeline.start_wait`), None once it
+        waits no more; without a pipeline nobody is told."""
+        from agent_runner.operations import pipeline  # noqa: PLC0415 - the pipeline imports the extension points
+
+        found = pipeline.existing(self.env.context)
+        if found is not None:
+            found.start_wait(operation_id, said, self.wait_s)
+
+    async def _started(self, operation_id: str, child: RemoteChild) -> dict[str, Any]:
+        """The wait of `start`."""
         asked = child.session_id
         while True:
             here = await self._here(child.session_id)
@@ -747,6 +784,10 @@ class Remote:
                 raise OperationFailed("upstream_error", message=unserved or START_FAILED)
             if state != "requested":
                 return {"session_id": asked}
+            code = retries.listed_reason(entry or {}, child.session_id, self.line)
+            self._say_waiting(
+                operation_id, retries.CAUSE_STARTING if code is None else retries.cause_of(code, None, waiting=True)
+            )
             await self.c.sleep(self.wait_s)
 
     def _own(self, child: RemoteChild, parent: Any) -> None:
@@ -817,6 +858,7 @@ class Remote:
         if child.parent_id != ctx.session.id or child.task_id != ctx.session.task_id:
             raise OperationFailed("not_found", message=NOT_CHILD)
         await self._require_move()
+        self.asked.add(child.session_id)
         await self._route(ctx.operation.id, child.session_id, ROUTED)
         while (found := await self._current(child.session_id)).state not in ENDING:
             if await self._here(child.session_id) is not None:
@@ -853,6 +895,8 @@ class Remote:
                     " WHERE session_id = %s",
                     (state, state in FINAL, now, child.session_id),
                 )
+                if child.state == "suspended" and state in ("stopping", "stopped") and entry is not None:
+                    self.released.add(child.session_id)
                 if state in FINAL:
                     ended.append(replace(child, state=state, ended_at=now))
             await conn.execute(
@@ -875,6 +919,8 @@ class Remote:
         self.pinged = {key for key in self.pinged if key.split(":", 1)[0] in recent}
         self.ends = {key: value for key, value in self.ends.items() if key.split(":", 1)[0] in recent}
         self.done &= recent
+        self.released &= recent
+        self.asked &= recent
         if desired is not None:
             current = set(here) | {prompt.operation_id for prompts in here.values() for prompt in prompts}
             for clocks in (self.waiting, self.first_pull, self.sighted):
@@ -1008,9 +1054,10 @@ class Remote:
     async def _ping(self, child: RemoteChild, key: str, instruction_id: str | None) -> None:
         """`subagent.finished` to a parent that has not ended, once per daemon and `key` (a turn, or the end), with the
         stable ping ID of `instruction_id` (`turns.ping_id`; None: the ID per child, `controller.ping_id`), as for a
-        local child."""
+        local child. The end of a child its device ended for a VM move has an ID of its own and never wakes the
+        suspended parent (`released`)."""
         from agent_runner.subagents.controller import ping_id as child_ping_id  # noqa: PLC0415 - imports this module
-        from agent_runner.subagents.turns import ping_id  # noqa: PLC0415 - turns uses this module
+        from agent_runner.subagents.turns import ping_id, released_ping_id  # noqa: PLC0415 - turns uses this module
 
         if self.c.notify is None or key in self.pinged:
             return
@@ -1020,8 +1067,15 @@ class Remote:
             return
         self.pinged.add(key)
         found = child_ping_id(child.session_id) if instruction_id is None else ping_id(child.session_id, instruction_id)
+        moved = (
+            key == f"{child.session_id}:end"
+            and child.state == "stopped"
+            and child.session_id in self.released - self.asked
+        )
+        if moved:
+            found = released_ping_id(child.session_id, instruction_id or child.session_id)
         try:
-            ping = FinishedPing(child.parent_id, child.session_id, found)
+            ping = FinishedPing(child.parent_id, child.session_id, found, wake=not moved)
             await self.c.notify(self.env.context, ping)
         except Exception as exc:
             self.line(f"notify_failed child_session_id={child.session_id} error={type(exc).__name__}")

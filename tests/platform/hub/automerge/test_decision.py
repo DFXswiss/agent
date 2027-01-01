@@ -121,6 +121,7 @@ PASSING: dict[str, Any] = {
     "changes_requested": False,
     "criteria": True,
     "protected": False,
+    "rules_files": "none",
     "approvals": 0,
     "named_checks": "none",
     "head_at": "2026-11-21T10:00:00.000Z",
@@ -134,17 +135,30 @@ PASSING: dict[str, Any] = {
     "red_checks": False,
 }
 """Every condition holds, in a class (ADR-1276: only a head in a class merges, whatever wants the link)."""
+READ: dict[str, Any] = {
+    "ready_hold": {"state": "none", "holder": None, "else": "none", "ready": None},
+    "review2_model_read": True,
+}
+"""What the hub's Ready rule reads besides: no person holds the draft, and the approval policy loaded."""
 UNCLASSED: dict[str, Any] = {name: value for name, value in PASSING.items() if name != "change_class"}
 """The facts of a runner before the classes: no `change_class`, so in no class."""
 FLAGS = {
     name: value
     for name, value in PASSING.items()
-    if name not in ("head_key", "facts_key", "head_at", "merge_methods", "red_checks")
+    if name not in ("head_key", "facts_key", "head_at", "merge_methods", "red_checks", "rules_files")
 } | {"merge_method": "merge"}
+"""What an audit row names of them (`store.FACT_FLAGS`, `store.FINISHED_FLAGS`): of the rules documents only the
+reason `rules_mixed` or `rules_release` (ADR-4767), since a row holds at most 32 keys."""
 
 
 def facts(**changes: Any) -> dict[str, Any]:
     return {**PASSING, **changes}
+
+
+def reported(**changes: Any) -> dict[str, Any]:
+    """The facts as a device's report names them by its contract: without `rules_files`, which the hub's build alone
+    knows (ADR-4767). For a report sent as it is; `full` gives the facts to the hub's build instead."""
+    return {name: value for name, value in facts(**changes).items() if name != "rules_files"}
 
 
 def merge_item(found: dict[str, Any] | None = None, attempt: dict[str, Any] | None = None, **extra: Any) -> Any:
@@ -664,7 +678,7 @@ def test_a_link_set_on_merges_only_a_head_in_a_class(checkpoints: Checkpoints) -
     assert desk.rows("SELECT class_reason FROM hub.auto_merge_state") == [(None,)]
     # a class the contract does not know (the classes of P5, ADR-1316) is refused as the whole report is
     for change in ("feature_off", "bugfix"):
-        status, _body = report(checkpoints, merge_item(facts(change_class=change)), extensions=NOT_CONTRACT)
+        status, _body = report(checkpoints, merge_item(reported(change_class=change)), extensions=NOT_CONTRACT)
         assert status == 400, change
     attempt = ordered(checkpoints, facts_key=THIRD_FACTS)
     assert desk.rows("SELECT state, class_reason FROM hub.auto_merge_state") == [("merging", None)]
@@ -719,7 +733,7 @@ def test_off_on_the_pull_request_wins_over_the_mode_and_the_class(checkpoints: C
         ({"protected": True}, None, "protected_path"),
         ({"fork": True}, None, "fork"),
         ({"open": False}, None, "closed"),
-        ({"draft": True, "review2": "missing"}, None, "draft"),  # a finished draft is marked ready instead (Ready)
+        ({"draft": True, "review2": "missing"}, None, "review2"),  # a finished draft is marked ready instead (Ready)
         ({"draft_hold": "unavailable"}, None, "draft_hold"),
         ({"checks": "failure"}, None, "checks"),
         ({"checks": "pending"}, None, "checks"),
@@ -864,7 +878,9 @@ def test_refusals_count_per_head_and_stop_after_three(checkpoints: Checkpoints) 
     assert shown(checkpoints) == {**shown(checkpoints), "effective": False, "state": "stopped", "reason": "stopped"}
     assert shown(checkpoints)["refusals"] == 3
     assert assignment(checkpoints) is None
-    assert decided(checkpoints, merge_item(facts(facts_key=FACTS, head_key=NEW_HEAD))) == [
+    # the same head stays stopped, whatever facts come; only a new head is decided anew
+    # (`test_hubdecide_again.test_a_new_head_starts_a_link_the_hub_stopped_again`)
+    assert decided(checkpoints, merge_item(facts(facts_key=FACTS))) == [
         {"state": "stopped", "reason": "stopped", "attempt": None}
     ]
     assert events(checkpoints) == [
@@ -1256,7 +1272,7 @@ def test_an_open_attempt_of_a_closed_task_is_reported_without_reopening_it(check
     conflicts = conflict_audits(checkpoints)
     watch_row = "SELECT state, conflict_key, checked_at, polled_at FROM hub.pr_link_watch WHERE tag = %s"
     kept = desk.rows(watch_row, TAG)
-    refused = {"facts": facts(), "attempt": outcome(attempt, "refused", "rights_denied")}
+    refused = {"facts": reported(), "attempt": outcome(attempt, "refused", "rights_denied")}
     status, body = report(checkpoints, item(notice=NOTICE, auto_merge=refused))
     assert status == 200, body
     # a closed task is told nothing and gets no start of its checks
@@ -1619,6 +1635,23 @@ CLASSED = store.State("merging", None, HEAD, FACTS, MERGING.attempt, classed=Tru
 
 
 @pytest.mark.parametrize(
+    ("reason", "stopped", "expected"),
+    [
+        ("superseded", False, ("outdated", None)),  # it gave way to the merge a person asked for
+        ("superseded", True, ("refused", "rights_denied")),  # a person had cancelled it before their own merge
+        ("cancelled", False, ("refused", "rights_denied")),  # a person cancelled it
+    ],
+)
+def test_only_a_request_that_gave_way_refuses_nothing(reason: str, stopped: bool, expected: tuple[Any, ...]) -> None:
+    """ADR-1660 section 4: a cancelled request of the hub refuses its head only where a person cancelled that one."""
+    nothing: Any = None  # no statement: the report read the request before
+    known: Any = (MERGING.attempt, "cancelled", reason, stopped)
+    found = store._executed(nothing, a_link(MERGING), MERGING, gone=False, known=known)
+    assert found is not None
+    assert (found.outcome, found.code) == expected
+
+
+@pytest.mark.parametrize(
     ("state", "changes", "expected"),
     [
         (MERGING, {}, (True, True, True, ("merging", None))),
@@ -1665,10 +1698,10 @@ def test_what_a_pending_outcome_is_and_what_may_be_carried_out(
 def test_a_report_the_hub_does_not_take_carries_no_auto_merge(checkpoints: Checkpoints) -> None:
     ready(checkpoints)
     other = checkpoints.scene.other_device
-    status, body = report(checkpoints, merge_item(facts()), device=other)
+    status, body = report(checkpoints, merge_item(reported()), device=other)
     assert (status, body) == (200, {"items": [answer(found=False)]})
     # the facts are checked like their contract: an unknown word or a missing fact is refused
-    for wrong in (facts(guard="neutral"), {key: value for key, value in facts().items() if key != "head_at"}):
+    for wrong in (reported(guard="neutral"), {key: value for key, value in reported().items() if key != "head_at"}):
         status, _body = report(checkpoints, merge_item(wrong), extensions=NOT_CONTRACT)
         assert status == 400
     unknown = {"id": uuid7(), "outcome": "skipped", "code": None}
@@ -2141,10 +2174,10 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
         recorded.append((number, head_key))
         return readying.RECORDED
 
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
-    draft = facts(
-        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
-    )
+    unchecked = {"checks": "none", "light_missing": True, "guard": "missing", "guard_source": "approval"}
+    draft = facts(draft=True, mergeable=False, **unchecked, **READ)
     [first] = full(checkpoints, merge_item(draft))
     assert (first["state"], first["reason"], first["attempt"], first["dispatch"]) == ("waiting", "draft", None, None)
     assert first["ready"] is None
@@ -2192,10 +2225,10 @@ def test_a_ready_the_hub_cannot_record_is_forgotten_and_wanted_again(
         asked.append(number)
         return outcome
 
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
     monkeypatch.setattr(readying, "ordered", ordered)
-    draft = facts(
-        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
-    )
+    unchecked = {"checks": "none", "light_missing": True, "guard": "missing", "guard_source": "approval"}
+    draft = facts(draft=True, mergeable=False, **unchecked, **READ)
     [first] = full(checkpoints, merge_item(draft))
     assert (first["reason"], first["ready"]) == ("draft", None)
     assert first["tell"] is None or first["tell"]["event"] != "readied"
@@ -2272,29 +2305,33 @@ def test_a_runner_from_gate_work_keeps_its_ready_order(
 
 
 @pytest.mark.parametrize(
-    "changes",
+    ("changes", "holds"),
     [
-        {"review1": "defects"},  # Review 1 found defects
-        {"review2": "defects"},  # Review 2 found defects
-        {"review2": "missing"},
-        {"draft_hold": "held"},  # a person holds the draft
-        {"draft_hold": "pending"},
-        {"draft_hold": "unavailable"},
-        {"checks": "failure", "red_checks": True},  # a red check
-        {"red_checks": ...},  # absent: a device that does not tell red checks from the verdicts on A38
-        {"protected": True},  # a protected path stays with a person
-        {"head_release": True},  # a release
-        {"fork": True},
-        {"changes_requested": True},
-        {"wording": False},
+        ({"review1": "defects"}, "review1"),  # Review 1 found defects
+        ({"review2": "defects"}, "review2"),  # Review 2 found defects
+        ({"review2": "missing"}, "review2"),
+        ({"draft_hold": "held"}, "draft_hold"),  # a person holds the draft
+        ({"draft_hold": "pending"}, "draft_hold"),
+        ({"draft_hold": "unavailable"}, "ready_unread"),  # nobody knows whether a person holds it
+        ({"checks": "failure", "red_checks": True}, "checks"),  # a red check
+        ({"red_checks": ...}, "checks"),  # absent: a device that does not tell red checks from the verdicts on A38
+        ({"protected": True}, "protected_path"),  # a protected path stays with a person
+        ({"head_release": True}, "release_base"),  # a release
+        ({"fork": True}, "fork"),
+        ({"changes_requested": True}, "changes_requested"),
+        ({"wording": False}, "pr_text"),
     ],
 )
-def test_a_draft_that_is_not_finished_is_never_marked_ready(checkpoints: Checkpoints, changes: dict[str, Any]) -> None:
+def test_a_draft_that_is_not_finished_is_never_marked_ready_and_names_what_holds_it(
+    checkpoints: Checkpoints, changes: dict[str, Any], holds: str
+) -> None:
+    """Red before 2026-12-31 for the reason alone: every one of them showed `draft`."""
     by_default(checkpoints)
     draft = {key: value for key, value in facts(draft=True, **changes).items() if value is not ...}
     [found] = full(checkpoints, merge_item(draft))
-    assert (found["reason"], found["ready"]) == ("draft", None)
-    assert ("readied", "draft", None) not in events(checkpoints)
+    assert (found["reason"], found["ready"]) == (holds, None)
+    assert shown(checkpoints)["reason"] == holds
+    assert events(checkpoints) == [("waiting", holds, None)]
 
 
 def test_the_light_checks_are_started_for_a_new_head_and_never_for_a_red_one(checkpoints: Checkpoints) -> None:
@@ -2524,13 +2561,13 @@ def test_no_answer_orders_a_device_and_the_audit_names_the_class(
 def test_the_facts_of_the_owners_rule_are_checked_like_their_contract(checkpoints: Checkpoints) -> None:
     by_default(checkpoints)
     for wrong in (
-        facts(review1="clear"),
-        facts(guard_source="workflow"),
-        facts(merge_methods=["squash", "squash"]),
-        facts(merge_methods=["fast-forward"]),
-        facts(light_missing="yes"),
-        facts(red_checks="no"),
-        facts(head_release="no"),
+        reported(review1="clear"),
+        reported(guard_source="workflow"),
+        reported(merge_methods=["squash", "squash"]),
+        reported(merge_methods=["fast-forward"]),
+        reported(light_missing="yes"),
+        reported(red_checks="no"),
+        reported(head_release="no"),
     ):
         status, _body = report(checkpoints, merge_item(wrong), extensions=NOT_CONTRACT)
         assert status == 400, wrong

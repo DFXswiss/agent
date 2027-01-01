@@ -125,6 +125,8 @@ On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and 
 On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/operations/review_pull.py`, `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1076 module lines, of which 556 name no item.
 On 2026-12-30 #4550 added the module line of `src/agent_runner/ci/check_runs.py` (ADR-4550), which names no item: 605 items, 1077 module lines, of which 557 name no item.
 On 2026-12-31 #4629 added the module line of `src/agent_runner/ci/reports.py` (ADR-4550), which names no item: 605 items, 1078 module lines, of which 558 name no item.
+On 2026-12-31 #4670 moved to the hub when the controller may repeat a creation of a check run (`agent_hub.ghmirror.cireports`; ADR-4550, amendment 2), and when a report goes out as a commit status in its place (amendment 3), which no item had named; no line is added or removed.
+On 2026-12-31 #4674 added the module line of `src/agent_runner/runplace/relay.py` (ADR-4674), which names WV-51: 605 items, 1079 module lines, of which 558 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1023,7 +1025,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, rank, estimate, local-state
   - Where: `src/agent_runner/model/operator.py` `bind` (443)
-  - Decides: the choice of the pool entry (the subscription with the most free quota) is made by the hub (ADR-818, `agent_hub.models.access`); the device only binds the session to the entry the hub ordered and estimates nothing.
+  - Decides: the choice of the pool entry (rule [E-73](KONZEPT.md#e-73)) is made by the hub (ADR-818, `agent_hub.models.access`); the device only binds the session to the entry the hub ordered and estimates nothing.
   - Package: WP-SUB
 - ID: MQ-26
   - Risk: high
@@ -2028,8 +2030,11 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52)
-  - Decides: whether a write goes to the repository or to a fork, which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+  - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (71), `changes_here` (100), `_place` (127)
+  - Decides: that a write goes through a fork once the hub named no account that writes the repository.
+    `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
+    Also which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+    A pull request is changed with the account the hub names for it (`branch_home.changes_here`).
   - Package: WP-27
 - ID: GA-39
   - Risk: medium
@@ -2519,6 +2524,7 @@ covers that.
   - Where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139)
   - Decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the turn's last refusal (a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait, `retry.answered`; otherwise it is kept until the turn ends), at most three times;
     dropped when a person's prompt waits.
+    After a refused login only a subagent is continued, by the hub's schedule (`model_fallback.child_login`), never without it.
     Since 2026-12-11 the device reports the time it continues (`session_wait` cause `model_retry`): a report, no new decision.
   - Package: WP-22
 - ID: MQ-43
@@ -3231,7 +3237,7 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: measure-decide, threshold
-  - Where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
+  - Where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/storage.py`; `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
   - Decides: nothing the daemon acts on: it measures the host, store, images, open files and what of a credential function is left (`hardware_only`), and prints the result to the person at the terminal.
   - Package: -
 - ID: MI-41
@@ -4186,7 +4192,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule, local-state
   - Where: `src/agent_runner/billing/meter.py` `metering` (204), `tick` (210), `run` (235)
-  - Decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s; when not metering it forgets where it stood.
+  - Decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s, and reports what continues unchanged in items of 120 s; when not metering it forgets where it stood.
   - Package: -
 - ID: CR-51
   - Risk: low
@@ -4800,6 +4806,7 @@ covers that.
   - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
     Also how long a sender waits for its receiver's next credit, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, and how often a report to a hub that is away is tried again.
+    `stream.py` `RENEW_SECONDS` and `RENEW_AGAIN_SECONDS` and `relay.py` `OPEN_SECONDS` and `CLOSE_SECONDS`: when an end on the relay asks the hub for its next ticket, and how long its connection may take to open and to close (ADR-4674); who may join and for how long the hub decides with the ticket.
     `modelaccess.py` `POLL_SECONDS` and `WAIT_SECONDS`: how often a target asks for the relay grant of its run and how long at most before the run ends without its command (ADR-2970); its `SHELL_SECONDS`, the timeout of a short call into the run's VM, is transport (`not-decisions.json`).
     When the hub refuses the key because the attempt is bound to another one, the target gives the attempt back (`KEY_TAKEN`), and the hub decides where the run goes next.
     That count, `target.REPORT_TRIES`, is a transport retry of ADR-820 section 3 that the guard's word list does not name, so neither allow-list carries it; it bounds only `alive`, `refused` and `ended`, while `accepted` and `started`, which decide whether an attempt goes on, are asked until the hub answers (`target.UNTIL_ANSWERED`), so the hub's lease decides.
@@ -5340,6 +5347,8 @@ covers that.
   - Items: MQ-03
 - Module: `src/agent_runner/ci/bounds.py`
   - Items: MQ-05
+- Module: `src/agent_runner/ci/beside.py`
+  - Items: none - serves the controller's socket in a thread beside the main loop and keeps an answer that came too late for the next question; `LATE_KEEP_S` and `STARTS_KEEP_S` are transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/budgets.py`
   - Items: none - reports the controller's GitHub budgets, its App's webhook events and its open pull requests per owner through the runner to the hub and keeps the view the hub answers (ADR-1051; the hub decides)
 - Module: `src/agent_runner/ci/central_build.py`
@@ -5381,7 +5390,7 @@ covers that.
 - Module: `src/agent_runner/ci/reconcile.py`
   - Items: none - registers the reconcile step of the checks the hub placed on this device (ML-20)
 - Module: `src/agent_runner/ci/reports.py`
-  - Items: none - asks the hub for the check runs and statuses the App reported on a commit (ADR-4550, transport); `OFF_S`, the rest after an answer of an older hub, is transport
+  - Items: none - asks the hub for the check runs and statuses the App reported on a commit and what becomes of a creation without an answer or a report GitHub refused, which the hub decides (ADR-4550, transport); `OFF_S`, the rest after an answer of an older hub, is transport
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
@@ -5649,6 +5658,8 @@ covers that.
   - Items: MI-40, MI-41, RV-05
 - Module: `src/agent_runner/doctor/cli.py`
   - Items: MI-40, MI-41
+- Module: `src/agent_runner/doctor/storage.py`
+  - Items: MI-40
 - Module: `src/agent_runner/encoding.py`
   - Items: none - base64url coding only
 - Module: `src/agent_runner/enroll/__init__.py`
@@ -5699,6 +5710,8 @@ covers that.
   - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
   - Items: none - merges nothing since WP-29a (RG-04 removed); it reports the stored outcomes of attempts and carries out the hub's `dispatch` and `ready` orders, whose Ready rule is the item of `ready_rule.py`
+- Module: `src/agent_runner/github/branch_home.py`
+  - Items: GA-29
 - Module: `src/agent_runner/github/branches.py`
   - Items: GA-08
 - Module: `src/agent_runner/github/budgets.py`
@@ -6125,9 +6138,11 @@ covers that.
 - Module: `src/agent_runner/notices/__init__.py`
   - Items: none - package docstring only
 - Module: `src/agent_runner/notices/delivery.py`
-  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the attempt bound with it, an identity match and no decision (#2335, `credentials.acting.prompt_refused`); a prompt the guest accepted before is reported `delivered`, a fact
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the bound attempt (#2335); a prompt the guest accepted before is reported `delivered`, a fact; a job waits for the guest's answer to the prompt that holds it, at most `PENDING_S`, a timeout of the VM
 - Module: `src/agent_runner/notices/hints.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+- Module: `src/agent_runner/notices/session_state.py`
+  - Items: none - wakes the fetch once the guest answered to a prompt that holds jobs, and measures the session's rest
 - Module: `src/agent_runner/notices/tasks.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/operations/failures.py`
@@ -6293,8 +6308,12 @@ covers that.
   - Items: MI-17
 - Module: `src/agent_runner/pings/reconcile.py`
   - Items: none - stores hub's pings (the scope filter to own live sessions is carrying out)
+- Module: `src/agent_runner/pings/same_end.py`
+  - Items: none - keeps one ping for an end the hub names with an ID of its own
 - Module: `src/agent_runner/pings/send.py`
   - Items: MI-17
+- Module: `src/agent_runner/pings/session_state.py`
+  - Items: none - records the delivery of a ping whose wake prompt the guest accepted
 - Module: `src/agent_runner/pings/subagent_finished.py`
   - Items: MI-17
 - Module: `src/agent_runner/pings/wake.py`
@@ -6571,6 +6590,8 @@ covers that.
 - Module: `src/agent_runner/runplace/reconcile.py`
   - Items: none - follows the attempts the hub placed on this device from the desired state (ADR-1776 section 1)
     The hub names them only while its switch `placed_test_runs` is on (`src/agent_hub/features.json`).
+- Module: `src/agent_runner/runplace/relay.py`
+  - Items: WV-51
 - Module: `src/agent_runner/runplace/seal.py`
   - Items: none - sealing and signing of the order, the workspace parts and the result (ADR-1776 section 5)
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).

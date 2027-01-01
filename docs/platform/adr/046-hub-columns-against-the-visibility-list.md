@@ -59,7 +59,7 @@ Status: Accepted (2026-11-22)
     - `task_supervision`, `early_stop_event`, `moved_target_event`, `review2_fallback`, `child_jobs`, `child_prompt`, `model_retry_due` → **tasks**: events and marks of a task's sessions.
     - `central_build*`, `central_secret`, `build_rule`, `relay_*`, `run_relay_*`, `run_placement`, `work_placement`, `work_start`, `workvm_assignment`, `test_vm`, `vm_image*`, `guest_link`, `host_*`, `launcher_*`, `mac_booking*`, `browser_live`, `browser_watch`, `request_binding`, `request_picture` → **operations**: orders to devices and executors with their states.
     - `operation_count`, `operation_count_delta` → **operations**: counts of operations.
-    - `github_budget_*`, `github_call_hour`, `github_limit_change`, `github_quota_wait`, `github_task_hour`, `hub_start`, `fleet_answer`, `device_vm_queue`, `device_decision*`, `fleet_work_mark`, `metric_latest`, `session_figure*`, `task_figure`, `subscription_overview`, `subscription_usage_hour*` → **metrics**.
+    - `github_budget_*`, `github_call_hour`, `github_limit_change`, `github_quota_wait`, `github_task_hour`, `hub_start`, `fleet_answer`, `device_vm_queue`, `device_decision*`, `fleet_work_mark`, `metric_latest`, `session_figure*`, `task_figure`, `subscription_overview`, `subscription_usage_hour*`, `alert_state`, `alert_input` → **metrics**.
     - `cost_*`, `charge_cover`, `credit_origin`, `referral*`, `subscription_tier_*`, `unheld_cost_hour` → **billing**.
     - `org_unique_name`, `org_current_name`, `org_access_totals`, `list_total`, `list_total_due` → **logs**: the public name an admin chose for the links of the organization (ADR-2813), and totals.
     - `push_key`, `push_subscription` → **notifications**: the hub's push key and the address of a browser's push service (ADR-456).
@@ -67,6 +67,7 @@ Status: Accepted (2026-11-22)
     - `automation_*` → **automations** (ADR-906 section 8); `board`, `board_column`, `board_column_status` → **workflows** (ADR-906 section 3).
     - `subscription_transfer`, `subscription_transfer_item` → **credentials**: a job that moves subscriptions between a person and an organization (ADR-1892); `subscription_transfer.filter` is the filter of the job as text in the clear, such as a mail domain.
     - `topic_move`, `topic_move_scan` → **workflows**: the move of a topic's tasks to another workflow.
+    - `step_wake_cursor` → **notifications**: how far the hub looked for the ends of steps nobody told (ADR-4685).
     - `ci_handover` → **cichecks**: the hand-over of a check to another device (ADR-631 section 8).
     - `vault_send` → **vault**: the messages the hub held or allowed for an item (ADR-904 stage S2b).
     - `release_approval*`, `release_exception`, `release_request`, `release_review`, `release_todos_due` and `deploy_*` → **deploys**: also `release_fact` and `release_overview`, the facts of the release pull request and what its page shows of it (ADR-1821).
@@ -74,6 +75,7 @@ Status: Accepted (2026-11-22)
     - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
     - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
     - `ci_wait` → **cichecks**: per controller's device, workgroup and VM size, when the hub last had no device with room for a CI check (ADR-2852).
+    - `ci_creation` → **cichecks**: per check run creation of a device's CI controller without an answer, the repository, the commit, the name of the check run and how often the hub lets it be sent (ADR-4550).
     - `ci_controller`, `ci_head`, `ci_check`, `ci_report` → **cichecks**: the heads the hub checks, the runs of their checks and the check runs that report them on GitHub, with the commands of the base branch and GitHub's short-lived download link (ADR-1316 P11).
     - The other `core_*`, `merge_*`, `auto_merge_*`, `pr_link_auto_merge`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `workflow_run_outside`, `wg_merge_constraints` → **corepulls**.
     - `pull_record_pull` → **outsidepulls**: the pull requests outside the core repositories, which the hub keeps in the clear by the last step of [the pull request records](../pull-request-records.md); section 7 has no row of its own for them yet.
@@ -84,6 +86,7 @@ Status: Accepted (2026-11-22)
     - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free (ADR-2852).
     - `measuring_night` → **measuring**: per measured repository and night, whether it passed without a measuring run and the reason (ADR-2852).
     - `gh_*` → **webhooks**: the mirror the hub derives from the deliveries it keeps in the clear (ADR-2032).
+    - `ops_source`, `ops_report` → **opssources**: the registered hub environments and live tests with the newest result of each (ADR-4755).
 - The content type `clear` marks a name or text the hub holds in the clear by such a decision; its values are not made of tokens and are not checked.
   The values of `operator`, `hardware`, `host` and `entry` are not checked either.
 - The content type `word` marks one word of printable ASCII, such as a model ID with `@`, a route with braces or `owner/name#number`; `detail` marks the detail of an audit row, whose strings may also hold spaces, as `agent_hub.audit.detail_schemas` bounds them.

@@ -23,15 +23,19 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
-   agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
-   `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
-   step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
-   1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
+   agent (HOT-53, "Finished today"), of `blocked/model_refused` the time of the stop (the task's `state_at`,
+   ADR-4581), of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), and of
+   `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
+   (ADR-4685; `blocked/wake_undelivered` keeps it). A new row starts with `seq` 1 and `since` = the task's last
+   state change. The `since` of an open step (rule 1a) is always the time the step was captured, so a record that
+   is derived again and a step that was closed and opened again keep the step's age. `need` is what the
+   agent on an open step waits for (rule 1a); it is never served, and its start counts as an occasion (`seq` +1,
+   `since` stays);
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
-   subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state.
+   subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state, and
+   not for a wait that ends by itself (`QUIET_WAITS`).
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one;
 5. keeps the event of a task that went idle, asks, failed or stopped for the passes of the hosted orchestrators that
@@ -47,7 +51,7 @@ frames and signals in that order. `refresh` is `refresh_all` of one task.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -60,10 +64,14 @@ from agent_hub.attention.derive import (
     CLOSED,
     DONE,
     GITHUB_WAIT,
+    LOGIN_STOP,
     MODEL_REFUSED,
     MODEL_RETRY,
+    NO_AGENT_STEP,
     OCCASIONS,
+    PULLS_UNHEARD,
     QUESTION_TYPES,
+    QUIET_WAITS,
     QUOTA_CHOICE,
     QUOTA_WAIT,
     REFUSED_STATES,
@@ -81,9 +89,10 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
+from agent_hub.openpulls.wakes import LIMIT, limited, silent
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import RESUMING, STARTUP
+from agent_hub.sessions.derive import RESUMING, STARTUP, retry_until_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -203,18 +212,49 @@ _INPUTS = (
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
     " {person}, a.asked_since, a.ref_id,"
     # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input (a
-    # delivery a device reports after the escalation never takes its place)
-    " COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
+    # delivery a device reports after the escalation never takes its place), or else the guard of open pull requests
+    # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10; its other part, the silent device, is the
+    # last column but one).
+    # Both parts run in every statement built from `_INPUTS`, that is `_INPUTS_ALL`, in these calls:
+    # - `refresh` / `refresh_all` of a task that is not closed: `sessions.taskstate` (`refresh_task`, `settle_all`,
+    #   `close_tasks`, and so every writer of a session's or an operation's state), `sessions.transitions.record_all`,
+    #   `tasks.completion` (`complete_all`; `_close_all` only for a task that was not closed after all), `tasks.fields`,
+    #   `tasks.requests`, `tasks.service.create_task`, `contexts.store` and `contexts.jobs`, `models.routes.consent`,
+    #   `supervision.store.step`, `openpulls.store`, `attention.jobs`;
+    # - `read_inputs_all` alone: `supervision.facts.read`; `rehearse`: `operations.rehearsal.prepare`.
+    # Both conditions also stand in `attention.jobs._RECHECK`, and the one of the silent device in `openpulls.wakes`.
+    # All of these measured together: `tests/platform/hub/openpulls/test_openpulls_timing.py` and the timing files of
+    # those areas, run with the heavy runs after Review 1.
+    " CASE WHEN COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
     " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
-    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
+    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false) THEN 'escalated'"
+    f" WHEN {limited('t.id', '{person}')} THEN '{LIMIT}' END,"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
     " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
-    f" AND r.type = '{PERSON_REQUEST}'), t.created_at"
+    f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
+    # rule 6 (ADR-4685): the hub gave up a wake of the main session, which began no turn since (`_LINK_OPEN` says why
+    # it asks for one row in the order of the index, here `session_ping_undelivered`). The turn began after that by the
+    # clock of its device too: a device that was away reports a turn of before when it comes back
+    " (SELECT true FROM hub.session_ping g WHERE g.session_id = m.id AND g.delivered_at IS NULL"
+    " AND g.gave_up_at IS NOT NULL AND g.gave_up_at >= COALESCE((SELECT LEAST(w.received_at, w.at)"
+    " FROM hub.session_transition w WHERE w.session_id = m.id AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1),"
+    " '-infinity'::timestamptz) ORDER BY g.created_at LIMIT 1) IS NOT NULL,"
+    # rule 6 (ADR-4685, KONZEPT E-106): since when the hub is waking the main session for the end of a step - the end of
+    # the oldest step whose wake is neither delivered nor given up (the same index; an aggregate reads every row its
+    # condition keeps, so no early end tempts the planner to a scan). Only the delivery ends the wait: a turn the hub
+    # heard of since may be an old one
+    " (SELECT min(COALESCE(g.step_ended_at, g.created_at)) FROM hub.session_ping g WHERE g.session_id = m.id"
+    " AND g.delivered_at IS NULL AND g.next_at < 'infinity'),"
+    # the same wake while the session's device is away (as `agent_hub.sessions.derive.works_sql` judges it)
+    " EXISTS (SELECT 1 FROM hub.device v WHERE v.id = m.device_id"
+    " AND (v.offline_since IS NOT NULL OR v.retired_at IS NOT NULL)),"
+    # rule 6 (ADR-1517 section 10): since when the device of the main session takes no notice of the guard
+    f" {silent('t.id', 'm.id')}, s.subagent_login"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
-    " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
+    " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, device_id FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
@@ -227,8 +267,11 @@ _INPUTS = (
     " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
     " AS github_wait_until,"
     # the earliest continuation of a turn a model error ended that has not passed (FIX-02 amendment 2026-12-11)
-    " min(retry_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND retry_wait_until > %(now)s)"
-    " AS retry_until"
+    f" {retry_until_sql('%(now)s')} AS retry_until,"
+    # a subagent rests with a refused login, which the runner continues (`continuation_expected`); the row keeps the
+    # stop's reason through a pause (`agent_hub.sessions.transitions._STOP_KEPT`)
+    " COALESCE(bool_or(depth > 0 AND state IN ('idle', 'suspended')"
+    f" AND state_reason = '{LOGIN_STOP}'), false) AS subagent_login"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
@@ -480,6 +523,7 @@ def _read(
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
     pulls_unfinished, order_waits, step_of, created_at = row[25:29]
+    wake_undelivered, wake_since, device_away, silent_since = row[29:33]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -504,11 +548,17 @@ def _read(
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
         # the query keeps only a time that has not passed
-        retry_until=retry_until or continuation_expected(state, reason, state_at, now),
+        retry_until=retry_until or continuation_expected(state, reason, state_at, now, subagent_login=bool(row[33])),
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
+        pulls_unheard=silent_since,
+        wake_undelivered=bool(wake_undelivered),
+        wake_since=wake_since,
+        main_device_away=bool(device_away),
     )
+    if pull in NO_AGENT_STEP:  # no agent has the next step any more; an escalation of the supervision stays
+        inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
 
@@ -566,6 +616,14 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     elif (derived.category, derived.reason) == MODEL_REFUSED and not step:
         # the same record for another stop: the one that held before ended and an older one still holds
         seq, since = current.seq, read.state_at
+    elif (derived.category, derived.reason) == PULLS_UNHEARD and not step:
+        # the silence began before the hub could tell it from a slow answer (ADR-1517 section 10)
+        same = (current.category, current.reason, current.ref_id) == (*PULLS_UNHEARD, derived.ref_id)
+        seq, since = current.seq if same else current.seq + 1, read.inputs.pulls_unheard or now
+    elif (derived.category, derived.reason) in QUIET_WAITS and read.inputs.wake_since is not None:
+        # the wait for the agent's wake began with the end of the step it waited for (ADR-4685, KONZEPT E-106)
+        changed = (derived.category, derived.reason) != (current.category, current.reason)
+        seq, since = current.seq + int(changed), read.inputs.wake_since
     elif derived.category != current.category:
         seq, since = current.seq + 1, captured if step else now
     elif derived.category == DONE and derived.reason != current.reason:
@@ -597,8 +655,9 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
 
 def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
     """The reasons of the occasions that start with the record `stored` (module docstring, step 4): its own when it
-    entered it or its ref changed, and the need of an agent on an open step when that starts."""
-    if stored.category not in OCCASIONS:
+    entered it or its ref changed, and the need of an agent on an open step when that starts. None for the wait for an
+    agent's wake: it ends by itself, and `blocked/wake_undelivered` tells the people when it does not."""
+    if stored.category not in OCCASIONS or (stored.category, stored.reason) in QUIET_WAITS:
         return []
     own = (stored.category, stored.reason, stored.ref_kind, stored.ref_id)
     entered = new or own != (current.category, current.reason, current.ref_kind, current.ref_id)
@@ -665,6 +724,31 @@ def refresh(
     """Derive and store the record of a task in the caller's transaction (module docstring); whether it changed
     (`refresh_all` of the one task)."""
     return bool(refresh_all(connection, [task_id], now, effects, pull_known=pull_known))
+
+
+def moved(
+    connection: Connection, task_ids: Sequence[UUID], now: datetime, *, pull_known: Mapping[UUID, str] | None = None
+) -> list[UUID]:
+    """The tasks of `task_ids` whose record `refresh_all` would change or make, read without any lock (ADR-4716
+    section 7), by ID. The answer is a look, not the decision: `refresh_all` derives everything again under the
+    locks."""
+    ids = sorted(set(task_ids))
+    if not ids:
+        return []
+    stored = {
+        cast(UUID, row[0]): Stored(*row[1:])
+        for row in connection.execute(
+            f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])", (ids,)
+        ).fetchall()
+    }
+    inputs = [row for row in connection.execute(*_inputs_query(ids, now)).fetchall() if row[0] in stored]
+    reads = read_inputs_all(connection, sorted(stored), now, rows=inputs, pull_known=pull_known) if stored else {}
+    return [
+        task_id
+        for task_id in ids
+        if task_id not in stored
+        or _next(stored[task_id], False, derive(reads[task_id].inputs), reads[task_id], now) != stored[task_id]
+    ]
 
 
 _WRITE_ALL = (

@@ -6,10 +6,16 @@
     ["level", "text"],
     ["ref", "text"],
     ["created_at", "timestamp with time zone"],
-    ["delivered_at", "timestamp with time zone"]
+    ["delivered_at", "timestamp with time zone"],
+    ["attempts", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["gave_up_at", "timestamp with time zone"],
+    ["gave_up_reason", "text"],
+    ["step_ended_at", "timestamp with time zone"]
   ],
   "closed": [
-    ["kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]]
+    ["kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]],
+    ["gave_up_reason", ["undelivered", "device_offline"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }

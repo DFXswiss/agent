@@ -51,7 +51,11 @@ BROWSER_FRAMES = frozenset(
         "repo_overview",
         "pulls",
         "pr_watch",
+        "pr_links",
         "direct_message",
+        "ci_waits",
+        "platform_alerts",
+        "platform_ops_sources",
         "resync",
     }
 )
@@ -94,7 +98,10 @@ DEVICE_HINTS = frozenset(
 # (read from the socket) and drops it for the others (`agent_hub.stream.service`). The frame stays `events` on the bus,
 # so a hub process of an earlier release decodes it and delivers the hint to every device as before.
 UNCONSUMED = "unconsumed"
-PUBLISHED_HINTS = DEVICE_HINTS - {"hello"}
+# An internal frame that is never sent to a device: the signature gate refused its connection (`key_revoked`), so its
+# relayed streams end (`agent_hub.stream.service`). Such a device may have lost its access while it was away.
+UNUSABLE = "unusable"
+PUBLISHED_HINTS = (DEVICE_HINTS - {"hello"}) | {UNUSABLE}
 
 
 @dataclass(frozen=True)

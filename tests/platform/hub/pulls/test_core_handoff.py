@@ -5,6 +5,8 @@ sends (`agent_doubles.github.webhooks`); the repository names are invented."""
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -19,7 +21,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
 from agent_hub.coordinator import light
-from agent_hub.pulls import device_pull, handoff, leftovers, sync, told
+from agent_hub.pulls import derive, device_pull, graphql, handoff, leftovers, sync, told
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.graphql import Branch, Check
@@ -577,17 +579,17 @@ def test_the_rollup_counts_only_the_newest_run_of_a_name(writer: Connection) -> 
     repo = listed(writer)
     stored_check(writer, repo, ("CI", "test", "failure", 1))
     stored_check(writer, repo, ("", "test", "success", 9))
-    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+    assert sync.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
     # a newer run of unknown workflow supersedes the older runs of its name in every workflow, and a newer named run an
     # older one of unknown workflow
     stored_check(writer, repo, ("Nightly", "test", "failure", 3))
     stored_check(writer, repo, ("", "lint", "failure", 4))
     stored_check(writer, repo, ("CI", "lint", "success", 5))
-    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 2})
+    assert sync.head_ci(writer, repo, HEAD) == ("success", {"success": 2})
     # runs of one name in two named workflows both count
     stored_check(writer, repo, ("Nightly", "build", "failure", 6))
     stored_check(writer, repo, ("CI", "build", "success", 7))
-    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"success": 3, "failure": 1})
+    assert sync.head_ci(writer, repo, HEAD) == ("failure", {"success": 3, "failure": 1})
 
 
 @pytest.mark.parametrize("last_first", [False, True], ids=["in order", "the newer one first"])
@@ -613,6 +615,953 @@ def test_a_run_whose_app_contradicts_itself_takes_no_other_app_s_row(
     assert (found["ci"], found["ci_counts"]) == ("failure", {"failure": 1, "success": 1})
 
 
+VENDOR = {"id": 777, "slug": "vendor"}
+TORN = {"id": 6080269, "slug": "other-ci"}
+
+
+def deliver(
+    writer: Connection,
+    seq: int,
+    ident: int,
+    conclusion: str | None,
+    app: dict[str, Any] | None,
+    *,
+    at: int,
+    later: int = 0,
+    name: str = "build",
+    started: str | None = None,
+) -> list[Read]:
+    """The delivery of the run `ident` of the check `name`, unfinished without a `conclusion`, as `app` posted it at
+    GitHub's time `at`, `later` seconds after the first one at the hub; it began then, or at `started`."""
+    status = "in_progress" if conclusion is None else "completed"
+    run = CheckRun(ident, name, HEAD, status, conclusion)
+    payload = gh.check_run(double(), run, "created" if conclusion is None else "completed", at, [12])
+    payload["check_run"]["app"] = app
+    payload["check_run"]["started_at"] = started or payload["check_run"]["started_at"]
+    return hand(writer, "check_run", payload, seq, later)
+
+
+@pytest.mark.parametrize("app", [None, {}, TORN, {"id": 777, "slug": "dfx-agent"}], ids=["none", "empty", "id", "slug"])
+@pytest.mark.parametrize("workflow", ["CI", ""])
+def test_a_run_that_loses_its_proof_no_longer_hides_an_older_failure(
+    writer: Connection, app: dict[str, Any] | None, workflow: str
+) -> None:
+    """Review 2 of #4560: run 41 began as an ordinary one and ended without a proof of its App; it kept the row it had,
+    so the failure of 40 in a named workflow stayed hidden."""
+    repo = listed(writer)
+    opened(writer)
+    stored_check(writer, repo, ("Nightly", "build", "failure", 40))
+    deliver(writer, 2, 41, None, VENDOR, at=1100)
+    # the row as the reader names its workflow, or as an earlier version of the hub left it
+    writer.execute("UPDATE hub.core_check SET workflow = %s WHERE github_id = 41", (workflow,))
+    deliver(writer, 3, 41, "success", app, at=1200)
+    assert [item[2:] for item in checks(writer)] == [
+        ("Nightly", "build", "completed", "failure", 40),
+        (derive.apart(41), "build", "completed", "success", 41),
+    ]
+    assert sync.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1, "success": 1})
+    # the start that arrives late neither takes the end back nor moves the run
+    assert deliver(writer, 4, 41, None, VENDOR, at=1100) == []
+    assert [item[2] for item in checks(writer)] == ["Nightly", derive.apart(41)]
+
+
+def test_a_run_that_gets_its_proof_replaces_the_older_run_of_its_name(writer: Connection) -> None:
+    repo = listed(writer)
+    opened(writer)
+    deliver(writer, 2, 40, "failure", VENDOR, at=1100)
+    deliver(writer, 3, 41, None, TORN, at=1200)
+    assert sync.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1, "pending": 1})
+    deliver(writer, 4, 41, "success", VENDOR, at=1300)
+    assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 41)]
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("success", {"success": 1})
+
+
+def test_a_run_that_gets_its_proof_after_a_newer_one_leaves_the_rollup(writer: Connection) -> None:
+    """The newer run keeps the row, and the CI is computed again although the delivery wrote no row."""
+    repo = listed(writer)
+    opened(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100)
+    deliver(writer, 3, 42, "success", VENDOR, at=1200)
+    assert row(writer)["ci"] == "pending"
+    deliver(writer, 4, 41, "failure", VENDOR, at=1300, later=9)
+    assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 42)]
+    assert (row(writer)["ci"], sync.head_ci(writer, repo, HEAD)[0]) == ("success", "success")
+    # the kept facts are from before it, so the merge waits for no aged build (Review 1 of #4628)
+    assert row(writer)["changed_at"] == FIXED_NOW + timedelta(seconds=9)
+
+
+def test_a_run_that_takes_a_row_of_the_same_result_makes_the_facts_due(writer: Connection) -> None:
+    """Review 1 of #4628: the row of run 40 kept its result, so nothing said that the CI had turned green."""
+    listed(writer)
+    opened(writer)
+    deliver(writer, 2, 40, "success", VENDOR, at=1100)
+    deliver(writer, 3, 41, None, TORN, at=1200)
+    assert row(writer)["ci"] == "pending"
+    deliver(writer, 4, 41, "success", VENDOR, at=1300, later=9)
+    assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 41)]
+    assert (row(writer)["ci"], row(writer)["changed_at"]) == ("success", FIXED_NOW + timedelta(seconds=9))
+
+
+@pytest.mark.parametrize("workflow", ["", "CI"])
+def test_a_run_that_loses_its_proof_gives_back_the_row_it_had_taken(writer: Connection, workflow: str) -> None:
+    """Review 1 of #4628: run 41 had replaced the failure of 40 in one row and lost its proof afterwards; the failure
+    was in the history alone and the CI green. The mirror names it; a run that proves nothing (39) stands for none, and
+    neither does an older one (38)."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    for ident, conclusion, slug in ((38, "success", "vendor"), (39, "success", "dfx-agent"), (40, "failure", "vendor")):
+        writer.execute(
+            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+            " fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, 'build', 777, %s, 'completed', %s,"
+            " sha256('f'), 1, %s, now(), 'delivery', 'invented-org')",
+            (ident, HEAD, slug, conclusion, at(1100)),
+        )
+    # Review 2 of #4628: however many runs that prove nothing are newer than the failure
+    writer.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+        " fact_digest, seq, as_of, written_at, source, owner) SELECT 1000 + i, 7, %s, 'build', 777, 'dfx-agent',"
+        " 'completed', 'success', sha256('f'), 1, %s, now(), 'delivery', 'invented-org' FROM generate_series(1, 150) i",
+        (HEAD, at(1100)),
+    )
+    deliver(writer, 2, 40, "failure", VENDOR, at=1100)
+    deliver(writer, 3, 41, "success", VENDOR, at=1200)
+    writer.execute("UPDATE hub.core_check SET workflow = %s", (workflow,))
+    assert [item[6] for item in checks(writer)] == [41]
+    deliver(writer, 4, 41, "success", TORN, at=1200)
+    assert [item[2:] for item in checks(writer)] == [
+        (workflow, "build", "completed", "failure", 40),
+        (derive.apart(41), "build", "completed", "success", 41),
+    ]
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("failure", {"failure": 1, "success": 1})
+    # said once more, nothing moves
+    deliver(writer, 5, 41, "success", TORN, at=1200)
+    assert [item[6] for item in checks(writer)] == [40, 41]
+
+
+def test_a_delivery_ends_both_rows_of_one_run(writer: Connection) -> None:
+    """Review 1 of #4628: beside the row of a delivery the reader wrote one with the workflow, and a delivery ended only
+    the older of the two, so the CI stayed pending."""
+    repo = listed(writer)
+    opened(writer)
+    deliver(writer, 2, 41, None, VENDOR, at=1100)
+    stored_check(writer, repo, ("CI", "build", "neutral", 41))
+    writer.execute("UPDATE hub.core_check SET status = 'in_progress', conclusion = NULL")
+    deliver(writer, 3, 41, "success", VENDOR, at=1200)
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 41)]
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("success", {"success": 1})
+
+
+def read_head(
+    connection: Connection,
+    repo: UUID,
+    kind: str,
+    *,
+    open_since: datetime | None = None,
+    ended_at: datetime | None = None,
+    ident: int = 41,
+    conclusion: str = "success",
+    also: tuple[graphql.Check, ...] = (),
+    named: tuple[graphql.Check, ...] | None = None,
+) -> None:
+    """The reader writes the head as a pull request or as a listed branch: run `ident` of the workflow `CI` ended with
+    `conclusion` (at `ended_at`), or 41 runs since `open_since`. As GitHub's list does, it names no other run of the
+    name in that workflow; `also` are its other checks. `named` are all of its checks instead."""
+    kept = pull_store.Repo(repo, UUID(ORG), "invented-org/core", None, "develop", None, "ok", None, None, ("develop",))
+    run = graphql.Check("check_run", "build", "CI", "completed", conclusion, ident, None, ended_at)
+    if open_since is not None:
+        run = graphql.Check("check_run", "build", "CI", "in_progress", None, 41, open_since, None)
+    answer = (run, *also) if named is None else named
+    if kind == "branch":
+        branch = graphql.Branch("develop", HEAD, None, answer)
+        with connection.transaction():
+            pull_store.lock_branches(connection, kept, (branch,))
+            pull_store.write_branch(connection, kept, branch, FIXED_NOW)
+        return
+    pull = graphql.Pull(
+        number=12,
+        title="Add a thing",
+        author="dev-one",
+        draft=False,
+        labels=(),
+        state="open",
+        base="develop",
+        head="feature",
+        head_sha=HEAD,
+        base_sha=DEVELOP,
+        merged_by=None,
+        created_at=at(1000),
+        updated_at=at(1000),
+        merged_at=None,
+        closed_at=None,
+        review_decision=None,
+        mergeable="MERGEABLE",
+        rollup=None,
+        comment_count=0,
+        comments=(),
+        comments_cursor=None,
+        checks=answer,
+        checks_cursor=None,
+    )
+    with connection.transaction():
+        pull_store.write_pull(connection, kept, pull, pull_store.Context(), cause="read", now=FIXED_NOW)
+
+
+def test_a_start_that_comes_after_the_reader_reopens_no_ended_run(writer: Connection) -> None:
+    """Review 2 of #4628: the reader moved the ended run to the row of its workflow without its time, so the start that
+    came late counted as newer and the run stood unfinished."""
+    repo = listed(writer)
+    opened(writer)
+    deliver(writer, 2, 41, "success", VENDOR, at=1200)
+    read_head(writer, repo, "pull")
+    assert deliver(writer, 3, 41, None, VENDOR, at=1100) == []
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 41)]
+    assert row(writer)["ci"] == "success"
+
+
+def stored_ci(writer: Connection, kind: str) -> tuple[Any, ...] | None:
+    """The CI of the head as `read_head` wrote it."""
+    if kind == "pull":
+        return writer.execute("SELECT ci, ci_counts FROM hub.core_pull WHERE number = 12").fetchone()
+    return writer.execute("SELECT ci, ci_counts FROM hub.core_branch WHERE name = 'develop'").fetchone()
+
+
+@pytest.mark.parametrize("ident", [41, 42])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_what_a_delivery_wrote_after_github_answered_stays(writer: Connection, kind: str, ident: int) -> None:
+    """Review 2 of #4628: GitHub's answer named run 41 unfinished, and before it was written a delivery brought the
+    failure - of the same run, or of a newer one of the name."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, None, VENDOR, at=1100)
+    writer.execute("UPDATE hub.core_check SET workflow = 'CI'")
+    deliver(writer, 3, ident, "failure", VENDOR, at=1200, later=1)
+    writer.execute("DELETE FROM hub.core_check WHERE github_id <> %s", (ident,))
+    writer.execute("UPDATE hub.core_check SET workflow = 'CI'")
+    read_head(writer, repo, kind, open_since=at(1100))
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "failure", ident)]
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1})
+    # the late start says nothing new either
+    deliver(writer, 4, 41, None, VENDOR, at=1100)
+    assert [item[6] for item in checks(writer) if item[5] == "failure"] == [ident]
+    assert sync.head_ci(writer, repo, HEAD)[0] == "failure"
+    # another read that asked before the delivery and is written last takes nothing back
+    read_head(writer, repo, kind, open_since=at(1100))
+    assert [item[6] for item in checks(writer) if item[5] == "failure"] == [ident]
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_github_s_answer_decides_over_every_row_from_before_it(writer: Connection, kind: str) -> None:
+    """Review 1 of #4628: GitHub names an end before the start, opens an ended run again, or lists an older run than a
+    row holds. The hub believed its row for ever."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, None, VENDOR, at=1100)
+    read_head(writer, repo, kind, ended_at=at(1099))
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 41)]
+    assert stored_ci(writer, kind) == ("success", {"success": 1})
+    deliver(writer, 3, 41, "success", VENDOR, at=1200)
+    read_head(writer, repo, kind, open_since=at(1100))
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "in_progress", None, 41)]
+    assert stored_ci(writer, kind) == ("pending", {"pending": 1})
+    stored_check(writer, repo, ("Nightly", "build", "failure", 42))
+    read_head(writer, repo, kind, ended_at=at(1300))
+    assert stored_ci(writer, kind) == ("success", {"success": 1})
+
+
+@pytest.mark.parametrize("ended", ["failure", "display"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_read_ends_from_the_mirror_what_stands_apart(writer: Connection, kind: str, ended: str) -> None:
+    """Review 1 of #4628: the start of run 41 was handed over before the mirror held its end, and GitHub lists 43 in its
+    place, so nothing ended the row. An end that proves the run a display of the hub takes the row out."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, None, TORN, at=1200)
+    read_head(writer, repo, kind, ident=43)
+    assert stored_ci(writer, kind) == ("pending", {"pending": 1, "success": 1})
+    conclusion, slug = ("failure", "other-ci") if ended == "failure" else ("success", "dfx-agent")
+    writer.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+        " fact_digest, seq, as_of, written_at, source, owner) VALUES (41, 7, %s, 'build', 6080269, %s, 'completed', %s,"
+        " sha256('f'), 1, %s, now(), 'delivery', 'invented-org')",
+        (HEAD, slug, conclusion, at(1300)),
+    )
+    read_head(writer, repo, kind, ident=43)
+    if ended == "display":
+        assert [item[6] for item in checks(writer)] == [43]
+        assert stored_ci(writer, kind) == ("success", {"success": 1})
+        return
+    assert {item[6]: item[5] for item in checks(writer)} == {41: "failure", 43: "success"}
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+    # the same start once more opens nothing again
+    assert deliver(writer, 3, 41, None, TORN, at=1200) == []
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("workflow", ["", "CI"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_an_old_row_github_leaves_out_hides_no_failure_beside_a_run_apart(
+    writer: Connection, kind: str, workflow: str
+) -> None:
+    """Review 2 of #4628: GitHub names the failure of 41; beside an unrelated run that stands apart, the row of 42 from
+    before the read made the CI green."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    stored_check(writer, repo, (workflow, "build", "success", 42))
+    stored_check(writer, repo, (derive.apart(50), "other", "success", 50))
+    read_head(writer, repo, kind, conclusion="failure")
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("passed_in", ["CI", ""])
+@pytest.mark.parametrize("beside", ["none", "apart", "later"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_every_run_github_names_counts_whatever_stands_beside(
+    writer: Connection, kind: str, beside: str, passed_in: str
+) -> None:
+    """Review 1 of #4628: GitHub names the failure of 40 without a workflow and the pass of 41 in `CI`, or two Apps'
+    runs of one name without one; an unrelated run that stood apart or came after the request let the pass hide the
+    failure."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    if beside == "apart":
+        stored_check(writer, repo, (derive.apart(50), "other", "success", 50))
+    if beside == "later":
+        stored_check(writer, repo, ("", "other", "success", 50))
+        writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW + timedelta(seconds=1),))
+    failed = graphql.Check("check_run", "lint", "", "completed", "failure", 40, None, None)
+    passed = graphql.Check("check_run", "lint", passed_in, "completed", "success", 41, None, None)
+    read_head(writer, repo, kind, ident=30, also=(failed, passed))
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 2 + (beside != "none")})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_run_from_after_the_request_supersedes_what_github_named(writer: Connection, kind: str) -> None:
+    """The other side of the test above: the re-run 42 came after GitHub was asked, which names 40 as failed."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 42, "success", VENDOR, at=1200, later=1)
+    read_head(writer, repo, kind, ident=40, conclusion="failure")
+    assert stored_ci(writer, kind) == ("success", {"success": 1})
+
+
+@pytest.mark.parametrize("beside", ["Nightly", "apart"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_newer_run_of_another_workflow_opens_no_row_to_an_older_run(
+    writer: Connection, kind: str, beside: str
+) -> None:
+    """Review 2 of #4628: the failure of 41 in `CI` came after GitHub was asked, which names 40 there and 42 of the same
+    name in another workflow; 40 took the row of 41."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, "failure", VENDOR, at=1200, later=1)
+    writer.execute("UPDATE hub.core_check SET workflow = 'CI'")
+    if beside == "apart":
+        stored_check(writer, repo, (derive.apart(42), "build", "success", 42))
+    other = graphql.Check("check_run", "build", "Nightly", "completed", "success", 42, None, None)
+    read_head(writer, repo, kind, ident=40, also=(other,))
+    assert {item[6]: item[5] for item in checks(writer)} == {41: "failure", 42: "success"}
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+def test_a_check_s_delivery_locks_its_head_before_the_repository(writer: Connection, migrated_db: HubDatabase) -> None:
+    """Review 1 of #4628: a delivery that names another repository ID held the repository's row and wanted the lock of
+    the head, the reader the other way round, and PostgreSQL ended the hand-off."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    payload = gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "success"), "completed", 1200)
+    payload["repository"] = {**payload["repository"], "id": 8}
+
+    def deliver_it() -> None:
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other, other.transaction():
+            handoff.hand_off_safely(other, "check_run", payload, 2, FIXED_NOW)
+
+    delivery = threading.Thread(target=deliver_it)
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as watch, writer.transaction():
+        sync.lock_head(writer, repo, HEAD)
+        delivery.start()
+        waits = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+        deadline = time.monotonic() + 20
+        while watch.execute(waits).fetchall() == [(0,)] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        writer.execute("SELECT 1 FROM hub.core_repo WHERE id = %s FOR UPDATE NOWAIT", (repo,))
+    delivery.join(20)
+    assert [item[6] for item in checks(writer)] == [1]
+
+
+def mirrored_end(
+    writer: Connection,
+    conclusion: str,
+    app: dict[str, Any],
+    *,
+    ident: int = 41,
+    written: datetime | None = None,
+    name: str = "build",
+) -> None:
+    """The mirror holds the run `ident` of the check `name` as ended by `app` at 1300; the end came now, or at
+    `written`."""
+    writer.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+        " fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, %s, %s, %s, 'completed', %s,"
+        " sha256('f'), 1, %s, COALESCE(%s, now()), 'delivery', 'invented-org')",
+        (ident, HEAD, name, app["id"], app["slug"], conclusion, at(1300), written),
+    )
+
+
+def branch_too(writer: Connection) -> UUID:
+    """The listed repository with GitHub's ID 7, its pull request 12 and develop, both at `HEAD`."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    return repo
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["row", "mirror alone"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_run_github_opened_again_ends_by_a_later_end_alone(writer: Connection, kind: str, known: bool) -> None:
+    """Review 2 of #4628: a read saw the ended run 41 opened again, the next one names 43 in its place; the mirror's
+    old end made the head green."""
+    repo = branch_too(writer)
+    if known:
+        deliver(writer, 2, 41, "success", TORN, at=1300)
+    else:
+        deliver(writer, 2, 41, None, TORN, at=1100)
+    mirrored_end(writer, "success", TORN, written=FIXED_NOW - timedelta(seconds=9))
+    read_head(writer, repo, kind, open_since=at(1100))
+    read_head(writer, repo, kind, ident=43)
+    assert stored_ci(writer, kind) == ("pending", {"pending": 1, "success": 1})
+    # neither does the delivery of the old end count once more
+    deliver(writer, 3, 41, "success", TORN, at=1300)
+    assert stored_ci(writer, kind) == ("pending", {"pending": 1, "success": 1})
+    writer.execute(
+        "UPDATE hub.gh_check_run SET conclusion = 'failure', as_of = %s, written_at = %s",
+        (at(1400), FIXED_NOW + timedelta(seconds=9)),
+    )
+    read_head(writer, repo, kind, ident=43)
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("reader_first", [True, False])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_the_end_of_a_run_counts_although_its_clock_is_before_the_start(
+    writer: Connection, kind: str, reader_first: bool
+) -> None:
+    """Review 2 of #4628: the run began at 1100 and its end says 1099. The time of the start refused the end, and the CI
+    stayed pending."""
+    repo = branch_too(writer)
+    began = at(1100).isoformat()
+    if reader_first:
+        read_head(writer, repo, kind, open_since=at(1100))
+    deliver(writer, 2, 41, "failure", VENDOR, at=1099, later=1, started=began)
+    if not reader_first:
+        read_head(writer, repo, kind, open_since=at(1100))
+    ended = [("CI", "build", "completed", "failure", 41)]
+    assert [item[2:] for item in checks(writer)] == ended
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1})
+    # the start that comes late says nothing new, neither does a read that asked before the end
+    assert deliver(writer, 3, 41, None, VENDOR, at=1100, later=2) == []
+    read_head(writer, repo, kind, open_since=at(1100))
+    assert [item[2:] for item in checks(writer)] == ended
+
+
+def test_the_late_start_of_an_ended_run_opens_nothing_although_its_clock_is_after_the_end(writer: Connection) -> None:
+    """The other side: the end at 1099 came first, and the start of the same run names 1100."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, "success", VENDOR, at=1099, started=at(1100).isoformat())
+    assert deliver(writer, 3, 41, None, VENDOR, at=1100, later=1) == []
+    assert sync.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+
+
+@pytest.mark.parametrize("app", [VENDOR, TORN], ids=["proven", "apart"])
+@pytest.mark.parametrize("by", ["delivery", "pull", "branch"])
+def test_a_renamed_run_keeps_one_row(writer: Connection, by: str, app: dict[str, Any]) -> None:
+    """Review 2 of #4628: neither writer compared the name, so run 41 stood unfinished under the old one for ever."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, app, at=1100, name="lint")
+    if by == "delivery":
+        writer.execute("UPDATE hub.core_check SET workflow = 'CI' WHERE workflow = ''")
+        deliver(writer, 3, 41, "success", app, at=1200)
+    else:
+        read_head(writer, repo, by, ended_at=at(1200))
+    workflow = "CI" if app is VENDOR else derive.apart(41)
+    assert [item[2:] for item in checks(writer)] == [(workflow, "build", "completed", "success", 41)]
+    assert sync.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+
+
+def test_a_renamed_run_gives_back_the_row_of_its_old_name(writer: Connection) -> None:
+    """Run 41 had replaced the failure of 40 and is called `lint` now: the failure stands again."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 40, "failure", VENDOR, at=1100)
+    deliver(writer, 3, 41, None, VENDOR, at=1200)
+    mirrored_end(writer, "failure", VENDOR, ident=40)
+    deliver(writer, 4, 41, "success", VENDOR, at=1300, name="lint")
+    assert {(item[3], item[5], item[6]) for item in checks(writer)} == {
+        ("build", "failure", 40),
+        ("lint", "success", 41),
+    }
+    assert sync.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_read_keeps_the_name_a_delivery_gave_after_github_was_asked(writer: Connection, kind: str) -> None:
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, "success", VENDOR, at=1200, later=1, name="lint")
+    read_head(writer, repo, kind, open_since=at(1100))
+    assert [item[2:] for item in checks(writer)] == [("CI", "lint", "completed", "success", 41)]
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_failure_counts_whose_place_a_run_took_that_the_answer_skips(writer: Connection, kind: str) -> None:
+    """Review 1 of #4628: GitHub names the App's ID alone, so `parse_checks` takes run 41 for a display of the hub; the
+    failure of 40 it displaced counted no more after the read."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "build", "failure", 40))
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    node = {"__typename": "CheckRun", "name": "build", "checkSuite": {"app": {"databaseId": TORN["id"]}}}
+    answer = tuple(graphql.parse_checks([node]))
+    assert answer == ()
+    for _ in range(2):
+        read_head(writer, repo, kind, named=answer)
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1}) == sync.head_ci(writer, repo, HEAD)
+
+
+@pytest.mark.parametrize("second", [False, True], ids=["one row", "two rows"])
+@pytest.mark.parametrize("app", [{"id": 6080269, "slug": "dfx-agent"}, TORN], ids=["proven", "apart"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_an_end_from_the_mirror_names_the_run_as_it_is_called_then(
+    writer: Connection, kind: str, app: dict[str, Any], second: bool
+) -> None:
+    """Review 2 of #4628: run 41 began as `lint` and failed as the hub's verdict `agent/ci`. Its row's old name made it
+    a display, so the failure went and the CI turned green. An earlier version may have left it a second row."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, name="lint")
+    if second:
+        stored_check(writer, repo, (derive.apart(41), "agent/ci", "neutral", 41))
+        writer.execute("UPDATE hub.core_check SET status = 'in_progress', conclusion = NULL")
+    mirrored_end(writer, "failure", app, name="agent/ci")
+    read_head(writer, repo, kind, ident=42)
+    workflow = "" if app is not TORN else derive.apart(41)
+    assert {item[2:] for item in checks(writer)} == {
+        (workflow, "agent/ci", "completed", "failure", 41),
+        ("CI", "build", "completed", "success", 42),
+    }
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("first", [40, 41])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_of_two_runs_a_rename_gives_one_name_the_newer_has_the_row(writer: Connection, kind: str, first: int) -> None:
+    """Review 1 of #4628: GitHub named 40 `build` and 41 `lint`; then a delivery brought the failure of 41 as `build`,
+    and the pass of 40 took its row."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, "failure", VENDOR, at=1200, later=1)
+    passed = graphql.Check("check_run", "build", "CI", "completed", "success", 40, None, at(1100))
+    running = graphql.Check("check_run", "lint", "CI", "in_progress", None, 41, at(1100), None)
+    read_head(writer, repo, kind, named=(passed, running) if first == 40 else (running, passed))
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "failure", 41)]
+    assert stored_ci(writer, kind)[0] == sync.head_ci(writer, repo, HEAD)[0] == "failure"  # type: ignore[index]
+
+
+@pytest.mark.parametrize("app", [VENDOR, TORN], ids=["proven", "apart"])
+@pytest.mark.parametrize("own_row", [True, False], ids=["a row of its own", "back from the mirror"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_failure_counts_whose_place_a_run_left_after_github_was_asked(
+    writer: Connection, kind: str, own_row: bool, app: dict[str, Any]
+) -> None:
+    """Review 1 of #4628: GitHub's list named 41 as `build` in the place of the failed 40; then a delivery called 41
+    `lint`, and the read counted 40 no more."""
+    repo = branch_too(writer)
+    if own_row:
+        stored_check(writer, repo, ("CI", "build", "failure", 40))
+    else:
+        deliver(writer, 2, 40, "failure", VENDOR, at=1100)
+        mirrored_end(writer, "failure", VENDOR, ident=40)
+    deliver(writer, 3, 41, None, app, at=1200)
+    deliver(writer, 4, 41, "success", app, at=1300, later=1, name="lint")
+    read_head(writer, repo, kind, open_since=at(1200))
+    assert {(item[3], item[5], item[6]) for item in checks(writer)} == {
+        ("build", "failure", 40),
+        ("lint", "success", 41),
+    }
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize(("displaced", "nightly"), [("failure", "success"), ("success", "failure")])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_displaced_run_and_an_older_one_of_another_workflow_hide_no_failure(
+    writer: Connection, kind: str, displaced: str, nightly: str
+) -> None:
+    """Review 1 of #4628: run 41 stands apart in the place of 40, whose workflow is not known, and GitHub also names the
+    older 39 of the name in another workflow. Both count."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("", "build", displaced, 40))
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    older = graphql.Check("check_run", "build", "Nightly", "completed", nightly, 39, None, None)
+    read_head(writer, repo, kind, also=(older,))
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 2})
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_an_older_run_takes_no_row_of_a_displaced_one_that_did_not_pass(
+    writer: Connection, kind: str, state: str
+) -> None:
+    """Reviews 1 of #4865: neither 40, which failed or still runs, nor the older pass 39 that GitHub names names its
+    workflow, so 39 took the row, and the CI turned green."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("", "build", "failure", 40))
+    if state == "pending":
+        writer.execute("UPDATE hub.core_check SET status = 'in_progress', conclusion = NULL")
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    older = graphql.Check("check_run", "build", "", "completed", "success", 39, None, None)
+    for _ in range(2):
+        read_head(writer, repo, kind, named=(older,))
+        assert stored_ci(writer, kind)[0] == sync.head_ci(writer, repo, HEAD)[0] == state  # type: ignore[index]
+        assert {item[6] for item in checks(writer)} == {40, 41}
+
+
+@pytest.mark.parametrize("written", [timedelta(seconds=-9), timedelta(seconds=9)], ids=["known", "new"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_pass_the_mirror_proves_hides_no_failure_github_names(
+    writer: Connection, kind: str, written: timedelta
+) -> None:
+    """Review 1 of #4865: run 41 began apart and its end proves it as a pass, whose workflow is not known; it superseded
+    the failed 40 of `CI` that GitHub names, and that one got no row. 43 has the place of 41 and is skipped."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100)
+    deliver(writer, 3, 43, "success", TORN, at=1400)
+    mirrored_end(writer, "success", VENDOR, written=FIXED_NOW + written)
+    for _ in range(2):
+        read_head(writer, repo, kind, ident=40, conclusion="failure")
+        assert stored_ci(writer, kind)[0] == "failure"  # type: ignore[index]
+        assert ("CI", "build", "completed", "failure", 40) in [item[2:] for item in checks(writer)]
+
+
+@pytest.mark.parametrize("name", ["build", "lint"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_late_start_of_a_pass_the_mirror_proves_hides_no_failure_github_names(
+    writer: Connection, kind: str, name: str
+) -> None:
+    """Review 2 of #4865: the start of run 41, which stands apart, came after GitHub was asked, and the mirror held its
+    end, which proves it as a pass; it superseded the failed 40 of `CI` that GitHub names."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1, name=name)
+    mirrored_end(writer, "success", VENDOR)
+    for _ in range(2):
+        read_head(writer, repo, kind, ident=40, conclusion="failure")
+        assert stored_ci(writer, kind)[0] == "failure"  # type: ignore[index]
+        assert ("CI", "build", "completed", "failure", 40) in [item[2:] for item in checks(writer)]
+        # the next read asks GitHub after that delivery
+        writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW,))
+
+
+@pytest.mark.parametrize(("workflow", "ci"), [("CI", "success"), ("", "failure"), ("Nightly", "failure")])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_late_start_of_a_pass_the_mirror_proves_supersedes_only_its_own_workflow(
+    writer: Connection, kind: str, workflow: str, ci: str
+) -> None:
+    """Review 1 of #4928: the suite of run 41 names its workflow, `CI`, so 41 is the newer run of a failed 40 of `CI`
+    that GitHub still names, which took its row. A failed 40 of no known or another workflow counts."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    writer.execute("UPDATE hub.gh_check_run SET suite_id = 500")
+    failed = graphql.Check("check_run", "build", workflow, "completed", "failure", 40, None, None)
+    read_head(writer, repo, kind, named=(failed,))
+    assert stored_ci(writer, kind)[0] == ci  # type: ignore[index]
+    assert ("CI", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_failure_counts_whose_place_a_skipped_run_left_after_github_was_asked(writer: Connection, kind: str) -> None:
+    """Review 1 of #4865: run 41, which the answer skips, had the place of the failed 40; then a delivery called it
+    `lint`, and the read counted 40 no more."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "build", "failure", 40))
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    deliver(writer, 3, 41, "success", TORN, at=1300, later=1, name="lint")
+    read_head(writer, repo, kind, named=())
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_the_end_from_the_mirror_goes_over_a_second_row_that_had_ended(writer: Connection, kind: str) -> None:
+    """Review 1 of #4865: an earlier version left run 41 a second row, which said success; the unfinished one went, and
+    the failure with it."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, name="lint")
+    stored_check(writer, repo, (derive.apart(41), "build", "success", 41))
+    mirrored_end(writer, "failure", TORN)
+    read_head(writer, repo, kind, ident=42)
+    assert {(item[3], item[5], item[6]) for item in checks(writer)} == {
+        ("build", "failure", 41),
+        ("build", "success", 42),
+    }
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_of_two_displaced_runs_the_newer_counts(writer: Connection, kind: str) -> None:
+    """The failed 38 had been superseded by 40 before run 41, which stands apart, took their place."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "build", "failure", 38))
+    stored_check(writer, repo, ("", "build", "success", 40))
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    read_head(writer, repo, kind)
+    assert stored_ci(writer, kind) == ("success", {"success": 2})
+
+
+@pytest.mark.parametrize("known", ["row", "mirror"])
+@pytest.mark.parametrize("app", [VENDOR, TORN], ids=["proven", "apart"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_second_copy_of_an_end_before_the_start_ends_no_reopened_run(
+    writer: Connection, kind: str, app: dict[str, Any], known: str
+) -> None:
+    """Review 1 of #4628: the run began at 1400 and its end says 1300; GitHub opened it again. The row took the time of
+    the start, so the same end once more completed it."""
+    repo = branch_too(writer)
+    began = at(1400).isoformat()
+    if known == "row":
+        deliver(writer, 2, 41, "success", app, at=1300, started=began)
+    else:
+        mirrored_end(writer, "success", app, written=FIXED_NOW - timedelta(seconds=9))
+    for _ in range(2):
+        read_head(writer, repo, kind, open_since=at(1400))
+    assert deliver(writer, 3, 41, "success", app, at=1300, later=1, started=began) == []
+    assert stored_ci(writer, kind) == ("pending", {"pending": 1})
+    deliver(writer, 4, 41, "failure", app, at=1500, later=2, started=began)
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_second_copy_of_an_end_ends_no_reopened_run_whose_row_held_no_start(writer: Connection, kind: str) -> None:
+    """Review 2 of #4865: the row held the end at 1300 without a start, and GitHub's answer names the start, 1400."""
+    repo = branch_too(writer)
+    began = at(1400).isoformat()
+    stored_check(writer, repo, ("CI", "build", "success", 41))
+    writer.execute("UPDATE hub.core_check SET updated_at = %s WHERE github_id = 41", (at(1300),))
+    for _ in range(2):
+        read_head(writer, repo, kind, open_since=at(1400))
+    assert deliver(writer, 2, 41, "success", VENDOR, at=1300, later=1, started=began) == []
+    assert stored_ci(writer, kind) == ("pending", {"pending": 1})
+    deliver(writer, 3, 41, "failure", VENDOR, at=1500, later=2, started=began)
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1})
+
+
+@pytest.mark.parametrize("known", ["mirror", "display"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_read_makes_no_check_of_a_run_that_is_a_display(writer: Connection, kind: str, known: str) -> None:
+    """Review 1 of #4628: GitHub was asked before run 41 ended, and its end proved it a display of the hub; the read
+    wrote it unfinished, and nothing ended that row. The older run whose place it has in GitHub's list counts."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "build", "failure", 40))
+    if known == "mirror":
+        mirrored_end(writer, "success", {"id": 6080269, "slug": "dfx-agent"})
+    else:
+        writer.execute(
+            "INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id)"
+            " VALUES (%s, 1, %s, %s, 1, 'build', 41)",
+            (repo, ORG, HEAD),
+        )
+    read_head(writer, repo, kind, open_since=at(1100))
+    assert [item[6] for item in checks(writer)] == [40]
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_late_read_stores_no_run_a_later_one_supersedes(writer: Connection, kind: str) -> None:
+    """Review 1 of #4628: run 42 came after GitHub was asked and stands without its workflow; the read stored 41
+    unfinished under `CI` beside it, and once 42 lost its proof the CI was pending for good."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 42, "success", VENDOR, at=1200, later=1)
+    read_head(writer, repo, kind, open_since=at(1100))
+    assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 42)]
+    assert stored_ci(writer, kind) == ("success", {"success": 1})
+    deliver(writer, 3, 42, "success", TORN, at=1200, later=2)
+    assert sync.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_the_mirror_ends_no_run_github_names_unfinished(writer: Connection, kind: str) -> None:
+    """Review 1 of #4628: GitHub opened the run again, and the mirror's old end made the CI green."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    mirrored_end(writer, "success", TORN)
+    for _ in range(2):
+        read_head(writer, repo, kind, open_since=at(1100))
+        assert [item[2:] for item in checks(writer)] == [(derive.apart(41), "build", "in_progress", None, 41)]
+        assert stored_ci(writer, kind) == ("pending", {"pending": 1})
+
+
+@pytest.mark.parametrize("mirror_first", [True, False])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_an_end_that_proves_the_app_takes_the_run_back(writer: Connection, kind: str, mirror_first: bool) -> None:
+    """Review 1 of #4628: run 41 failed and a newer one of its App passed; a late start that contradicts itself, handed
+    over before the mirror held the end, let the failure count for good."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, "failure", VENDOR, at=1300)
+    deliver(writer, 3, 42, "success", VENDOR, at=1400)
+    if mirror_first:
+        mirrored_end(writer, "failure", VENDOR)
+    deliver(writer, 4, 41, None, TORN, at=1200)
+    if not mirror_first:
+        assert row(writer)["ci"] == "pending"
+        mirrored_end(writer, "failure", VENDOR)
+    read_head(writer, repo, kind, ident=42)
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 42)]
+    assert stored_ci(writer, kind) == ("success", {"success": 1}) == sync.head_ci(writer, repo, HEAD)
+
+
+@pytest.mark.parametrize("alone", [False, True])
+def test_a_proven_run_from_the_mirror_stands_where_a_proven_run_does(writer: Connection, alone: bool) -> None:
+    """The newest run of its name takes the row of the older one, `alone` without GitHub's answer that names it."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    deliver(writer, 2, 40, "failure", VENDOR, at=1100)
+    deliver(writer, 3, 41, None, TORN, at=1200)
+    mirrored_end(writer, "success", VENDOR)
+    if alone:
+        with writer.transaction():
+            assert sync.end_apart(writer, repo, HEAD, FIXED_NOW, besides=())
+        assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 41)]
+        assert sync.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+        return
+    read_head(writer, repo, "pull")
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 41)]
+    assert row(writer)["ci"] == "success"
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_the_reader_hides_no_failure_behind_a_run_that_stands_apart(writer: Connection, kind: str) -> None:
+    """Review 2 of #4628: GitHub's list names run 41 alone, so the read called the head green, although the failure of
+    40 counts beside a run that does not prove its App."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    stored_check(writer, repo, ("CI", "build", "failure", 40))
+    deliver(writer, 2, 41, "success", TORN, at=1200)
+    read_head(writer, repo, kind)
+    assert [item[6] for item in checks(writer)] == [40, 41]
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1}) == sync.head_ci(writer, repo, HEAD)
+
+
+def test_a_run_that_proves_to_be_a_display_leaves_the_head(writer: Connection) -> None:
+    """Review 2 of #4628: a display is no check, so its end wrote nothing and the row it had got before stayed pending
+    for ever."""
+    listed(writer)
+    opened(writer)
+    display = {"id": 6080269, "slug": "dfx-agent"}
+    deliver(writer, 2, 40, "success", VENDOR, at=1100)
+    deliver(writer, 3, 41, None, TORN, at=1200)
+    assert row(writer)["ci"] == "pending"
+    deliver(writer, 4, 41, None, display, at=1100)  # older than what the hub holds
+    assert row(writer)["ci"] == "pending"
+    assert deliver(writer, 5, 41, "success", display, at=1300, later=9) != []
+    assert [item[6] for item in checks(writer)] == [40]
+    assert (row(writer)["ci"], row(writer)["changed_at"]) == ("success", FIXED_NOW + timedelta(seconds=9))
+    assert deliver(writer, 6, 41, "success", display, at=1300) == []
+
+
+def test_a_run_that_proves_to_be_a_display_names_the_repository_of_its_branch(writer: Connection) -> None:
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 1, 40, "success", VENDOR, at=1100)
+    deliver(writer, 2, 41, None, TORN, at=1200)
+    payload = gh.check_run(double(), CheckRun(41, "build", HEAD, "completed", "success"), "completed", 1300, [12])
+    payload["check_run"]["app"] = {"id": 6080269, "slug": "dfx-agent"}
+    named: list[UUID] = []
+    with writer.transaction():
+        handoff.hand_off(writer, "check_run", payload, 3, FIXED_NOW, branches=named)
+    assert named == [repo]
+
+
+@pytest.mark.parametrize("known", ["mirror", "display", "light"])
+def test_a_start_that_comes_after_the_display_leaves_no_row(writer: Connection, known: str) -> None:
+    """Review 2 of #4628: the row of the run was gone, so a late start that contradicts itself stood pending for ever.
+    The mirror holds the end, or the hub knows the run as the display it posted."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    if known == "mirror":
+        writer.execute(
+            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+            " fact_digest, seq, as_of, written_at, source, owner) VALUES (41, 7, %s, 'build', 6080269, 'dfx-agent',"
+            " 'completed', 'success', sha256('f'), 1, %s, now(), 'delivery', 'invented-org')",
+            (HEAD, at(1300)),
+        )
+    elif known == "display":
+        writer.execute(
+            "INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id)"
+            " VALUES (%s, 1, %s, %s, 1, 'build', 41)",
+            (repo, ORG, HEAD),
+        )
+    else:
+        writer.execute(
+            "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, check_run_id)"
+            " VALUES (%s, %s, %s, 12, ARRAY['CI'], 41)",
+            (repo, HEAD, ORG),
+        )
+    assert deliver(writer, 2, 41, None, TORN, at=1200) == []
+    assert checks(writer) == []
+    deliver(writer, 3, 42, None, TORN, at=1200)
+    assert [item[6] for item in checks(writer)] == [42]
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_delivery_and_the_reader_never_wait_for_each_other(
+    writer: Connection, migrated_db: HubDatabase, kind: str
+) -> None:
+    """Review 1 of #4628: the delivery held the check's row and wanted the pull request's, the reader the other way
+    round, and PostgreSQL ended one of them. Both take the lock of the head first, so the reader waits with no row."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, None, VENDOR, at=1100)
+    [handed] = handoff.listed_repos(writer, "invented-org/core")
+    failed: list[BaseException] = []
+
+    def read() -> None:
+        try:
+            with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
+                read_head(other, repo, kind)
+        except psycopg.Error as error:
+            failed.append(error)
+
+    reader = threading.Thread(target=read)
+    ended = handoff.Check("check_run", HEAD, "build", "completed", "failure", 41, at(1100), at(1200), at(1200))
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as watch:
+        with writer.transaction():
+            assert handoff.write_check(writer, handed, ended, FIXED_NOW)
+            reader.start()
+            waits = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+            deadline = time.monotonic() + 20
+            while watch.execute(waits).fetchall() == [(0,)] and time.monotonic() < deadline:
+                time.sleep(0.005)
+            handoff.recompute_head(writer, handed, HEAD, 3, FIXED_NOW)
+        reader.join(20)
+    assert (failed, reader.is_alive()) == ([], False)
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 41)]
+
+
 def kept_facts(writer: Connection, repo: UUID, number: int, heavy: list[str] | None, head: str = HEAD) -> None:
     """The kept facts of `head` with the heavy checks the base's definition names, None for a build that read none."""
     writer.execute(
@@ -631,18 +1580,18 @@ def test_what_a_heavy_check_left_does_not_count_in_the_ci(writer: Connection) ->
     stored_check(writer, repo, ("CI", "lint", "success", 1))
     stored_check(writer, repo, ("", "agent/coverage", "error", 2), "status")
     red = ("failure", {"success": 1, "error": 1})
-    assert handoff.head_ci(writer, repo, HEAD) == red
+    assert sync.head_ci(writer, repo, HEAD) == red
     kept_facts(writer, repo, 12, ["agent/coverage"], NEW_HEAD)
-    assert handoff.head_ci(writer, repo, HEAD) == red
+    assert sync.head_ci(writer, repo, HEAD) == red
     kept_facts(writer, repo, 12, None)
-    assert handoff.head_ci(writer, repo, HEAD) == red
+    assert sync.head_ci(writer, repo, HEAD) == red
     kept_facts(writer, repo, 12, ["agent/coverage"])
-    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+    assert sync.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
     # another open pull request of the same head has no facts yet: its CI is written with the same state
     opened(writer, 13, seq=2)
-    assert handoff.head_ci(writer, repo, HEAD) == red
+    assert sync.head_ci(writer, repo, HEAD) == red
     kept_facts(writer, repo, 13, ["agent/coverage", "agent/test"])
-    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+    assert sync.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
 
 
 @pytest.mark.parametrize("name", ["agent/format", "agent/ci", "agent/unknown", "heavy test rows"])
@@ -652,7 +1601,7 @@ def test_every_other_red_status_still_counts_in_the_ci(writer: Connection, name:
     kept_facts(writer, repo, 12, ["agent/coverage"])
     stored_check(writer, repo, ("", "agent/coverage", "failure", 1), "status")
     stored_check(writer, repo, ("", name, "failure", 2), "status")
-    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1})
+    assert sync.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1})
 
 
 def test_a_check_run_of_a_heavy_check_s_name_still_counts(writer: Connection) -> None:
@@ -662,7 +1611,7 @@ def test_a_check_run_of_a_heavy_check_s_name_still_counts(writer: Connection) ->
     opened(writer)
     kept_facts(writer, repo, 12, ["agent/coverage"])
     stored_check(writer, repo, ("CI", "agent/coverage", "failure", 1))
-    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1})
+    assert sync.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1})
 
 
 @pytest.mark.parametrize("event", ["check", "push"])
@@ -702,6 +1651,21 @@ def test_a_listed_branch_at_the_head_of_a_pull_request_counts_what_the_reader_co
     with writer.transaction():
         pull_store.write_branch(writer, of_reader, read, FIXED_NOW)
     assert branch() == told
+
+
+def test_a_read_from_the_rows_leaves_out_what_a_heavy_check_left(writer: Connection) -> None:
+    """Beside a run that stands apart and that GitHub leaves out the reader counts the statuses of its answer, for a
+    pull request without the leftovers and for a branch with them."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    kept_facts(writer, repo, 12, ["agent/coverage"])
+    left = graphql.Check("status", "agent/coverage", "", "completed", "error", 2, None, None)
+    deliver(writer, 2, 40, "success", TORN, at=1200)
+    read_head(writer, repo, "pull", also=(left,))
+    assert stored_ci(writer, "pull") == ("success", {"success": 2})
+    read_head(writer, repo, "branch", also=(left,))
+    assert stored_ci(writer, "branch") == ("failure", {"error": 1, "success": 2})
 
 
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(
@@ -933,6 +1897,66 @@ def test_a_push_to_a_listed_branch_marks_the_merge_state_of_its_pull_requests_no
     assert branch == (DEVELOP_NEXT, "none", FIXED_NOW, None)  # the push names no list of the new head
 
 
+READY = (
+    "UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true, ci = 'success',"
+    " review1_result = 'no_defect', review1_head_sha = head_sha, review1_on_head = true, review2_result = 'no_defect',"
+    " review2_head_sha = head_sha, review2_on_head = true, merge_ready = true, class = 'merge_ready'"
+    " WHERE number = ANY(%s)"
+)
+
+
+class Counting:
+    """A connection that counts the statements it runs."""
+
+    def __init__(self, connection: Connection) -> None:
+        self.connection, self.count = connection, 0
+
+    def execute(self, *args: Any) -> Any:
+        self.count += 1
+        return self.connection.execute(*args)
+
+
+@pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
+@pytest.mark.parametrize("base", ["develop", "release/next"], ids=["a listed base", "an unlisted base"])
+def test_a_push_writes_the_pull_requests_into_its_base_in_the_same_few_statements_however_many(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, base: str, *, platform: bool
+) -> None:
+    """The push holds the rows of these pull requests until its end, and a device's report or the close of a task waits
+    for them in a request (`agent_hub.pulls.locks`). Each of them is still judged by itself: one that was ready loses
+    its class, a draft keeps its own, one whose merge state was not current only grows old."""
+    monkeypatch.setattr(light, "platform_runs", lambda repo: platform)
+    listed(writer)
+    for seq, number in enumerate(range(12, 20), start=1):
+        opened(writer, number, seq=seq, base=base, draft=number == 18)
+
+    def push(seq: int, ready: list[int]) -> int:
+        writer.execute("UPDATE hub.core_pull SET mergeable_current = false")
+        writer.execute(READY, (ready,))
+        writer.execute("UPDATE hub.core_pull SET merge_ready = false, class = 'draft' WHERE number = 18")
+        payload = gh.push(double(), f"refs/heads/{base}", DEVELOP, DEVELOP_NEXT, 1000 + seq)
+        with writer.transaction():
+            counting = Counting(writer)
+            reads = handoff.hand_off(counting, "push", payload, seq, FIXED_NOW + timedelta(seconds=seq))
+        assert [read.key.number for read in reads if read.reason == "base_moved"] == list(range(12, 20))
+        return counting.count
+
+    one = push(100, [12])
+    assert push(200, [12, 13, 14, 15, 16, 18]) == one
+    for number in (12, 13, 14, 15, 16):
+        found = row(writer, number)
+        assert (found["mergeable_current"], found["merge_ready"], found["class"]) == (False, False, "waiting")
+        assert (found["review1_on_head"], found["review2_on_head"], found["counted"]) == (True, True, base == "develop")
+        assert changes(writer, number)[-1] == ("class", "merge_ready", "waiting", "delivery", 200)
+    assert row(writer, 18, "mergeable_current, class") == {"mergeable_current": False, "class": "draft"}
+    assert all(item[4] != 200 for number in (17, 18, 19) for item in changes(writer, number))
+    pushed = FIXED_NOW + timedelta(seconds=200)
+    outdated = pushed + timedelta(microseconds=1)
+    assert row(writer, 12)["changed_at"] == (outdated if platform else pushed)
+    # not current before: what the push does to it is the outdating alone, if any
+    later = row(writer, 19)["changed_at"]
+    assert later == outdated if platform or base != "develop" else later < pushed
+
+
 def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_it_for_fresh(
     writer: Connection,
 ) -> None:
@@ -988,6 +2012,34 @@ def test_a_second_push_to_the_base_outdates_the_facts_where_the_platform_runs_th
     }
     assert row(writer, 13)["changed_at"] == FIXED_NOW
     assert asked == ["invented-org/core"]
+
+
+@pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
+def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_listed_base(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, *, platform: bool
+) -> None:
+    """#4601: the merge state and the definition of the checks are those of the base's tip, whether the hub lists the
+    branch or not. Before, the push to a base outside the list left both as they were, so facts judged under the old
+    definition stayed fresh. The branch itself has no row, so there is no read of it."""
+    monkeypatch.setattr(light, "platform_runs", lambda repo: platform)
+    repo = listed(writer)
+    opened(writer, base="release/next")
+    opened(writer, 13, seq=2)
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true")
+    pushed = gh.push(double(), "refs/heads/release/next", DEVELOP, DEVELOP_NEXT, 1100)
+    assert hand(writer, "push", pushed, 3, at=60) == [Read(Key.pull(repo, 12), "base_moved")]
+    assert row(writer, columns="mergeable_current, read_at, delivery_seq") == {
+        "mergeable_current": False,
+        "read_at": FIXED_NOW,
+        "delivery_seq": 1,
+    }
+    assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=60)
+    assert row(writer, 13, "mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": FIXED_NOW}
+    assert writer.execute("SELECT count(*) FROM hub.core_branch WHERE name = 'release/next'").fetchone() == (0,)
+    # the merge state is not current any more: only the outdating itself is left to do. It tells a read under way of the
+    # push in every repository, since the hub keeps no row of the branch that could (Review 2 of #4601)
+    hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP_NEXT, FAR, 1200), 4, at=120)
+    assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)
 
 
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:

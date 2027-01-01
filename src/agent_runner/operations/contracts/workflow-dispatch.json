@@ -26,27 +26,6 @@
       "anyOf": [
         {
           "type": "object",
-          "description": "DFXswiss/app: the visual baselines of the web app's tests (task 01a276e6, DFXswiss/app#2023)",
-          "properties": {
-            "repo": {
-              "type": "string",
-              "pattern": "^[Dd][Ff][Xx][Ss][Ww][Ii][Ss][Ss]/[Aa][Pp][Pp]$"
-            },
-            "workflow": {
-              "const": "visual-update.yml"
-            },
-            "ref": {},
-            "inputs": {},
-            "github_identity": {}
-          },
-          "required": [
-            "repo",
-            "workflow"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
           "description": "RealUnitCH/app: the Flutter goldens of the app",
           "properties": {
             "repo": {

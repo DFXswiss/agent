@@ -473,6 +473,9 @@ CORE_PULL_TABLES = (
     # ADR-1516 section 13, KONZEPT E-101 (migration `20261229140500_pull_figures`): what a list shows of an open pull
     # request and selects it by, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_shown",
+    # ADR-1517 section 10 (migration `20261231071500_core_pull_order_limit`): what the next step of an open pull request
+    # waits for and since when, by its row of `hub.core_pull` (`org_id` set)
+    "core_pull_wait",
     # ADR-3726, KONZEPT E-101 (migration `20261228164000_person_offers`): what a person may do on a pull request, as its
     # page shows it, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_acts",
@@ -493,6 +496,9 @@ CORE_PULL_TABLES = (
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_acts", "core_pull_ignore", "core_pull_next", "core_pull_shown"})
 """The tables of `CORE_PULL_TABLES` that reference `hub.core_pull` instead of `hub.core_repo`."""
+NAMES_PULL = frozenset({"core_pull_wait"})
+"""The tables of `CORE_PULL_TABLES` that name their row of `hub.core_pull` without a foreign key, whose check would lock
+that row (migration `20261231233500_core_pull_wait_reference`)."""
 CORE_REPO_REFERRERS = (
     # ADR-1153 (migration `20261214132141_merge_obligation`): the obligation a merge without complete and clean reviews
     # opens names the core pull request `(repo_id, number)` it was opened for, bound to a listed core repository
@@ -524,6 +530,9 @@ CORE_REPO_REFERRERS = (
     # ADR-3726 (migration `20261228123000_person_acts`): the role GitHub gives a named account in a listed core
     # repository, no pull request state
     "github_right",
+    # ADR-4767 (migration `20261231140500_rules_release`): who released a pull request of a listed core repository that
+    # changes rules documents, by its number and the head released, no pull request state
+    "rules_release",
     # the hub's own light checks (migration `20261230133000_hub_ci_controller`): a head of a pull request of a listed
     # core repository the hub checks - number, head, base and the task that bears it -, no state of the pull request
     "ci_head",
@@ -550,8 +559,9 @@ no title, head, path or address."""
 CORE_SETTINGS = {
     # ADR-1516 section 1 (migration `20261217195912_pull_overview`): an organization's setting of the open pull request
     # overview, at most one row per organization with the ordered `owner/name` of its repositories as an admin wrote
-    # them; its counts are read from `hub.core_pull` (section 3), so it keeps no state of a pull request itself
-    "core_pull_overview": ("org_id", "repos", "set_by", "set_at"),
+    # them; its counts are read from `hub.core_pull` (section 3), so it keeps no state of a pull request itself; how
+    # many entries it has, stored for the reads before the first pass (migration `20261231082400_pull_overview_size`)
+    "core_pull_overview": ("org_id", "repos", "set_by", "set_at", "size"),
     # ADR-1153, amendment of 2026-12-26 (migration `20261227090552_core_merge_rule`): when the hub merges, one row per
     # organization, repository and base as an admin wrote it; it names no pull request
     "core_merge_rule": (
@@ -565,6 +575,21 @@ CORE_SETTINGS = {
         "repair_ignores",
         "verified_rows",
         "database_notice",
+    ),
+    # ADR-4679 (migration `20261231070500_core_branch_red`): what the check names of a repository mean for the judge of
+    # the red branches, one row per organization and repository and one for every organization; it names no pull request
+    "core_branch_rule": (
+        "id",
+        "org_id",
+        "repo",
+        "tests_check",
+        "times_check",
+        "list_branches",
+        "carriers",
+        "ignored_checks",
+        "stuck_minutes",
+        "lists_after_checks",
+        "set_at",
     ),
 }
 """The `hub.core_*` tables that are no pull request table: an organization's setting, each with exactly these columns
@@ -667,6 +692,13 @@ CORE_COUNTS: dict[str, tuple[str, ...]] = {
 }
 """The `hub.core_*` tables of hub-wide counts, no pull request table: each with exactly these columns and no foreign
 key, so it names no organization, no repository and no pull request."""
+CORE_BRANCHES = {
+    "core_branch_head": "core_branch",
+    "core_branch_red": "core_branch",
+    "core_branch_red_cause": "core_branch_red",
+}
+"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`) with the one table
+each references: no pull request table. A cause names the numbers of the pull requests merged between two commits."""
 CORE_LISTS = ("core_list", "core_list_row", "core_skip", "core_skip_read")
 """The `hub.core_*` tables of the lists of test runs and response times (ADR-2784, migration
 `20261226090000_core_lists`) and of the tests the code skips (ADR-3234, `20261227094500_core_skips`): no pull request
@@ -801,10 +833,17 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])
     # the core repositories' tables of ADR-1137, the settings of `CORE_SETTINGS`, the records of `CORE_RECORDS`, the
-    # lists of `CORE_LISTS`, the hub-wide counts of `CORE_COUNTS`, and no other `core_*` table
+    # lists of `CORE_LISTS`, the red branches of `CORE_BRANCHES`, the hub-wide counts of `CORE_COUNTS`, and no other
+    # `core_*` table
     core = ops.desk.rows(HUB_RELATIONS + " AND c.relname LIKE 'core\\_%%'")
-    every = sorted((*CORE_PULL_TABLES, *CORE_SETTINGS, *CORE_RECORDS, *CORE_LISTS))
+    every = sorted((*CORE_PULL_TABLES, *CORE_SETTINGS, *CORE_RECORDS, *CORE_LISTS, *CORE_BRANCHES))
     assert sorted(name for (name,) in core) == sorted((*every, *CORE_COUNTS))
+    for table, target in CORE_BRANCHES.items():
+        assert ops.desk.rows(
+            "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
+            " WHERE c.contype = 'f' AND c.conrelid = %s::regclass",
+            f"hub.{table}",
+        ) == [(target,)], table
     listed = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
         " WHERE c.contype = 'f' AND c.conrelid = 'hub.core_list_row'::regclass"
@@ -850,7 +889,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
     )
     # a table may reference it twice (`task_todo_item`: the pull request of origin and the one that did it)
     assert sorted({name for (name,) in bound}) == sorted(
-        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL)
+        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL - NAMES_PULL)
         | set(CORE_REPO_REFERRERS)
         | set(LINK_PULLS)
         | {"core_list", "core_skip_read"}
@@ -860,8 +899,10 @@ def test_no_pull_request_table(ops: Ops) -> None:
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_pull'::regclass"
     )
     assert {name for (name,) in by_pull} >= BOUND_BY_PULL
+    assert not {name for (name,) in by_pull} & NAMES_PULL
     owned = ops.desk.rows(HUB_COLUMNS + " AND c.relname LIKE 'core\\_%%' AND a.attname = 'org_id' AND a.attnotnull")
-    assert sorted(name for (name, _) in owned) == every
+    # `core_branch_rule` alone may have a row without one, which holds for every organization (ADR-4679)
+    assert sorted(name for (name, _) in owned) == [name for name in every if name != "core_branch_rule"]
     referrers_owned = ops.desk.rows(
         HUB_COLUMNS + " AND c.relname = ANY(%s) AND a.attname = 'org_id' AND a.attnotnull", list(CORE_REPO_REFERRERS)
     )

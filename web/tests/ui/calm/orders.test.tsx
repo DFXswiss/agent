@@ -4,7 +4,7 @@
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { asGiven, byText, useWholeList } from '../../../src/ui/calm/orders';
+import { asGiven, byText, ofWhole, useWholeList } from '../../../src/ui/calm/orders';
 
 const SORTS = [
   { id: 'newest', label: 'Newest first', compare: asGiven },
@@ -26,6 +26,13 @@ describe('the orders of a list page', () => {
   it('keeps the order of the hub, and sorts by a text with the rows without one last', () => {
     expect(['b', '', 'a'].sort(asGiven)).toEqual(['b', '', 'a']);
     expect(['Zug', '', 'Ä', 'b', ''].sort(byText((name) => name, 'de'))).toEqual(['Ä', 'b', 'Zug', '', '']);
+  });
+
+  it('marks an order by a text as one of the whole list alone, never that of the hub', () => {
+    expect(byText((name: string) => name, 'de').whole).toBe(true);
+    expect(ofWhole((a: number, b: number) => b - a).whole).toBe(true);
+    expect([1, 3, 2].sort(ofWhole((a, b) => b - a))).toEqual([3, 2, 1]);
+    expect('whole' in asGiven).toBe(false);
   });
 
   it('reads on for another order than the first, never beside a running read, after a failure or past the end', () => {

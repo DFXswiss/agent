@@ -173,16 +173,27 @@ UNPARSED_BOUND = 16
 """The most stored signatures of one key the database could not read that an approval reads itself
 (`_used_unparsed`); beyond it the key counts as used, so the work of an approval stays bounded and fails closed
 (follow-up of #4452, point 5 of the second analysis)."""
-_HOLDING = (
-    "SELECT true, not_after FROM hub.release_request WHERE merge_request_id = %(merge)s AND merge_owner"
-    " AND id <> %(release)s UNION ALL SELECT false, not_after FROM hub.release_request"
-    " WHERE merge_request_id = %(merge)s AND NOT merge_owner AND id <> %(release)s"
+_RECORDS = (
+    "SELECT %(merge)s::uuid UNION SELECT o.id FROM hub.merge_request r JOIN hub.merge_request o"
+    " ON o.org_id = r.org_id AND o.repo = r.repo AND o.number = r.number AND o.head_sha = r.head_sha"
+    " AND o.state = 'merged' WHERE r.id = %(merge)s"
 )
-"""Every other release request ordered with the merge request, whether it owns it, and the end of its text: the owner
-by the unique index `release_request_merge` (migration `20261230120000_release_request_refers`), the texts that refer
-to it by the partial index `release_request_refers` (migration `20261230215000_release_request_one_rollout`). Before,
-only the owner was read, so while a second text that referred to the merge was still valid a third one could order the
-rollout once more (follow-up of #4464)."""
+"""The merge request and every `merged` record of the same organization, repository, number and head: the primary key
+and the partial index `merge_request_merged_head`. The rows of earlier hub code may hold two records of one merge
+(ADR-1660 section 4, note 15), and the rollout refers to the oldest one alone (`requests._MERGED_AT`)."""
+_HOLDING = (
+    f"WITH m (id) AS ({_RECORDS}) SELECT q.merge_request_id = %(merge)s, q.not_after FROM m"
+    " JOIN hub.release_request q ON q.merge_request_id = m.id AND q.merge_owner AND q.id <> %(release)s"
+    " UNION ALL SELECT false, q.not_after FROM m"
+    " JOIN hub.release_request q ON q.merge_request_id = m.id AND NOT q.merge_owner AND q.id <> %(release)s"
+)
+"""Every other release request ordered with a record of the merge (`_RECORDS`), whether it owns the merge request, and
+the end of its text: the owners by the unique index `release_request_merge` (migration
+`20261230120000_release_request_refers`), the texts that refer to one by the partial index `release_request_refers`
+(migration `20261230215000_release_request_one_rollout`). Before, only the owner was read, so while a second text that
+referred to the merge was still valid a third one could order the rollout once more (follow-up of #4464); and only
+the texts of the oldest record were read, so where an older hub had left two records, a valid text of the newer one
+did not hold a new rollout (Review 2 of #4614)."""
 
 
 def _used_unparsed(connection: Connection, fingerprint: str, used: bytes) -> bool:
@@ -240,12 +251,14 @@ class Approval:
 
 @dataclass(frozen=True)
 class Approved:
-    """The outcome of `approve`: the answer, or the refusal to raise after the caller committed; and the device request
-    this approval released, whose device the route tells after the commit."""
+    """The outcome of `approve`: the answer, or the refusal to raise after the caller committed; the device request
+    this approval released, whose device the route tells after the commit; and the merge requests its order ended
+    (`requests.Act`), which the route notes after the commit (`requests.note_ended`)."""
 
     answer: dict[str, Any] | None = None
     refusal: HubError | None = None
     released: RequestRow | None = None
+    ended: tuple[UUID, ...] = ()
 
 
 def _audit(
@@ -547,9 +560,11 @@ def _order(
     scope: Scope,
     admitted: personal.Admitted | None,
     request: RequestRow | None,
+    ended: list[UUID],
 ) -> tuple[Any, ...]:
     """The merge order of the approval that completes the count (module docstring), in the caller's transaction;
-    an order given again is keyed by the refused merge request it follows."""
+    an order given again is keyed by the refused merge request it follows. `ended` collects the merge requests the
+    order ends (`Approved.ended`)."""
     key = release.request_id[:48] if row[7] is None else cast(UUID, row[7]).hex
     if admitted is not None:
         merge = personal.order(
@@ -561,6 +576,7 @@ def _order(
             slot=cast(UUID, row[0]),
             key=f"release-{key}",
             request=None if request is None else request.id,
+            ended=ended,
         )
     else:
         merge = requests.insert_release(
@@ -580,8 +596,8 @@ def _order(
     owned = any(owner for owner, _not_after in holding)
     if (owned and merge[14] != "merged") or any(scope.now < not_after for _owner, not_after in holding):
         # the record of this merge is the order of another release text (`requests._end_proven`,
-        # `requests._MERGED_AT`) that can still be carried out: its merge still decides, or a text that owns it or
-        # refers to it is still valid for the rollout of the merge - one valid approval, one rollout, whatever text asks
+        # `requests._MERGED_AT`) that can still be carried out: its merge still decides, or a text that owns or refers
+        # to a record of the merge is still valid for its rollout - one valid approval, one rollout, whatever text asks
         raise HubError("conflict", detail={"reason": "request_ordered"})
     # a recorded merge whose every ordering text expired: this text refers to that one record without owning it, so a
     # valid text can always roll the merge out, and the merge keeps one record (follow-up of #4452, point 3 of the
@@ -701,6 +717,7 @@ def approve(
     exception.same(connection, row[0], 0 if renews else len(given), excepted)
     count = len({item[1] for item in given if _counts(item[1], item[5])} | {fingerprint})
     orders = count >= gate.REQUIRED  # else the request stays open: another allowlisted key may still approve
+    ended: list[UUID] = []
     # every audit row of the approval is kept back (`held`) until the order took its row locks: the global audit lock
     # comes last, as in the settlements, which lock a merge request's row and then audit (follow-up of #4452, point 2
     # of the second analysis: the rollout held the audit lock from its first row and then waited for that row)
@@ -735,9 +752,11 @@ def approve(
         )
         _audit(connection, row, "approved", user=user, now=now, count=count, fingerprint=fingerprint)
         if orders:
-            row = _order(connection, row, release, grant=grant, scope=scope, admitted=admitted, request=released)
+            row = _order(
+                connection, row, release, grant=grant, scope=scope, admitted=admitted, request=released, ended=ended
+            )
             if released is not None and body.review is not None:
                 review.keep(connection, row, released, now)
             by = review.APP if admitted is None else review.PERSON
             _audit(connection, row, "ordered", user=user, now=now, count=count, fingerprint=fingerprint, written_by=by)
-    return Approved(_views(connection, [row], now)[0], released=released)
+    return Approved(_views(connection, [row], now)[0], released=released, ended=tuple(ended))

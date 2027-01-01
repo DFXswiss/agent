@@ -903,7 +903,27 @@ describe('the full list of the runs on a task', () => {
     fireEvent.click(within(failed).getByTestId('task.rule-runs.page.more-failed.retry'));
     await waitFor(() => expect(screen.queryByTestId('task.rule-runs.page.more-failed')).toBeNull());
     const asked = t.client.of(`GET /v1/tasks/${TASK}/rule-runs`).map((call) => call.target.split('?')[1]);
-    expect(asked).toEqual(['limit=200', `limit=200&before=${runId(199)}`, `limit=200&before=${runId(199)}`]);
+    // every page names the order, so the first one tells whether the hub orders the list
+    const next = `limit=200&sort=newest&before=${runId(199)}`;
+    expect(asked).toEqual(['limit=200&sort=newest', next, next]);
+  });
+
+  it('orders the whole list by the name of the rule, whose further page it reads for that', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/rule-runs`, (_body, target) =>
+      target.includes('before=')
+        ? { runs: [run(2)], next_before: null }
+        : { runs: [run(1), run(0)], next_before: runId(0) },
+    );
+    mountPage(t);
+    const shown = () => screen.getAllByTestId('task.rule-runs.item').map((row) => row.dataset.run);
+    await waitFor(() => expect(shown().slice(0, 2)).toEqual([runId(1), runId(0)]));
+    const sort = screen.getByTestId('task.rule-runs.page.sort');
+    // the hub makes both orders of time, the browser the one by name
+    expect([...sort.querySelectorAll('option')].map((option) => option.value)).toEqual(['newest', 'oldest', 'name']);
+    fireEvent.change(sort, { target: { value: 'name' } });
+    // the rule without a readable name comes last
+    await waitFor(() => expect(shown()).toEqual([runId(0), runId(2), runId(1)]));
   });
 
   it('says above the list that the names of the rules could not be read, the runs then without them', async () => {

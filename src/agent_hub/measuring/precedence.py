@@ -1,5 +1,7 @@
 """CI checks and test runs go before the measuring runs (ADR-2852): while one of them waits for a device, no measuring
-VM is placed on a device that could run it (`held`, read by `agent_hub.measuring.place` at every placement).
+VM is placed on a device that could run it (`held`, read by `agent_hub.measuring.place` at every placement). The VMs of
+the guaranteed share of an organization are the exception, one at a time and with a pause after each on such a device
+(`agent_hub.measuring.place`, "A run always gets its turn").
 
 What waits, and which devices it holds:
 
@@ -84,8 +86,8 @@ def _could_take(wait: Sequence[Any], device: Sequence[Any]) -> bool:
 
 
 def held(connection: Connection, hosting: str, now: datetime) -> frozenset[str]:
-    """The devices that get no measuring VM now, because a CI check or a test run waits that they could run (module
-    docstring). `hosting` is the feature of the devices that host measuring VMs."""
+    """The devices that get no measuring VM beyond the guaranteed share now, because a CI check or a test run waits that
+    they could run (module docstring). `hosting` is the feature of the devices that host measuring VMs."""
     waits = connection.execute(
         WAITS,
         {

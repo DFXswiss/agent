@@ -31,10 +31,10 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   that gets no work, `agent_hub.device.runner_version.state_json`), `runner_commit` (the release commit its runner
   named on its last connection, null while it named none), `start_failures` (rule E-78 point 6, task
   01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
-  `agent_hub.scheduler.health.state_json`), `feature_difference` (rule E-78: the features by which a platform device
-  differs from the common ones of the listed platform devices, `agent_hub.device.parity`; null for a device that does
-  not differ or is not compared), the capacity
-  fields of
+  `agent_hub.scheduler.health.state_json`), `operations_waiting` (the accepted operations whose start it has not
+  reported for over two minutes, `agent_hub.operations.waiting.state_json`), `feature_difference` (rule E-78:
+  the features by which a platform device differs from the common ones of the listed platform devices,
+  `agent_hub.device.parity`; null for a device that does not differ or is not compared), the capacity fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
   `capacity` is the number of CPUs), `name_hint` (absent while none is known), `host_name` (the host name of a platform
@@ -44,7 +44,9 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
   agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work), `name_number` (its number
-  among the devices of the same name, `name_numbers`) and `work_starts` (the
+  among the devices of the same name, `name_numbers`), `storage_notice` (`agent_hub.vmswitch.held`: the stopped VMs a
+  cause has held for longer than the hub's bound, with their bytes and causes, and a disk that takes no further VM
+  start or no image build; null for a device with neither; no state and no reason of one) and `work_starts` (the
   central work starts that wait for it now with the age of the oldest and their reasons,
   `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
   own queue, which such a start never joins).
@@ -60,7 +62,7 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
     workgroup; `sessions` null;
   - CI VMs (16-ci-runners.md section 17): a work VM the hub knows as a CI VM (`CI_SQL`) is kind `ci` instead of `work`,
     never both, with the same fields. The runner samples a CI VM as a work VM; its `runtime` items name it a CI VM
-    (`vm_kind` `ci`, every 5 s of the runner's meter), which the hub adds up in `hub.reservation_counter` as they
+    (`vm_kind` `ci`, about every 120 s), which the hub adds up in `hub.reservation_counter` as they
     arrive and records in `hub.ci_vm` with the next rollup pass. Until its first `runtime` item has arrived, a new CI
     VM is listed as `work` - unless its metric samples named the purpose `ci` (`hub.test_vm`, ADR-1836);
   - test VMs (ADR-1836): a work VM `hub.test_vm` names with its session is of the kind `ci` (the VM of one CI check,
@@ -171,6 +173,7 @@ from agent_hub.monitoring.read import (
     share,
 )
 from agent_hub.monitoring.rollup import cores
+from agent_hub.operations import waiting as backlog
 from agent_hub.platform import fleet_series, fleet_state
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity, Load
@@ -184,6 +187,7 @@ from agent_hub.scheduler.load import (
     stored_load,
 )
 from agent_hub.sessions.work_cap import WORK_CAP_SCOPES
+from agent_hub.vmswitch import held
 
 Connection = psycopg.Connection[Any]
 ADMIN_ROLES = ("operator", "inviter")
@@ -596,6 +600,11 @@ one part of `_devices`. The last column counts the organizations of a device whi
 counts them (KONZEPT E-101)."""
 
 
+BUILDS = "takes_builds"
+"""The key under which `device_rows` tells `assemble` whether the hub places image builds on a device
+(`agent_hub.vmswitch.held.takes_builds`, from the features the read already has); it is left out of the answer."""
+
+
 def _devices(
     connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
@@ -624,6 +633,7 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
     ids = [row[0] for row in rows]
     # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
     failed = health.failures(connection, now, ids)
+    late = backlog.by_device(connection, now, ids)
     samples = newest_samples(connection, "device", ids)
     # rule E-78: the platform's runner devices announce the same features; no statement of its own
     apart = parity.differences({row[0]: row[18] for row in rows if parity.compared(row[1], row[2], row[18])})
@@ -655,8 +665,11 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 "runner_commit": row[16],
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(row[0], 0)),
+                # the accepted operations whose start it has not reported for over two minutes
+                "operations_waiting": backlog.state_json(late.get(row[0])),
                 # the features by which the device differs from the other platform devices; None: it does not
                 "feature_difference": apart.get(row[0]),
+                BUILDS: held.takes_builds(row[1], row[18]),
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 # ADR-3033: the host name of a platform device, its own name (absent while none is known)
@@ -1033,13 +1046,15 @@ def of_devices(column: str, devices: list[str] | None, hidden: list[str] | None 
 
 AGENT_DETAILS_SQL = (
     "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-    f" {SESSIONS_SQL.format(vm='v.id')}"
+    f" {SESSIONS_SQL.format(vm='v.id')}, CASE WHEN v.state = '{held.STOPPED}' THEN v.upgrade->'holds' END"
     " FROM unnest(%s::text[]) WITH ORDINALITY AS k(id, n) JOIN hub.vm v ON v.id = k.id"
     " LEFT JOIN hub.wg w ON w.id = v.wg_id"
     " WHERE v.state <> 'deleted' ORDER BY k.n"
 )
 """The columns and the count of occupying sessions of the workgroup and pool VMs of the keys `%s`, in their order, each
-VM by its primary key: one part of `agent_details`."""
+VM by its primary key: one part of `agent_details`. Last, of a stopped VM alone, what holds it on its golden."""
+HOLDS = "holds"
+"""The key under which `agent_vms` gives `assemble` the holds of a stopped VM; it leaves the VM before the answer."""
 
 
 def agent_details(connection: Connection, keys: list[str]) -> list[tuple[Any, ...]]:
@@ -1092,6 +1107,7 @@ def agent_vms(
                 "task_id": None,
                 "assignment": None,
                 "latest": sample_of(samples.get(vm_id, NO_SAMPLE)),
+                **({HOLDS: row[9]} if row[9] else {}),
             }
         )
     return found, cut
@@ -1613,6 +1629,12 @@ def assemble(
     # the org's own part of each listed CI check leaves the shared answer: the route gives each reader its own orgs'
     # (named by the work side once per distinct org and head, `pull_names`)
     pulls = [vm.pop(PULL) for vm in vms if PULL in vm]
+    stopped: dict[str, list[held.Held]] = {device["device_id"]: [] for device in devices}
+    for vm in vms:
+        if HOLDS in vm:
+            measured = view(vm["latest"])
+            size = None if measured is None else measured["disk_used_bytes"]
+            stopped[vm["device_id"]].append((vm.pop(HOLDS), size))
     images = shared_images(vms)
     named_by: dict[str, list[str | None]] = {device["device_id"]: [] for device in devices}
     counts = {device["device_id"]: dict.fromkeys(GROUPS, 0) for device in devices}
@@ -1623,11 +1645,14 @@ def assemble(
         mine[vm["device_id"]].append(vm)
     devices = [
         {
-            **device,
+            **{key: value for key, value in device.items() if key != BUILDS},
             "group_counts": counts[device["device_id"]],
             "active": active_of(mine[device["device_id"]]),
             "work_starts": waits.get(device["device_id"]),
             "vm_queue": queues.get(device["device_id"]),
+            "storage_notice": held.notice(
+                device["capacity"], device["vm_class"], stopped[device["device_id"]], now, builds=device[BUILDS]
+            ),
             "name_number": number,
         }
         for device, number in zip(devices, name_numbers(devices), strict=True)

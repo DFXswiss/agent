@@ -208,6 +208,7 @@ GUARDED: Mapping[tuple[str, str], Named] = {
     ("POST", "/v1/tasks/{task}/worklogs"): _path_task,
     ("POST", "/v1/tasks/{task}/worklogs/{worklog}/void"): _path_task,
     ("PUT", "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix"): _path_pull,
+    ("POST", "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release"): _path_pull,
     ("POST", "/v1/orgs/{org}/workflow-run-requests"): _body_run,
     ("POST", "/v1/workgroups/{wg}/ci-starts"): _body_pull,
     ("POST", "/v1/workgroups/{wg}/merge-requests"): _body_pull,
@@ -243,6 +244,7 @@ EXEMPT: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/workgroups/{wg}/pr-links/pulls"): "which pull request a link means, not an act on it",
     ("POST", "/v1/workgroups/{wg}/mac-booking"): "the workgroup's Mac, not the task",
     ("PUT", "/v1/workgroups/{wg}/mac-booking/holder"): "the workgroup's Mac, not the task",
+    ("POST", "/v1/workgroups/{wg}/coordinator-figures"): "asks the hub for figures of the tasks, not an act on them",
     ("POST", "/v1/workgroups/{wg}/pr-involvement"): "a record of what was done already, not an act",
 }
 """The writes whose path or body names a task, a session or a pull request and that no lead holds back, each with its

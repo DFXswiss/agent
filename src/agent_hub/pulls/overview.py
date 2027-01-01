@@ -18,9 +18,16 @@
   the next pass of `coordinator.next_steps`, which sends the frame `pulls` again. While another transaction holds the
   organization's row of `hub.core_pull_counted` (a pass in `shown.settle`, not committed yet, or any other lock) the
   first save leaves that row out and waits for it no longer than `shown.FIRST_WAIT_MS` (Review 2 of #4622, ADR-1191
-  V51); without a row the reads answer the stored setting with nothing counted (`shown.counted`), so the page reads
-  the new setting after the save's frame whether or not anybody writes the row (Review 2 of #4651, CONTRIBUTING
-  E-105).
+  V51). Without a row the reads answer the stored setting with nothing counted (`shown.counted`), so the page reads
+  the new setting after the save's frame when nobody writes the row: a lock that wrote nothing, or a pass that rolled
+  back (Review 2 of #4651, CONTRIBUTING E-105). A row that exists is read as it is, and it may not hold the new
+  setting yet: the row a pass stored before any setting, which the first save's insert leaves as it is, and the row
+  a pass that held it commits from its snapshot without the new setting. Then the page reads that row until the end
+  of the first pass of `coordinator.next_steps` that begins after the save's commit: the rest of a pass that runs at
+  the save, the job's interval (`nextstore.INTERVAL_SECONDS`, 5 s) and that next pass's own time (Review 2 of #4672).
+  This gap is open; it is named in ADR-1191 V51 (`V51.PR4810.md`). Its size lies beside its names: the statement that
+  writes them sets `size` (the trigger of migration `20261231082400_pull_overview_size`), so these reads count nothing
+  either (Review 2 of #4672).
 
 The two reads below answer stored rows and figures only (ADR-1516 section 13, KONZEPT E-101): the job
 `coordinator.next_steps` works them out and stores them (`agent_hub.pulls.shown`), and no request counts, adds up or
@@ -265,7 +272,8 @@ def _open_list(scope: shown.Scope, source: shown.Source) -> LiteralString:
     """One page of the counted rows of a repository of `source`, newest number first, with GitHub's facts of each. Only
     a pull request of a core repository can be ignored (`agent_hub.pulls.ignores`)."""
     return (
-        "SELECT s.number, p.title, p.author, s.state, p.base, s.release, s.created_at, p.updated_at, "
+        "SELECT s.number, p.title, p.author, s.state, p.base, s.release, s.created_at,"
+        " GREATEST(p.updated_at, p.created_at), "
         + (IGNORED if source is shown.CORE else "false")
         + " FROM (SELECT s.pull_id, s.number, s.state, s.release, s.created_at FROM "
         + source.shown
@@ -297,8 +305,8 @@ def open_list(
         raise HubError("not_found")
     found: dict[str, Any] = {"repo": repo["name"], "open": None, "pulls": [], "more": False, "next": None}
     found["counted_at"] = time_of(counted.counted_at)
-    if not repo["current"]:
-        return found
+    if not repo["current"] and not repo.get("covered"):
+        return found  # a covered one may hold pull requests the platform created, which count by themselves
     connection.execute(NO_JIT)
     rows = connection.execute(
         _open_list(scope, shown.source_of(repo)),
@@ -331,7 +339,7 @@ def open_list(
     figures = shown.read_figures(connection, org_id, scope, older or shown.ALL)
     return {
         **found,
-        "open": figures.get((shown.ALL, shown.REPO, repo["id"]), 0),
+        "open": figures.get((shown.ALL, shown.REPO, repo["id"]), 0) if repo["current"] else None,
         "pulls": page,
         "more": more,
         "next": page[-1]["number"] if more else None,

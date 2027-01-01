@@ -24,13 +24,14 @@ from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.inbox.dispatch import VerifiedEvent
 from agent_runner.inbox.pull import inbox_for
 from agent_runner.model import access, orders, retry
+from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.operations import records as operation_records
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.prompts import retention as prompt_retention
 from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions.desired import FIRST_PROGRAM, Desired, Program
-from agent_runner.subagents import consumers, instructions, remote, store, turns
+from agent_runner.subagents import consumers, guest_features, instructions, remote, retries, store, turns
 from agent_runner.subagents.controller import SETTLE_MAX_S, SETTLE_S
 from agent_runner.subscription_kinds import BY_KIND
 from agent_runner.sync import outbox
@@ -445,6 +446,52 @@ def test_a_stop_of_a_remote_child_goes_through_the_hub(rig: Rig) -> None:
     run(rig, body)
 
 
+@pytest.mark.parametrize("asked", [False, True])
+def test_the_end_of_a_resting_remote_child_is_told_without_waking_its_parent(rig: Rig, asked: bool) -> None:
+    """ADR-093 addendum PR-4761: the child's device ended the `suspended` child for a VM move. The parent gets a ping of
+    its own for that end, which never wakes it, and reads the last result; an end its own `subagent.stop` asked for is
+    told as before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "suspended")])
+        await found.controller.remote.reconcile(desired.desired)
+        task = None
+        if asked:
+            op_id, task = await _instruct(found, parent, child, "subagent.stop")
+
+            async def stop_routed() -> bool:
+                return any(item["operation_id"] == op_id for item in await routed(found))
+
+            await until(stop_routed, "the routed stop")
+        for step in ("stopping", "stopped"):
+            state(found, remote_children=[listed(child, parent, step)])
+            await found.controller.remote.reconcile(desired.desired)
+        if task is not None:
+            await task
+        await settle_remote(found)
+
+        turn, end = found.pinged
+        assert (turn.ping_id, turn.wake) == (turns.ping_id(child, request), True)
+        if asked:
+            assert (end.ping_id, end.wake) == (turns.ping_id(child, request), True)
+        else:
+            assert (end.ping_id, end.wake) == (turns.released_ping_id(child, request), False)
+        answer = await found.read(parent, {"session_id": child})
+        assert (answer["result"]["state"], answer["result"]["final_text"]) == ("stopped", "The change looks good.")
+
+    run(rig, body)
+
+
 def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -503,8 +550,12 @@ def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig)
         await sql(env, "UPDATE runner.remote_child SET state = 'failed'")
         failed = await view()
         assert (failed["state"], "final_text" in failed) == ("failed", False)
-        # the turn's ping, then the end's, once, with the ID of the newest instruction (as a local child's end)
-        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)] * 2
+        # the turn's ping, then the end's, once: the child was `suspended` and its parent did not ask for the end, so
+        # that has an ID of its own (ADR-093 addendum PR-4761) - the turn's, repeated, would not tell the parent of it
+        assert [p.ping_id for p in found.pinged] == [
+            turns.ping_id(child, request),
+            turns.released_ping_id(child, request),
+        ]
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
         assert len(found.pinged) == 2
 
@@ -2054,6 +2105,53 @@ def test_a_request_waits_for_the_start_and_fails_with_the_reason_of_a_child_that
         )
         found.env.clock.on_sleep = None
         assert (op.state, op.error_code) == ("failed", "upstream_error")
+
+    run(rig, body)
+
+
+def test_a_waiting_start_says_why_in_the_pending_answer(rig: Rig) -> None:
+    """SUBAGENT-START-WAITING: red before - the pending answer of a request whose child did not run yet named no
+    reason. It names the hub's reason for the child, else that the other device starts it, and nothing once the start
+    is over; an older guest gets the answer without `waiting`."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        pipeline = found.ops.pipeline
+        pipeline_module.install(found.env.context, pipeline)
+        answers: list[Any] = []
+        waits = iter(
+            [
+                [{**listed(child, parent, "requested"), "reason": retries.UNDECIDED}],
+                [listed(child, parent, "requested")],
+                [listed(child, parent, "agent_starting")],
+            ]
+        )
+
+        async def looked(_seconds: float) -> None:
+            [(operation,)] = await env.rows("SELECT id::text FROM runner.operation WHERE child_session_id = %s", child)
+            answers.append(await pipeline.answer(operation))
+            state(found, remote_children=next(waits))
+
+        found.controller.sleep = looked
+        state(found, remote_children=next(waits))
+        decision = {"state": "accepted", "child_session_id": child, "child_elsewhere": True}
+        op = await found.subagent(parent, child=child, decision=decision)
+        assert (op.state, op.result) == ("succeeded", {"session_id": child})
+        undecided, starting = answers
+        assert undecided["status"] == "pending"
+        assert undecided["waiting"]["reason"] == "subagent_start"
+        assert undecided["waiting"]["message"].startswith(
+            retries.CAUSE_WAITING_ACCESS.format(code="access_pending") + " The platform looks again by itself."
+        )
+        assert starting["waiting"]["message"].startswith(retries.CAUSE_STARTING)
+        for answer in answers:
+            assert SCHEMAS.errors("mcp/objects.json#/$defs/operation_waiting", answer["waiting"]) == []
+        assert pipeline._start_waits == {}
+        older = guest_features.without_subagent_start(undecided)
+        assert older == {"operation_id": op.id, "status": "pending"}
+        assert guest_features.without_subagent_start(older) == older
 
     run(rig, body)
 

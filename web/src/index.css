@@ -146,6 +146,50 @@
   background-image: url('./assets/dfx-logo-light.svg');
 }
 
+/* Section 12.3a, "Filter card": the head of a page with a magnifier (`PageHead` with `filter`, `ui/calm/Page.tsx`) below
+   `md` (861 px). Its tools wrap at exactly the width at which they wrap without the 44 px of the magnifier: 16 px are
+   the gap before the tools, 28 px the padding of the last tool, which counts with 2 px instead of 16 px on both sides
+   when the browser decides about the wrap. On their line the tools then grow to their full width before the magnifier
+   gets any more room, so the padding is reduced only where the line is up to 28 px too short for all of it.
+   The 44 px target of the (i) reaches 12 px out of its place in the line: here to the heading and not to the right, where
+   the magnifier stands. The line stays as wide, and the focus ring stands around the icon, clear of the heading's text.
+   The element in the first selector outranks the single class `gap-4` it replaces, wherever that one stands. */
+@media not all and (min-width: 861px) {
+  header.filter-head {
+    column-gap: 0;
+  }
+  .filter-head .filter-head-lead > button {
+    margin-left: -12px;
+    margin-right: 0;
+    outline-offset: -12px;
+  }
+  .filter-head > .filter-head-tools {
+    display: grid;
+    grid-auto-flow: column;
+    flex-grow: 9999;
+    width: min-content;
+    max-width: max-content;
+    white-space: nowrap;
+  }
+  .filter-head-tools > :last-child {
+    display: inline-grid;
+    grid-template-columns: minmax(2px, 16px) auto minmax(2px, 16px);
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .filter-head-tools > :last-child::before {
+    content: '';
+  }
+}
+/* On a phone (480 px) several tools wrap among themselves and keep all their padding. The labels of today are too long to
+   stand beside the heading there; shorter ones would go below it up to 28 px earlier than without the magnifier. */
+@media (max-width: 30em) {
+  .filter-head > .filter-head-tools:has(> :nth-child(2)) {
+    display: flex;
+    width: auto;
+  }
+}
+
 /*
  * The task tab "Claude Code" (KONZEPT E-43, E-46, ADR-105 addendum of 2026-12-02): its items are drawn the way Claude
  * Code draws them (`ui/claude-items/`); what they embed from the rest of the app – links of facts, attachments, the

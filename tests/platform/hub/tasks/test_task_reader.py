@@ -218,7 +218,8 @@ def test_switched_off_the_answers_carry_neither_field(desk: Desk) -> None:
     reader.configure({"watching": _watching})
     task = _capture(desk)
     answer = _get(desk.scene.writer, task)
-    assert set(answer) == {"task", "sessions", "transitions", "attention", "model_switch", "usage"}
+    served = {"task", "sessions", "transitions", "attention", "model_switch", "retry_at", "main_stop", "usage"}
+    assert set(answer) == served
     listed = _list(desk.scene.writer, desk)
     assert set(listed) == {"tasks", "next_before"}
     assert [row["task_id"] for row in listed["tasks"]] == [task]

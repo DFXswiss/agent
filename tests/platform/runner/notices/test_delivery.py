@@ -69,11 +69,16 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
     found = Hub()
     monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=found))
     monkeypatch.setattr(delivery, "bound", Bound().read)  # no continuation bound in the runner's store
-    monkeypatch.setattr(delivery, "accepted", untaken)  # no prompt accepted before in the runner's store
+    monkeypatch.setattr(delivery, "taken", untaken)  # no prompt accepted before in the runner's store
+    monkeypatch.setattr(delivery, "pending", unheld)  # and none registered that waits for its session
     return found
 
 
-async def untaken(_context: Any, _notice: delivery.Notice) -> bool:
+async def untaken(_context: Any, _notice: delivery.Notice) -> tuple[str, ...]:
+    return ()
+
+
+async def unheld(_context: Any, _notice: delivery.Notice) -> bool:
     return False
 
 
@@ -117,7 +122,9 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """The prompts handed through the wake of working modes; each call takes the next of `results` (True: taken)."""
     calls: list[Any] = []
 
-    async def deliver(context: Any, session_id: str, prompt_id: str, text: str, *, line: str, cause: str) -> bool:
+    async def deliver(
+        context: Any, session_id: str, prompt_id: str, text: str, *, line: str, cause: str, sending: Any = None
+    ) -> bool:
         calls.append((session_id, prompt_id, text, line, cause))
         return bool(calls[-1] and RESULTS.pop(0))
 
@@ -712,7 +719,8 @@ def test_a_job_of_a_prompt_whose_delivery_was_lost_is_not_handed_again_alone(
 
     monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=Jobs()))
     monkeypatch.setattr(delivery, "bound", Bound().read)
-    monkeypatch.setattr(delivery, "accepted", untaken)
+    monkeypatch.setattr(delivery, "taken", untaken)
+    monkeypatch.setattr(delivery, "pending", unheld)
     RESULTS[:] = [True, True]
     ctx = context()
 
@@ -750,7 +758,7 @@ def test_a_note_whose_delivery_was_lost_is_not_handed_again_with_a_further_note(
 
     monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=Notes()))
     monkeypatch.setattr(delivery, "bound", Bound().read)
-    monkeypatch.setattr(delivery, "accepted", untaken)
+    monkeypatch.setattr(delivery, "taken", untaken)
     RESULTS[:] = [True, True]
     ctx = context()
 

@@ -33,7 +33,8 @@ After the core repositories a pass takes the open pull requests of the other rep
 (`agent_hub.pulls.covered`, `shown.COVERED`), which the page shows and the hub leads nowhere: their next step is
 `not_core` without a question to the machine (`keep_covered`). Nothing but their own facts, their task and the
 time changes such an answer, so it takes only those that changed or were last worked out `shown.AGE_SECONDS` ago
-(`shown.DUE`), at most `COVERED_MAX` of them a pass.
+(`shown.DUE`), at most `COVERED_MAX` of them a pass. The pull requests the platform created in any other repository are
+among them (ADR-4675), and one GitHub did not answer for has that as its step.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ from agent_hub import features
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames, overview, shown
+from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import store as covered_store
 
 from . import nextstep
@@ -87,11 +89,17 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
     """Work out and store the answers and the facts of `pulls` as they stand at `now`; one that is no longer open is not
     worked out. `records` is the switch `records_decide` (`review_source.params`). The caller holds the lock of their
     organizations and gives one snapshot (`_written`)."""
-    facts = shown.facts(connection, pulls, records=records)
+    facts = shown.facts(connection, pulls, records=records, now=now)
     found = nextstep.read(connection, facts, now)
     steps = {
         ident: shown.Step(
-            actor=nextstep.actor(found[ident].work, ready=item.ready, release=item.release, task=item.task is not None),
+            actor=nextstep.actor(
+                found[ident].work,
+                ready=item.ready,
+                release=item.release,
+                task=item.task is not None,
+                held=item.hold is not None,
+            ),
             work=found[ident].work,
             outside=found[ident].outside,
             wgs=found[ident].wgs,
@@ -103,18 +111,15 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
 
 def keep_covered(connection: Connection, pulls: Sequence[UUID], now: datetime) -> Kept:
     """`keep` for pull requests of the covered repositories: each has the next step `NOT_CORE`, which names nobody and
-    no workgroup, so every caller sees the same."""
+    no workgroup, so every caller sees the same. One the platform created that GitHub did not answer for says so
+    instead (`covered.created.reasons`)."""
     facts = {row[0]: shown.facts_of(row) for row in covered_store.facts(connection, pulls)}
-    work = nextstep.Next(nextstep.IDLE, NOT_CORE).json(now)
-    steps = {
-        ident: shown.Step(
-            actor=nextstep.actor(work, ready=item.ready, release=item.release, task=item.task is not None),
-            work=work,
-            outside=work,
-            wgs=(),
-        )
-        for ident, item in facts.items()
-    }
+    unread = covered_created.reasons(connection, pulls, now)
+    steps: dict[UUID, shown.Step] = {}
+    for ident, item in facts.items():
+        work = nextstep.Next(nextstep.IDLE, unread.get(ident, NOT_CORE)).json(now)
+        actor = nextstep.actor(work, ready=item.ready, release=item.release, task=item.task is not None)
+        steps[ident] = shown.Step(actor=actor, work=work, outside=work, wgs=())
     return shown.store(connection, facts, steps, now, shown.COVERED), set(facts)
 
 
@@ -179,22 +184,57 @@ def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown
         return found, worked
 
 
-def _settle(context: Any, org: UUID, worked: Collection[UUID]) -> None:
-    """The end of the pass for one organization (`shown.settle`), in a transaction of its own; `worked` are the pull
-    requests of its core repositories the pass worked out."""
+def _settled(context: Any, org: UUID, worked: Collection[UUID]) -> bool:
+    """Settle the figures of one organization (`shown.settle`), in a transaction of its own; `worked` are the pull
+    requests of its core repositories the caller worked out. Whether any of it changed."""
     try:
-        changed = _written(
+        return _written(
             context, [org], lambda connection: shown.settle(connection, org, context.clock(), worked=worked)
         )
     except shown.Contended:
-        return  # the other hub settles them
+        return False  # the other hub settles them
     except Exception as error:
         if _lost(error):
             raise
         LOG.exception("coordinator.next_steps could not settle the figures of organization %s", org)
-        return
-    if changed:
+        return False
+
+
+def _settle(context: Any, org: UUID, worked: Collection[UUID]) -> None:
+    """The end of the pass for one organization (`_settled`), with the frame `pulls` when its figures changed."""
+    if _settled(context, org, worked):
         frames.send([org])
+
+
+def settle_between(context: Any, orgs: Collection[UUID]) -> tuple[list[UUID], list[UUID]]:
+    """Settle the figures of `orgs` now, between two passes: a covered repository of each left the counted ones or may
+    come back to them, by a `repository` delivery (`agent_hub.webhooks.relay`, ADR-4518), and the page must not wait
+    for the next pass to count without it. No pull request is worked out here (`worked` is empty): a core repository
+    keeps the count it has and gets none (`shown.settle`), and `counted_at` moves only where nothing is behind. The
+    caller sends the frame.
+
+    It answers the organizations it did not settle, in two lists. The first holds those of which another settlement
+    held the figures through every attempt (`shown.Contended`). That one may have read its snapshot before the delivery
+    was committed, so its figures are the older ones: the caller keeps such an organization and settles it again, and
+    never takes the other settlement for its own (rule E-105). The second holds those whose settlement failed, which is
+    logged: the caller keeps them as well. A lost connection raises, and the caller keeps all of them."""
+    held: list[UUID] = []
+    failed: list[UUID] = []
+    for org in sorted(set(orgs), key=str):
+
+        def work(connection: Connection, org: UUID = org) -> bool:
+            return shown.settle(connection, org, context.clock(), worked=())
+
+        try:
+            _written(context, [org], work)
+        except shown.Contended:
+            held.append(org)
+        except Exception as error:
+            if _lost(error):
+                raise
+            LOG.exception("coordinator.next_steps could not settle the figures of organization %s", org)
+            failed.append(org)
+    return held, failed
 
 
 def run_job(context: Any) -> int:

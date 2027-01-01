@@ -227,6 +227,25 @@ describe('parseFleet', () => {
     }
   });
 
+  it('reads the operations that wait for their start and drops none or a malformed value', () => {
+    const read = (operations_waiting: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ operations_waiting })] }).devices[0]!.operations_waiting;
+    const late = { count: 57, oldest_seconds: 610, limit_seconds: 120 };
+    const calm = { count: 0, oldest_seconds: null, limit_seconds: 120 };
+    expect(read(late)).toEqual(late);
+    expect(read(calm)).toEqual(calm);
+    for (const bad of [
+      undefined,
+      null,
+      { count: -1, oldest_seconds: 610, limit_seconds: 120 },
+      { count: 57, oldest_seconds: '610', limit_seconds: 120 },
+      { count: 57, oldest_seconds: 610, limit_seconds: 0 },
+      { count: 57, oldest_seconds: 610 },
+    ]) {
+      expect(read(bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
   it('reads the features by which a device differs (rule E-78) and drops none, an empty or a malformed value', () => {
     const judged = (feature_difference: unknown) =>
       parseFleet({ ...body(), devices: [deviceJson({ feature_difference })] }).devices[0]!;
@@ -248,6 +267,43 @@ describe('parseFleet', () => {
       const device = judged(bad);
       expect(device.device_id, JSON.stringify(bad)).toBe(DEVICE);
       expect(device.feature_difference, JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('reads what fills a disk (STORAGE-NOTICE) and drops none, an empty or a malformed value', () => {
+    const judged = (storage_notice: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ storage_notice })] }).devices[0]!;
+    const reason = { reason: 'subagent', count: 3, since: '2026-11-27T08:00:00.000Z' };
+    const held = { count: 3, bytes: 5, after_seconds: 86400, reasons: [reason] };
+    const low = { need: 'build', free_bytes: 1, needed_bytes: 2 };
+    const shown = { count: 3, bytes: 5, reasons: [reason] };
+    expect(judged({ held_vms: held, low_disk: low }).storage_notice).toEqual({ held_vms: shown, low_disk: low });
+    expect(judged({ held_vms: null, low_disk: low }).storage_notice).toEqual({ held_vms: null, low_disk: low });
+    // an older hub names no need: a VM start
+    const older = { free_bytes: 1, needed_bytes: 2 };
+    expect(judged({ held_vms: null, low_disk: older }).storage_notice?.low_disk).toEqual({ need: 'start', ...older });
+    // two causes this client does not know are one, a malformed one is dropped, and no measured size
+    const oldest = '2026-11-20T08:00:00.000Z';
+    const reasons = [
+      { ...reason, reason: 'later' },
+      reason,
+      { reason: 'newest', count: 2, since: oldest },
+      { reason: 'subagent' },
+    ];
+    expect(judged({ held_vms: { ...held, bytes: null, reasons }, low_disk: null }).storage_notice).toEqual({
+      held_vms: { count: 3, bytes: null, reasons: [{ reason: 'unknown', count: 5, since: oldest }, reason] },
+      low_disk: null,
+    });
+    for (const bad of [
+      undefined,
+      null,
+      'full',
+      { held_vms: null, low_disk: null },
+      { held_vms: { ...held, count: 0 }, low_disk: { free_bytes: -1, needed_bytes: 2 } },
+    ]) {
+      const device = judged(bad);
+      expect(device.device_id, JSON.stringify(bad)).toBe(DEVICE);
+      expect(device.storage_notice, JSON.stringify(bad)).toBeNull();
     }
   });
 
@@ -681,6 +737,35 @@ describe('parseFleet', () => {
         code: 'unavailable',
       });
     }
+  });
+
+  it('names the order of the VMs and the organizations; an older hub gives both lists without one', async () => {
+    const filter = { device: 'd-1', group: '', state: '' };
+    const oldest = { sort: 'oldest', text: '', filters: {} } as const;
+    const calls: string[] = [];
+    const hub = (knows: boolean) => ({
+      request: async (_method: string, target: string) => {
+        calls.push(target);
+        // the hub of before names the first parameter the part does not take
+        if (!knows && target.includes('sort=')) throw new HubError('request_invalid', 400, { pointers: ['/sort'] });
+        return target.includes('part=vms') ? pageVms : pageOrgs;
+      },
+    });
+    const client = hub(true) as never;
+    expect(await readFleetVms(client, filter, null, 'kind')).toMatchObject({ viewed: true, total: 30 });
+    expect(await readFleetVms(client, filter, 'x', 'memory')).toMatchObject({ viewed: true });
+    expect(await readFleetOrgs(client, 'd-1', null, oldest)).toMatchObject({ viewed: true, total: 120 });
+    // the VMs' own order has one direction, the memory the most used first
+    expect(calls).toEqual([
+      '/v1/platform/fleet?part=vms&device=d-1&limit=100&sort=kind',
+      '/v1/platform/fleet?part=vms&device=d-1&limit=100&before=x&sort=memory&dir=desc',
+      '/v1/platform/fleet?part=orgs&device=d-1&limit=100&sort=oldest',
+    ]);
+    calls.length = 0;
+    const old = hub(false) as never;
+    expect(await readFleetVms(old, filter, null, 'memory')).toMatchObject({ viewed: false, total: 30 });
+    expect(await readFleetOrgs(old, 'd-1', null, oldest)).toMatchObject({ viewed: false, total: 120 });
+    expect(calls.map((target) => target.includes('sort='))).toEqual([true, false, true, false]);
   });
 
   it('reads the organizations a device serves page by page, and refuses a malformed page', async () => {

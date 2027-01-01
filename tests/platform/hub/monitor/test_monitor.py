@@ -18,6 +18,7 @@ from agent_hub.monitor import jobs, routes, rules, store
 from agent_hub.monitor.routes import LIST_MAX
 from agent_hub.notifications import view
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -651,6 +652,20 @@ def test_a_mute_is_carried_into_a_new_opening(ops: Ops) -> None:
     assert _report(ops, task, third, hits=[_hit("a")]).json() == {"wake_id": None}
     [row] = ops.desk.rows("SELECT muted_until FROM hub.monitor_hit WHERE task_id = %s AND state = 'open'", task)
     assert row[0] is not None
+
+
+def test_a_held_audit_lock_neither_holds_the_sweep_nor_loses_a_run(ops: Ops) -> None:
+    """ADR-4716 section 7: the task is left over within a moment, and the next pass orders its due run once."""
+    task, _session = _on(ops)
+    _checked(ops, task)
+    runs = "SELECT count(*) FROM hub.monitor_run WHERE task_id = %s"
+    with held(ops.hub.pool):
+        assert brief(lambda: _sweep(ops, _now(ops))) == 0
+    assert [str(key) for key in jobs.SWEPT.left()] == [task]
+    assert ops.desk.rows(runs, task) == [(0,)]
+    assert _sweep(ops, _now(ops)) == 1
+    assert jobs.SWEPT.left() == {}
+    assert ops.desk.rows(runs, task) == [(1,)]
 
 
 def test_a_failed_run_degrades_once_and_a_success_recovers(ops: Ops) -> None:

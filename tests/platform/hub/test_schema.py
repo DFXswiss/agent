@@ -155,7 +155,11 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         "done_pull_id",
         # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
         # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
+        # Also the numbers of the pull requests merged before a listed branch of a core repository turned red, in the
+        # clear like `core_pull` (`hub.core_branch_red_cause`, ADR-4679, migration 20261231070500_core_branch_red)
         "pulls",
+        # the count of the heads there whose pull request the hub does not know, beside those numbers: it names none
+        "pulls_unnamed",
         # the index of the acts of a person on GitHub by their pull request, of a listed core repository, whose pull
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)
@@ -285,6 +289,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # how many blockers a stored decision holds (KONZEPT E-101, migration
             # 20261229125830_decision_blockers_total)
             ("core_pull_decision_blockers_total",),
+            # the stored size of an overview setting (KONZEPT E-101, migration 20261231082400_pull_overview_size)
+            ("core_pull_overview_size",),
             # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
             ("core_pull_responsible_now",),
             ("core_pull_title_lock",),
@@ -399,6 +405,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("pull_record_pull_observed",),
             # a registration of the hub before it is compared with the true time of the newest one (the same migration)
             ("pull_record_pull_registered",),
+            # the hold the page shows, in the write that changes it (migration 20261231183000_pull_record_pull_hold)
+            ("pull_record_pull_shown",),
             ("refuse_audit_change",),
             ("refuse_change",),
             ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
@@ -440,6 +448,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261223200001_transfer_login_replay_order; bound or not since 20261223233051_transfer_login_open_any)
             ("subscription_transfer_item_login_open",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
+            # the program of a combination kept in the row of its task (KONZEPT E-101, migration
+            # 20261231053644_task_agent_program)
+            ("task_combination_program",),
             # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)
             ("task_attention_count_mark",),
             ("task_attention_count_unmark",),
@@ -827,6 +838,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "person_act_passed_over_total",  # migration 20261229050500_condition_totals
         "release_own_conditions_total",
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
+        "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "core_default_line",  # migration 20261229214500_core_default_head_confirmed
@@ -836,6 +848,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "pull_record_pull_left",  # migration 20261229161742_pull_record_pull_head_read
         "pull_record_pull_observed",
         "pull_record_pull_registered",
+        "pull_record_pull_shown",  # migration 20261231183000_pull_record_pull_hold
         "renewal_handover_settled",  # migration 20261229170000_renewal_settled
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
@@ -844,6 +857,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_gesture_r",
         "release_request_one_rollout",  # migration 20261230215000_release_request_one_rollout
         "merge_request_one_rollout_record",  # migration 20261230215100_merge_request_one_rollout_record
+        "task_combination_program",  # migration 20261231053644_task_agent_program
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

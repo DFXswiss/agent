@@ -1,4 +1,5 @@
-"""The redelivery of the deliveries the ledger found missing: step 5 of a pass (ADR-2032 S1c, `ledger.pass_hook`).
+"""The redelivery of the deliveries the ledger found missing, and the read of the content of those that did not come:
+step 5 of a pass (ADR-2032 S1c, `ledger.pass_hook`).
 
 A redelivery is a write at GitHub (`POST /app/hook/deliveries/{id}/attempts`), so every part
 of it is bounded, and it runs only where nothing else decides the gap: while the switch `github_delivery_redelivery`
@@ -8,6 +9,9 @@ counted `error` and never stops the comparison).
 
 1. **Unrecorded asks first.** An ask is counted before its request leaves and its answer recorded after; a pass that
    ended between the two leaves the ask pending, and the next pass records it `unrecorded` (`askstore.recover_pending`).
+   The gaps whose asks a version before step 7 spent are made due for step 7 before the asks (`askstore.arm_spent`).
+   This version leaves none, so once a pass armed fewer than `store.BATCH` the process never looks for them again for
+   that hook (`ARMED`); a restart of the hub looks once more.
 2. **Only where the webhook posts to this hub.** The App's webhook's address is read at most once in
    `ADDRESS_SECONDS` (`GET /app/hook/config`, under the App's budget like every request of the ledger) and compared
    with this hub's public webhook address; a webhook that posts elsewhere is `foreign_address` on the hook's row and
@@ -34,7 +38,8 @@ counted `error` and never stops the comparison).
 5. **The ask.** In the order the gaps became due, each in one lease-checked transaction before the request
    (`askstore.take`): the gap's ask (due again after `WAITS[asks]` - 2 minutes, 15 minutes, 2 hours, 12 hours, about
    14.3 hours in all, inside GitHub's three days -, a `signature` gap through step 4; after `askstore.MAX_ASKS` = 5
-   never again) and its identity's ask in the rolling hour. Then the request, then its answer (`askstore.answered`).
+   never asked again but due for step 7) and its identity's ask in the rolling hour. Then the request, then its answer
+   (`askstore.answered`).
    The request leaves only before the pass's deadline and while the reading that found this hub's address is
    younger than `ADDRESS_SECONDS`; an ask taken after either ended is taken back (`not_sent`) and nothing leaves.
 6. **GitHub's answer** (`listing.asked`). `asked` (`202`), `refused` (another `4XX`) and a request without an answer
@@ -53,6 +58,26 @@ counted `error` and never stops the comparison).
    token's lookup (`provider_busy`, `DfxAppProvider._admit_verified`).
    The hub's log names the code of each `no_answer` and `not_sent`, `deadline` and `address_expired` for an ask the
    step itself did not send; an `unrecorded` ask has no recorded cause beyond the pass that ended.
+7. **The content, once the asks are spent** (ADR-2032, amendment of 2026-12-31). A gap still open `CONTENT_SECONDS`
+   after its last ask - by then a walk compared what that ask brought, a final refusal included (`ledger`, step 3) - is
+   due once more, and the hub reads the delivery with its content from GitHub's record instead of asking for it (`GET
+   /app/hook/deliveries/{id}` of the gap's attempt). `contents.take_in` stores it through the checks of the webhook
+   route or closes the gap for what GitHub answered; its docstring says what proves such a delivery and which hook
+   speaks for it. A read is due in the order of step 5 and bounded like an ask: the same address, deadline and budget
+   floor, the same hook's hold (`HOOK_OUTCOMES` hold it, and the pass ends), and one of the identity's `PER_PASS` and
+   `PER_HOUR`, counted before its request (`askstore.take_content`). It writes nothing at GitHub and moves none of the
+   gap's asks. A read without a usable answer (`no_answer`, an answer of the hook) leaves the gap due again
+   `CONTENT_AGAIN_SECONDS` later, until it expires with GitHub's three days, so a gap costs at most about 60 reads.
+   `no_answer` is also an answer that cannot be read (`invalid_answer`: not GitHub's form, larger than the client takes,
+   or a status that says nothing of the delivery, such as `422`): only GitHub's clear word that it has the delivery no
+   more (`CONTENT_GONE`, or a well-formed answer without a payload) gives it up. A read that did not leave
+   (`not_sent`) is taken back as an ask is in step 6: the gap is due again at once, the identity's hour keeps the count,
+   and the pass asks nothing more.
+   Before each read the pass looks for the hook that speaks for this gap's content (`_speaker`): the one that verified
+   accepted deliveries both before and after it (`signing`), while it is active. Without one the pass sends no read and
+   counts none against a bound: the gap is counted `no_hook`, its repository is read once more (`contents.read_again`),
+   and it is due again `CONTENT_AGAIN_SECONDS` later, so evidence that comes later still lets it be read. At most
+   `UNPROVEN` such gaps are put off before each request, then the redeliveries of the other gaps go on.
 
 **The bounds, per identity GitHub counts the asks against** (`Source.identity`, the App's JWT `app:<App ID>`): GitHub's
 secondary limits for content writes are 80 a minute and 500 an hour per identity, shared by every write of that
@@ -79,8 +104,9 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
-from agent_hub.deliveryledger import askstore, listing, store
+from agent_hub.deliveryledger import askstore, contents, listing, signing, store
 
 LOG = logging.getLogger("agent_hub.deliveryledger")
 WAITS = (120, 900, 7200, 43200)
@@ -106,6 +132,21 @@ UNSENT_CODES = ("provider_busy", "throttled")
 (module docstring, step 2)."""
 ASK_OUTCOMES = (*listing.ASKED, "no_answer", "unrecorded", "not_sent", "error")
 """Every outcome the textfile counts for a redelivery, from zero on."""
+CONTENT_SECONDS = 900
+"""How long after its last ask the content of a gap is read (module docstring, step 7): longer than GitHub may take to
+list what the ask brought (`ledger.LATE_SECONDS`)."""
+CONTENT_AGAIN_SECONDS = 3600
+"""How long after a read of its content that brought no answer a gap is due for the next one."""
+CONTENT_GONE = (404, 410)
+"""GitHub's statuses to a read that say it has the delivery no more (module docstring, step 7)."""
+CONTENT_OUTCOMES = (*contents.OUTCOMES, *HOOK_OUTCOMES, "no_answer", "not_sent")
+"""Every outcome the textfile counts for a read of a lost delivery's content, from zero on."""
+SPENT_ROWS = 2000
+"""The oldest open gaps of each reason a pass looks through for spent asks (`askstore.arm_spent`)."""
+UNPROVEN = store.BATCH
+"""Gaps no hook speaks for that a pass puts off before each of its requests at most (module docstring, step 7)."""
+ARMED: set[str] = set()
+"""The hooks for which this process found no more gaps of the version before step 7 (module docstring, step 1)."""
 OURS, FOREIGN = "ours", "foreign_address"
 
 
@@ -135,12 +176,11 @@ def rest_of(at: datetime) -> float:
     return 1.0 - (at - hour_of(at)).total_seconds() / 3600
 
 
-def next_ask(asks: int, now: datetime) -> datetime | None:
-    """When a gap asked `asks` times before this ask is due again: `WAITS[asks]` after `now`, None after its
-    `askstore.MAX_ASKS`-th ask."""
-    if asks + 1 >= askstore.MAX_ASKS:
-        return None
-    return now + timedelta(seconds=WAITS[asks])
+def next_ask(asks: int, now: datetime) -> datetime:
+    """When a gap asked `asks` times before this ask is due again: `WAITS[asks]` after `now`, after its
+    `askstore.MAX_ASKS`-th ask `CONTENT_SECONDS` later for the read of its content (module docstring, step 7)."""
+    wait = CONTENT_SECONDS if asks + 1 >= askstore.MAX_ASKS else WAITS[asks]
+    return now + timedelta(seconds=wait)
 
 
 def hold_until(answer: listing.Answered | None, holds: int, now: datetime) -> datetime:
@@ -247,6 +287,8 @@ def _record(
     run.count("closed", "expired", len(closed))
     if hooks:
         LOG.warning("deliveryledger.compare hook=%s redelivery %s, held until %s", run.hook, outcome, hold)
+    if closed:  # `gone`: GitHub has neither the attempt nor its content any more
+        contents.read_again(run, gap)
 
 
 def _may_ask(run: Any, claimed: store.Claimed, address: str | None) -> datetime | None:
@@ -260,20 +302,36 @@ def _may_ask(run: Any, claimed: store.Claimed, address: str | None) -> datetime 
     return _ours_until(run, claimed, address)
 
 
+def _arm_spent(run: Any) -> None:
+    """Step 1: make the gaps whose asks the version before step 7 spent due for step 7, until a pass of this process
+    armed fewer than `store.BATCH` of the hook; from then on it costs no statement."""
+    if run.hook in ARMED:
+        return
+    with run.write() as connection:
+        armed = askstore.arm_spent(connection, run.hook, run.now_of(), wait=CONTENT_SECONDS, most=SPENT_ROWS)
+    if armed < store.BATCH:
+        ARMED.add(run.hook)
+
+
 def ask(run: Any, claimed: store.Claimed, *, address: str | None, spent: Spent) -> None:
-    """Step 5 of a pass (module docstring) for the pass `run` of `ledger.pass_hook`, which started from `claimed`."""
+    """Step 5 of a pass (module docstring) for the pass `run` of `ledger.pass_hook`, which started from `claimed`. The
+    gaps of the version before step 7 are looked for only until none is left (`_arm_spent`), once more after a
+    restart."""
     until = _may_ask(run, claimed, address)
     if until is None:
         return
     accepted = _later(claimed.accepted_at, run.accepted_at)
     if accepted is not None:
         _arm(run, claimed, accepted)
+    _arm_spent(run)
     _asks(run, claimed, spent, until)
 
 
 def _next(gap: askstore.Due, now: datetime) -> datetime | None:
-    """When the gap asked now is due again: after its wait, a `signature` gap only through the arm (step 4)."""
-    return None if gap.reason == "signature" else next_ask(gap.asks, now)
+    """When the gap asked now is due again: after its wait, a `signature` gap only through the arm (step 4) until its
+    asks are spent."""
+    waits = gap.reason == "signature" and gap.asks + 1 < askstore.MAX_ASKS
+    return None if waits else next_ask(gap.asks, now)
 
 
 def _ended(run: Any, until: datetime) -> str | None:
@@ -284,46 +342,158 @@ def _ended(run: Any, until: datetime) -> str | None:
     return "address_expired" if run.now_of() >= until else None
 
 
-def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> None:
-    """Step 5's loop: the due gaps in their order while the pass's and the hour's bounds have room; a request leaves
-    only before the pass's deadline and before `until`, the end of the reading that found this hub's address."""
-    identity = run.source.identity
-    holds = claimed.ask_holds
-    while not run.late() and spent.used(identity) < PER_PASS:
-        with run.write() as connection:
-            found = askstore.due(connection, run.hook, run.now_of(), 1)
-        if not found:
-            return
-        gap = found[0]
-        if run.budget() == "low":
-            return  # below the floor, or without a reading at the ledger's own bound (`ledger` docstring)
+def _said(answer: listing.Answered, body: bytes) -> tuple[str, listing.Content | None]:
+    """What GitHub's answer to a read says (step 7): an outcome of `HOOK_OUTCOMES`, or `answered` with the content, None
+    where GitHub has it no more; `listing.Failed` (`invalid_answer`) for an answer that says neither."""
+    outcome = listing.asked(answer)
+    if outcome in HOOK_OUTCOMES:
+        return outcome, None
+    if answer.status in CONTENT_GONE:
+        return "answered", None
+    if outcome != "asked":
+        raise listing.Failed("invalid_answer")
+    return "answered", listing.content_of(body)
+
+
+def _fetch(run: Any, gap: askstore.Due) -> tuple[listing.Answered | None, str, listing.Content | None]:
+    """The request of one read of a gap's content (step 7): GitHub's answer, its outcome - `answered` with or without a
+    content, an outcome of `HOOK_OUTCOMES`, `no_answer` (also an answer that cannot be read) or `not_sent` - and the
+    content."""
+    run.sending()
+    try:
+        answer, body = run.source.content(gap.attempt_id)
+        outcome, content = _said(answer, body)
+    except listing.Failed as failure:
+        LOG.warning("deliveryledger.compare hook=%s content not read (%s)", run.hook, failure.code)
+        return None, "no_answer" if failure.code in SENT_CODES else "not_sent", None
+    return answer, outcome, content
+
+
+def _read_back(run: Any, gap: askstore.Due) -> None:
+    """Take back a counted read that did not leave, as `_record` takes back an ask (step 7)."""
+    with run.write() as connection:
+        askstore.content_later(connection, run.hook, gap, run.now_of())
+    run.count("contents", "not_sent")
+
+
+def _speaker(run: Any, gap: askstore.Due) -> UUID | None:
+    """The hub's hook that speaks for the content of `gap` (step 7): the one whose signing surrounds the time GitHub
+    sent it (`signing.speaker`), while it is active; None without one."""
+    with run.write() as connection:
+        runs = store.signing_of(connection, run.hook)
+    hook_id = signing.speaker(runs, gap.delivered_at)
+    return hook_id if hook_id is not None and contents.speaks(run, hook_id) is not None else None
+
+
+def _unproven(run: Any, gap: askstore.Due) -> None:
+    """Put off the read of the content of a gap no hook speaks for (step 7) and have its repository read once more."""
+    with run.write() as connection:
+        again = run.now_of() + timedelta(seconds=CONTENT_AGAIN_SECONDS)
+        askstore.content_later(connection, run.hook, gap, again)
+    run.count("contents", contents.NO_HOOK)
+    contents.read_again(run, gap)
+
+
+def _read(run: Any, gap: askstore.Due, hook_id: UUID, *, holds: int) -> int | None:
+    """Step 7 for one gap whose read is counted: the request and what it brought, judged for the hook `hook_id`. The
+    hook's holds in a row afterwards, None when the pass asks nothing more."""
+    answer, outcome, content = _fetch(run, gap)
+    if outcome == "answered":
+        run.count("contents", contents.take_in(run, gap, content, hook_id))
+        return 0  # an answer ends the holds in a row
+    if outcome == "not_sent":
+        _read_back(run, gap)
+        return None
+    run.count("contents", outcome)
+    if outcome in HOOK_OUTCOMES:
         now = run.now_of()
-        try:
-            with run.write() as connection:
-                taken = askstore.take(
-                    connection,
-                    run.hook,
-                    gap,
-                    identity=identity,
-                    bound=PER_HOUR,
-                    next_at=_next(gap, now),
-                    hour=hour_of(now),
-                    rest=rest_of(now),
-                    now=now,
-                )
-        except askstore.NoRoom:
+        hold = hold_until(answer, holds, now)
+        with run.write() as connection:
+            askstore.note_hold(connection, run.hook, hold, now)
+        LOG.warning("deliveryledger.compare hook=%s content %s, held until %s", run.hook, outcome, hold)
+    return holds if outcome == "no_answer" else None
+
+
+def _taken(run: Any, gap: askstore.Due, now: datetime) -> bool:
+    """Count the request for `gap` before it leaves: an ask (`askstore.take`) or, once its asks are spent, the read of
+    its content (`askstore.take_content`)."""
+    bounds: dict[str, Any]
+    bounds = {"identity": run.source.identity, "bound": PER_HOUR, "hour": hour_of(now), "rest": rest_of(now)}
+    with run.write() as connection:
+        if gap.asks >= askstore.MAX_ASKS:
+            again = now + timedelta(seconds=CONTENT_AGAIN_SECONDS)
+            return bool(askstore.take_content(connection, run.hook, gap, next_at=again, now=now, **bounds))
+        return bool(askstore.take(connection, run.hook, gap, next_at=_next(gap, now), now=now, **bounds))
+
+
+def _first_due(run: Any) -> tuple[askstore.Due, UUID | None] | None:
+    """The gap that is due first, with the hook that speaks for its content when that is to be read; one no hook speaks
+    for is put off (`_unproven`), and after `UNPROVEN` of them only the redeliveries count. None without one."""
+    for put_off in range(UNPROVEN + 1):
+        with run.write() as connection:
+            found = askstore.due(connection, run.hook, run.now_of(), 1, contents=put_off < UNPROVEN)
+        if not found or run.late():
+            return None
+        if found[0].asks < askstore.MAX_ASKS:
+            return found[0], None
+        speaker = _speaker(run, found[0])
+        if speaker is not None:
+            return found[0], speaker
+        _unproven(run, found[0])
+    return None
+
+
+def _next_due(run: Any) -> tuple[askstore.Due, UUID | None, datetime] | None:
+    """The gap of `_first_due`, its request counted, with its hook and when it was counted; None without one or without
+    room for its request."""
+    found = _first_due(run)
+    if found is None or run.budget() == "low":
+        return None  # below the floor, or without a reading at the ledger's own bound (`ledger` docstring)
+    now = run.now_of()
+    try:
+        return (*found, now) if _taken(run, found[0], now) else None
+    except askstore.NoRoom:
+        return None
+
+
+def _redeliver(run: Any, gap: askstore.Due, *, holds: int, sent_at: datetime) -> int | None:
+    """Steps 5 and 6 for one gap whose ask is counted: the request and its record. The hook's holds in a row
+    afterwards, None when the pass asks nothing more."""
+    answer, outcome = _send(run, gap)
+    _record(run, gap, answer, outcome, holds=holds, sent_at=sent_at)
+    if outcome in HOOK_OUTCOMES or outcome == "not_sent":
+        return None
+    return 0 if outcome == "asked" else holds  # an accepted ask clears the holds in a row (`askstore.ANSWER_HOOK`)
+
+
+def _unsent(run: Any, gap: askstore.Due, ended: str, *, holds: int, now: datetime) -> None:
+    """A counted request that may no longer leave (`_ended`) is taken back: an ask (`_record`) or the read of a content
+    (`_read_back`); both are due again at once and keep their count in the identity's hour."""
+    if gap.asks >= askstore.MAX_ASKS:
+        LOG.warning("deliveryledger.compare hook=%s content not read (%s)", run.hook, ended)
+        _read_back(run, gap)
+        return
+    LOG.warning("deliveryledger.compare hook=%s redelivery not sent (%s)", run.hook, ended)
+    _record(run, gap, None, "not_sent", holds=holds, sent_at=now)
+
+
+def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> None:
+    """The loop of steps 5 and 7: the due gaps in their order while the pass's and the hour's bounds have room; a
+    request leaves only before the pass's deadline and before `until`, the end of the reading that found this hub's
+    address."""
+    identity = run.source.identity
+    holds: int | None = claimed.ask_holds
+    while holds is not None and not run.late() and spent.used(identity) < PER_PASS:
+        found = _next_due(run)
+        if found is None:
             return
-        if not taken:
-            return
+        gap, speaker, now = found
         ended = _ended(run, until)
         if ended is not None:
-            LOG.warning("deliveryledger.compare hook=%s redelivery not sent (%s)", run.hook, ended)
-            _record(run, gap, None, "not_sent", holds=holds, sent_at=now)  # nothing leaves; the gap's ask is back
+            _unsent(run, gap, ended, holds=holds, now=now)
             return
         spent.add(identity)
-        answer, outcome = _send(run, gap)
-        _record(run, gap, answer, outcome, holds=holds, sent_at=now)
-        if outcome in HOOK_OUTCOMES or outcome == "not_sent":
-            return
-        if outcome == "asked":
-            holds = 0  # an accepted ask clears the hook's holds in a row (`askstore.ANSWER_HOOK`)
+        if speaker is not None:
+            holds = _read(run, gap, speaker, holds=holds)
+        else:
+            holds = _redeliver(run, gap, holds=holds, sent_at=now)

@@ -55,10 +55,13 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       (`tests/platform/hub/operations/test_local_ci_records.py`,
       `tests/platform/hub/contexts/test_core_local_ci_read.py`).
     - The coordinator's carry-over and scoped Review 1 read the review records (`coordinator/carry.py`,
-      `RECORD_CANDIDATES`, `RECORD_DUE`; `coordinator/scope.py`, `RECORD_FINDINGS`) only while `records_decide` is on
+      `RECORD_CANDIDATES`; `coordinator/scope.py`, `RECORD_FINDINGS`) only while `records_decide` is on
       (`tests/platform/hub/coordinator/test_carry.py`, `tests/platform/hub/coordinator/test_scope.py`).
     - The proof of an unchanged base reads the comparison of the reviewed record (`coordinator/basehold.py`, `HELD`)
       only while `records_decide` is on (ADR-3099; `tests/platform/hub/coordinator/test_carry.py`).
+    - The figures of the pull request process (`coordinator/figurestore.py`) read the review records and their
+      comparisons under no switch: they decide nothing and only read
+      (`tests/platform/hub/coordinator/test_figurestore.py`).
     - The start of the light checks reads the time of the clean Review 1 record of the head (`prflow/start.py`,
       `_STARTED`) only while `records_decide` is on (`tests/platform/hub/prflow/test_record_start.py`).
     - The daily comparison of the recorded intents reads whether the record of a stored review was carried over from an
@@ -91,6 +94,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "automerge/review_columns.py",
         "coordinator/basehold.py",
         "coordinator/carry.py",
+        "coordinator/figurestore.py",
         "coordinator/scope.py",
         "coordinator/store.py",
         "evaluation/cli.py",

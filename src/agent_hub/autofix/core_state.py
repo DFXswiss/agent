@@ -10,8 +10,11 @@ added to that module.
 The mapping of ADR-1088's interface (its section "Interface with the hub's central pull request state" records it):
 
 - I-1 `Pull`: `core_pull` with its repository (`full_name`, GitHub's ID) and the listed branch of its base.
-  `base_sha` is the base the merge state was computed for (`mergeable_base_sha`); `base_tip` the listed base branch's
-  head, else - for a base the hub lists no branch of - that same base while the hub reports it current.
+  `base_sha` is the base the merge state holds for: the listed base branch's head while the state is current, since
+  every move of the base, delivered or found by the reader, ends that (`mergeable_current`, #4601); else the base
+  GitHub recorded with its answer (`mergeable_base_sha`), which does not follow the branch and is no proof of its tip.
+  `base_tip` is the listed branch's head, else - for a base the hub lists no branch of - that recorded base while the
+  state is current: it names the order there, and only the currency of the state speaks for the tip.
   `live`: the repository is listed, coordinated (not one the hub reads only for the overview of ADR-1516), readable
   (`read_error` null) and its reader `ok`.
   `version`: the time the row was written (`read_at`, microseconds). `wg_id`: the workgroup of the task of the pull
@@ -59,13 +62,17 @@ def _mergeable(row: tuple[Any, ...]) -> str:
     answer, head, merge_head, merge_base, current = row[11], row[9], row[12], row[13], row[14]
     if answer is None or not current or merge_head != head or len(head) != SHA or len(merge_base or "") != SHA:
         return "unknown"
+    if row[15] is not None and len(row[15]) != SHA:  # the listed tip an order would name
+        return "unknown"
     return cast(str, answer)
 
 
 def _pull(row: tuple[Any, ...]) -> port.Pull:
-    base_sha = cast(str | None, row[13]) or ""
+    recorded = cast(str | None, row[13]) or ""
     listed_tip = cast(str | None, row[15])
-    tip = listed_tip if listed_tip is not None else (base_sha if row[14] else None)
+    current = bool(row[14])
+    base_sha = listed_tip if current and listed_tip is not None else recorded
+    tip = listed_tip if listed_tip is not None else (recorded if current else None)
     read_at = cast(datetime, row[18])
     return port.Pull(
         id=cast(UUID, row[0]),

@@ -489,6 +489,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per person: the newest figures of the person's subscriptions a small view shows (ADR-4570,"
             " 20261230190000_subscription_overview)",
         ),
+        "alert_state": (
+            "latest",
+            "one row per alert rule and per series of a rule that was ever not in order: its newest state (ADR-4754)",
+        ),
+        "alert_input": (
+            "retention",
+            "the past values the alert rules compare with; the job alerts.evaluate removes those older than the longest"
+            " window of their metric, at most 26 hours (ADR-4754)",
+        ),
         "list_total": (
             "latest",
             "at most two rows per workgroup and one per organization: the newest totals of their device lists"
@@ -758,6 +767,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_branch_head": ("record", "one per head of a listed branch the hub saw, kept (E-66, ADR-4679)"),
+        "core_branch_red": ("record", "one per red phase of a listed branch, at most one open (E-66, ADR-4679)"),
+        "core_branch_red_cause": (
+            "record",
+            "one per cause of a red phase, at most one open per kind, at most 200 rows, checks and pull requests each"
+            " (E-66, ADR-4679)",
+        ),
+        "core_branch_rule": (
+            "entity",
+            "at most one per org and repository and one for every org: what its check names mean (ADR-4679)",
+        ),
         "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
         "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
         "core_skip_read": ("entity", "at most one per core repository (ADR-3234)"),
@@ -774,6 +794,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_next": ("entity", "at most one per core pull request, its next step as shown (ADR-3368)"),
         "core_pull_shown": ("entity", "at most one per core pull request, what a list shows of it (ADR-1516)"),
+        "core_pull_wait": ("entity", "at most one per core pull request, what its next step waits for (ADR-1517)"),
         "covered_repo": ("entity", "one per repository of a covered GitHub owner and organization, never removed"),
         "covered_pull": ("entity", "one per pull request seen open in a covered repository (ADR-4518)"),
         "covered_pull_shown": ("entity", "at most one per covered pull request, what a list shows of it (ADR-4518)"),
@@ -823,7 +844,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
         "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
-        "core_head_write": ("record", "one per succeeded push or rebase in a core repository: its head (ADR-695)"),
+        "core_head_write": ("record", "one per push, rebase or base merge of the hub in a core repository (ADR-695)"),
         "core_default_head": (
             "record",
             "one per delivered push to a listed core repository's default branch, and one per read that added a head"
@@ -948,6 +969,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "report_scope_wg": ("entity", "one per topic or sprint and workgroup of its tasks (WM-12)"),
         "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
         "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
+        "step_wake_cursor": ("latest", "one row: how far the job notifications.wake_steps looked at the subagents"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
             "entity",
@@ -997,10 +1019,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_fix_state": ("entity", "one per pull request the hub decided auto-fix of (ADR-1088)"),
         "core_pull_order": (
             "record",
-            "per pull request and head the guard of open pull requests leaves unattended at most one notice or start"
-            " per `REPEAT_AFTER` (an hour, about 24 a day), plus one notice or start per head whose Review 2 names"
-            " another model (ADR-1517 section 7) and one per row and reason the hub newly refuses there (section 9),"
-            " and one `gave_up`, `waits` and `no_task` each; a new head"
+            "per pull request and open step the guard of open pull requests leaves unattended at most `MAX_WAKES`"
+            " notices or starts and one `limit`, over all steps at most `MAX_TOTAL`, until its task pushes work of its"
+            " own or a person writes to it, and one `unheard` per head and silence of a device (ADR-1517 section 10),"
+            " at most one per `REPEAT_AFTER` (an hour), plus one notice or start per head whose Review 2"
+            " names another model (ADR-1517 section 7) and one per row and reason the hub newly refuses there (section"
+            " 9), and one `gave_up`, `waits` and `no_task` each; a new head"
             " or a merged or closed pull request ends the series (ADR-1517 section 6)",
         ),
         "core_pull_intent": (
@@ -1036,11 +1060,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
         "wg_hub_leads": ("entity", "one per workgroup an admin set whether the hub leads its pull requests (ADR-1417)"),
+        "coordinator_figures": (
+            "record",
+            "one per question for the figures of named tasks, the same one again after five minutes (ADR-1417)",
+        ),
         "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),
         "merge_grant": ("entity", "the merge grants an admin set for a workgroup, at most 200 open (ADR-1660)"),
         "merge_request": (
             "entity",
             "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
+        ),
+        "base_take": (
+            "record",
+            "one per head and base tip the hub merged the base into, at most three in a row until somebody pushes to"
+            " the pull request (ADR-1660 section 4)",
         ),
         "ci_start": (
             "entity",
@@ -1109,6 +1142,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "person_act": ("entity", "one per act of a person on GitHub through their own account (ADR-3726)"),
         "github_account": ("latest", "one per user: the GitHub account of their own record (ADR-3726)"),
         "github_right": ("latest", "one per named account and coordinated repository (ADR-3726)"),
+        "rules_release": ("record", "at most one per person and head of a pull request, append-only (ADR-4767)"),
         "person_pull": ("latest", "one per person and pull request named outside the kept repositories (ADR-3819)"),
         "release_request": (
             "entity",
@@ -1351,6 +1385,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "the mirror's running totals: at most ghmirror.totals.ROWS_MAX rows, names folded at NAMES_MAX (ADR-2032)",
         ),
+        "ops_source": ("entity", "one per operations source a platform operator registered, an ended one kept (E-66)"),
+        "ops_report": ("latest", "the newest result per operations source and kind, at most six per source (ADR-4755)"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_hook_delivered": (
             "latest",
@@ -1529,7 +1565,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decided otherwise); readers load one ticket's placements, the live and stopped ones of one target or"
             " probe a session's on one device (indexes work_placement_live, work_placement_target,"
             " work_placement_session); a source's list, once a minute per device, reads its running and stopped ones"
-            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target)",
+            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target); the"
+            " start failures read the ones of a target that started and were given up in the last 30 minutes"
+            " (scheduler.health.PLACED_SQL, by work_placement_given_up)",
         ),
         "vm_image_build": (
             "record",
@@ -1611,6 +1649,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per check run the hub's CI controller created on such a head (ADR-4550, 20261230184500_hub_ci_report):"
             " a few for each check; ended, never deleted (KONZEPT E-66)",
+        ),
+        "ci_creation": (
+            "record",
+            "one per check run creation of a device's CI controller whose answer never came (ADR-4550,"
+            " 20261231083000_ci_creation), never deleted (E-66): grows with GitHub's failures alone, by one per name of"
+            " a head until the hub settled it; a question names at most CREATIONS_MAX (50) and reads each by its key",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

@@ -4,26 +4,30 @@
 // Filters action (an action or a group), actor, workgroup, task, session, "On behalf of" (the person whose instruction
 // an agent followed) and time live in the URL query, so a view can be linked; they apply on "Apply" and the hub
 // applies every one of them, the time window too (rule E-58). Rows are newest
-// first with the kit's log time (`TimeLabel` `log`: local HH:MM:SS, the date in front when not today), the actor's display name – an agent actor as "Main agent
-// <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
-// the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
-// and a link to the referenced event. The list page reads on with the hub's cursor while it is scrolled. Admins verify the chain
-// (`GET /v1/orgs/{org}/audit/verify`) and see the result as the hub stored it (ADR-1191): the hub's `state` (intact,
-// not every row verified yet, broken, broken at the row of `broken_seq`), the last verified row with its time, the
-// rows not verified yet, the newest re-check from row 1, the head and the newest checkpoint.
-// When the hub proves the chain from a signed anchor (`proof` `from_anchor`, ADR-063 section 6), the page says so with
-// the anchor's row and time, and its re-check line names the anchor's row as where re-checks start instead of row 1
-// (the stored re-check it shows may have started before the anchor).
+// first, or on the list page the oldest first (`?sort=oldest`, the hub's order; an older hub knows none), with the
+// kit's log time (`TimeLabel` `log`: local HH:MM:SS, the date in front when not today), the actor's display name – an
+// agent actor as "Main agent <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>"
+// (section 4.0a; the name when the task's name is in the store, else the handle) –, action, result, the decrypted names
+// of target, workgroup, task and device where the client has them, and a link to the referenced event. The list page
+// reads on with the hub's cursor while it is scrolled. Admins verify the chain (`GET /v1/orgs/{org}/audit/verify`) and
+// see the result as the hub stored it (ADR-1191): the hub's `state` (intact, not every row verified yet, broken, broken
+// at the row of `broken_seq`), the last verified row with its time, the rows not verified yet, the newest re-check from
+// row 1, the head and the newest checkpoint. When the hub proves the chain from a signed anchor (`proof` `from_anchor`,
+// ADR-063 section 6), the page says so with the anchor's row and time, and its re-check line names the anchor's row as
+// where re-checks start instead of row 1 (the stored re-check it shows may have started before the anchor).
 //
 // In the DFX Work design the filters are one card; a row names the action, its result as the ring with its word, the
 // time, then actor, target, workgroup and details (the card table of the task tab leaves these out on a phone). No
-// control orders the rows: the hub's order is the log's, and a loaded part of it is none to order. An ID the page has no name for is shortened (`ShortId`: eight characters in the monospace, the whole ID on hover and to
+// head of a column orders the rows: the two orders are the hub's, and a loaded part of the log is none to order. An ID
+// the page has no name for is shortened (`ShortId`: eight characters in the monospace, the whole ID on hover and to
 // copy), never a raw UUID in the text. "Verify chain" is the tool of the page's head, its answer above the rows.
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { loadAgents } from '../../../core/agents/list';
 import { type AgentActor, agentActor } from '../../../core/monitoring/actors';
+import { type HubView, NEWEST, OLDEST } from '../../../core/lists/view';
 import type { ListPaging } from '../../../core/lists/window';
 import { AGENT_NAME_KIND } from '../../../core/agents/naming';
 import '../../../core/i18n/lazy/mainagent';
@@ -58,6 +62,8 @@ import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useWorkTasksOf } from '../../work/hooks';
 import { Card } from '../../calm/Card';
+import type { SortDef } from '../../calm/FullListPage';
+import { asGiven } from '../../calm/orders';
 import { ListFailed } from '../../calm/ReadState';
 import type { Column } from '../../calm/ResponsiveTable';
 import { SHORT_ID, ShortId } from '../../calm/ShortId';
@@ -800,7 +806,8 @@ function useAuditItems(
 }
 
 /** The audit of `org`, or of one `task` of it, under the filters of the address: the rows the hub sent, the filter card
- *  and what the view says of itself. `limit`: only the first rows, for a page that shows anything else as well. */
+ *  and what the view says of itself. `limit`: only the first rows, for a page that shows anything else as well; the list
+ *  page alone has an order. */
 export function useAuditView(org: string, task: string | null, limit?: number) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -812,7 +819,18 @@ export function useAuditView(org: string, task: string | null, limit?: number) {
   const parsed = parseFilters(search);
   const filters: AuditFilters = task === null ? parsed : { ...parsed, task };
   const query = filterQuery(filters);
-  const key = viewKey(org, filters, limit);
+  const sort = search.get(SORT_KEY) === OLDEST ? OLDEST : NEWEST;
+  const order = useMemo(
+    (): HubView | undefined => (limit === undefined ? { sort, text: '', filters: {} } : undefined),
+    [sort, limit],
+  );
+  const key = viewKey(org, filters, limit, order?.sort);
+  const ordered = useStore((s) => s.audit.ordered[org] === true, app.store);
+  const sorts = useMemo(
+    () =>
+      [NEWEST, OLDEST].map((id): SortDef<AuditItem> => ({ id, label: t(`calm.list.sort.${id}`), compare: asGiven })),
+    [t],
+  );
   const view = useStore((s) => auditView(s.audit, key), app.store);
   useEffect(() => {
     if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
@@ -828,12 +846,14 @@ export function useAuditView(org: string, task: string | null, limit?: number) {
     void loadOrgSupport(app.tasks, org);
   }, [app, org]);
   useEffect(() => {
-    void loadAudit(app.tasks, org, parseFilters(new URLSearchParams(query)), false, limit);
-  }, [app, org, query, limit]);
+    void loadAudit(app.tasks, org, parseFilters(new URLSearchParams(query)), false, limit, order);
+  }, [app, org, query, limit, order]);
   const apply = (next: AuditFilters) => {
     const params = new URLSearchParams(filterQuery(task === null ? next : { ...next, task: null }));
-    const tab = search.get('tab');
-    if (tab !== null) params.set('tab', tab);
+    for (const name of ['tab', SORT_KEY]) {
+      const kept = search.get(name);
+      if (kept !== null) params.set(name, kept);
+    }
     setSearch(params);
   };
   // persons of DFX support (ADR-096): "Support <Name> #XXXX", the support authors of the verified platform log
@@ -886,14 +906,18 @@ export function useAuditView(org: string, task: string | null, limit?: number) {
     hasMore: view.next !== null,
     loading,
     failed: view.status === 'error',
-    loadMore: () => void loadAudit(app.tasks, org, filters, true),
+    loadMore: () => void loadAudit(app.tasks, org, filters, true, limit, order),
   };
   const none = loading ? 'audit.loading' : 'audit.empty';
   return {
     /** The filters of the address as its query, the fixed task among them. */
     query,
     admin,
+    /** The hub answered this view: the rows are its list, also when there is none. */
+    ready: rows.length > 0 || view.status === 'ready',
     items: useAuditItems(org, rows, names, view.actors),
+    /** The orders of the list page, none while the hub knows none. */
+    sorts: ordered ? sorts : undefined,
     /** The hub has more rows than the loaded ones. */
     more: view.next !== null,
     paging,
@@ -915,7 +939,7 @@ export function useAuditView(org: string, task: string | null, limit?: number) {
     failure: view.status === 'error' && (
       <ListFailed
         code={view.code}
-        reload={() => void loadAudit(app.tasks, org, filters, view.next !== null, limit)}
+        reload={() => void loadAudit(app.tasks, org, filters, view.next !== null, limit, order)}
         testId="audit.error"
         failed="audit.failed"
       />

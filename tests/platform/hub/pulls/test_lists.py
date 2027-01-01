@@ -17,6 +17,7 @@ import httpx
 import psycopg
 import pytest
 
+from agent_hub.db import migrate
 from agent_hub.measuring import plan, repositories, store
 from agent_hub.pulls import graphql, list_entries, lists
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
@@ -153,6 +154,12 @@ def test_the_rows_of_a_list_with_the_maxima_are_those_without_them() -> None:
     )
 
 
+@pytest.mark.parametrize("header", [TIME_HEADER, "endpoint,duration_ms,measured_at\n"])
+def test_a_row_with_a_maximum_below_a_header_without_it_is_unreadable(header: str) -> None:
+    text = header + "GET /a,0,0,,500,\nGET /b,0,0,\nGET /c,0,0\n"
+    assert lists.parse(TIMES, text) == (Row("GET /a", UNREADABLE), Row("GET /b", NEVER), Row("GET /c", NEVER))
+
+
 def test_an_entry_renews_a_row_of_a_list_with_the_maxima() -> None:
     """An entry names no maximum: the row keeps the one of the file, and a row only an entry has gets none."""
     text = FULL_HEADER + "GET /a,0,0,,900,It waits.\n"
@@ -188,6 +195,43 @@ def test_a_file_out_of_form_is_refused_as_a_whole(text: str) -> None:
     with pytest.raises(ListUnreadable) as refused:
         lists.parse(TIMES, text)
     assert refused.value.code == "unreadable"
+
+
+@pytest.mark.parametrize(
+    ("line", "fields", "written"),
+    [
+        ("a,,b", ("a", "", "b"), ("a", "", "b")),
+        (",a,", ("", "a", ""), ("", "a", "")),
+        ('"a, ""b""",,"5"', ('a, "b"', "", "5"), ('"a, ""b"""', "", '"5"')),
+        ('a"b,5', ('a"b', "5"), None),  # a quote no writer leaves so: readable, but its form is not compared
+        ('"a"b,5', None, None),
+        ('"a,5', None, None),
+        ("", None, None),
+        ("\ra,5", None, None),
+        ("a,5\r", None, None),
+        ("a,5\nb,6", None, None),
+        ('"a\nb",5', None, None),
+        ("a\u2028b,5", None, None),
+        ("a\tb,5", None, None),
+    ],
+)
+def test_a_single_line_is_read_as_the_file_is(
+    line: str, fields: tuple[str, ...] | None, written: tuple[str, ...] | None
+) -> None:
+    assert (lists.fields(line), lists.written(line)) == (fields, written)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["GET /a,5,2026-11-20T10:00:00Z,,900,why", '"GET /a, b",0,0,', "GET /a,x,0,", "GET /a,0,0,,1,2,3", ",0,0,"],
+)
+def test_the_row_of_a_line_is_the_one_of_the_file(line: str) -> None:
+    try:
+        [row] = lists.parse(TIMES, FULL_HEADER + line)
+    except ListUnreadable:
+        assert lists.row_of(TIMES, line) is None
+    else:
+        assert lists.row_of(TIMES, line) == row
 
 
 def test_a_long_name_holds_no_other_row_back() -> None:
@@ -532,8 +576,8 @@ def test_a_refused_list_keeps_the_last_rows_with_its_reason(held: Scene) -> None
     github.truncated.add(blob_id(long))
     held.run(300)
     files = _files(held)
-    assert files[("develop", TESTS)][4:] == (blob_id(wrong), "unreadable")
-    assert files[("develop", TIMES)][4:] == (blob_id(long), "too_large")
+    assert files[("develop", TESTS)][4:] == (lists.refusal(TESTS, blob_id(wrong)), "unreadable")
+    assert files[("develop", TIMES)][4:] == (lists.refusal(TIMES, blob_id(long)), "too_large")
     assert files[("develop", TESTS)][2] == good[("develop", TESTS)][2]
     assert [row[0] for row in _rows(held, "develop", TESTS)] == ["a", "b"]
     held.run(300)
@@ -566,23 +610,47 @@ def test_a_measuring_run_of_a_repository_with_the_maxima_is_planned(
     assert planned == [(TIMES, "GET /a"), (TIMES, "GET /b"), (TESTS, "a"), (TESTS, "b")]
 
 
-def test_the_migration_has_a_list_the_hub_before_refused_read_again(held: Scene) -> None:
+@pytest.mark.parametrize("marks", [False, True], ids=["the ID alone", "its columns"])
+def test_a_list_a_hub_with_other_columns_refused_is_read_again(held: Scene, marks: bool) -> None:
+    """Also after a rollback and the way forward again, where no migration runs a second time. The hub before `refusal`
+    kept the ID of the file alone; one with it marks its own columns."""
     files = held.github.repos[NAME].files
     files["develop", TIME_PATH], files["develop", TEST_PATH] = FULL_HEADER + "GET /a,0,0,,500,\n", "no list\n"
     with pytest.MonkeyPatch.context() as before:  # the reader of that hub knew the four columns alone
         before.setattr(lists, "HEADERS", {**lists.HEADERS, TIMES: list_entries.TIMES.header})
+        if not marks:
+            before.setattr(lists, "refusal", lambda _name, sha: sha)
         held.run()
-    assert [_files(held)["develop", name][5] for name in (TIMES, TESTS)] == ["unreadable"] * 2
-    held.run(300)
-    assert _files(held)["develop", TIMES][5] == "unreadable"  # the new reader alone does not ask for it again
-    name = "20261231035700_response_times_read_again.sql"
-    text = (ROOT / "src/agent_hub/db/migrations" / name).read_text(encoding="utf-8")
-    [statement] = re.findall(r"^UPDATE .*;$", text, re.MULTILINE)
-    held.writer.execute(statement)
+        held.run(300)
+        assert held.operations().count("lists") == 1
+        assert [_files(held)["develop", name][5] for name in (TIMES, TESTS)] == ["unreadable"] * 2
     held.run(300)
     seen, _, written, _, _, refused = _files(held)["develop", TIMES]
     assert (written, refused) == (seen, None)
-    assert _files(held)["develop", TESTS][5] == "unreadable"
+    seen = _files(held)["develop", TESTS][0]
+    assert _files(held)["develop", TESTS][4:] == (lists.refusal(TESTS, seen), "unreadable")
+    held.run(300)
+    assert held.operations().count("lists") == 2  # what this hub refused itself it does not read again
+
+
+def test_the_migration_takes_the_mark_from_the_unreadable_lists_of_response_times_alone(held: Scene) -> None:
+    held.run()
+    marks = {
+        ("develop", TIMES): "unreadable",
+        ("staging", TIMES): "too_large",
+        ("develop", TESTS): "unreadable",
+    }
+    for (branch, name), code in marks.items():
+        held.writer.execute(
+            "UPDATE hub.core_list SET refused_sha = %s, refused = %s WHERE branch = %s AND list = %s",
+            (SHA, code, branch, name),
+        )
+    before = _files(held)
+    [migration] = Path(migrate.__file__).with_name("migrations").glob("*_response_times_read_again.sql")
+    held.writer.execute(migration.read_text(encoding="utf-8"))
+    cleared = ("develop", TIMES)
+    assert _files(held) == {**before, cleared: (*before[cleared][:4], None, None)}
+    assert [_files(held)[file][4:] for file in list(marks)[1:]] == [(SHA, "too_large"), (SHA, "unreadable")]
 
 
 def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:
@@ -590,7 +658,7 @@ def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:
     binary = blob_id(github.files[("develop", TEST_PATH)])
     github.binary.add(binary)
     held.run()
-    assert _files(held)[("develop", TESTS)][2:] == (None, None, binary, "unreadable")
+    assert _files(held)[("develop", TESTS)][2:] == (None, None, lists.refusal(TESTS, binary), "unreadable")
     assert _files(held)[("develop", TIMES)][5] is None  # the other files of the query are taken over
 
 

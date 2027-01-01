@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.device.features import RERUN_HEAVY
 from agent_hub.http import timing
 from agent_hub.operations import rerun
 from agent_hub.operations.device_state import API
@@ -234,7 +235,38 @@ def test_the_list_of_another_organization_holds_nothing_here(ops: Ops) -> None:
 
 
 def test_every_reason_is_one_of_the_contract() -> None:
-    assert {reason for _named, reason in REFUSED} == set(rerun.REASONS)
+    assert {reason for _named, reason in REFUSED} | {rerun.HEAVY_WORKFLOW} == set(rerun.REASONS)
+
+
+HEAVY_RUNS = [
+    facts(repo="DFXswiss/app", own=True, event="workflow_dispatch", branch="feature/x", workflow="visual-update.yml"),
+    facts(repo="dfxswiss/APP", branch="staging", workflow="visual.yml", run_id=UNSEEN),
+    facts(repo="DFXswiss/wallet-api", own=True, event="pull_request", branch="main", workflow="wallet-api-heavy.yml"),
+    facts(repo="DFXswiss/agent", fork=True, event=None, branch=None, workflow="test.yml"),
+]
+
+
+@pytest.mark.parametrize("named", HEAVY_RUNS)
+def test_a_heavy_run_is_refused_also_of_the_task_s_own_pull_request(ops: Ops, named: dict[str, Any]) -> None:
+    """ADR-3800, amendment of 2026-12-31. A device that announced `rerun.heavy` reads the reason, an older one, whose
+    parser takes no reason it does not know, the same refusal without it; both also on a repetition."""
+    refused = {"state": "rejected", "error_code": "rights_denied"}
+    body, answer = decide(ops, named)
+    assert answer == refused
+    assert ops.register(body).json() == {**refused, "replayed": True}
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", RERUN_HEAVY, ops.device.id
+    )
+    body, answer = decide(ops, named)
+    assert answer == {**refused, "rerun_target": {"refused": "heavy_workflow"}}
+    assert ops.register(body).json() == {**answer, "replayed": True}
+
+
+def test_a_light_run_of_the_task_s_own_pull_request_is_accepted(ops: Ops) -> None:
+    """The light check of the app, and one that has the name of another repository's heavy workflow."""
+    for repo, workflow in (("DFXswiss/app", "pr.yml"), ("DFXswiss/front-api", "test.yml")):
+        _body, answer = decide(ops, facts(repo=repo, own=True, workflow=workflow))
+        assert answer == {"state": "accepted"}, repo
 
 
 @pytest.mark.parametrize("case", ["uncoordinated", "unlisted", "foreign"])

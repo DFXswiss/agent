@@ -1073,6 +1073,42 @@ def test_a_mirror_whose_export_outlasts_the_answer_and_the_stream_goes_on_until_
     assert [state for state, *_ in rows(world)] == ["deleted" if ended else "running"]
 
 
+def test_a_volume_that_never_answers_over_a_stream_that_holds_is_named_in_time(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The device took the call and its VM gives no answer. The stream waits `remote.MARGIN` longer than the call's own
+    time, so the tool call gives up before it, while the guest waits: it names the VM and its device."""
+    monkeypatch.setattr(manager_module, "VOLUME_LEAST", 0.2)
+    monkeypatch.setattr(manager_module, "VOLUME_GRACE", 0.1)
+    monkeypatch.setattr(manager_module, "GUEST_MAX", manager_module.ANSWER_RESERVE + manager_module.LIST_SECONDS + 0.2)
+    sockets, vm, asked = Sockets(), SimVm(tmp_path / "vm"), list[str]()
+
+    async def hangs(argv: Any, **options: Any) -> ShellResult:
+        asked.append(argv[3])
+        if argv[3] == "crypt":
+            await asyncio.Event().wait()
+        return await vm(argv, **options)
+
+    async def body(vms: WorkVms) -> float:
+        await running(world, vms)
+        shell = placed_shell(sockets.placed(cast(SimVm, hangs), tmp_path), world.logs)
+        monkeypatch.setattr(vms.deps, "shell_for", lambda _vm: shell)
+        await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)  # it opens the stream
+        found = await records.get(vms.deps.db, ID)
+        assert found is not None
+        where = f"the work VM {ID} on the device {found.remote_target}"
+        began = time.monotonic()
+        said = await failed(vms, "workvm_status", {})
+        seconds = time.monotonic() - began
+        assert said == ("unavailable", manager_module.VOLUME_UNANSWERED.format(where=where))
+        await shell.close()
+        return seconds
+
+    assert world.run(body) < manager_module.ANSWER_RESERVE < remote.MARGIN
+    assert asked == ["version", "crypt"]
+    assert rows(world)[0][0] == "running"
+
+
 def test_a_vm_of_this_device_answers_as_before(world: World) -> None:
     """Its shell names nothing as lost: the tool error of a start or a wait without an answer stays the one it was."""
 

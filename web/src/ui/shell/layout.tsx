@@ -41,6 +41,7 @@ import { useAppEnv } from './context';
 import { loginTarget, needsUnlock } from './guard';
 import { Header } from './Header';
 import { NamedLinks } from './NamedLinks';
+import { PageToolsSlot } from './PageTools';
 import { RenewalNotice } from './RenewalNotice';
 
 // The parts of the shell shown only while signed in – the sidebar, the bottom bar, the sub-navigation of the category
@@ -64,6 +65,8 @@ function Shell() {
   const { app } = useAppEnv();
   const location = useLocation();
   const keyboard = useKeyboardInset();
+  // the place of the open page's control in the header (`PageTools.tsx`)
+  const [pageTools, setPageTools] = useState<HTMLElement | null>(null);
   const phase = useStore((state) => state.session.phase, app.store);
   const profile = useStore((state) => state.me.profile, app.store);
   // the org of the address by its ID, as every page of it reads it; null for an org the user does not belong to. While
@@ -207,7 +210,7 @@ function Shell() {
           </Deferred>
         </div>
       )}
-      <Header />
+      <Header pageTools={setPageTools} />
       <div
         className={`row-start-3 flex min-h-0 min-w-0 flex-col ${unlocked ? 'col-start-1 md:col-start-2' : 'col-span-full'}`}
       >
@@ -230,7 +233,9 @@ function Shell() {
               <CategoryNav />
             </Deferred>
           )}
-          {foreign ? absent : block === null ? <Outlet /> : <BlockedOrg block={block} />}
+          <PageToolsSlot.Provider value={pageTools}>
+            {foreign ? absent : block === null ? <Outlet /> : <BlockedOrg block={block} />}
+          </PageToolsSlot.Provider>
         </div>
       </div>
       {docked && (

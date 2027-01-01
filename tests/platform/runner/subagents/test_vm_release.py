@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,10 +18,13 @@ from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.subagents import instructions, turns, vm_retire
 from agent_runner.subagents.controller import SETTLE_S, install
 from agent_runner.terminal import attached
-from agent_runner.vm.extensions import retire_hooks
+from agent_runner.vm import lima
+from agent_runner.vm.extensions import Retire, retire_hooks
+from agent_runner.vm.lifecycle import VmManager
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import OWNER
+from ..vm.guests import PREFIX, GuestFarm, Harness, LimaWithGuests
 from .kit import SKit, run
 from .test_turns import controls, full_child, instruct, result, settle_turn, setup, turn_ends
 
@@ -210,6 +214,160 @@ def test_every_ancestor_must_rest(rig: Rig, case: str, rests: bool) -> None:
     run(rig, body)
 
 
+PROMPT = {
+    "operation_id": "01930031-0000-7000-8000-000000000031",
+    "params_event_id": "01930032-0000-7000-8000-000000000032",
+    "triggered_by": OWNER,
+}
+
+
+@pytest.mark.parametrize(
+    ("case", "rests"),
+    [
+        ("no_state", False),  # no device state yet
+        ("no_field", False),  # an older hub, or one that knows a reason to keep the child
+        ("told", True),
+        ("told_grandparent_gone", True),
+        ("told_parent_works_here", False),  # what this device sees itself still counts
+        ("instruction_listed", False),
+        ("instruction_open", False),
+        ("hand_over", False),
+    ],
+)
+def test_a_child_of_a_parent_without_a_row_here_rests_by_the_hubs_word(rig: Rig, case: str, rests: bool) -> None:
+    """ADR-093 addendum PR-4761: the parent runs on another device or its row is gone, so only the hub knows whether it
+    rests (`parent_rests` in the device state). Without the word the child holds its VM as before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        judged = child
+        async with env.pool.connection() as conn:
+            if case == "told_grandparent_gone":
+                judged = await grandchild(found, child)
+            if case != "told_parent_works_here":
+                await conn.execute("UPDATE runner.session SET parent_id = %s WHERE id = %s", (uuid7(), child))
+            if case == "instruction_open":
+                await instructions.add(
+                    conn,
+                    operation_id=uuid7(),
+                    child_id=child,
+                    parent_id=parent,
+                    actor_id=OWNER,
+                    created_at=datetime.now(UTC),
+                    delivered_at=datetime.now(UTC),
+                )
+        if case == "told_parent_works_here":
+            await set_state(found, parent, "working")
+        entry: dict[str, Any] = {"session_id": judged, "parent_elsewhere": True}
+        if case != "no_field":
+            entry["parent_rests"] = True
+        if case == "instruction_listed":
+            entry["child_prompts"] = [PROMPT]
+        found.ops.kit.session_env.desired = None if case == "no_state" else {"sessions": [entry]}
+        under_way = None
+        if case == "hand_over":
+            under_way = asyncio.ensure_future(asyncio.sleep(3600))
+            found.controller.remote.placing[judged] = under_way
+        try:
+            assert await found.controller.turns.release(vm_id, [judged]) == {judged: rests}
+        finally:
+            if under_way is not None:
+                under_way.cancel()
+        assert (await found.stored(judged)).state == ("stopped" if rests else "suspended")
+        # a parent elsewhere is told by its own device (`remote.Remote.released`), one here by this one
+        told = [ping.parent_session_id for ping in found.pinged if not ping.wake]
+        assert told == ([child] if case == "told_grandparent_gone" else [])
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("later", ["parent_works", "instruction_listed", "no_state"])
+def test_a_word_of_the_hub_that_changed_before_the_end_keeps_the_child(rig: Rig, later: str) -> None:
+    """The switch judged the child (`rests`) by the hub's word, then stopped the VM; meanwhile the parent resumed or
+    instructed the child. The end reads the newest device state again under the child's lock."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET parent_id = %s WHERE id = %s", (uuid7(), child))
+        entry: dict[str, Any] = {"session_id": child, "parent_elsewhere": True}
+        told = found.ops.kit.session_env
+        told.desired = {"sessions": [{**entry, "parent_rests": True}]}
+        assert await found.controller.turns.rests(vm_id, [child]) == {child: True}
+        told.desired = {
+            "parent_works": {"sessions": [entry]},
+            "instruction_listed": {"sessions": [{**entry, "child_prompts": [PROMPT]}]},
+            "no_state": None,
+        }[later]
+        assert await found.controller.turns.release(vm_id, [child]) == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_one_pass_retires_the_vm_of_a_child_whose_parent_is_not_here_and_its_golden_goes(
+    rig: Rig, tmp_path: Path, repo_root: Path, fake_clock: Any
+) -> None:
+    """ADR-093 addendum PR-4761, the acceptance: the golden switch with this area's own retire hook. A stopped VM on a
+    retired golden, held by the `suspended` child of a parent this device does not know alone, stayed until the task's
+    close; with the hub's word one pass retires it, and the clean-up then removes its golden."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        await set_state(found, parent, "stopped")
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET parent_id = %s WHERE id = %s", (uuid7(), child))
+            await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (vm_id,))
+            await conn.execute("UPDATE runner.golden SET state = 'retired'")
+        lima_dir = tmp_path / "lima"
+        lima_dir.mkdir()
+        fake = LimaWithGuests(lima_dir=lima_dir, farm=GuestFarm(contracts=repo_root / "contracts"))
+        harness = Harness(fake=fake, dsn=rig.dsn, tokens_dir=tmp_path / "rh" / "vm", clock=fake_clock)
+        [(golden, vm)] = [(f"{PREFIX}golden-{row['golden_version']}", row["lima_name"]) for row in harness.vms()]
+        fake.add(golden)
+        fake.add(vm)
+        harness.add_golden("g2", minute=5)
+        hooks = [item for item in retire_hooks() if item.name == "subagents.release"]
+        manager = VmManager(harness.env(env.pool), retire=Retire(env.context, hooks))
+        switch = manager.golden_switch.run_pass
+        entry: dict[str, Any] = {"session_id": child, "parent_elsewhere": True}
+        told = found.ops.kit.session_env
+
+        async def held() -> None:
+            assert await switch() == []
+            assert (await found.stored(child)).state == "suspended"
+            assert [row["state"] for row in harness.live()] == ["stopped"]
+
+        try:
+            told.desired = {"sessions": [entry]}  # the parent works, or an older hub: as before
+            await held()
+            entry["parent_rests"] = True
+            async with env.pool.connection() as conn:
+                await conn.execute(KEEPS["retry"], (child,))
+            await held()  # the child's own turn is continued later
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.turn_retry")
+
+            assert await switch() == [vm_id]
+            assert (await found.stored(child)).state == "stopped"
+            assert harness.live() == []
+            assert vm not in fake.instances
+            assert "start" not in fake.ops()  # the VM never ran again for it
+            assert await manager.golden_cleanup.run_pass(now=True) == []  # only seen, as for every golden
+            assert await manager.golden_cleanup.run_pass(now=True) == ["g1"]
+            assert golden not in fake.instances
+        finally:
+            await lima.drain()
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("parent_state", ["stopping", "stopped", "failed"])
 def test_a_child_whose_parent_ended_is_ended(rig: Rig, parent_state: str) -> None:
     async def body(env: Any) -> None:
@@ -236,16 +394,26 @@ KEEPS = {
 }
 
 
+@pytest.mark.parametrize("whose", ["parent", "child", "child_of_unknown"])
 @pytest.mark.parametrize("cause", sorted(KEEPS))
-def test_a_child_whose_parent_waits_for_a_prompt_or_a_continuation_is_kept(rig: Rig, cause: str) -> None:
+def test_a_child_that_or_whose_parent_waits_for_a_prompt_or_a_continuation_is_kept(
+    rig: Rig, cause: str, whose: str
+) -> None:
+    """Also the child's own continuation, however long it waits: a parent this device does not know and that rests by
+    the hub's word (addendum PR-4761) never releases it."""
+
     async def body(env: Any) -> None:
         found = await setup(env)
         parent, child, _first = await resting(found)
         vm_id = str((await found.stored(child)).vm_id)
         turns_of = found.controller.turns
+        if whose == "child_of_unknown":
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.session SET parent_id = %s WHERE id = %s", (uuid7(), child))
+            found.ops.kit.session_env.desired = {"sessions": [{"session_id": child, "parent_rests": True}]}
         assert await turns_of.rests(vm_id, [child]) == {child: True}
         async with env.pool.connection() as conn:
-            await conn.execute(KEEPS[cause], (parent,))
+            await conn.execute(KEEPS[cause], (parent if whose == "parent" else child,))
         assert await turns_of.rests(vm_id, [child]) == {child: False}
         assert await turns_of.release(vm_id, [child]) == {child: False}
         assert (await found.stored(child)).state == "suspended"

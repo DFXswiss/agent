@@ -12,9 +12,10 @@ for these kinds: nothing reads either of them to decide; both are for the people
 
 Who writes which record, each in the transaction that writes what it records, one statement:
 
-- `closing`, the hub (`closing`): the coordinator's step that orders the closing job of a head whose reviews are clean
-  and whose checks passed (`agent_hub.coordinator.store.step`), codes `finished` and the runs carried over from an older
-  head; once per pull request and head (`pull_record_closing_once`, `ON CONFLICT DO NOTHING`).
+- `closing`, the hub (`closing`): the coordinator's step that closes a head whose reviews are clean and whose checks
+  passed (`agent_hub.coordinator.store.step`), with the closing job or, while the hub leads and the record alone counts,
+  without one (ADR-3371 point 7); codes `finished` and the runs carried over from an older head; once per pull request
+  and head (`pull_record_closing_once`, `ON CONFLICT DO NOTHING`).
 - `notice`, the hub (`notice`): every order of the guard of open pull requests (`agent_hub.openpulls.store`) - `told`,
   `started` and `gave_up`, with `review2_model` when the order names a model - and its count `waits_for_person` with the
   login of the wait; one record per order, so the guard's own once-rules are the records' (`core_pull_order_once`). A

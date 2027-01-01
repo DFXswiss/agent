@@ -7,15 +7,20 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 import yaml
 
 from agent_hub.coordinator import light
+from agent_hub.device.features import RERUN_HEAVY
+from agent_hub.operations import rerun
 from agent_hub.prflow import live
-from agent_hub.workflowruns import catalog
+from agent_hub.workflowruns import catalog, slots, store
+from agent_hub.workflowruns.target import Repository
 from tests.platform import test_ci_start_rule as rule
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,10 +74,81 @@ def test_a_removed_heavy_workflow_on_the_list_again_is_found(file: str) -> None:
     assert catalog.find(AGENT, file) is None
 
 
+HEAVY = sorted((repo, file) for repo, files in catalog.HEAVY.items() for file in files)
+
+
+def run_of(repo: str, file: str | None, **changes: Any) -> rerun.RerunFacts:
+    """The facts of a run of the task's own pull request."""
+    named = {"repo": repo, "run_id": 1, "own": True, "fork": False, "event": "pull_request", "branch": "feature"}
+    return rerun.RerunFacts.model_validate(named | {"workflow": file} | changes)
+
+
+def decided(facts: rerun.RerunFacts) -> str | None:
+    """The hub's decision on the facts alone: a connection that is used fails."""
+    nothing: Any = None
+    return rerun.decide(nothing, rerun.TYPE, facts, org=None)
+
+
+def test_the_heavy_files_of_this_repository_are_those_it_removed() -> None:
+    assert catalog.HEAVY[AGENT] == rule.HEAVY_REMOVED
+
+
+@pytest.mark.parametrize(("repo", "file"), HEAVY)
+def test_a_session_re_runs_no_heavy_run(repo: str, file: str) -> None:
+    """Of its own pull request, of another one, of an old run on a lead branch and of a run GitHub names no branch of,
+    with the repository in any case (ADR-3800, amendment of 2026-12-31). The decision reads no database."""
+    assert repo == repo.lower()
+    assert catalog.find(repo, file) is None
+    for name in (repo, repo.upper()):
+        assert decided(run_of(name, file)) == rerun.HEAVY_WORKFLOW
+        for branch in (*catalog.LEADS, None):
+            for own in (True, False):
+                facts = run_of(name, file, own=own, event="workflow_dispatch", branch=branch)
+                assert decided(facts) == rerun.HEAVY_WORKFLOW
+
+
+@pytest.mark.parametrize(
+    ("repo", "file"),
+    [
+        *sorted(pairs(catalog.LIGHT, catalog.ARTEFACT)),
+        ("dfxswiss/front-api", "test.yml"),  # the name of a heavy workflow of this repository
+        ("dfxswiss/wallet-api", "wallet-api-ci.yml"),
+        ("dfxswiss/backend", "api-pr.yaml"),
+        ("octo-org/hello", "visual.yml"),
+        ("dfxswiss/app", None),
+    ],
+)
+def test_a_session_re_runs_the_light_runs_of_its_pull_request(repo: str, file: str | None) -> None:
+    assert not catalog.heavy(repo, file)
+    assert decided(run_of(repo, file)) is None
+
+
+def test_only_a_device_that_reads_the_reason_of_a_heavy_run_gets_it() -> None:
+    refused = ("rejected", rerun.CODE)
+    named = {rerun.FIELD: {"refused": rerun.HEAVY_WORKFLOW}}
+    assert rerun.answered(rerun.HEAVY_WORKFLOW, refused, features={RERUN_HEAVY}) == named
+    assert rerun.answered(rerun.HEAVY_WORKFLOW, refused, features=()) == {}
+    assert rerun.answered(rerun.HEAVY_WORKFLOW, ("accepted", None), features={RERUN_HEAVY}) == {}
+    assert rerun.answered(rerun.TAG, refused, features=()) == {rerun.FIELD: {"refused": rerun.TAG}}
+
+
 def test_the_workflows_are_those_a_session_may_start() -> None:
     assert pairs(catalog.ARTEFACT) == contract("allowed")
     assert pairs(catalog.LIGHT) == contract("light")
     assert pairs(catalog.LIGHT) == {(repo, file) for repo, files in light.LIGHT.items() for file in files}
+
+
+def test_the_removed_baseline_workflow_of_the_app_is_nowhere_on_offer() -> None:
+    """The app makes its visual baselines outside the CI (ADR-1259, amendment of 2026-12-31). A branch may hold
+    the file until it takes the removal over; a run of it from before is shown with its name and no kind."""
+    app, file = "dfxswiss/app", "visual-update.yml"
+    assert catalog.find(app, file) is None
+    assert [entry.kind for entry in catalog.of_repo(app)] == [catalog.LIGHT]
+    assert (app, file) not in contract("allowed") | contract("light")
+    at = datetime(2026, 12, 1, tzinfo=UTC)
+    row = (5, 1, slots.PATH + file, "feature", "a" * 40, "completed", "success", at, 4712)
+    shown = store._listed(row, Repository(UUID(int=2), app, 4712), catalog.of_repo(app))
+    assert (shown["id"], shown["workflow"], shown["kind"], shown["branch"]) == (5, file, None, "feature")
 
 
 def test_every_workflow_starts_on_a_pull_request_alone() -> None:

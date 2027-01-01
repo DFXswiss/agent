@@ -1,5 +1,5 @@
 {
   "repo": "example-org/example-repo",
-  "workflow": ".github/workflows/visual-update.yml",
+  "workflow": ".github/workflows/golden-regenerate.yaml",
   "ref": "feature/x"
 }

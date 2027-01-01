@@ -73,8 +73,8 @@ class HubServer(uvicorn.Server):
 
     async def serve(self, sockets: list[socket.socket] | None = None) -> None:
         """Serve with the hub's default executor (`agent_hub.http.timing.TimedExecutor`, Python's number of worker
-        threads for the general lane and as many each for the device lane and the report lane) and the watch of the
-        load (`agent_hub.http.loadwatch`) from before the start to after the stop."""
+        threads for the general lane, as many each for the device lane and the report lane and half as many for the
+        start lane) and the watch of the load (`agent_hub.http.loadwatch`) from before the start to after the stop."""
         loop = asyncio.get_running_loop()
         executor = timing.TimedExecutor(timing.default_workers())
         loop.set_default_executor(executor)
@@ -116,6 +116,9 @@ class HubServer(uvicorn.Server):
 
 PLACEMENT_LOGGER = "agent_hub.scheduler"
 """The logger of the placement log lines `scheduler.placed` and `scheduler.waiting` (ADR-819 section 11)."""
+MIRROR_LOGGER = "agent_hub.mirror"
+"""The logger of the lines `mirror duty: role=… took …` of the hub and the mirror process, and of the start and the stop
+of the latter (ADR-4716 section 3)."""
 
 
 class WithoutQuery(logging.Filter):
@@ -135,14 +138,16 @@ def log_config() -> dict[str, Any]:
     """uvicorn's logging configuration plus the placement log (ADR-626 §2), the durations of requests and
     statements (`TIMING_LOGGER`, `agent_hub.http.timing`), the passes of `health.memory_release` (`MEMORY_LOGGER`,
     `agent_hub.health.memory`), the line `hub.start` (`RESTART_LOGGER`, `agent_hub.health.restarts`) and the line
-    `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), all at INFO on uvicorn's `default`
-    handler (stderr). The timing, memory, start and connection lines are not passed on to the root logger (`propagate`
-    false); the placement lines are. No line of uvicorn names the query of a request (`WithoutQuery`)."""
+    `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), and which process takes and leaves
+    the jobs of the webhook mirror (`MIRROR_LOGGER`), all at INFO on uvicorn's `default` handler (stderr). The timing,
+    memory, start and connection lines are not passed on to the root logger (`propagate` false); the placement and
+    mirror lines are. No line of uvicorn names the query of a request (`WithoutQuery`)."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
     settings["filters"] = {"without_query": {"()": WithoutQuery}}
     for handler in settings["handlers"].values():
         handler["filters"] = ["without_query"]
     settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
+    settings["loggers"][MIRROR_LOGGER] = {"handlers": ["default"], "level": "INFO"}
     settings["loggers"][TIMING_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     settings["loggers"][MEMORY_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     settings["loggers"][RESTART_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}

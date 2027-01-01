@@ -10,8 +10,8 @@
 // - `readStatuses` (`hubState.ts`, re-exported): the summary of the organization (`GET /v1/orgs/{org}/pulls/summary`: the core repositories the hub
 //   keeps, each with its `read_error`), then the hub's row of each pull request
 //   (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `checks.fromHub`). A pull request of a repository the hub
-//   keeps no state row of is the failure `not_kept` (that row exists only for the core repositories; of a closed task's
-//   link of another repository the hub reads only whether it ended, the first part of decision D-2 of ADR-1316), one
+//   keeps no state row of is the failure `not_kept` (no core one, no covered one of ADR-4518 and no open pull request the
+//   platform created, ADR-4675), one
 //   of a repository GitHub does not let the hub read that repository's `read_error`, one the hub holds no row of
 //   `no_row`, a row of another form `response_invalid`; a refusal of the summary is the failure of the whole batch.
 // - `mergeable` is computed by GitHub asynchronously: an open pull request whose merge state the hub does not hold as
@@ -19,15 +19,21 @@
 //   (which allows one more automatic read).
 // - `refreshAfterFix`: after "Conflicts fixed, branch updated" (`fixed.ts`) the pull request is read once more when the
 //   read state's head is not yet the merge commit (ADR-084 section 5: followed by a fresh read).
+// - an answer that says something else than the state the hub stored of a link (`view.contradicts`) changes no label, but
+//   the hub may have stored another state since the row was loaded: the lists of the workgroup on the screen are read
+//   again (`queries.rereadShown`), once for one answer to one stored state, so a hub that stays at its state is not
+//   asked over and over.
 //
 // Results that arrive after a sign-out write nothing.
 import { requestErrorCode } from '../requests/client';
 import { PULLS_MAX, type PullState } from './checks';
 import { readStatuses } from './hubState';
-import { pullStatus, type PullStatus, setStatuses, statusKey, unread } from './state';
+import { rereadShown } from './queries';
+import { idOf, pullStatus, type PullStatus, setStatuses, statusKey, unread } from './state';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { type PullRef, pullKey } from './address';
+import { contradicts, endedOf, storedOf } from './view';
 
 export { NO_ROW, NOT_KEPT, readStatuses, RESPONSE_INVALID } from './hubState';
 
@@ -62,6 +68,8 @@ interface Queue {
   readonly rechecked: Set<string>;
   /** Merge commits a fresh read was asked for after the fix. */
   readonly fixes: Set<string>;
+  /** The answers the lists were read again for (module comment): the link, its stored state and what the answer said. */
+  readonly contradicted: Set<string>;
 }
 
 const queues = new WeakMap<Store, Queue>();
@@ -75,6 +83,7 @@ function queueOf(store: Store): Queue {
     running: false,
     rechecked: new Set(),
     fixes: new Set(),
+    contradicted: new Set(),
   };
   queues.set(store, queue);
   return queue;
@@ -118,6 +127,23 @@ export function checkPulls(
   void drain(context, queue, options.timer ?? TIMER);
 }
 
+/** Whether one of the answers (by `pullKey`) says something else than the hub stored of a link the browser holds, for the
+ *  first time (module comment). */
+function saysOther(store: Store, queue: Queue, wg: string, results: ReadonlyMap<string, PullStatus>): boolean {
+  let found = false;
+  for (const link of Object.values(store.getState().pulls.links)) {
+    if (link.wg !== wg || link.pull === null) continue;
+    const result = results.get(pullKey(link.pull));
+    if (result?.status !== 'ready' || !contradicts(result.state, endedOf(link), storedOf(link))) continue;
+    const { state, merged } = result.state;
+    const said = `${idOf(link)} ${link.state} ${link.stateReason} ${link.outcome} ${state} ${merged}`;
+    if (queue.contradicted.has(said)) continue;
+    queue.contradicted.add(said);
+    found = true;
+  }
+  return found;
+}
+
 async function drain(context: TasksContext, queue: Queue, timer: Timer): Promise<void> {
   // let the views of the same render queue their pull requests first, so one batch carries them all
   await Promise.resolve();
@@ -152,6 +178,8 @@ async function drain(context: TasksContext, queue: Queue, timer: Timer): Promise
         group.wg,
         refs.map((ref, index) => [pullKey(ref), results[index]!]),
       );
+      if (saysOther(store, queue, group.wg, new Map(refs.map((ref, index) => [pullKey(ref), results[index]!]))))
+        void rereadShown(store, group.wg);
       const again = refs.filter((ref, index) => {
         const result = results[index]!;
         const id = statusKey(group.wg, pullKey(ref));

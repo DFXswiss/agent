@@ -10,6 +10,8 @@ the database. When the first push committed, the copy finds its receipts and is 
 (`agent_hub.outbox.process`, rule 0); when it failed, the copy stores the items itself. A push with other items never
 waits here, and a copy that reaches another process of the hub finds no running push: the `device_stream` row serialises
 them as before.
+
+A push that carries reports waits for its turn here as well (`agent_hub.audit.turns`), for the same reason.
 """
 
 from __future__ import annotations
@@ -19,8 +21,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+from agent_hub.audit import turns
 from agent_hub.outbox.bodies import RawItem
-from agent_hub.outbox.process import Outcome
+from agent_hub.outbox.process import REPORTS, Outcome
 
 
 @dataclass(frozen=True, eq=False)
@@ -44,7 +47,9 @@ async def run_push(device: UUID, items: Sequence[RawItem], work: Callable[[], Ou
     key = (id(loop), device)
     while (original := _same(key, items)) is not None:
         await asyncio.wait({original.work})
-    push = _Push(items, loop.create_task(asyncio.to_thread(work)))
+    # a push with reports takes the audit lock: no thread and no connection before its turn (`agent_hub.audit.turns`)
+    reports = any(item.item_kind in REPORTS for item in items)
+    push = _Push(items, loop.create_task(turns.PUSHES.run(work) if reports else asyncio.to_thread(work)))
     _RUNNING.setdefault(key, []).append(push)
     push.work.add_done_callback(lambda _done: _ended(key, push))  # the first callback: before any waiting copy goes on
     return await asyncio.shield(push.work)

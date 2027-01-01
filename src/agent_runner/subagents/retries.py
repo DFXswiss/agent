@@ -63,6 +63,15 @@ CAUSE_WAITING_DEVICE = (
 )
 """A child that waits since its registration for another reason than capacity (rule E-92, contracts/changes/E-92-V5.md):
 the hub's typed reason, never a device without room it did not have."""
+UNDECIDED = "access_pending"
+"""The reason of a child that has its device and waits for the hub's decision of its model access
+(`agent_hub.models.pending.UNDECIDED`, contracts/changes/SUBAGENT-START-WAITING.md)."""
+CAUSE_WAITING_ACCESS = (
+    "The subagent has its device; the hub has not decided its model access yet ({code}). It starts by itself once that"
+    " is decided."
+)
+CAUSE_STARTING = "Another device starts this subagent and has not reported the start yet."
+"""A child placed on another device for which the hub names no reason to wait."""
 CAUSE_WAITING_STALLED = (
     "The subagent did not start in time on its device ({code}); the platform starts it on another device as soon as one"
     " has room."
@@ -171,13 +180,15 @@ def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = Fal
     """`cause` of an answer: one English sentence, two for a refused child no other device can take (`single`); for a
     refused child the hub has not decided about yet (`undecided`) one that promises no retry. For a child that waits
     the sentence is chosen only from the code the hub sent: `capacity_exhausted` (`REASON`) the one of a device without
-    room, `stalled` the one of a start that did not end, any other code the one that names it
-    (`CAUSE_WAITING_DEVICE`)."""
+    room, `stalled` the one of a start that did not end, `access_pending` (`UNDECIDED`) the one of an open access
+    decision, any other code the one that names it (`CAUSE_WAITING_DEVICE`)."""
     what = WHAT.get(detail or "", "room")
     if code == STALLED and (undecided or waiting):
         return (CAUSE_UNDECIDED_STALLED if undecided else CAUSE_WAITING_STALLED).format(code=code)
     if undecided:
         return CAUSE_UNDECIDED.format(what=what, code=code if not detail else f"{code}, {detail}")
+    if waiting and code == UNDECIDED:
+        return CAUSE_WAITING_ACCESS.format(code=code)
     if waiting and code != REASON:
         return CAUSE_WAITING_DEVICE.format(code=code)
     if waiting:

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-coordinator-figures.request.json",
+  "title": "POST /v1/workgroups/{wg}/coordinator-figures request",
+  "description": "Body of POST /v1/workgroups/{wg}/coordinator-figures: the tasks of the workgroup and the period (since inclusive, until exclusive, at most 62 days) whose figures of the pull request process are wanted (docs/platform/coordinator-figures.md). A task named twice counts once; a task of another workgroup is 404 not_found.",
+  "type": "object",
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 1,
+      "maxItems": 50
+    },
+    "since": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "until": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "tasks",
+    "since",
+    "until"
+  ],
+  "additionalProperties": false
+}

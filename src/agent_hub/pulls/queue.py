@@ -18,13 +18,16 @@ Rules:
   enqueues asked for (their delays are kept, counted from each enqueue), and never before `min_interval` after the
   read began. So the reader may enqueue a retry of the key it reads (the merge state's next try) before or after its
   `done`: both keep the delay.
+- **Not read after all**: a key another reader reads at that moment is given back with `defer` and comes with the next
+  `take`; no interval holds it, since this reader asked nothing.
 - **Delay**: `enqueue(..., delay=s)` makes the key due after `s` seconds (the merge state's retries after 2, 4, 8, 16
   and 30 seconds); an earlier enqueue of the same key wins.
 - **Bounded**: at most `bound` waiting keys; a new key beyond it is refused (`enqueue` answers False) and counted in
   `stats()["dropped"]`. A known key is always coalesced.
 - **Thread-safe**: every method takes one lock; `wait` blocks a reader thread until a key is due or the timeout ends.
 
-`QUEUE` is the one queue of the hub process that the webhook routing and the reader share.
+`QUEUE` is the one queue of the hub process that the webhook routing and the reader share. The reconciliation has a
+queue of its own where it runs beside the reader (`agent_hub.pulls.reconciler`, ADR-4716).
 """
 
 from __future__ import annotations
@@ -96,6 +99,9 @@ class Item:
 
     key: Key
     reasons: frozenset[str]
+    needed: float = field(default=0.0, compare=False)
+    """The time of the queue's clock from which on a read of the key answers every reason (`DirtyQueue.age`): the
+    newest enqueue, and for the reason `mergeable` the end of its delay, which gives GitHub time to compute."""
 
 
 @dataclass
@@ -103,14 +109,16 @@ class _Entry:
     due: float
     seq: int
     reasons: set[str] = field(default_factory=set)
+    needed: float = 0.0
 
 
 @dataclass
 class _Dirty:
-    """What arrived for a key while it was read: the reasons and the earliest due time they asked for."""
+    """What arrived for a key while it was read: the reasons, the earliest due time they asked for and the latest."""
 
     reasons: set[str] = field(default_factory=set)
     due: float = math.inf
+    needed: float = 0.0
 
 
 class DirtyQueue:
@@ -136,7 +144,7 @@ class DirtyQueue:
         self._seq = 0
         self._dropped = 0
 
-    def _add(self, key: Key, reasons: set[str], due: float) -> bool:
+    def _add(self, key: Key, reasons: set[str], due: float, needed: float) -> bool:
         """Add or coalesce under the lock."""
         last = self._last_read.get(key)
         if last is not None:
@@ -145,12 +153,13 @@ class DirtyQueue:
         if entry is not None:
             entry.reasons |= reasons
             entry.due = min(entry.due, due)
+            entry.needed = max(entry.needed, needed)
         elif len(self._waiting) >= self.bound:
             self._dropped += 1
             return False
         else:
             self._seq += 1
-            self._waiting[key] = _Entry(due, self._seq, set(reasons))
+            self._waiting[key] = _Entry(due, self._seq, set(reasons), needed)
         self._ready.notify_all()
         return True
 
@@ -164,13 +173,21 @@ class DirtyQueue:
         if delay < 0:
             raise ValueError("the delay is not negative")
         with self._lock:
-            due = self._clock() + delay
+            now = self._clock()
+            due = now + delay
+            needed = due if reason == "mergeable" else now
             reading = self._reading.get(key)
             if reading is not None:
                 reading.reasons.add(reason)
                 reading.due = min(reading.due, due)
+                reading.needed = max(reading.needed, needed)
                 return True
-            return self._add(key, {reason}, due)
+            return self._add(key, {reason}, due, needed)
+
+    def age(self, item: Item) -> float:
+        """The seconds since the time from which on a read of `item` answers its reasons (`Item.needed`); negative
+        while a reason asked for a later one."""
+        return self._clock() - item.needed
 
     def take(self, limit: int = 100) -> list[Item]:
         """Up to `limit` due keys, earliest first; each is being read until `done` is called for it."""
@@ -186,7 +203,7 @@ class DirtyQueue:
                 entry = self._waiting.pop(key)
                 self._reading[key] = _Dirty()
                 self._last_read[key] = now
-                items.append(Item(key, frozenset(entry.reasons)))
+                items.append(Item(key, frozenset(entry.reasons), entry.needed))
             return items
 
     def done(self, key: Key) -> bool:
@@ -197,7 +214,19 @@ class DirtyQueue:
                 raise KeyError("the key is not being read")
             if not arrived.reasons:
                 return False
-            return self._add(key, arrived.reasons, arrived.due)
+            return self._add(key, arrived.reasons, arrived.due, arrived.needed)
+
+    def defer(self, item: Item) -> bool:
+        """The taken `item` was not read, since another reader reads its key now: it waits again with every reason it
+        had and got meanwhile, due at once, so the next `take` hands it out; what a read must answer (`Item.needed`)
+        stays. False when the queue is full."""
+        with self._lock:
+            arrived = self._reading.pop(item.key, None)
+            if arrived is None:
+                raise KeyError("the key is not being read")
+            self._last_read.pop(item.key, None)
+            needed = max(item.needed, arrived.needed)
+            return self._add(item.key, set(item.reasons) | arrived.reasons, self._clock(), needed)
 
     def next_due(self) -> float | None:
         """Seconds until the earliest waiting key is due (0 when one is due now); None when nothing waits."""

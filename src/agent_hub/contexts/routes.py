@@ -20,6 +20,7 @@
 | `GET /v1/device/core-repos` (ADR-1137 section 6, ADR-1316 D-2, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
 | `GET /v1/device/core-pulls/{owner}/{name}/{number}` (ADR-1417 addendum, `agent_hub.pulls.device_pull`) | `device:wg` |
 | `GET /v1/device/core-reviews/{owner}/{name}/{head}` (records, `agent_hub.pulls.device_reviews`) | `device:wg` |
+| `GET /v1/device/core-writer/{owner}/{name}` (HOT-33 addendum, `agent_hub.pulls.device_writer`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
 | `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
@@ -49,13 +50,14 @@ from uuid import UUID
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub import features
+from agent_hub import features, github_access
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
+from agent_hub.cicontrol import waits
 from agent_hub.contexts import ci_runs, involvement, linkstates, same, store, took_part, watch, who
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
@@ -65,15 +67,16 @@ from agent_hub.db.whole import whole_results
 from agent_hub.device.access import DeviceView, device_view, device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, views
 from agent_hub.events.routes import parse_count
 from agent_hub.http import writelog
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import core_repos, device_pull, device_reviews, linked, tasks
+from agent_hub.pulls import core_repos, device_pull, device_reviews, device_writer, linked, tasks
 from agent_hub.pulls import routes as pull_routes
+from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.records import contained, device_local_ci, outside
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -265,6 +268,12 @@ class PullRef(BaseModel):
     """The head of a pull request outside the core repositories, for `created`, `adopted`, `pushed` and `rebased` only
     (another role is refused at `/pull/head_sha`), while the hub publishes `all_repositories`
     (`agent_hub.records.outside`; with the switch off again the route drops such a `pull`)."""
+    id: int | None = Field(default=None, ge=1, le=MAX_SAFE)
+    """GitHub's ID of the pull request a creation or adoption created or took over (`result.id` of
+    `github.create_pull_request`), for `created` and `adopted` only (another role is refused at `/pull/id`): kept with
+    the task link of a core repository, so a later incarnation of the repository under the same name does not inherit
+    the creation by that ID, apart from the gaps the addendum names (`agent_hub.automerge.admins.creation_counts`,
+    ADR-695 addendum of 2026-12-31); absent from an older device."""
 
 
 class InvolvementRequest(BaseModel):
@@ -279,6 +288,9 @@ class InvolvementRequest(BaseModel):
     sealed: Sealed
     pull: PullRef | None = None
     aliases: Aliases | None = None
+    release: bool = False
+    """The device's CI controller opened the pull request (ADR-4675): only with the role `created` and a `pull` with
+    its head, and only while the hub keeps pull requests outside the core repositories (`_release`)."""
 
 
 class AskRequest(BaseModel):
@@ -526,6 +538,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     ]
     core_org = context.config.core_repos_org
     counted: list[str] = []
+    acted: list[tuple[tuple[UUID, int], list[str]]] = []
+    renamed: set[tuple[UUID, UUID]] = set()
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
@@ -558,6 +572,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             online_seconds=online,
             effects=effects,
             counted=counted,
+            acted=acted,
+            renamed=renamed,
             core_org=core_org,
         )
         return found, writelog.append_first(connection, context.read_log, row)
@@ -565,12 +581,16 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     answer, first = await _device_work(context, principal, work)
     if first is not None:
         context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
-    if counted or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
+    if renamed:
+        linkstates.wake_to_tell(renamed)  # as below, and the lists' pages learn of the new reason, event or not
+    elif counted or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
         linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
     effects.flush()
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
     hubdecide.wake_writers(counted)
+    for pull, events in acted:
+        hubdecide.note_end(pull, events)
     return answer
 
 
@@ -606,15 +626,40 @@ def _named_count(text: str | None, name: str, default: int, maximum: int) -> int
         raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
 
 
+def _named_id(text: str | None, name: str) -> UUID | None:
+    """The ID of the parameter `name`, else `400 request_invalid` at its pointer."""
+    if text is not None and UUID7_RE.fullmatch(text) is None:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return None if text is None else UUID(text)
+
+
+def _run_place(before: str | None) -> UUID | None:
+    """The run a page newest first goes on behind: its ID alone (`400 request_invalid` at `/before` for other text)."""
+    return _named_id(before, "before")
+
+
 def _task_ci_runs(
-    context: HubContext, user: UUID, task: UUID, before: UUID | None, *, limit: int, events: int
+    context: HubContext,
+    user: UUID,
+    task: UUID,
+    before: str | None,
+    *,
+    limit: int,
+    events: int,
+    asked: views.View,
+    waiting: waits.Asked,
 ) -> dict[str, Any]:
+    after, oldest = views.id_after(asked, before, _run_place), asked.sort == views.OLDEST
+
     def work(connection: Any) -> dict[str, Any]:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        return ci_runs.task_runs(connection, task, found[0], before=before, limit=limit, events=events)
+        page = ci_runs.task_runs(
+            connection, task, found[0], before=after, limit=limit, events=events, oldest=oldest, waiting=waiting
+        )
+        return {**page, "next_before": asked.id_cursor(page["next_before"])}
 
     return snapshot.read(context.pool, work)
 
@@ -628,18 +673,24 @@ async def get_task_ci_runs(
     before: str | None = None,
     limit: str | None = None,
     events: str | None = None,
+    sort: str | None = None,
+    waiting_run: str | None = None,
+    waiting_before: str | None = None,
 ) -> dict[str, Any]:
-    """One page of the runs of the platform's own CI of a task (`agent_hub.contexts.ci_runs`)."""
-    if before is not None and UUID7_RE.fullmatch(before) is None:
-        raise HubError("request_invalid", detail={"pointers": ["/before"]})
+    """One page of the runs of the platform's own CI of a task (`agent_hub.contexts.ci_runs`), and one of its checks
+    that wait for a device (`agent_hub.cicontrol.waits`)."""
     return await asyncio.to_thread(
         _task_ci_runs,
         context,
         cast(UUID, principal.principal_id),
         path_id(task),
-        None if before is None else UUID(before),
+        before,
+        asked=views.view(sort),
         limit=_named_count(limit, "limit", ci_runs.PAGE_DEFAULT, ci_runs.PAGE_MAX),
         events=_named_count(events, "events", ci_runs.EVENTS_DEFAULT, ci_runs.EVENTS_MAX),
+        waiting=waits.Asked(
+            run=_named_id(waiting_run, "waiting_run"), before=_named_id(waiting_before, "waiting_before")
+        ),
     )
 
 
@@ -798,7 +849,8 @@ async def get_pr_links(
     keeps the links of one responsible person; `age` (the feature `pulls_age_filter`, likewise, one of
     `agent_hub.pulls.age.AGES`) those whose pull request is open for longer than that (ADR-1516 section 11). Both and
     `sort` belong to a workgroup's lists by state, `need`, `kept`, `auto` and `people` to its open list, `reason` to its
-    list of unknown links, `total` to every list."""
+    list of unknown links, `total` to every list; `sort` by time also belongs to the list of every link of a task
+    (contracts/changes/LISTS-VIEWS-TIMES.md)."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
     found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
@@ -830,6 +882,8 @@ async def get_pr_links(
         "people": people,
         "reason": reason,
     }
+    if found_task is not None and found_state is None and sort in store.TIME_SORTS:
+        del given["sort"]  # every link of a task stands by the time of the link, in either order
     for name, value in given.items():
         if value is not None and (found_task is not None or found_state not in belongs[name]):
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
@@ -883,14 +937,18 @@ async def post_pr_links(
 
 
 def _same(context: HubContext, user: UUID, wg: UUID, places: list[tuple[int, str]], now: datetime) -> int:
+    effects = Effects()
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         actor = same.Actor("user", user, store.org_of(connection, wg))
         online = context.config.device_online_seconds
         changed = same.mark(connection, wg, actor, places, now=now, online_seconds=online)
-        if not changed:
+        if changed:
+            linkstates.tell(connection, wg, effects)
+        else:
             unchanged()
-        return changed
+    effects.flush()
+    return changed
 
 
 @router.post("/v1/workgroups/{wg}/pr-links/same", auth="browser", right="wg:write")
@@ -914,6 +972,7 @@ def _unlink(context: HubContext, user: UUID, link: tuple[UUID, int, str], now: d
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         online = context.config.device_online_seconds
         store.unlink(connection, user, wg, epoch=epoch, tag=tag, now=now, effects=effects, online_seconds=online)
+        linkstates.tell(connection, wg, effects)
     effects.flush()
 
 
@@ -931,10 +990,11 @@ def _assign(
     context: HubContext, user: UUID, link: tuple[UUID, int, str], assignee: UUID | None, now: datetime
 ) -> dict[str, Any]:
     wg, epoch, tag = link
+    effects = Effects()
     with transaction(context.pool) as connection:
         # the right a task's person is changed with (`PUT /v1/tasks/{task}/fields`): `task:write` in its workgroup
         rights.require(connection, user, rights.TASK_WRITE, wg_id=wg, write=True)
-        return store.set_assignee(
+        answer = store.set_assignee(
             connection,
             user,
             wg,
@@ -944,7 +1004,10 @@ def _assign(
             now=now,
             by_person=_by_person(context),
             online_seconds=context.config.device_online_seconds,
+            effects=effects,
         )
+    effects.flush()
+    return answer
 
 
 @router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee", auth="browser", right="task:write")
@@ -988,16 +1051,52 @@ async def post_pr_link_pulls(
 # --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------
 
 
+async def _release(context: HubContext, principal: Any, body: InvolvementRequest, now: datetime) -> bool:
+    """A release pull request the device's CI controller opened (`involvement.register_release`); True for a replay.
+    Refused at `/release` without the role `created` and a `pull` with its head, and while the hub keeps no pull request
+    outside the core repositories (the switch went off after the device read `all_repositories`): the device asks again
+    later, and an opaque row in its place would tell it that the hub has the pull request."""
+    head = None if body.pull is None else body.pull.head_sha
+    if body.pull is None or head is None or body.role != "created" or not outside.on(context.config.features):
+        raise HubError("request_invalid", detail={"pointers": ["/release"]})
+    pull, scope = (body.pull.repo, body.pull.number), github_access.process_scope()
+    replayed = await _device_work(
+        context,
+        principal,
+        lambda connection, view, device: involvement.register_release(
+            connection,
+            view,
+            device,
+            session_id=body.session_id,
+            operation_id=body.operation_id,
+            epoch=body.epoch,
+            tag=body.tag,
+            pull=pull,
+            head=head,
+            now=now,
+            home=None if scope is None else scope.org_id,
+        ),
+    )
+    if not replayed:
+        created_pulls.wake_kept()
+    return replayed
+
+
 @router.post("/v1/device/pr-involvement", auth="device", right="device:session")
 async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
     now, effects, core_org = context.clock(), Effects(), context.config.core_repos_org
     aliases = _tags(body.aliases, "/aliases", epoch=body.epoch)
     pull = None if body.pull is None else (body.pull.repo, body.pull.number)
     head = None if body.pull is None else body.pull.head_sha
+    pull_id = None if body.pull is None else body.pull.id
     if head is not None and body.role not in outside.NOTED:
         raise HubError("request_invalid", detail={"pointers": ["/pull/head_sha"]})
+    if pull_id is not None and body.role not in tasks.CREATION_ROLES:
+        raise HubError("request_invalid", detail={"pointers": ["/pull/id"]})
+    if body.release:
+        return {"replayed": await _release(context, principal, body, now)}
     if head is not None and not outside.on(context.config.features):
-        pull = head = None  # switched off since the device read `all_repositories`: the row stays opaque, as before
+        pull = head = pull_id = None  # switched off since the device read `all_repositories`: the row stays opaque
     counted = contained.on(context.config.features)
     replayed = await _device_work(
         context,
@@ -1019,11 +1118,14 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             aliases=aliases,
             head=head,
             count_contained=counted,
+            pull_id=pull_id,
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
     if not replayed:
         linkstates.wake()  # the row may have made a link or named its pull request
+        if body.role in created_pulls.ROLES:
+            created_pulls.wake()  # the hub keeps the state of a pull request the platform created, in every repository
     return {"replayed": replayed}
 
 
@@ -1111,6 +1213,77 @@ async def get_core_pull(
         principal,
         lambda connection, view, device: device_pull.device_pull(
             connection, view, device, core_org, pull, now=now, operation=asking
+        ),
+    )
+
+
+@router.get(
+    "/v1/device/core-writer/{owner}/{name}",
+    auth="device",
+    right="device:wg",
+    read_resource="device.core_writer",
+)
+async def get_core_writer(
+    context: Context,
+    principal: ActiveDevice,
+    *,
+    owner: str,
+    name: str,
+    session: str | None = None,
+    act: str | None = None,
+    branch: str | None = None,
+    number: str | None = None,
+    fork: str | None = None,
+    here: str | None = None,
+    chosen: str | None = None,
+    login: str | None = None,
+    opened: str | None = None,
+    passed: str | None = None,
+) -> dict[str, Any]:
+    """The company account that writes a repository in place of the acting account of the device's session
+    `session`, which may only read it (`pulls.device_writer`, HOT-33 addendum of 2026-12-31): a malformed owner or name
+    names nothing (`404 not_found`), as for the device's pull route. `act` is `branch`, `pull` or `change`; `pull` needs
+    `branch` and `change` needs `number`. `fork`, `here` and `chosen` are absent or `1`, `login` is a GitHub login,
+    `opened` and `passed` are the ID of a record. Anything else is `400 request_invalid` with its pointer."""
+    if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
+        raise HubError("not_found")
+    named, numbered = act != device_writer.PULL, act != device_writer.CHANGE
+    if branch is not None:
+        named = 1 <= len(branch.encode()) <= device_writer.BRANCH_MAX
+    if number is not None:
+        numbered = pull_routes.NUMBER_RE.fullmatch(number) is not None and int(number) <= pull_routes.NUMBER_MAX
+    checks = {
+        "/session": session is not None and UUID7_RE.fullmatch(session) is not None,
+        "/act": act in device_writer.ACTS,
+        "/branch": named,
+        "/number": numbered,
+        "/fork": fork in (None, "1"),
+        "/here": here in (None, "1"),
+        "/chosen": chosen in (None, "1"),
+        "/login": login is None or device_writer.LOGIN_RE.fullmatch(login) is not None,
+        "/opened": opened is None or UUID7_RE.fullmatch(opened) is not None,
+        "/passed": passed is None or UUID7_RE.fullmatch(passed) is not None,
+    }
+    wrong = [pointer for pointer, valid in checks.items() if not valid]
+    if wrong:
+        raise HubError("request_invalid", detail={"pointers": wrong})
+    asked = device_writer.Asked(
+        session=UUID(str(session)),
+        act=str(act),
+        branch=branch,
+        number=None if number is None else int(number),
+        fork=fork is not None,
+        here=here is not None,
+        chosen=chosen is not None,
+        login=login,
+        opened=None if opened is None else UUID(opened),
+        passed=None if passed is None else UUID(passed),
+    )
+    return await _device_read(
+        context,
+        principal,
+        lambda connection, view, device: device_writer.device_writer(
+            connection, view, device, f"{owner}/{name}", asked=asked
         ),
     )
 
@@ -1205,7 +1378,7 @@ async def get_pr_involvement(
 def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datetime) -> tuple[bool, dict[str, Any]]:
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        return involvement.ask(
+        created, row = involvement.ask(
             connection,
             user,
             wg,
@@ -1217,6 +1390,9 @@ def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datet
             role=body.role,
             now=now,
         )
+    if created:
+        linkstates.wake()  # after the commit: the asked task may watch the link of a closed task from now on
+    return created, row
 
 
 @router.post("/v1/workgroups/{wg}/pr-involvement", auth="browser", right="wg:write")

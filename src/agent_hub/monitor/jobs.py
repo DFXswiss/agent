@@ -13,15 +13,19 @@ wake is told (`reconcile {}`), a device a session was placed on gets its start h
 notice, a restart prompt or a dead-man message gets `notice_now`. Last, for every owner whose notices or dead-man
 messages wait while the newest main session of the owner's hosted orchestrator has ended, that session is placed again,
 each in its own transaction with the orchestrator's task locked (`agent_hub.monitorops.orchestrator`, ADR-1495).
+A step waits for a lock only for a moment; one left over comes first in a pass that follows soon
+(`agent_hub.jobs.turns`, ADR-4716 section 7).
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
+from agent_hub.jobs.turns import Turns, bound
 from agent_hub.monitor import store
 from agent_hub.monitorops import deadman, messages, orchestrator, placement
 from agent_hub.notices.routes import NOTICE_HINT
@@ -29,37 +33,54 @@ from agent_hub.notifications.rules import publish_rows
 from agent_hub.sessions.effects import Effects
 
 SWEEP_INTERVAL_SECONDS = 15.0
+ORPHANS: Turns[str] = Turns("monitor.sweep")
+"""The step that ends the runs and wakes nothing may run any more, when another transaction's lock left it over."""
+SWEPT: Turns[UUID] = Turns("monitor.sweep")
+"""The monitored tasks another transaction's lock left over."""
+HEALED: Turns[tuple[UUID, UUID]] = Turns("monitor.sweep")
+"""The owners' orchestrators another transaction's lock left over."""
 
 
 def sweep(context: Any) -> int:
     """One pass (module docstring); the number of runs and wakes it told a device of."""
     now = context.clock()
     online = context.config.device_online_seconds
-    with transaction(context.pool) as connection:
+    with ORPHANS.round() as first, first.step("orphans") as wait_ms, transaction(context.pool) as connection:
+        bound(connection, wait_ms)
         store.end_orphans(connection, now)
+    with transaction(context.pool) as connection:
         tasks = store.candidates(connection)
     told = 0
-    for task_id in tasks:
-        effects = Effects()
-        with transaction(context.pool) as connection:
-            swept = store.sweep(connection, task_id, now)
-            placed = placement.place(connection, task_id, now, online_seconds=online, effects=effects)
-            # the dead-man alert after the placement, so its "Neustart läuft|gescheitert" knows this sweep's placement
-            notified = [*swept.notified, *deadman.sweep(connection, task_id, now)]
-            notified += messages.restart_devices(connection, task_id)
-            # built after the placement, so the last `task` frame is the current row; a placement recorded it already
-            frame = None if placed or swept.before is None else store.changed_frame(connection, *swept.before)
-        if frame is not None:
-            effects.org_frame(frame["org_id"], "task", frame)
-        for device in swept.devices:
-            effects.hint(device, "reconcile", {})
-        for device in sorted(set(notified)):
-            effects.hint(device, NOTICE_HINT, {})
-        effects.flush()
-        publish_rows(swept.notices, context.pool)
-        told += len(swept.devices)
+    with SWEPT.round() as pass_:
+        for task_id in pass_.turns(tasks):
+            with pass_.step(task_id) as wait_ms:
+                told += _sweep_task(context, task_id, now, online, wait_ms)
     heal_orchestrators(context, now, online)
     return told
+
+
+def _sweep_task(context: Any, task_id: UUID, now: datetime, online: int, wait_ms: int) -> int:
+    """One monitored task in its own transaction and what goes out after its commit (module docstring); the number of
+    runs and wakes it told a device of. A lock held longer than `wait_ms` is raised (`SWEPT`)."""
+    effects = Effects()
+    with transaction(context.pool) as connection:
+        bound(connection, wait_ms)
+        swept = store.sweep(connection, task_id, now)
+        placed = placement.place(connection, task_id, now, online_seconds=online, effects=effects)
+        # the dead-man alert after the placement, so its "Neustart läuft|gescheitert" knows this sweep's placement
+        notified = [*swept.notified, *deadman.sweep(connection, task_id, now)]
+        notified += messages.restart_devices(connection, task_id)
+        # built after the placement, so the last `task` frame is the current row; a placement recorded it already
+        frame = None if placed or swept.before is None else store.changed_frame(connection, *swept.before)
+    if frame is not None:
+        effects.org_frame(frame["org_id"], "task", frame)
+    for device in swept.devices:
+        effects.hint(device, "reconcile", {})
+    for device in sorted(set(notified)):
+        effects.hint(device, NOTICE_HINT, {})
+    effects.flush()
+    publish_rows(swept.notices, context.pool)
+    return len(swept.devices)
 
 
 def heal_orchestrators(context: Any, now: datetime, online: int) -> int:
@@ -68,13 +89,18 @@ def heal_orchestrators(context: Any, now: datetime, online: int) -> int:
     with transaction(context.pool) as connection:
         waiting = orchestrator.candidates(connection)
     placed = 0
-    for owner, task_id in waiting:
-        effects = Effects()
-        with transaction(context.pool) as connection:
-            created = orchestrator.place(connection, owner, task_id, now, online_seconds=online, effects=effects)
-        effects.flush()
-        placed += created is not None
+    with HEALED.round() as pass_:
+        for owner, task_id in pass_.turns(waiting):
+            effects = Effects()
+            with pass_.step((owner, task_id)) as wait_ms:
+                with transaction(context.pool) as connection:
+                    bound(connection, wait_ms)
+                    created = orchestrator.place(
+                        connection, owner, task_id, now, online_seconds=online, effects=effects
+                    )
+                effects.flush()
+                placed += created is not None
     return placed
 
 
-JOBS = (Job("monitor.sweep", SWEEP_INTERVAL_SECONDS, sweep),)
+JOBS = (Job("monitor.sweep", SWEEP_INTERVAL_SECONDS, sweep, wakeable=True),)

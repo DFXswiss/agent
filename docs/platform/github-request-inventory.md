@@ -798,6 +798,11 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   S1c is built against the double; no run of its tests that need the hub's PostgreSQL is recorded for the final state of this change, and the one earlier run of the timing file on another commit is no evidence for it (`hub-call-inventory/F-PR2187.md`).
   Its tests (`tests/platform/hub/monitoring/test_delivery_redelivery.py`, `test_delivery_ledger_timing.py`) need the hub's PostgreSQL and are heavy test runs of the suite `platform-runner`, which run in no workflow ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)); only such a run would show that S1c works against the double.
   On GitHub's real hook it can be seen only after the release: the answer to a redelivery of the App's webhook and `GET /app/hook/config`.
+- Amended on 2026-12-31 (#4715): a gap no longer stays open after its last ask.
+  15 minutes later the job reads the delivery with its content (`GET /app/hook/deliveries/{id}`) and stores it through the route's checks, or closes its gap ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), amendment of that day).
+  The reads count in the same 4 a pass and 240 an hour as the asks, so the ledger's most requests stay the same; normally it is one read per delivery five redeliveries did not bring.
+  A gap also closes `settled` once GitHub lists a later attempt the route refused with `400`, `403` or `413`.
+  Its tests are `tests/platform/hub/monitoring/test_delivery_reserve.py`.
 
 ### S2: hook kinds and every event
 
@@ -1189,6 +1194,7 @@ Amended on 2026-12-22: the queries that yield each figure once S0 (#2065) is rel
   The runner's `agent_runner_github_requests_total` and the CI controller's `agent_ci_github_requests_total` keep their outcome set: there a rate-limit refusal is `counted` as before, so their `counted` is an upper bound by the refusals.
 - F5: `sum by (exit, caller, endpoint) (increase(agent_hub_github_requests_total{resource="core", outcome="counted"}[1h]))` - the hub's REST requests with an installation token per job and endpoint (the App's own limit is `resource="app"`: the token exchanges, `GET /app...`, `GET /repos/{r}/installation`);
   the merge facts are built in the pass of `job pulls.read` (`hubfacts.build_due`), so its REST reads are F5's requests, not a count of builds.
+  Amended on 2026-12-31: the reconciliation's requests carry `job pulls.reconcile` and no longer `job pulls.read` (ADR-4716); while the mirror process runs it, its counters stand in `agent_hub_mirror.prom` with the label `process="mirror"`, so a sum over both processes leaves that label out.
   Amended on 2026-12-27: these builds and those of `job pulls.ready` carry why they ran, `job pulls.read.<trigger>`, so a job's requests are `caller=~"job pulls[.]read([.].*)?"`; the builds themselves are counted in `hub.core_pull_build_hour` (ADR-2939).
 - F6: the query above.
 - F7: `sum by (event) (increase(agent_hub_github_delivery_bytes_total[1d]))` (the bodies' bytes as GitHub sent them, in the hub process since its start; the query above reads the same from the table); the bytes per delivery are that over `increase(agent_hub_github_deliveries_total[1d])`, the existing count of the stored deliveries per event.

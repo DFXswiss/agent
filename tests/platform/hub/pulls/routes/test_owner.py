@@ -19,6 +19,7 @@ from tests.platform.hub.pulls.routes.test_pulls_read import _count
 
 Json = dict[str, Any]
 HOUR, DAY = timedelta(hours=1), timedelta(days=1)
+REFUSED = lists.refusal(lists.TESTS, SHA_B)
 SCRIPTS = Path(__file__).resolve().parents[5] / "scripts"
 
 
@@ -182,6 +183,7 @@ def test_each_open_pull_request_counts_once_by_the_first_state_that_holds(desk: 
     seed.pull(one, 6, draft=True)
     seed.pull(one, 7, head="develop", base="staging", counted=False, release=True)
     seed.pull(one, 8, state="closed", closed_at=seed.now)
+    seed.judge(one)
     found = get(desk)
     assert found["repos"][0]["pulls"] == {
         "open": 6,
@@ -336,7 +338,9 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
         ({}, "current", True),
         ({"seen_sha": SHA_B}, "waiting", True),
         ({"blob_sha": None, "written_at": None}, "waiting", False),
-        ({"seen_sha": SHA_B, "refused_sha": SHA_B, "refused": "unreadable"}, "refused", True),
+        ({"seen_sha": SHA_B, "refused_sha": REFUSED, "refused": "unreadable"}, "refused", True),
+        # refused by a hub that knew other columns: this one reads it once more
+        ({"seen_sha": SHA_B, "refused_sha": SHA_B, "refused": "unreadable"}, "waiting", True),
         ({"seen_sha": None}, "gone", True),
         ({"failed_at": 0}, "failed", True),
         (
@@ -345,7 +349,7 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
             False,
         ),
     ],
-    ids=["unread", "none", "current", "waiting", "first", "refused", "gone", "failed", "never answered"],
+    ids=["unread", "none", "current", "waiting", "first", "refused", "other hub", "gone", "failed", "never answered"],
 )
 def test_a_list_says_what_the_hub_holds_of_it(
     desk: Desk, seed: Seed, file: dict[str, Any] | None, state: str, counted: bool
@@ -723,7 +727,11 @@ def test_the_table_says_how_the_read_of_the_markers_stands(
         ({}, {"read_at": -1}, ("waiting", 0)),
         ({}, {"read_failure": "forbidden", "read_failure_at": 0}, ("failed", 0)),
         ({"seen_sha": SHA_B}, {}, ("waiting", 0)),
-        ({"seen_sha": SHA_B, "refused_sha": SHA_B, "refused": "unreadable"}, {}, ("failed", 0)),
+        (
+            {"seen_sha": SHA_B, "refused_sha": lists.refusal(lists.TIMES, SHA_B), "refused": "unreadable"},
+            {},
+            ("failed", 0),
+        ),
         ({"failed_at": 0}, {}, ("failed", 0)),
         ({"blob_sha": None, "written_at": None}, {}, ("unread", None)),
         ({"seen_sha": None}, {}, ("none", None)),  # the file was removed

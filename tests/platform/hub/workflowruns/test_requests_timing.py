@@ -18,7 +18,8 @@ The estate is `support.Estate` with
   back, every 30th a push of `AGENT` to the branch a start names with a body of 20 kB, all of which that start reads;
 - `RUNS_OUTSIDE` runs of a repository the hub does not coordinate, among `REACHED` ones its installation reaches and
   the mirror names, and `GAPS` deliveries the ledger knows the hub missed, all older than the runs a cut list shows, of
-  the one webhook the hub expects, beside `FORMER` ones it does not expect any more;
+  the one webhook the hub expects, beside `FORMER` ones it does not expect any more; GitHub's list named no event of
+  every 49th, of each repository and of none, so the partial indexes of the gaps without an event are not empty;
 - `REQUESTS` ended requests of the organization, every fourth on develop, and `RECENT` refused ones on develop within
   the last two hours, which the slot's read must pass over;
 - `REQUESTS` ended requests outside the list, in their own table.
@@ -173,7 +174,8 @@ SELECT CASE WHEN n = 0 THEN '{HOOK}' ELSE 'app:former-' || n END, 'app', %(now)s
   FROM generate_series(0, {FORMER}) n;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
   repository_id)
-SELECT '{HOOK}', 'gap-' || n, CASE WHEN n %% 2 = 0 THEN 'workflow_run' ELSE 'check_run' END, 500, 'failed',
+SELECT '{HOOK}', 'gap-' || n, CASE WHEN n %% 49 = 0 THEN NULL WHEN n %% 2 = 0 THEN 'workflow_run' ELSE 'check_run' END,
+  500, 'failed',
   %(now)s - interval '1 day' - n * interval '1 minute', %(now)s,
   CASE WHEN n %% 5 = 0 THEN NULL WHEN n %% 5 < 3 THEN %(outside)s ELSE %(agent)s END
   FROM generate_series(1, %(gaps)s) n;

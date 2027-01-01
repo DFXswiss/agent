@@ -153,7 +153,7 @@ none was.
 So two Readies in flight together - auto-merge's and a session's of one head, both answered with the newer head or
 one of them unclear, where one compensation set the newer head back to draft and the other then ended `stale` - are
 told `ready_reverted` once, never hidden as `settled`.
-For a Ready the job closed (`done`, `failed`, `refused:github_5xx`) the fallback records nothing of its own: the job
+For a Ready the job closed (`done` or an unclear outcome) the fallback records nothing of its own: the job
 records in the outcome's transaction the compensation of every answer with another head or none and of every unclear
 outcome, so a closed Ready whose compensation `readying.REVERT_RECORDED` finds under neither key was answered with
 exactly its own head - no race - and is `settled` (Review 1 of c8ead03).
@@ -161,12 +161,13 @@ The fallback records a compensation only for a Ready that may have written and t
 claim older than `readying.CLAIM_WINDOW` without an outcome, before `prflow.ready._unsettled` closes it.
 
 A Ready whose answer or outcome does not say whether it reached a newer head counts as an answer without the head:
-`done` answered without the head (a 2xx whose body names none), `failed` (an error the writer did not name; those
-the provider names after the POST are listed below), `refused:github_5xx` (a gateway status after the mutation) and a claim older than `readying.CLAIM_WINDOW`
-without an outcome (the hub stopped after the write).
+`done` answered without the head (a 2xx whose body names none), `failed` (an error the writer did not name),
+`refused:github_5xx` (a gateway status after the mutation), `refused:timeout`, `refused:unreachable` and
+`refused:invalid_answer` (a sent Ready without an answer the hub could read) and a claim older than
+`readying.CLAIM_WINDOW` without an outcome (the hub stopped after the write).
 GitHub may have carried such a Ready out, so it is never settled for its outcome alone; clear refusals (4xx,
 `graphql_error`) and `stale` are.
-The job records a compensation for its own Ready answered without the head, `failed` or `refused:github_5xx`, in the
+The job records a compensation for its own Ready answered without the head, or with an unclear outcome, in the
 outcome's transaction (`detail.unclear`, keyed per Ready; the fallback finds that key as well and records none of its
 own), for every pull request whether or not a link of auto-merge watches it: it waits while the reader shows the
 readied head, and is `stale` when the reader saw the readied head leave draft before the newer head (the Ready wrote
@@ -255,10 +256,17 @@ nothing is recorded, written, audited or told for that head.
 Amended by #3056: a Ready that provably never left the hub (`refused:unsent_<code>`: the rate guard held it, its token could not be had, or no connection was made) is none of these attempts.
 The next one waits after it 1, 2, 4, 8 and 16 minutes, then 30 each time (`prflow.plan.unsent_wait`).
 While the provider waits out a rate limit, `prflow.ready` leaves a pending Ready unclaimed only with the full writer (`prflow.full_writer`); with the Ready-only writer (`prflow.ready_writer`) it is claimed, ends `refused:unsent_throttled` and uses up no attempt.
-Such a Ready needs no compensation, because GitHub never got it; one whose request was sent counts as an attempt as before.
-Of those that were sent, a Ready that ended `failed` or `refused:github_5xx` keeps its compensation, as above.
-A Ready gets no compensation today when, after it was sent, the answer did not come in time (`refused:timeout`), the connection broke (`refused:unreachable`) or the answer could not be read (`refused:invalid_answer`).
-GitHub may have carried out each of them.
+Such a Ready needs no compensation, because GitHub never got it.
+Amended by #4697: neither is a Ready of which GitHub said nothing about the head an attempt, because such a failure passes by itself (`prflow.store.READY_PASSES`).
+These are GitHub's rate limit (`refused:limited_<code>`, `refused:github_429`), a server error (`refused:github_5xx`), no answer in time (`refused:timeout`), a broken connection (`refused:unreachable`), a service that was not available (`refused:unavailable`) and an answer the hub could not read (`refused:invalid_answer`).
+The next one waits after it as after one that never left the hub, and the waits of both kinds count together.
+The same holds for a pull request without a link (`automerge.unlinked`), which has no state that marks the head readied: the hub records its next Ready only once `readying.failed` finds that the one before ended without the write and its wait is over (`readying.ordered`, `paced`).
+A written Ready there is final only until the reader records a change back to draft after it ended (`readying.DRAFTED_AGAIN`), such as after a push of another head: when the pull request then is a draft at the readied head again, the hub records one more Ready, at most `MAX_ATTEMPTS` of a head in all.
+Limit: a pull request that leaves draft and becomes a draft again between two reads leaves no recorded change, so the written Ready stays final and a person or a session marks the pull request ready.
+The audit row `pr.merge_held` then names `ready_final`, and after used up attempts `attempts_exhausted`, both with `merged_by` `person` (`readying.PERSON_GOES_ON`); while a further Ready may follow it names `draft` with `hub`.
+A refusal (a missing permission, `graphql_error`), `stale` and `failed` count as an attempt as before.
+Of those that were sent, a Ready that ended `failed`, `refused:github_5xx`, `refused:timeout`, `refused:unreachable` or `refused:invalid_answer` gets the compensation of an unclear one, as above, because GitHub may have carried it out (`prflow.store.READY_UNCLEAR`).
+GitHub's rate limit carries out nothing, so it needs none.
 Amended on 2026-12-24 ([KONZEPT E-60](../KONZEPT.md#e-60), switch `hub_self_merge`): the hub's own pass without a device (`automerge.hubdecide`) wants such a Ready again by itself before the bound, so a finished draft needs no device's report for it.
 It does so only while the facts of the head still want the Ready (`conditions.ready_wanted`), as for the first attempt.
 The task is not told of that attempt; its audited `readied` names the code of the one before, and the failure that reaches the bound is still told through a device's report.

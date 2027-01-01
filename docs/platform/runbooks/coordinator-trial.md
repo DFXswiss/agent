@@ -260,7 +260,8 @@ Everything below holds for the period of a stage and in the same way for each ea
 Where one point does not hold for the period of a stage, the values of this section and of section 7.4 are not measured, and their criteria are not met.
 Where one point does not hold for an earlier week, that week is not used: the next earlier one that fulfils this section and holds no hour of a trial takes its place.
 
-**The starts.** The first query is read as a graph over the period, in parts of at most one day with a step of 15 seconds; the other two are instant queries.
+**The starts.**
+The first query is read as a graph over the period, in parts of at most one day with a step of 15 seconds; the other two are instant queries.
 
 ```text
 max(agent_hub_starts{window="1h"})
@@ -281,7 +282,8 @@ sum_over_time(clamp_min(max(agent_hub_starts{window="24h"}) - max(agent_hub_star
   `oom_kill` above 0 names the kill of another process in the same container, not of the hub's own.
 - For an earlier period a start that nobody can explain means that the next earlier week is taken.
 
-**The gap around each start.** One minute after each rise, as an instant query, in seconds:
+**The gap around each start.**
+One minute after each rise, as an instant query, in seconds:
 
 ```text
 max_over_time((max(agent_hub_textfile_timestamp_seconds) - max(agent_hub_textfile_timestamp_seconds offset 15s))[2m:15s])
@@ -312,7 +314,8 @@ sum(increase(agent_hub_timing_failures_total[<range>]))
   A gap without a start fails, however short it is.
 - The third one, the failures of the hub's own measurement, is 0.
 
-**What the counting queries miss at a start.** The counters of the hub begin at 0 with each start.
+**What the counting queries miss at a start.**
+The counters of the hub begin at 0 with each start.
 
 - `increase` adds up the parts before and after a start, because it takes a smaller value for a new beginning; the queries therefore form `increase` first and the sum after it.
 - What the old process counted after its last file is missing: at most the time from that file to its end, about a minute.

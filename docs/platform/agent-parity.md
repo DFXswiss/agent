@@ -1069,6 +1069,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/wg-settings (whether the hub leads the pull requests of the workgroup, switched by the admins of the organization, ADR-1417 addendum of 2026-12-28)
   - Command: `wg hub-leads --wg --on|--off`
   - State: done
+- Action: wg-coordinator-figures
+  - Screen: none yet (the figures of the pull request process of named tasks with and without the working mode coordinator, [coordinator-figures.md](coordinator-figures.md): the order that brought them named one command and no web page)
+  - Command: `wg coordinator-figures --wg --task --since --until --compare`
+  - State: done
 - Action: merge-target
   - Screen: screens/github-pull (the section "Merge by the hub": the pull request as the hub keeps it - base, head, state, draft - with one line of state and the tree of every condition of its merge, ADR-1660)
   - Command: `merge target --wg`
@@ -1177,6 +1181,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/platform-fleet (the charts of the whole platform's free capacity and work on `/platform/fleet` and what is free of one device and of its CPU, memory and disk on `/platform/fleet/:device`, per range; ADR-3035)
   - Command: `platform fleet-series --range --device`
   - State: done
+- Action: platform-alerts
+  - Screen: screens/platform-alerts (every alert rule of the platform with its state on `/platform/alerts`, for platform admins, role operator or inviter; ADR-4754)
+  - Command: `platform alerts`
+  - State: done
+- Action: platform-ops-sources
+  - Screen: screens/platform-ops-sources (the registered hub environments and live tests with their newest results on `/platform/operations/sources`, for platform admins; ADR-4755)
+  - Command: `platform source list`; `platform source add --kind --name [--origin]` and `platform source retire <id>` are commands of platform operators alone, the page has no form for them
+  - State: done
 - Action: platform-github-quota
   - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
   - Command: `github quota [--range]`
@@ -1276,6 +1288,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: person-acts
   - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726, ADR-3819)
   - Command: `pr merge --own-account --method`, `pr ready --own-account` (the person confirms the act with their passkey and their browser signs it; without the option for a repository the hub does not keep, as `merge target` and `merge request`), `workflow-run rerun --own-account`; approving, closing, reopening and starts: `api POST /v1/orgs/{org}/person-acts`, confirmed alike
+  - State: done
+- Action: pr-rules-release
+  - Screen: none yet (an admin of the repository on GitHub releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the admin's own merge there is the release by that act)
+  - Command: `pr release-rules --repo --pr --head`; the hosted orchestrator also with its operation of the same meaning (github.release_rules)
   - State: done
 - Action: error-pages
   - Screen: screens/errors, screens/notfound
@@ -1542,7 +1558,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
   - State: done
 - Action: measuring-runs
-  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; the nights without a run with their reason and their list page `/nights/all`; ADR-2852)
+  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, since when and why one stands still, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; the nights without a run with their reason and their list page `/nights/all`; ADR-2852)
   - Command: `measure list --org --before --nights-before --nights-sort`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
   - State: done
 - Action: measuring-bounds
@@ -2182,6 +2198,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: register, passkey-add, recover
 - Route: `DELETE /v1/passkeys/{credential}`
   - Actions: passkey-remove
+- Route: `GET /v1/platform/alerts`
+  - Actions: platform-alerts
 - Route: `POST /v1/platform/devices/{device}/retire`
   - Actions: platform-device-retire
 - Route: `GET /v1/platform/fleet`
@@ -2204,6 +2222,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-invites
 - Route: `GET /v1/platform/log`
   - Actions: devices-assign, platform-invites, platform-fleet
+- Route: `GET /v1/platform/ops-sources`
+  - Actions: platform-ops-sources
 - Route: `POST /v1/recovery/begin`
   - Actions: recover
 - Route: `POST /v1/recovery/finish`
@@ -2360,12 +2380,16 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pr-auto-fix
 - Route: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix`
   - Actions: pr-auto-fix
+- Route: `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`
+  - Actions: pr-rules-release
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`
   - Actions: pr-assignee
 - Route: `GET /v1/workgroups/{wg}/auto-merge`
   - Actions: wg-auto-merge
 - Route: `PUT /v1/workgroups/{wg}/auto-merge`
   - Actions: wg-auto-merge
+- Route: `POST /v1/workgroups/{wg}/coordinator-figures`
+  - Actions: wg-coordinator-figures
 - Route: `GET /v1/workgroups/{wg}/hub-leads`
   - Actions: wg-hub-leads
 - Route: `PUT /v1/workgroups/{wg}/hub-leads`

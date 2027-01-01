@@ -433,6 +433,8 @@ class DecidedPool:
     def answer(self, sql: str) -> tuple[Any, ...] | None:
         if sql in ENGINE_ROWS:
             return self.found
+        if sql == decide._KEPT_VIEW:  # no facts of the base and no stored view
+            return (None, None, None)
         return self.pulled if sql in DECIDE_ROWS else None
 
     @contextmanager
@@ -451,7 +453,10 @@ class DecidedPool:
                 def fetchone() -> tuple[Any, ...] | None:
                     return answer
 
-                return SimpleNamespace(fetchone=fetchone, rowcount=pool.written_rows)
+                def fetchall() -> list[tuple[Any, ...]]:
+                    return []  # no check that did not succeed (`decide._EXCUSED`)
+
+                return SimpleNamespace(fetchone=fetchone, fetchall=fetchall, rowcount=pool.written_rows)
 
         yield Connection()
 
@@ -526,11 +531,22 @@ def test_the_stored_decision_answers_as_the_executors_own_assessment(
         found = decided_assessor(pool, decided=decided).assess(request(base))
         answers.append((found.passes, found.head_sha, found.method, found.reasons, found.blockers))
         assert bool(pool.written()) is decided
-        # the executor's decision runs with `records_decide` on: the read and the guarded write
-        assert {sql for sql, _params in pool.asked} == (
+        # the executor's decision runs with `records_decide` on: the read and the guarded write, beside the checks the
+        # view of the page names and what is stored so far
+        assert {sql for sql, _params in pool.asked} - {decide._EXCUSED, decide._KEPT_VIEW} == (
             {engine._ROW_RECORDED, decide._ROW_RECORDED, decide._WRITE_GUARDED} if decided else {engine._ROW_RECORDED}
         )
     assert answers[1] == answers[0]
+
+
+@pytest.mark.parametrize("written", [1, 0])
+def test_the_executors_decision_tells_the_pages_what_it_changed(monkeypatch: pytest.MonkeyPatch, written: int) -> None:
+    """KONZEPT E-105. Red before: the executor stored a decision that says something else, and the job, which then
+    found it stored, told nobody. One that stored nothing tells nothing."""
+    sent: list[set[UUID]] = []
+    monkeypatch.setattr("agent_hub.pulls.frames.send", lambda orgs: sent.append(set(orgs)))
+    decided_assessor(decided_pool(stored(UNREAD_FACTS), written=written), decided=True).assess(request())
+    assert sent == [{ORG_ID}] * written
 
 
 def test_with_decided_a_merge_and_a_persons_head_pass_and_the_decision_is_stored() -> None:
@@ -544,6 +560,43 @@ def test_with_decided_a_merge_and_a_persons_head_pass_and_the_decision_is_stored
         assert written[0][:7] == (REPO_ID, 42, ORG_ID, HEAD, HEAD, "merge" if facts is classed else "person", [])
     hubs = decided_assessor(decided_pool(stored(UNREAD_FACTS), origin="auto_merge"), decided=True).assess(request())
     assert (hubs.passes, hubs.reasons) == (False, ("person",))
+
+
+BUILT = NOW - timedelta(minutes=1)
+"""The time of the build in the rows of these tests (`row`, `decided_pool`)."""
+
+
+def test_the_answer_on_kept_facts_names_their_generation() -> None:
+    """#4601: the executor writes only on exactly the facts assessed, whether they pass or not and whichever path
+    judged them. An answer without facts names none."""
+    clean, failing = stored(feature_facts(APP, change_class="none")), stored(feature_facts(APP, checks="failure"))
+    for facts in (clean, failing):
+        assert assessor(row(facts)).assess(request()).generation == (BUILT, BUILT)
+    for decided in (False, True):
+        pool = decided_pool(stored(UNREAD_FACTS))
+        assert decided_assessor(pool, decided=decided).assess(request()).generation == (BUILT, BUILT)
+    assert assessor(None).assess(request()).generation is None
+    assert assessor(row(clean, failure="moved")).assess(request()).generation is None
+
+
+@pytest.mark.parametrize("first", [None, NOW - timedelta(minutes=5)], ids=["no build yet", "an older build"])
+def test_with_decided_the_generation_is_that_of_the_decisions_own_read(first: Any) -> None:
+    """Review 2 of #4601: a build kept between the executor's first read and the decision's own one is what the
+    decision judges. Before, the answer named the first read's generation: none where no build was kept yet, so it
+    passed and the executor asked nothing about the facts before it wrote, not even where the head was red since."""
+    pool = decided_pool(stored(UNREAD_FACTS))
+    assert pool.found is not None
+    pool.found = (*pool.found[:8], first, first, *pool.found[10:])
+    found = decided_assessor(pool, decided=True).assess(request())
+    assert (found.passes, found.generation) == (True, (BUILT, BUILT))
+
+
+@pytest.mark.parametrize("missing", [8, 9])
+def test_a_row_without_a_build_has_no_generation(missing: int) -> None:
+    found = list(row(stored(feature_facts(APP))))
+    assert engine.generation_of(tuple(found)) == (BUILT, BUILT)
+    found[missing] = None
+    assert engine.generation_of(tuple(found)) is None
 
 
 def test_with_decided_a_merge_order_passes_a_person_verdict_only_in_the_feature_stage() -> None:

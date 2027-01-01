@@ -10,7 +10,8 @@ it settles each organization (`settle`) under the same lock. The reads of `agent
 `agent_hub.pulls.every` and `agent_hub.pulls.history` select, sort and answer these rows and work out nothing.
 
 - `hub.core_pull_shown`, one row per open pull request: `state`, the first of `STATES` that holds; `blockers`, every
-  fact of `BLOCKERS` that keeps it from its merge; `next`, who acts next (`NEXT`,
+  fact of `BLOCKERS` that keeps it from its merge; `merge_hold`, the condition of the hub's merge that holds a `waiting`
+  one whose reviews, checks and merge state are clean (`review_source.held_by`); `next`, who acts next (`NEXT`,
   `agent_hub.coordinator.nextstep.actor`), beside the full field `work`, the one for a caller who does not read each of
   the workgroups it names (`outside`) and these workgroups (`wgs`; `Step`); the age class
   (`agent_hub.pulls.age.bound`); its responsible task (`hub.core_pull.responsible_task`, ADR-1137 section 6) with the
@@ -42,10 +43,15 @@ each of these two kinds once it is reconciled and while the hub can read it. The
 beside them (`outside`): `unreadable` the ones the hub cannot read, `pending` the covered ones it has not read
 completely yet. The pull
 requests of the last ones lie in tables of their own (`COVERED` beside `CORE`), because no rule of a core repository
-holds for them: their rows are `hub.covered_pull_shown`, their next step is always `not_core`
-(`agent_hub.coordinator.nextstore`), and everything above holds for both. There is one state of the repositories and one
-set of figures, so a total is the number of the rows of both tables. A repository counts once: one that becomes a core
-repository leaves the covered ones, and its old rows count no longer.
+holds for them: their rows are `hub.covered_pull_shown`, their next step is `not_core` or why GitHub did not answer
+for one (`agent_hub.coordinator.nextstore`), and everything above holds for both. There is one state of the
+repositories and one set of figures, so a total is the number of the rows of both tables. A repository counts once:
+one that becomes a core repository leaves the covered ones, and its old rows count no longer.
+
+A pull request the platform created counts by itself, whatever the hub can read of its repository (ADR-4675,
+`agent_hub.pulls.covered.created`). So `core_pull_counted` names each repository with an open one: a repository without
+an owner webhook (`only_created`) counts those alone and always has a count, and in any other one without a current
+count they count while the rest does not. That a repository is there for them alone makes no total incomplete.
 """
 
 from __future__ import annotations
@@ -62,6 +68,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import mergerules
 from agent_hub.db import advisory
 from agent_hub.pulls import age, derive, review_source
 
@@ -78,15 +85,18 @@ class Source:
 
 CORE = Source("hub.core_pull", "hub.core_pull_shown")
 COVERED = Source("hub.covered_pull", "hub.covered_pull_shown")
+CREATED = Source("(SELECT * FROM hub.covered_pull WHERE platform)", "hub.covered_pull_shown")
+"""`COVERED` without the pull requests the platform did not create, for a read of `pull` alone (ADR-4675)."""
 SOURCES = (CORE, COVERED)
 """The core repositories, and the other ones of the owners with a webhook (module docstring)."""
 
 STATES = ("draft", "conflict", "red", "review_defects", "review_missing", "waiting", "ready")
 """The states of a row, in their order of precedence, which is also the order of `sort=state`: GitHub's draft, GitHub's
 merge state `conflict`, the CI of the head failed, Review 1 or Review 2 found defects at the head, none did and one is
-missing there, both hold and something else is awaited (the checks, GitHub's merge state, or the end of a superseded
-one), and the stored `merge_ready` of one that is not superseded. No author is waived Review 2, as no merge waives it
-(ADR-1153)."""
+that is due (`_review`) is missing there, both hold and something else is awaited (the checks, GitHub's merge state, the
+end of a superseded one, or a condition of the hub's merge, `Facts.hold`), and the `merge_ready` of one that is not
+superseded, as `review_source.SHOWN` answers it. No author is waived Review 2: where a rule lets it follow the merge, it
+is due after that (ADR-1153)."""
 READY = "ready"
 REVIEW = "review"
 REVIEWS = ("review_defects", "review_missing")
@@ -107,8 +117,9 @@ BLOCKERS = (
 )
 """What keeps a pull request from its merge, from its stored facts: a draft, a conflict, a merge state GitHub has not
 computed for the current head and base (`merge_state`), the CI of the head (failed, still running, or no check at all),
-Review 1 and Review 2 (missing on the head, or with defects), the label or title "superseded", and a release pull
-request, which the hub never merges by itself. A `ready` one has none but `release`."""
+Review 1 and Review 2 (due and missing on the head, or with defects; `_review`), the label or title "superseded", and a
+release pull request, which the hub never merges by itself. A `ready` one has none but `release`. What the hub's merge
+decision holds is no word of this list, it is named with its own condition (`Facts.hold`)."""
 NEXT = ("session", "person", "author", "merge", "ci", "hub", "release")
 """Who acts next (`agent_hub.coordinator.nextstep.actor`)."""
 ALL = "all"
@@ -131,6 +142,8 @@ FACTS: LiteralString = (
     + ", jsonb_build_object('draft', p.draft, 'mergeable', p.mergeable, 'mergeable_current', p.mergeable_current,"
     " 'ci', p.ci, 'release', p.release, 'title', p.title, 'labels', p.labels, 'merge_ready', "
     + _SHOWN["merge_ready"]
+    + ", 'merge_hold', "
+    + _SHOWN["merge_hold"]
     + ", 'review1_result', "
     + _SHOWN["review1_result"]
     + ", 'review1_on_head', "
@@ -139,19 +152,37 @@ FACTS: LiteralString = (
     + _SHOWN["review2_result"]
     + ", 'review2_on_head', "
     + _SHOWN["review2_on_head"]
-    + ") FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    + ", '"
+    + mergerules.KEY
+    + "', CASE WHEN p.release OR ("
+    + _SHOWN["review2_on_head"]
+    + " AND "
+    + _SHOWN["review2_result"]
+    + " IS NOT NULL) THEN NULL ELSE "
+    + mergerules.FACT
+    + " END) FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     + review_source.join()
     + " LEFT JOIN hub.task tt ON tt.id = p.responsible_task WHERE p.id = ANY(%(ids)s) AND p.state = 'open'"
 )
 """The open ones among the pull requests with what the central synchronizer stored of them (ADR-1137), a review as the
-pages show it (`review_source.SHOWN`), and their responsible task."""
+pages show it (`review_source.SHOWN`), whether Review 2 follows the merge (`mergerules.FACT`), and their responsible
+task. The merge rule is read only where it decides something (`_due`): not for a release and not for a head that has a
+Review 2, so a pass every few seconds looks it up only for the pull requests that lack one."""
+
+
+def _due(item: Mapping[str, Any], run: int) -> bool:
+    """Whether the merge of the pull request waits for Review `run`: for none of a release, whose changes were reviewed
+    before (`reviews` is `none` for its bases in the approval policy), and not for Review 2 where the organization's
+    rule lets it follow the merge (`mergerules.KEY`; a repository that is no core one has no such rule)."""
+    return not item["release"] and (run == 1 or item.get(mergerules.KEY) is None)
 
 
 def _review(item: Mapping[str, Any], run: int) -> str | None:
-    """`missing` or `defects` of Review `run` on the head, None when it holds."""
+    """`missing` or `defects` of Review `run` on the head, None when it holds or is missing but not due (`_due`). A
+    review that found defects counts, also one nobody asked for."""
     result = item[f"review{run}_result"]
     if not item[f"review{run}_on_head"] or result is None:
-        return "missing"
+        return "missing" if _due(item, run) else None
     return None if result == "no_defect" else "defects"
 
 
@@ -215,13 +246,16 @@ class Facts:
     state: str
     blockers: tuple[str, ...]
     broken: bool
-    """Work on the head is missing: a conflict, a red check, or a review that is missing or found defects."""
+    """Work on the head is missing: a conflict, a red check, or a review that is due and missing or found defects."""
     awaits: str | None
     """Nothing of the work is missing and only a result is: `CHECKS` while the checks of the head run, `GITHUB` when
     they passed and GitHub has not computed the merge state for the current head and base yet. None otherwise."""
     finished: bool
     """Nothing of the work is missing and the CI of the head passed. It may still be a draft. Only such a head can wait
     for a person (ADR-3398)."""
+    hold: Mapping[str, Any] | None = None
+    """The condition of the hub's merge that holds a `waiting` one whose own row is `merge_ready`
+    (`review_source.held_by`), None for every other."""
 
     @property
     def ready(self) -> bool:
@@ -239,6 +273,7 @@ def facts_of(row: Sequence[Any]) -> Facts:
     held = _review(item, 1) is None and _review(item, 2) is None
     broken = item["mergeable"] == "conflict" or item["ci"] == "failure" or not held
     awaits = {"pending": CHECKS, "success": GITHUB if unknown else None}.get(item["ci"])
+    state = state_of(item)
     return Facts(
         id=ident,
         org=org,
@@ -250,17 +285,19 @@ def facts_of(row: Sequence[Any]) -> Facts:
         task=task,
         wg=wg,
         person=person,
-        state=state_of(item),
+        state=state,
         blockers=tuple(blockers_of(item)),
         broken=broken,
         awaits=None if broken else awaits,
         finished=not broken and item["ci"] == "success",
+        hold=item["merge_hold"] if state == "waiting" else None,
     )
 
 
-def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool) -> dict[UUID, Facts]:
-    """The open ones among `pulls` by their ID. `records` is the switch `records_decide` (`review_source.params`)."""
-    rows = connection.execute(FACTS, {"ids": list(pulls), **review_source.params(records)}).fetchall()
+def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool, now: datetime) -> dict[UUID, Facts]:
+    """The open ones among `pulls` by their ID as they stand at `now`. `records` is the switch `records_decide`
+    (`review_source.params`)."""
+    rows = connection.execute(FACTS, {"ids": list(pulls), **review_source.params(records, now)}).fetchall()
     return {row[0]: facts_of(row) for row in rows}
 
 
@@ -322,16 +359,17 @@ class Step:
 
 _COLUMNS: LiteralString = (
     "repo_id, number, counted, state, rank, blockers, next, age_hours, release, task_id, wg_id, person_id, created_at,"
-    " changed_at, wgs, work, outside"
+    " changed_at, wgs, work, outside, merge_hold"
 )
 _EXCLUDED: LiteralString = (
     "EXCLUDED.repo_id, EXCLUDED.number, EXCLUDED.counted, EXCLUDED.state, EXCLUDED.rank, EXCLUDED.blockers,"
     " EXCLUDED.next, EXCLUDED.age_hours, EXCLUDED.release, EXCLUDED.task_id, EXCLUDED.wg_id, EXCLUDED.person_id,"
-    " EXCLUDED.created_at, EXCLUDED.changed_at, EXCLUDED.wgs, EXCLUDED.work, EXCLUDED.outside"
+    " EXCLUDED.created_at, EXCLUDED.changed_at, EXCLUDED.wgs, EXCLUDED.work, EXCLUDED.outside,"
+    " EXCLUDED.merge_hold"
 )
 _OURS: LiteralString = (
     "s.repo_id, s.number, s.counted, s.state, s.rank, s.blockers, s.next, s.age_hours, s.release, s.task_id, s.wg_id,"
-    " s.person_id, s.created_at, s.changed_at, s.wgs, s.work, s.outside"
+    " s.person_id, s.created_at, s.changed_at, s.wgs, s.work, s.outside, s.merge_hold"
 )
 
 
@@ -344,11 +382,11 @@ def _keep(source: Source) -> LiteralString:
         + _COLUMNS
         + ", stored_at) SELECT v.pull_id, v.org_id, v.repo_id, v.number, v.counted, v.state, v.rank, v.blockers,"
         " v.next, v.age_hours, v.release, v.task_id, v.wg_id, v.person_id, v.created_at, v.changed_at, v.wgs, v.work,"
-        " v.outside, %(now)s"
+        " v.outside, v.merge_hold, %(now)s"
         " FROM jsonb_to_recordset(%(rows)s) AS v(pull_id uuid, org_id uuid, repo_id uuid, number integer,"
         " counted boolean, state text, rank smallint, blockers text[], next text, age_hours smallint, release boolean,"
         " task_id uuid, wg_id uuid, person_id uuid, created_at timestamptz, changed_at timestamptz, wgs uuid[],"
-        " work jsonb, outside jsonb) ORDER BY v.pull_id"
+        " work jsonb, outside jsonb, merge_hold jsonb) ORDER BY v.pull_id"
         " ON CONFLICT (pull_id) DO UPDATE SET (" + _COLUMNS + ", stored_at) = (" + _EXCLUDED + ", EXCLUDED.stored_at)"
         " WHERE (" + _OURS + ") IS DISTINCT FROM (" + _EXCLUDED + ") RETURNING s.pull_id, s.org_id"
     )
@@ -360,9 +398,11 @@ CHECKED: LiteralString = (
 """The covered rows of a page a pass worked out without a change: `stored_at` of a covered row is when it was last
 worked out, since a pass takes only those that are due (`DUE`)."""
 CURRENT_REPOS: LiteralString = (
-    "SELECT c.org_id, (e.value ->> 'id')::uuid FROM hub.core_pull_counted c CROSS JOIN LATERAL"
-    " jsonb_array_elements(c.repos) AS e(value) WHERE c.org_id = ANY(%s) AND (e.value ->> 'current')::boolean"
+    "SELECT c.org_id, (e.value ->> 'id')::uuid, (e.value ->> 'current')::boolean AND NOT"
+    " coalesce((e.value ->> 'only_created')::boolean, false) FROM hub.core_pull_counted c CROSS JOIN LATERAL"
+    " jsonb_array_elements(c.repos) AS e(value) WHERE c.org_id = ANY(%s) AND e.value ->> 'id' IS NOT NULL"
 )
+"""The repositories of the organizations, each with whether every open pull request of it counts."""
 
 
 def _text(value: UUID | None) -> str | None:
@@ -379,15 +419,18 @@ def store(
     """Store the facts of a page of `source` with what happens next on each (`steps`), and the figures of each
     organization of which a row changed; the caller holds `held`. The organization of each changed pull request, by its
     ID."""
+    from agent_hub.pulls.covered import created  # noqa: PLC0415 - its store imports this module
+
     orgs = sorted({item.org for item in found.values()})
-    current = {(org, repo) for org, repo in connection.execute(CURRENT_REPOS, (orgs,)).fetchall()}
+    whole = {(org, repo): every for org, repo, every in connection.execute(CURRENT_REPOS, (orgs,)).fetchall()}
+    own = created.among(connection, list(found)) if source is COVERED else set()
     rows = [
         {
             "pull_id": str(ident),
             "org_id": str(item.org),
             "repo_id": str(item.repo),
             "number": item.number,
-            "counted": (item.org, item.repo) in current,
+            "counted": whole.get((item.org, item.repo), False) or (ident in own and (item.org, item.repo) in whole),
             "state": item.state,
             "rank": STATES.index(item.state) + 1,
             "blockers": list(item.blockers),
@@ -402,6 +445,7 @@ def store(
             "wgs": [str(wg) for wg in steps[ident].wgs],
             "work": steps[ident].work,
             "outside": steps[ident].outside,
+            "merge_hold": item.hold,
         }
         for ident, item in found.items()
     ]
@@ -528,9 +572,14 @@ RECONCILED: LiteralString = "SELECT c.id FROM hub.covered_repo c WHERE c.org_id 
 repository without a current count it would make each total incomplete meanwhile. `outside` names it as `pending`."""
 
 
+def _own(source: Source) -> LiteralString:
+    """That the pull request `p` counts by itself: the platform created it, in one of the repositories `created`."""
+    return "(p.platform AND p.repo_id = ANY(%(created)s::uuid[]))" if source is COVERED else "false"
+
+
 def _out(source: Source) -> LiteralString:
-    """The rows that count no longer: ended, or of none of the repositories with a current count. `stored_at` stays,
-    here and in `_in`: nothing of the row was worked out."""
+    """The rows that count no longer: ended, or of none of the repositories with a current count and not counted by
+    themselves (`_own`). `stored_at` stays, here and in `_in`: nothing of the row was worked out."""
     return (
         "UPDATE "
         + source.shown
@@ -539,7 +588,9 @@ def _out(source: Source) -> LiteralString:
         + " s JOIN "
         + source.pull
         + " p ON p.id = s.pull_id WHERE s.org_id = %(org)s AND s.counted AND s.pull_id > %(after)s"
-        " AND (p.state <> 'open' OR p.repo_id <> ALL(%(repos)s::uuid[])) ORDER BY s.pull_id LIMIT %(limit)s) f"
+        " AND (p.state <> 'open' OR (p.repo_id <> ALL(%(repos)s::uuid[]) AND NOT "
+        + _own(source)
+        + ")) ORDER BY s.pull_id LIMIT %(limit)s) f"
         " WHERE u.pull_id = f.pull_id RETURNING u.pull_id"
     )
 
@@ -547,7 +598,8 @@ def _out(source: Source) -> LiteralString:
 def _in(source: Source) -> LiteralString:
     """The rows that count from now on: open, of a repository every open pull request of which this pass worked out. In
     one that only keeps its count, an uncounted row is the last one of a reopened pull request: `store` counts it again
-    when it is worked out, and never this statement with the facts of before."""
+    when it is worked out, and never this statement with the facts of before. One that counts by itself (`_own`) does
+    with a row of its present facts."""
     return (
         "UPDATE "
         + source.shown
@@ -556,7 +608,9 @@ def _in(source: Source) -> LiteralString:
         + " s JOIN "
         + source.pull
         + " p ON p.id = s.pull_id WHERE s.org_id = %(org)s AND NOT s.counted AND s.pull_id > %(after)s"
-        " AND p.state = 'open' AND p.repo_id = ANY(%(repos)s::uuid[]) ORDER BY s.pull_id LIMIT %(limit)s) f"
+        " AND p.state = 'open' AND (p.repo_id = ANY(%(repos)s::uuid[]) OR ("
+        + _own(source)
+        + " AND s.changed_at = p.changed_at)) ORDER BY s.pull_id LIMIT %(limit)s) f"
         " WHERE u.pull_id = f.pull_id RETURNING u.pull_id"
     )
 
@@ -572,7 +626,8 @@ _OUTDATED: LiteralString = (
 """An open covered pull request `p` without a row `s`, with a row of older facts, or with one last worked out before
 `old`."""
 DUE: LiteralString = (
-    "SELECT p.id, p.org_id FROM hub.covered_pull p JOIN hub.covered_repo r ON r.id = p.repo_id AND r.state = 'covered'"
+    "SELECT p.id, p.org_id FROM hub.covered_pull p JOIN hub.covered_repo r ON r.id = p.repo_id"
+    " AND ((r.state = 'covered' AND NOT r.only_created) OR (p.platform AND r.state <> 'retired'))"
     " LEFT JOIN hub.covered_pull_shown s ON s.pull_id = p.id WHERE p.state = 'open' AND "
     + _OUTDATED
     + " ORDER BY s.stored_at NULLS FIRST, p.id LIMIT %(limit)s"
@@ -617,12 +672,15 @@ def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
     A pass of `coordinator.next_steps` that inserts or updates the organization's row (`settle`) and has not committed
     holds it, and `FIRST` would wait for that commit only to insert nothing (`ON CONFLICT DO NOTHING`). So `FIRST` runs
     in a savepoint with the bound `FIRST_WAIT_MS` and is left out when it meets a lock: the save of the setting waits
-    for no pass (ADR-1191 V51). That does not always end as a wait would. When the holding pass commits, the row is
-    the pass's, written from a snapshot without the new setting, as after a wait. When nothing that holds it writes the
-    row - a brief lock of the table, or a pass that rolls back - no row is stored; then `counted` answers the stored
-    setting with nothing counted, the state this insert stores, so the page reads that state after the save's frame
-    `pulls` either way. A later pass of `coordinator.next_steps` reads the committed setting and settles it (`settle`).
-    The caller's own `lock_timeout` holds again afterwards."""
+    for no pass (ADR-1191 V51). That does not always end as a wait would. When nothing that holds it writes the row - a
+    brief lock of the table, or a pass that rolls back - no row is stored; then `counted` answers the stored setting
+    and its stored size with nothing counted, the state this insert stores, so the page reads that state after the
+    save's frame `pulls`. When the holding pass commits, the row is the pass's, written from a snapshot without the new
+    setting, as after a wait; `counted` reads that row, and so it does when a pass stored the row before any setting,
+    which `FIRST` leaves as it is (`ON CONFLICT DO NOTHING`). In these two cases the page reads the row without the new
+    setting until the next pass of `coordinator.next_steps` that begins after the save settles it: at most the rest of
+    a running pass, the job's interval of 5 s and that pass's own time, an open gap (ADR-1191 V51). The caller's own
+    `lock_timeout` holds again afterwards."""
     repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
     found = connection.execute(_BOUND_FIRST, (f"{FIRST_WAIT_MS}ms",)).fetchone()
     assert found is not None
@@ -645,12 +703,15 @@ class Listed(NamedTuple):
     current: bool
     """Its read is current."""
     source: Source = CORE
+    only_created: bool = False
+    """Only the pull requests the platform created are kept of it, so its count is always the hub's own knowledge."""
 
 
 def setting(connection: Connection, org_id: UUID, now: datetime) -> list[Listed]:
     """The repositories of the page as they are now (module docstring), each once in any case of its name: a covered one
-    the setting names stands at its place there."""
-    from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
+    the setting names stands at its place there. Last the ones of which the hub keeps only what the platform created."""
+    from agent_hub.pulls.covered import created  # noqa: PLC0415 - its store imports this module
+    from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415
 
     asked = {"org": org_id, "now": now, "stale": STALE_SECONDS}
     found: dict[str, Listed] = {}
@@ -662,6 +723,21 @@ def setting(connection: Connection, org_id: UUID, now: datetime) -> list[Listed]
         kept = found.get(name.lower())
         if repo in reconciled and (kept is None or kept.repo is None):
             found[name.lower()] = Listed(name if kept is None else kept.name, repo, current, COVERED)
+    for name, repo, only in created.repositories(connection, org_id):
+        kept = found.get(name)
+        if only and (kept is None or kept.repo is None):
+            found[name] = Listed(name if kept is None else kept.name, repo, True, COVERED, True)
+    return list(found.values())
+
+
+def _with_created(present: Sequence[Listed], repositories: Iterable[tuple[str, UUID, bool]]) -> list[Listed]:
+    """The repositories of `setting` (`present`, each at its place) and after them every other one with an open pull
+    request the platform created, without a current count."""
+    found = {one.name.lower(): one for one in present}
+    for name, repo, _only in repositories:
+        kept = found.get(name)
+        if kept is None or kept.repo is None:
+            found[name] = Listed(name if kept is None else kept.name, repo, False, COVERED)
     return list(found.values())
 
 
@@ -693,6 +769,10 @@ KEPT_OUTSIDE: LiteralString = (
     " WHERE k.org_id = %(org)s"
 )
 """The one row `outside` reads, by its primary key."""
+OUTSIDE_TURN: LiteralString = (
+    "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('covered_outside:' || %s::uuid, 0))"
+)
+"""One writer of an organization's row at a time, from before it reads until its commit (`keep_outside`)."""
 COUNTED_ORGS: LiteralString = "SELECT c.org_id FROM hub.core_pull_counted c ORDER BY c.org_id"
 """The organizations with a pull requests page: one row each."""
 
@@ -701,9 +781,21 @@ def keep_outside(connection: Connection, org_id: UUID) -> None:
     """Work out which repositories are in none of the figures and store it for `outside`: how many the hub cannot read
     and how many covered ones it has not read completely yet (`covered.repos.totals`), and the first of each by name
     with its reason, as many as the contracts allow. The job `pulls.covered_repos` calls it every pass, so no
-    request counts or lists repositories."""
+    request counts or lists repositories.
+
+    Three writers store this row: that job, the reader of the covered repositories and the relay with a `repository`
+    delivery. Each first takes the organization's turn (`OUTSIDE_TURN`), a lock of its transaction, as the last lock it
+    takes. So a writer never stores what it read before another one committed: it waits for that commit, and every
+    statement after the wait reads what is committed then (the callers' transactions read committed). Without it a
+    reader that counted before the relay's commit would store its older answer after it, and the page's frame would
+    read a repository as it was before the delivery until a timed pass (rule E-105).
+
+    The wait is that of the statements of this function in the other writer's transaction and of its commit: the
+    job and the reader call it in a transaction of its own, and the relay as the last write of a delivery's step. No
+    request takes the turn, and unlike `held` no transaction of one snapshot does, so none holds it for long."""
     from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
 
+    connection.execute(OUTSIDE_TURN, (org_id,))
     refused = connection.execute(REFUSED_TOTAL, {"org": org_id}).fetchone() or (0,)
     unread, waiting = covered_repos.totals(connection, org_id)
     named = {"unreadable": unreadable(connection, org_id), "pending": covered_repos.pending(connection, org_id)}
@@ -763,12 +855,19 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
     `LATE_SECONDS` (`BEHIND`) -, and only then its `worked_at` moves. One of which some are missing keeps the count it
     has for `STALE_SECONDS` after `worked_at`; without a current one it gets none, however young that time is.
-    `counted_at` stays where it was while a repository with a current read is behind. The caller holds `held`."""
+    `counted_at` stays where it was while a repository with a current read is behind. The caller holds `held`.
+
+    The pull requests the platform created count by themselves (`_own`): their repositories stand after those of the
+    setting (`_with_created`), and only a repository of the setting without a current count is `uncounted`."""
+    from agent_hub.pulls.covered import created  # noqa: PLC0415 - its store imports this module
+
     present = setting(connection, org_id, now)
+    asked_for, own = len(present), created.repositories(connection, org_id)
+    present = _with_created(present, own)
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
     kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
     done = frozenset(worked)
-    read = [(one.repo, one.source) for one in present if one.repo is not None and one.current]
+    read = [(one.repo, one.source) for one in present if one.repo is not None and one.current and not one.only_created]
     behind = {repo for repo, source in read if source is CORE and not _whole(connection, repo, done)}
     asked = {
         "repos": [repo for repo, source in read if source is COVERED],
@@ -778,19 +877,22 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     since = now - timedelta(seconds=STALE_SECONDS)
     repos: list[dict[str, Any]] = []
     whole: list[UUID] = []
-    for name, repo, fresh, source in present:
+    for name, repo, fresh, source, only in present:
         entry = kept.get(_text(repo), {})
         last = entry.get("worked_at")
         if repo is not None and fresh and repo not in behind:
-            whole.append(repo)
+            if not only:
+                whole.append(repo)
             current, last = True, now.isoformat()
         else:
             current = fresh and entry.get("current") is True and datetime.fromisoformat(entry["worked_at"]) >= since
         one = {"name": name, "id": _text(repo), "current": current, "worked_at": last}
-        repos.append({**one, "covered": True} if source is COVERED else one)
-    counted_now = [repo["id"] for repo in repos if repo["current"]]
+        more = {"covered": True, **({"only_created": True} if only else {})} if source is COVERED else {}
+        repos.append({**one, **more})
+    counted_now = [repo["id"] for repo in repos if repo["current"] and "only_created" not in repo]
+    mine = [repo for _name, repo, _only in own]
     moved = [
-        _flip(connection, flip(source), {"org": org_id, "repos": of})
+        _flip(connection, flip(source), {"org": org_id, "repos": of, "created": mine})
         for source in SOURCES
         for flip, of in ((_out, counted_now), (_in, whole))
     ]
@@ -799,8 +901,8 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
         "org": org_id,
         "repos": Jsonb(repos),
         "size": len(repos),
-        "uncounted": len(repos) - len(counted_now),
-        "known": bool(counted_now),
+        "uncounted": sum(1 for repo in repos[:asked_for] if not repo["current"]),
+        "known": bool(counted_now or mine),
         "at": None if behind else now,
     }
     connection.execute(COUNTED, values)
@@ -871,29 +973,34 @@ def source_of(repo: Mapping[str, Any]) -> Source:
 
 
 COUNTED_OR_SET: LiteralString = (
-    "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at, o.repos FROM (SELECT %s::uuid AS org_id) k"
+    "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at, o.repos, o.size FROM (SELECT %s::uuid AS org_id) k"
     " LEFT JOIN hub.core_pull_counted c ON c.org_id = k.org_id"
     " LEFT JOIN hub.core_pull_overview o ON o.org_id = k.org_id"
 )
-"""The organization's row of `hub.core_pull_counted` and its setting, in one statement by both primary keys."""
+"""The organization's row of `hub.core_pull_counted` and its setting with its stored size, in one statement by both
+primary keys."""
 
 
 def counted(connection: Connection, org_id: UUID) -> Counted:
     """The stored state of the setting. Before the end of the first pass no repository of it is counted (`first`);
     `counted_at` stays null until a pass worked out every pull request.
 
-    Without a row the state is the one `first` stores, read from the stored setting: its names in order, none counted
-    (none without a setting). A first save leaves its row out when another transaction holds it (`first`), and then
-    no pass may follow at once - the lock was brief, or the pass that held it rolled back -, so without this the page
-    would read the empty state after the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). It
-    reads only stored rows and counts nothing (KONZEPT E-101)."""
+    Without a row the state is the one `first` stores, read from the stored setting: its names in order, none counted,
+    and its size as the setting's row stores it (`hub.core_pull_overview.size`, written with the names by the
+    statement that writes them, migration `20261231082400_pull_overview_size`); none and 0 without a setting. A first
+    save leaves its row out when another transaction holds it (`first`), and then no pass may follow at once - the
+    lock was brief, or the pass that held it rolled back -, so without this the page would read the empty state after
+    the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). A row that exists is answered as it
+    is, also when it does not hold the newest setting yet (`first`: a row stored before any setting, or one a held pass
+    commits after the save); a later pass settles it. It reads only stored rows and figures and counts nothing
+    (KONZEPT E-101, Review 2 of #4672)."""
     row = connection.execute(COUNTED_OR_SET, (org_id,)).fetchone()
     assert row is not None  # the subquery gives one row
     if row[0] is not None:
         return Counted(tuple(row[0]), *row[1:5])
-    names = list(row[5] or [])
-    repos = tuple({"name": name, "id": None, "current": False, "worked_at": None} for name in names)
-    return Counted(repos, len(repos), len(repos), False, None)
+    repos = tuple({"name": name, "id": None, "current": False, "worked_at": None} for name in row[5] or [])
+    size = 0 if row[6] is None else int(row[6])  # no setting: no repository
+    return Counted(repos, size, size, False, None)
 
 
 def read_figures(connection: Connection, org_id: UUID, scope: Scope, older: str) -> dict[tuple[str, str, str], int]:

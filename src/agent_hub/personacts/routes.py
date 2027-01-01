@@ -11,6 +11,10 @@
   agent without one is refused `403 forbidden` `human_only`, a session always.
 - `POST /v1/orgs/{org}/person-pulls` (`org:member`): `outside.name`, a pull request of a repository the hub does not
   keep, which the hub then reads in the background; it answers the page of `GET`, with the same `conditions`.
+- `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release` (`org:member`): `rules.release`, the release of a
+  pull request that changes rules documents by an admin of its repository on GitHub (ADR-4767). The person's agents pass
+  it on for the person whose they are; a session is refused `403 mode_needs_instruction`. After the commit the hub
+  decides the repository's waiting pull requests again.
 - `PUT /v1/me/github-account` (`user`): `rights.name`, the account of the caller's own sealed record, which the browser
   and the person's agents open. It takes the person's row first, as an order and an approval do (`rights`, "Held"), so
   no name comes between what they read.
@@ -36,6 +40,7 @@ from fastapi import Query, Request
 from agent_hub.audit.chain import append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
+from agent_hub.automerge import hubdecide
 from agent_hub.central import store as central
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.db import snapshot
@@ -44,9 +49,9 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.http.writelog import guard_row
-from agent_hub.modes.choice import session_agent
+from agent_hub.modes.choice import session_agent, session_of_agent
 from agent_hub.orgs import rights as org_rights
-from agent_hub.personacts import outside, rights, store
+from agent_hub.personacts import outside, rights, rules, store
 from agent_hub.personacts.models import (
     COMMON,
     CONDITIONS_MAX,
@@ -55,7 +60,10 @@ from agent_hub.personacts.models import (
     PersonActBody,
     ProofBody,
     PullBody,
+    RulesReleaseBody,
 )
+from agent_hub.pulls import frames
+from agent_hub.pulls.routes import NAME_RE, NUMBER_MAX, NUMBER_RE, OWNER_RE
 from agent_hub.release import gate as release_gate
 from agent_hub.requests import store as device_requests
 from agent_hub.stepconfirm import gate
@@ -70,6 +78,7 @@ ACCOUNT = "/v1/me/github-account"
 ACT = "/v1/orgs/{org}/person-acts/{act}"
 ASK = "/v1/device/requests/{id}/person-act"
 PROVE = "/v1/device/requests/{id}/github-account"
+RULES = "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release"
 Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
 Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
 Conditions = Annotated[int | None, Query(ge=1, le=CONDITIONS_MAX)]
@@ -166,6 +175,50 @@ def _ask_read(context: HubContext, principal: Principal, org: UUID, body: PullBo
 @router.post(PULLS, auth="browser", right="org:member")
 async def post_person_pull(context: Context, principal: CurrentPrincipal, org: str, body: PullBody) -> dict[str, Any]:
     return await asyncio.to_thread(_ask_read, context, principal, path_id(org), body)
+
+
+def _release_rules(
+    context: HubContext, principal: Principal, org: UUID, ref: tuple[str, int], head: str
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
+    with context.pool.connection() as connection, connection.transaction():
+        org_rights.require(connection, user, org_rights.ORG_MEMBER, org_id=org, write=True)
+        if session_agent(connection, principal):
+            raise HubError("mode_needs_instruction")  # no session releases the rules documents of its own pull request
+        repo_id, answer = rules.release(
+            connection,
+            person=user,
+            org=org,
+            repo=ref[0],
+            number=ref[1],
+            head=head,
+            agent=cast("UUID | None", agent),
+            session=session_of_agent(connection, principal),
+            now=context.clock(),
+        )
+    hubdecide.again(repo=repo_id)  # after the commit: a pull request that waited for it alone is decided at once
+    frames.send([org])  # and the pages show what it waits for now
+    return answer
+
+
+@router.post(RULES, auth="browser", right="org:member")
+async def post_rules_release(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    owner: str,
+    name: str,
+    number: str,
+    body: RulesReleaseBody,
+) -> dict[str, Any]:
+    if not OWNER_RE.fullmatch(owner) or not NAME_RE.fullmatch(name):
+        raise HubError("not_found")
+    if not NUMBER_RE.fullmatch(number) or int(number) > NUMBER_MAX:
+        raise HubError("not_found")
+    ref = (f"{owner}/{name}".lower(), int(number))
+    return await asyncio.to_thread(_release_rules, context, principal, path_id(org), ref, body.head_sha)
 
 
 def _name(context: HubContext, principal: Principal, body: AccountBody) -> dict[str, Any]:

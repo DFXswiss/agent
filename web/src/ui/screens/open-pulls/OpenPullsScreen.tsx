@@ -774,6 +774,8 @@ function OpenPullLine({ item }: RowProps<RepoLine>) {
   );
 }
 
+const countKey = (item: OpenCount): string => item.repo;
+
 function All({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const { person, ready } = usePersonChoice();
@@ -809,10 +811,10 @@ function All({ org }: { readonly org: string }) {
       items={items}
       // the age filter stands outside the shell
       narrowedBy={age ?? ''}
-      getKey={(item) => item.repo}
+      getKey={countKey}
       Row={OpenPullLine}
       rowAttributes={(item) => ({ 'data-repo': item.repo })}
-      text={(item) => item.repo}
+      text={countKey}
       searchLabel={t('repos.open.all.search')}
       ready={answer !== null}
       empty={answer === null ? <Read read={read} /> : <Empty />}

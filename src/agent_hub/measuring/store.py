@@ -1,6 +1,6 @@
 """The rows of the measuring runs (ADR-2852, migrations `20261226105500_measuring_runs`,
-`20261226190000_measuring_placements`, `20261227073000_measuring_sources`, `20261230155500_measuring_refresh` and
-`20261230232000_measuring_pull_text`).
+`20261226190000_measuring_placements`, `20261227073000_measuring_sources`, `20261230155500_measuring_refresh`,
+`20261230232000_measuring_pull_text` and `20261231074000_measuring_text_again`).
 
 Every function writes in the transaction of its caller. **Locks:** what a device reports locks the row of its own job
 and nothing of the run, so the reports of one run never wait for each other; the job of the hub alone moves a run on
@@ -374,8 +374,8 @@ def give_up(connection: Connection, now: datetime) -> int:
     return done.rowcount
 
 
-def settle(connection: Connection, now: datetime) -> int:
-    """Move every run on whose jobs have all ended (`rules.following`); their number. A run another transaction holds is
+def settle(connection: Connection, now: datetime) -> list[UUID]:
+    """Move every run on whose jobs have all ended (`rules.following`); their IDs. A run another transaction holds is
     left to the next pass."""
     runs = connection.execute(
         "SELECT r.id, r.org_id, r.state FROM hub.measuring_run r WHERE r.ended_at IS NULL"
@@ -385,7 +385,7 @@ def settle(connection: Connection, now: datetime) -> int:
     ).fetchall()
     for run_id, org_id, state in runs:
         _advance(connection, (run_id, org_id, state), now)
-    return len(runs)
+    return [run[0] for run in runs]
 
 
 def wrote(connection: Connection, run_id: UUID, commit_sha: str) -> None:
@@ -396,12 +396,15 @@ def wrote(connection: Connection, run_id: UUID, commit_sha: str) -> None:
     )
 
 
-def published(connection: Connection, run_id: UUID, commit_sha: str, number: int, now: datetime) -> bool:
-    """The hub wrote the commit and the pull request of the run; False when the run does not wait for them."""
+def published(
+    connection: Connection, run_id: UUID, commit_sha: str, number: int, now: datetime, *, text: str, again: datetime
+) -> bool:
+    """The hub wrote the commit and the pull request of the run; False when the run does not wait for them. The `text`
+    of the pull request is kept to be sent once more from `again` on (`told`)."""
     done = connection.execute(
-        "UPDATE hub.measuring_run SET state = %s, commit_sha = %s, number = %s, ended_at = %s"
-        " WHERE id = %s AND state = 'publishing'",
-        (rules.DONE, commit_sha, number, now, run_id),
+        "UPDATE hub.measuring_run SET state = %s, commit_sha = %s, number = %s, ended_at = %s, text_sha = %s,"
+        " open_text = %s, text_again_at = %s WHERE id = %s AND state = 'publishing'",
+        (rules.DONE, commit_sha, number, now, commit_sha, text, again, run_id),
     )
     return done.rowcount == 1
 
@@ -413,19 +416,26 @@ def refreshed(connection: Connection, run_id: UUID, commit_sha: str, text: str, 
     commit, is open until `told`. False, and nothing kept, when the run no longer has `follows` as its commit: another
     pass kept one meanwhile, and the branch may be there already."""
     done = connection.execute(
-        "UPDATE hub.measuring_run SET commit_sha = %s, follows_sha = %s, text_base = %s, text_sha = %s, open_text = %s"
-        " WHERE id = %s AND state = 'done' AND commit_sha = %s",
+        "UPDATE hub.measuring_run SET commit_sha = %s, follows_sha = %s, text_base = %s, text_sha = %s, open_text = %s,"
+        " text_again_at = NULL WHERE id = %s AND state = 'done' AND commit_sha = %s",
         (commit_sha, follows, base, commit_sha, text, run_id, follows),
     )
     return done.rowcount == 1
 
 
-def told(connection: Connection, run_id: UUID, commit_sha: str) -> None:
-    """The text of the pull request says what this commit of the run holds."""
+def told(connection: Connection, run_id: UUID, commit_sha: str, now: datetime, again: datetime) -> None:
+    """GitHub took the text of this commit of the run. The first time it is kept, to be sent once more from `again` on:
+    a pass that was overtaken may have an older text under way, which GitHub would keep when it arrives last. Once that
+    time came and it was sent again, nothing is open any more; before that, a second pass with the same text changes
+    nothing."""
     connection.execute(
-        "UPDATE hub.measuring_run SET text_base = NULL, text_sha = NULL, open_text = NULL"
-        " WHERE id = %s AND commit_sha = %s AND text_base IS NOT NULL",
-        (run_id, commit_sha),
+        "UPDATE hub.measuring_run SET text_base = NULL,"
+        " text_sha = CASE WHEN text_again_at IS NULL THEN text_sha END,"
+        " open_text = CASE WHEN text_again_at IS NULL THEN open_text END,"
+        " text_again_at = CASE WHEN text_again_at IS NULL THEN %s::timestamptz END"
+        " WHERE id = %s AND commit_sha = %s AND text_sha = commit_sha"
+        " AND (text_again_at IS NULL OR text_again_at <= %s)",
+        (again, run_id, commit_sha, now),
     )
 
 

@@ -21,7 +21,7 @@ from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_overview import USAGE, add_usage, by, overview
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.walking import walk
+from tests.platform.hub.walking import refused, walk
 
 ROUTE = "/v1/monitoring/overview"
 FIXTURES = Path(__file__).resolve().parents[4] / "contracts/fixtures/api"
@@ -120,6 +120,74 @@ def test_the_pages_hold_every_unassigned_entry_once_in_the_order_of_the_tree(wat
     assert all(body["devices"] == [] and body["truncated"] is False and "summary" not in body for body in found)
 
 
+@pytest.mark.parametrize("limit", [1, 2, 3, 200])
+def test_the_unassigned_entries_are_read_oldest_first(watch: Watch, limit: int) -> None:
+    """`sort=oldest` turns each of the two kinds round, the VMs before the sessions in both orders, with the same number
+    of all; `sort=newest` is the page without it."""
+    scene = estate(watch)
+    found, totals = [], set()
+    asked = {"limit": str(limit), "sort": "oldest"}
+    while True:
+        body = page(watch, watch.admin, **asked)
+        found += entries(body)
+        totals.add(body["total"])
+        if body["next_before"] is None:
+            break
+        assert len(entries(body)) == limit
+        asked["before"] = body["next_before"]
+    assert found == [*reversed(scene.vms), *reversed(scene.loose)]
+    assert totals == {len(found)}
+    assert page(watch, watch.admin, limit=str(limit), sort="newest") == page(watch, watch.admin, limit=str(limit))
+
+
+def test_entries_of_one_moment_are_read_once_in_either_order(watch: Watch) -> None:
+    """The ID breaks the tie in both directions, for the VMs of a device, its sessions and the unassigned entries."""
+    wg = watch.mine.default_wg
+    vms = [watch.vm(watch.own, wg) for _ in range(3)]
+    watch.desk.execute("UPDATE hub.vm SET created_at = %s WHERE id = ANY(%s)", watch.now(), vms)
+    on_vm = [active(watch, watch.session(watch.own, wg)[1], 5, vms[0]) for _ in range(3)]
+    loose = [active(watch, watch.session(watch.own, wg)[1], 5, None) for _ in range(3)]
+    for part, name, key, ids in (
+        ({"part": "device", "device": watch.own.id}, "vms", "vm_id", vms),
+        ({"part": "vm", "vm": vms[0]}, "sessions", "session_id", on_vm),
+        ({"part": "unassigned"}, "sessions", "session_id", loose),
+    ):
+        params = {"org": watch.mine.id, **part}
+        for sort, expected in (("newest", sorted(ids, reverse=True)), ("oldest", sorted(ids))):
+            rows, totals = walk(watch.member.browser, ROUTE, name, limit=1, sort=sort, **params)
+            assert ([row[key] for row in rows], totals) == (expected, {3}), (part, sort)
+
+
+def test_a_cursor_belongs_to_its_order_and_to_its_list(watch: Watch) -> None:
+    """The cursor of one order, of another device or of another part is refused with `sort=oldest`, never read as a
+    place of this list; the cursor of the own order is the one of before."""
+    wg = watch.mine.default_wg
+    vms = [watch.vm(watch.own, wg) for _ in range(2)]
+    other = [watch.vm(watch.shared, wg) for _ in range(2)]
+    for vm in (vms[0], other[0]):
+        for age in range(2):
+            active(watch, watch.session(watch.own, wg)[1], age, vm)
+    device = {"part": "device", "device": watch.own.id, "limit": "1"}
+    first = get(watch, watch.member, **device).json()["next_before"]
+    turned = get(watch, watch.member, **device, sort="oldest").json()["next_before"]
+    of_vm = {"part": "vm", "vm": vms[0], "limit": "1"}
+    sessions = get(watch, watch.member, **of_vm, sort="oldest").json()["next_before"]
+    assert None not in (first, turned, sessions)
+    assert get(watch, watch.member, **device, sort="newest", before=first).status_code == 200
+    assert get(watch, watch.member, **device, sort="oldest", before=turned).status_code == 200
+    wrong: list[dict[str, str]] = [
+        {**device, "before": turned},
+        {**device, "sort": "newest", "before": turned},
+        {**device, "sort": "oldest", "before": first},
+        {**device, "device": watch.shared.id, "sort": "oldest", "before": turned},
+        {**of_vm, "vm": other[0], "sort": "oldest", "before": sessions},
+        {"part": "unassigned", "sort": "oldest", "before": turned},
+        {"part": "unassigned", "sort": "oldest", "before": sessions},
+    ]
+    for params in wrong:
+        assert refused(watch.member.browser, ROUTE, org=watch.mine.id, **params) == ["/before"], params
+
+
 def test_a_page_carries_what_hangs_below_its_entries_as_the_overview_shows_it(watch: Watch) -> None:
     scene = estate(watch)
     watch.sample("vm", scene.vms[0], watch.shared, age=5)
@@ -211,12 +279,12 @@ def test_every_statement_of_a_page_reads_one_snapshot(watch: Watch, monkeypatch:
     changed: list[str] = []
     after = read._after
 
-    def between(alias: str, *args: Any) -> str:
+    def between(alias: str, *args: Any, way: str) -> str:
         # `_after` builds the condition of the read of the VMs first, then the one of the read of the sessions
         if alias == "s":
             watch.desk.execute("UPDATE hub.vm SET state = 'deleted' WHERE id = %s", scene.vms[0])
             changed.append(active(watch, watch.session(watch.own, watch.mine.default_wg)[1], 0, None))
-        return after(alias, *args)
+        return after(alias, *args, way=way)
 
     monkeypatch.setattr(read, "_after", between)
     assert page(watch, watch.admin) == before
@@ -297,6 +365,10 @@ def test_nothing_unassigned_is_one_empty_page(watch: Watch) -> None:
         ({"device": "01930001-0000-7000-8000-000000000002"}, "/device"),
         ({"part": "vm", "vm": "vm-0a1b2c3d", "before": paging.encode_cursor(paging.EPOCH, "vm-0a1b2c3d")}, "/before"),
         ({"limit": "10"}, "/limit"),
+        ({"sort": "oldest"}, "/sort"),
+        ({"part": "unassigned", "sort": "name"}, "/sort"),
+        # the work VMs of a session have the order of their IDs alone
+        ({"part": "session", "session": "01930001-0000-7000-8000-000000000002", "sort": "newest"}, "/sort"),
         ({"before": paging.encode_cursor(paging.EPOCH, "vm-0a1b2c3d")}, "/before"),
         ({"before": ""}, "/before"),
         ({"limit": ""}, "/limit"),
@@ -361,6 +433,8 @@ def test_the_vms_of_a_device_come_in_pages_with_their_sessions_counted(watch: Wa
     rows, totals = walk(watch.member.browser, ROUTE, "vms", limit=2, **params)
     assert ([item["vm_id"] for item in rows], totals) == (found, {3})
     assert [item["sessions_total"] for item in rows] == [0, 1, 0]
+    turned, totals = walk(watch.member.browser, ROUTE, "vms", limit=2, sort="oldest", **params)
+    assert (turned, totals) == (rows[::-1], {3})
     whole = {item["vm_id"]: item for item in overview(watch, watch.member)["vms"]}
     assert rows == [whole[vm] for vm in found]
     seen, totals = walk(watch.admin.browser, ROUTE, "vms", limit=9, **params)
@@ -460,6 +534,8 @@ def test_the_sessions_of_a_vm_come_in_pages_with_their_work_vms(watch: Watch) ->
     rows, totals = walk(watch.member.browser, ROUTE, "sessions", limit=3, **params)
     assert ([item["session_id"] for item in rows], totals) == (found, {4})
     assert [item["workvms_total"] for item in rows] == [0, 0, 0, 1]
+    turned, totals = walk(watch.member.browser, ROUTE, "sessions", limit=3, sort="oldest", **params)
+    assert (turned, totals) == (rows[::-1], {4})
     first = get(watch, watch.member, part="vm", vm=vm, limit="3").json()
     last = get(watch, watch.member, part="vm", vm=vm, limit="3", before=first["next_before"]).json()
     assert (first["workvms"], [item["session_id"] for item in last["workvms"]]) == ([], [found[3]])

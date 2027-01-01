@@ -1,5 +1,5 @@
-"""The runs of the platform's own CI of one task, newest first (`GET /v1/tasks/{task}/ci-runs`,
-contracts/changes/LISTS-CI-RUNS.md).
+"""The runs of the platform's own CI of one task, newest first or, with `sort=oldest`, oldest first
+(`GET /v1/tasks/{task}/ci-runs`, contracts/changes/LISTS-CI-RUNS.md and LISTS-VIEWS-TIMES.md).
 
 A run is one head as the CI controller follows it (ADR-691); its `ci.check` events carry its ID as their `ref`, and the
 hub binds a run to one task and to one device, one it orders itself to those that carry its checks
@@ -7,7 +7,8 @@ hub binds a run to one task and to one device, one it orders itself to those tha
 neither the pull request nor the names or states of the checks of a run. So the answer names what it does know:
 
 - `runs`: at most `limit` runs, newest first by their ID (a UUIDv7, so the order of their begin), behind `before`, the
-  ID of the last run of the page before (`next_before`). A run that gets a new event keeps its place.
+  ID of the last run of the page before (`next_before`; oldest first a cursor of that order alone,
+  `agent_hub.events.views.View.id_cursor`). A run that gets a new event keeps its place.
 - `total`: every run of the task, also one a later run of the same head replaced, which only a client can tell. It is
   exact up to `RUNS_COUNTED`; one more means more than that. The pages go on behind it.
 - Of each run the device of its newest event, the times of its first and its last event, its newest `events` events
@@ -17,6 +18,10 @@ neither the pull request nor the names or states of the checks of a run. So the 
   `GET /v1/scopes/{scope_id}/events?ref=<run>&before=<events_next_before>`.
 - The events of one page have at most `PAGE_BYTES` stored bytes beyond the first; the events behind that are left out
   and `events_next_before` says so for each run they belong to.
+- `waiting` and `waiting_next_before`, a list of its own beside the runs: the checks of the hub's own queue that wait
+  for a device, with the reason of each device (`agent_hub.cicontrol.waits`), of one run alone or behind the page
+  before as asked. No event tells of them before a device has them, so a run whose checks all wait
+  stands only here.
 
 Every read goes through the partial index `event_ci_run (task_id, scope_id, ref, scope_seq)` of the kind `ci.check`:
 one probe per run, whatever the number of events of the task or of the platform.
@@ -29,6 +34,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.cicontrol import waits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events.read import stored_json
 
@@ -42,15 +48,20 @@ EVENTS_COUNTED = 200
 PAGE_BYTES = 1024 * 1024
 
 _OF_TASK = "e.task_id = %(task)s AND e.scope_id = %(scope)s AND e.kind = 'ci.check'"
-_RUNS = (
+_WALK = (
     "WITH RECURSIVE run AS ("
-    f"(SELECT e.ref FROM hub.event e WHERE {_OF_TASK} AND e.ref < %(before)s ORDER BY e.ref DESC LIMIT 1)"
+    f"(SELECT e.ref FROM hub.event e WHERE {_OF_TASK} AND e.ref {{side}} %(before)s ORDER BY e.ref {{way}} LIMIT 1)"
     f" UNION ALL SELECT n.ref FROM run CROSS JOIN LATERAL (SELECT e.ref FROM hub.event e WHERE {_OF_TASK}"
-    " AND e.ref < run.ref ORDER BY e.ref DESC LIMIT 1) n) SELECT ref FROM run LIMIT %(count)s"
+    " AND e.ref {side} run.ref ORDER BY e.ref {way} LIMIT 1) n) SELECT ref FROM run LIMIT %(count)s"
 )
+_RUNS = _WALK.format(side="<", way="DESC")
 """The next `count` runs below `before`, one probe of `event_ci_run` each."""
+_OLDEST_RUNS = _WALK.format(side=">", way="ASC")
+"""The next `count` runs above `before`, the same probes the other way round."""
 _FIRST = "g"
 """A text above every UUID in lower case: the `before` of the first page."""
+_FIRST_OLDEST = ""
+"""A text below every UUID: the `before` of the first page the oldest first."""
 _EDGES = (
     "SELECT r.ref, f.received_at, l.received_at, l.author_id, l.scope_seq,"
     f" (SELECT count(*) FROM (SELECT 1 FROM hub.event e WHERE {_OF_TASK} AND e.ref = r.ref LIMIT %(counted)s) c)"
@@ -74,18 +85,28 @@ bytes."""
 
 
 def task_runs(
-    connection: Connection, task: UUID, scope: UUID, *, before: UUID | None, limit: int, events: int
+    connection: Connection,
+    task: UUID,
+    scope: UUID,
+    *,
+    before: UUID | None,
+    limit: int,
+    events: int,
+    oldest: bool = False,
+    waiting: waits.Asked,
 ) -> dict[str, Any]:
-    """The answer of the route for a task of the workgroup `scope` (module docstring)."""
+    """The answer of the route for a task of the workgroup `scope` (module docstring), with `oldest` the runs in the
+    other order; the events of a run stay newest first. `next_before` is the ID of the page's last run."""
     of_task = {"task": task, "scope": scope}
     statement = f"SELECT count(*) FROM ({_RUNS}) counted"
     counting = {**of_task, "before": _FIRST, "count": RUNS_COUNTED + 1}
     counted = cast(tuple[int], connection.execute(statement, counting).fetchone())  # an aggregate always answers a row
-    below = _FIRST if before is None else str(before)
+    walk, start = (_OLDEST_RUNS, _FIRST_OLDEST) if oldest else (_RUNS, _FIRST)
+    place = start if before is None else str(before)
     found = [
-        str(row[0]) for row in connection.execute(_RUNS, {**of_task, "before": below, "count": limit + 1}).fetchall()
+        str(row[0]) for row in connection.execute(walk, {**of_task, "before": place, "count": limit + 1}).fetchall()
     ]
-    runs = sorted(found, reverse=True)[:limit]
+    runs = sorted(found, reverse=not oldest)[:limit]
     listed: dict[str, list[dict[str, Any]]] = {run: [] for run in runs}
     edges: dict[str, tuple[Any, ...]] = {}
     if runs:
@@ -99,6 +120,7 @@ def task_runs(
         "runs": [_run(edges[run], listed[run]) for run in runs],
         "next_before": runs[-1] if len(found) > limit else None,
         "total": int(counted[0]),
+        **waits.of_task(connection, task, scope, waiting),
     }
 
 

@@ -711,6 +711,23 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
 
+  # The backlog of a device: operations over 2 minutes without a reported start fire once they last 5 minutes; a backlog
+  # that ends before does not.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_device_operations_waiting{server="hub-host", device="late-device"}'
+        values: '40x60'
+      - series: 'agent_hub_device_operations_waiting{server="hub-host", device="short-device"}'
+        values: '40x8 stale'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-device-operations-waiting
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: agent-hub-device-operations-waiting
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
+
   # The hub's unclean starts (task 01a29f27): the hub counts the 24 hours itself, so the rule has no `for`. Two unclean
   # starts within the day fire at once; one (a host reboot) does not.
   - interval: 15s
@@ -822,6 +839,131 @@ tests:
         alertname: agent-hub-pull-facts-late
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: late-hub }
+
+  # Pull requests the hub leads that stand still (ADR-1417): one silent from the start fires at minute 5 with its cause;
+  # one the next passes repair within 3 minutes, and a hub without any, never fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_coordinator_standstill{server="stuck-hub", cause="silent"}'
+        values: '1x40'
+      - series: 'agent_hub_coordinator_standstill{server="stuck-hub", cause="review_late"}'
+        values: '1x12 0x28'
+      - series: 'agent_hub_coordinator_standstill{server="healthy-hub", cause="light_late"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: stuck-hub, cause: silent }
+
+  # The hub's decision keeps failing (ADR-1417): failing-hub fires at minute 5 with the cause step_failed and is silent
+  # again after its recovery at minute 8; a hub that recovers within 3 minutes and a healthy one never fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_coordinator_standstill{server="failing-hub", cause="step_failed"}'
+        values: '1x32 0x20'
+      - series: 'agent_hub_coordinator_standstill{server="recovered-hub", cause="step_failed"}'
+        values: '1x12 0x40'
+      - series: 'agent_hub_coordinator_standstill{server="healthy-hub", cause="step_failed"}'
+        values: '0x52'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: failing-hub, cause: step_failed }
+      - eval_time: 10m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts: []
+
+  # The webhook mirror's projector (ADR-4716): late-hub's lag is above 30 s from minute 5 on, so the rule fires at
+  # minute 7; prompt-hub stays at 30 s; rebuilding-hub's lag is that of a replay and never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_mirror_lag_seconds{server="late-hub"}'
+        values: '1x19 139x60'
+      - series: 'agent_hub_github_mirror_rebuild{server="late-hub", state="none"}'
+        values: '1x80'
+      - series: 'agent_hub_github_mirror_lag_seconds{server="prompt-hub"}'
+        values: '30x80'
+      - series: 'agent_hub_github_mirror_rebuild{server="prompt-hub", state="none"}'
+        values: '1x80'
+      - series: 'agent_hub_github_mirror_lag_seconds{server="rebuilding-hub"}'
+        values: '90000x80'
+      - series: 'agent_hub_github_mirror_rebuild{server="rebuilding-hub", state="none"}'
+        values: '0x80'
+      - series: 'agent_hub_github_mirror_rebuild{server="rebuilding-hub", state="replaying"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: agent-hub-mirror-projector-late
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: agent-hub-mirror-projector-late
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: late-hub }
+
+  # The reconciliation per repository (ADR-4716): one repository of late-hub is older than 120 s from minute 5 on, so
+  # the rule fires for it alone at minute 7.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_reconciled_age_seconds{server="late-hub", repository="example/late"}'
+        values: '60x19 170x60'
+      - series: 'agent_hub_github_reconciled_age_seconds{server="late-hub", repository="example/current"}'
+        values: '120x80'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: agent-hub-mirror-reconciliation-late
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: agent-hub-mirror-reconciliation-late
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: agent-platform
+              server: late-hub
+              repository: example/late
+
+  # The reports of the executors (ADR-4716): late-hub's oldest waits more than a minute from minute 5 on, so the rule
+  # fires at minute 7; prompt-hub's never waits longer than a minute.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_budget_report_age_seconds{server="late-hub"}'
+        values: '2x19 39600x60'
+      - series: 'agent_hub_github_budget_report_age_seconds{server="prompt-hub"}'
+        values: '60x80'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: agent-hub-github-reports-unfolded
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: agent-hub-github-reports-unfolded
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: late-hub }
+
+  # The mirror process (ADR-4716): it is gone from hub-host from minute 5 on, so the rule fires at minute 15; hub-alone
+  # never had one and healthy-hub has it: neither fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_mirror_duty{server="hub-host", holder="mirror"}'
+        values: '1x19 0x80'
+      - series: 'agent_hub_mirror_duty{server="hub-alone", holder="mirror"}'
+        values: '0x100'
+      - series: 'agent_hub_mirror_duty{server="healthy-hub", holder="mirror"}'
+        values: '1x100'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: agent-hub-mirror-process-gone
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: agent-hub-mirror-process-gone
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
 
   # Hub database growth (task 01a2699c): 3.456 GB a day (600 kB per 15 s) is above 2 GiB from minute 1440, the first
   # evaluation with a sample 24 h earlier, and fires an hour later; 0.576 GB a day never fires.

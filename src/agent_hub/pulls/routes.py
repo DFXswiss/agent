@@ -241,21 +241,26 @@ async def get_summary(
     repo: str | None = None,
     sort: str | None = None,
     limit: str | None = None,
+    evidence: str | None = None,
 ) -> dict[str, Any]:
-    """The query parameters pick the repositories (`read.Choice`, contracts/changes/LISTS-REPOSITORIES.md)."""
+    """The query parameters pick the repositories (`read.Choice`, contracts/changes/LISTS-REPOSITORIES.md) and how much
+    the verdict on a red branch names (`evidence`, contracts/changes/ADR-4679.md)."""
     choice = read.Choice(
         show=_choice("show", show, read.SHOWS),
         repo=_repo(repo),
         sort=_choice("sort", sort, read.SORTS),
         limit=_limit(limit, read.ROWS_MAX),
+        evidence=_choice("evidence", evidence, read.EVIDENCE) is not None,
     )
-    decides = context.config.features.enabled(features.RECORDS_DECIDE)
+    decides, now = context.config.features.enabled(features.RECORDS_DECIDE), context.clock()
     return await _read(
         context,
         principal,
         org,
         "summary",
-        lambda connection, org_id, user: read.summary(connection, org_id, user, records=decides, choice=choice),
+        lambda connection, org_id, user: read.summary(
+            connection, org_id, user, now=now, records=decides, choice=choice
+        ),
     )
 
 
@@ -299,14 +304,14 @@ async def get_pulls(
     rows, counted = _limit(limit, read.ROWS_MAX), _choice("total", total, ("true",)) is not None
     if counted and rows is None:
         raise _invalid("total")  # a count goes only with a short page (`read.ROWS_MAX`)
-    decides = context.config.features.enabled(features.RECORDS_DECIDE)
+    decides, now = context.config.features.enabled(features.RECORDS_DECIDE), context.clock()
     return await _read(
         context,
         principal,
         org,
         "pulls",
         lambda connection, org_id, user: read.pulls(
-            connection, org_id, user, found, records=decides, limit=rows or read.PULLS_MAX, total=counted
+            connection, org_id, user, found, now=now, records=decides, limit=rows or read.PULLS_MAX, total=counted
         ),
         one_state=counted,  # the page and its total from one snapshot
     )
@@ -565,7 +570,8 @@ async def get_states(
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         admin = rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
-        return states.states(connection, org_id, user, after=start, records=decides, names=admin)
+        now = context.clock()
+        return states.states(connection, org_id, user, after=start, records=decides, now=now, names=admin)
 
     return await _read(context, principal, org, "states", work, one_state=True)
 
@@ -693,9 +699,11 @@ async def get_pull(
     decides = switches.enabled(features.RECORDS_DECIDE)
     mirrored = ci.enabled_in(switches)
 
+    now = context.clock()
+
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         found = read.pull(
-            connection, org_id, user, full_name, wanted, decision=decision, records=decides, blockers=first
+            connection, org_id, user, full_name, wanted, now=now, decision=decision, records=decides, blockers=first
         )
         if mirrored:
             # at exactly the head this read returned (ADR-3794 point 4); None while the mirror cannot say it

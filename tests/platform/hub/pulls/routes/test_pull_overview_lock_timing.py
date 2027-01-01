@@ -756,6 +756,57 @@ def test_a_first_save_beside_a_pass_that_rolls_back_gives_the_page_its_setting_w
     assert (_counted(desk, org) or [])[: len(EIGHT)] == EIGHT
 
 
+STORED_SIZE = 3
+"""A size of the setting's row that differs from the number of its names (`EIGHT`): a read that counts the names would
+answer 8, one that reads the stored figure answers this. The trigger `core_pull_overview_size` stores the size with the
+names (migration `20261231082400_pull_overview_size`)."""
+
+
+def _stored_size(database: HubDatabase, org: UUID) -> int | None:
+    with psycopg.connect(database.writer_url, autocommit=True) as connection:
+        row = connection.execute("SELECT size FROM hub.core_pull_overview WHERE org_id = %s", (org,)).fetchone()
+    return None if row is None else int(row[0])
+
+
+def test_without_a_counted_row_the_reads_answer_the_stored_size_of_the_setting_and_count_nothing(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #4672 (KONZEPT E-101): without the organization's row of `hub.core_pull_counted` - the first save
+    left it out beside a brief lock of the table (`shown.first`) - the reads answer the stored setting with nothing
+    counted (`shown.counted`), and its size and `uncounted` are the figure the setting's row stores, never the number of
+    its names at the request. The save stored the size of its eight names; the test then stores `STORED_SIZE` with the
+    trigger switched off, and the counts, also the preview with `limit`, answer that figure beside the eight names.
+    Any later write of the setting stores the size of its names again."""
+    org = _no_setting_yet(desk, "insert")
+    browser = desk.scene.admin.browser
+    with psycopg.connect(migrated_db.writer_url) as locker:
+        locker.execute("LOCK TABLE hub.core_pull_counted IN SHARE ROW EXCLUSIVE MODE")
+        save = browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT})
+        locker.rollback()  # the lock ends without a write
+    assert save.status_code == 200, save.text
+    assert _counted(desk, org) is None  # the reads answer the fallback
+    assert _stored_size(migrated_db, org) == len(EIGHT)  # the save stored the size with the names
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.core_pull_overview DISABLE TRIGGER core_pull_overview_size")
+        try:
+            admin.execute("UPDATE hub.core_pull_overview SET size = %s WHERE org_id = %s", (STORED_SIZE, org))
+        finally:
+            admin.execute("ALTER TABLE hub.core_pull_overview ENABLE ALWAYS TRIGGER core_pull_overview_size")
+    assert _stored_size(migrated_db, org) == STORED_SIZE
+    counts = browser.get(f"/v1/orgs/{org}/pulls/open-counts")
+    preview = browser.get(f"/v1/orgs/{org}/pulls/open-counts?limit=2")
+    assert counts.status_code == 200, counts.text
+    assert preview.status_code == 200, preview.text
+    answer = counts.json()
+    assert answer["repos"] == [{"repo": name, "open": None} for name in EIGHT]
+    assert (answer["total"], answer["uncounted"], answer["figures"]) == (None, STORED_SIZE, None)
+    first = preview.json()
+    assert first["repos"] == [{"repo": name, "open": None} for name in EIGHT[:2]]
+    assert (first["repos_total"], first["uncounted"]) == (STORED_SIZE, STORED_SIZE)
+    assert browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": NINE}).status_code == 200
+    assert _stored_size(migrated_db, org) == len(NINE)  # the trigger stores the size with every write of the names
+
+
 @pytest.mark.timing
 @pytest.mark.parametrize("kind", ["insert", "update"])
 def test_the_first_save_beside_a_pass_that_holds_the_counted_row_is_answered_within_100_ms(

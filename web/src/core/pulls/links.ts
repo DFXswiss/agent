@@ -50,8 +50,7 @@
 //   hub) the list is as before.
 // - Every row of a list may carry `obligation` (ADR-1153, `pr_link_obligation`): what the merge of the link left open,
 //   as the hub decided it; a malformed one refuses the row. A merged link is no open link, so the workgroup's open list
-//   never holds one: the links whose obligation is open are their own list (`state=obligation`, `obligationsKey`),
-//   which the sub-page "Merged, reviews or fixes pending" reads (`ui/screens/pulls/PullsObligationsScreen.tsx`).
+//   never holds one: the links whose obligation is open are their own list (`state=obligation`, `loadQuery`), which the sub-page "Merged, reviews or fixes pending" reads (`ui/screens/pulls/PullsObligationsScreen.tsx`).
 // - `loadQuery`: while the hub has the feature `pulls_one_page` on (contracts/changes/PULLS-ONE-PAGE.md) the one page
 //   "Pull Requests" and its list pages read lists the hub orders, filters and counts, each under its own query
 //   (`core/pulls/queries.ts`); those on the screen are read anew, as many pages as they hold, after a link, an unlink
@@ -59,10 +58,12 @@
 // - A row carries what the hub holds of its pull request (`state` with `state_reason`) and when GitHub opened it
 //   (`opened_at`; `opened_known` says whether that is GitHub's time), and the figures count the links of an unknown
 //   state apart (contracts/changes/PULLS-LINK-STATES.md). Where the hub stores no figure with exactly the filters of the
-//   list the answer has no `total`.
+//   list the answer has no `total`. An open pull request whose branch is in a fork carries `fork: true`
+//   (contracts/changes/PR-LINK-FORK.md): the hub starts none of its checks, which its row says.
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
+import { NEWEST, OLDEST, readViewed } from '../lists/view';
 import { epochKey, WG } from '../log/state';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -75,7 +76,6 @@ import {
   listLoading,
   type ListFigures,
   listPage,
-  obligationsKey,
   type PullLink,
   removeLink,
   setLinkAssignee,
@@ -153,6 +153,8 @@ interface LinkRow {
   readonly opened_at?: string | null;
   /** `opened_at` is GitHub's time, not the one of the link. */
   readonly opened_known?: boolean;
+  /** The branch of the open pull request is in a fork (PR-LINK-FORK); absent for every other link. */
+  readonly fork?: true;
 }
 
 /** The reasons each state may carry (`state_reason`). */
@@ -223,7 +225,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     parseObligation(value.obligation) !== undefined &&
     isStateField(value.state, value.state_reason) &&
     (value.opened_at === undefined || value.opened_at === null || typeof value.opened_at === 'string') &&
-    (value.opened_known === undefined || typeof value.opened_known === 'boolean')
+    (value.opened_known === undefined || typeof value.opened_known === 'boolean') &&
+    (value.fork === undefined || value.fork === true)
   );
 }
 
@@ -324,6 +327,7 @@ export async function openLink(
     ...(row.state !== undefined && { state: row.state, stateReason: row.state_reason ?? null }),
     ...(row.opened_at !== undefined && { openedAt: row.opened_at }),
     ...(row.opened_known !== undefined && { openedKnown: row.opened_known }),
+    ...(row.fork === true && { fork: true as const }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };
@@ -351,12 +355,11 @@ export async function openLink(
 
 /** The query of a list page: a task's own links (all of them), or the workgroup's open links (`state=open`,
  *  PR-LIST-OPEN: the hub lists only those it keeps as open, the counted link of each pull request (PR-LINK-SAME), so
- *  the view reads one page instead of every link the workgroup ever had), or with `obligations` the workgroup's links whose merge obligation is open
- *  (`state=obligation`, ADR-1153: merged, review or fix pending). */
-function listQuery(task: string | null, cursor: string | null, limit: number, obligations = false): string {
+ *  the view reads one page instead of every link the workgroup ever had). */
+function listQuery(task: string | null, cursor: string | null, limit: number): string {
   const params = new URLSearchParams();
   if (task !== null) params.set('task', task);
-  else params.set('state', obligations ? 'obligation' : 'open');
+  else params.set('state', 'open');
   if (cursor !== null) params.set('cursor', cursor);
   params.set('limit', String(limit));
   return params.toString();
@@ -379,9 +382,8 @@ async function readPage(
   task: string | null,
   cursor: string | null,
   limit: number,
-  obligations = false,
 ): Promise<Page> {
-  return readLinks(context, org, wg, listQuery(task, cursor, limit, obligations), task);
+  return readLinks(context, org, wg, listQuery(task, cursor, limit), task);
 }
 
 /** One page of links as the hub answers the query string `query` (of one task with `task`). */
@@ -441,11 +443,10 @@ function beginRead(store: Store, key: string): () => boolean {
 }
 
 /**
- * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`; with `obligations`
- * the workgroup's links whose merge obligation is open, under `obligationsKey`); a list that is loading or has no
- * further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
+ * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`); a list that is loading
+ * or has no further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
  * comment). With `again` as many pages are read as the list holds and shown at once, so a reader further down keeps the
- * place (`core/pulls/queries.ts` `watchList`).
+ * place (`core/pulls/queries.ts` `watchQuery`).
  */
 export async function loadLinks(
   context: TasksContext,
@@ -455,13 +456,11 @@ export async function loadLinks(
   more = false,
   options: {
     readonly autoFix?: boolean;
-    readonly obligations?: boolean;
     readonly again?: boolean;
   } = {},
 ): Promise<void> {
   const { store } = context;
-  const obligations = options.obligations === true;
-  const key = obligations ? obligationsKey(wg) : listKey(wg, task);
+  const key = listKey(wg, task);
   const known = store.getState().pulls.lists[key];
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
@@ -469,8 +468,7 @@ export async function loadLinks(
   // an answer after a sign-out, or of a read a newer read of the list overtook, writes nothing
   const current = () => store.generation === generation && newest();
   const pages = options.again === true && known !== undefined ? Math.ceil(known.ids.length / LIST_LIMIT) : 1;
-  const read = (cursor: string | null) =>
-    readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
+  const read = (cursor: string | null) => readPage(context, org, wg, task, cursor, LIST_LIMIT);
   listLoading(store, key);
   let page: Page;
   try {
@@ -492,10 +490,31 @@ export async function loadLinks(
  *  without being asked for by a person (`fresh`): a failure shown before stays until the answer. */
 export type QueryRead = 'first' | 'next' | 'again' | 'fresh';
 
+/** One page of links in the order `sort` of `params`; a hub that does not know orders of this list is asked once more
+ *  without one, and `viewed` says so (`core/lists/view.ts` `readViewed`). */
+async function readOrdered(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  params: URLSearchParams,
+  cursor: string | null,
+): Promise<Page> {
+  const { sort, task, ...rest } = Object.fromEntries(params);
+  const kind = task === undefined ? (rest.state ?? '') : 'task';
+  const view = { sort: sort === OLDEST ? OLDEST : NEWEST, text: '', filters: {} } as const;
+  const { viewed, ...page } = await readViewed(context.client, `${wg} links of ${kind}`, view, cursor, (asked) => {
+    const plain = new URLSearchParams(params);
+    if (asked === null) plain.delete('sort');
+    return readLinks(context, org, wg, plain.toString(), task ?? null);
+  });
+  return { ...page, figures: { ...page.figures, viewed: viewed === true } };
+}
+
 /** A read of the list of `wg` the hub answers for `search` (`core/pulls/queries.ts` `linkSearch`), under `queryKey`:
  *  the rows, the total and the figures as the hub sent them. A list that is loading or has no further page is not read
  *  on, and only the newest read of a list writes it. `again` shows its pages at once, so a reader further down keeps the
- *  place. With `rows` false only the figures are kept: no row and no auto-fix is read for them. */
+ *  place. With `rows` false only the figures are kept: no row and no auto-fix is read for them. `asks`: the page offers
+ *  an order only where the hub takes one (`readOrdered`). */
 export async function loadQuery(
   context: TasksContext,
   org: string,
@@ -503,6 +522,7 @@ export async function loadQuery(
   search: string,
   mode: QueryRead = 'first',
   rows = true,
+  asks = false,
 ): Promise<void> {
   const { store } = context;
   const key = queryKey(wg, search);
@@ -515,7 +535,9 @@ export async function loadQuery(
   const read = async (cursor: string | null): Promise<Page | null> => {
     const params = new URLSearchParams(search);
     if (cursor !== null) params.set('cursor', cursor);
-    const page = await readLinks(context, org, wg, params.toString(), params.get('task'));
+    const page = asks
+      ? await readOrdered(context, org, wg, params, cursor)
+      : await readLinks(context, org, wg, params.toString(), params.get('task'));
     return current() ? page : null;
   };
   const limit = Number(new URLSearchParams(search).get('limit'));

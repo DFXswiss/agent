@@ -894,8 +894,9 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     start(t);
     const card = await screen.findByTestId('home.org-card');
     // the summary of the page (C14: at most six figures): the tile of the deploy requests, always the first one, and
-    // the five task states of the organization card, directly after the head and its filter line; no situation on the
-    // page (rule E-61: the situations have their sub-page)
+    // the five task states of the organization card, directly after the head; no situation on the page (rule E-61: the
+    // situations have their sub-page). The period stands in the header (ADR-4707, `shell/page-tools.test.tsx`);
+    // rendered without the shell, as here, it stays in place
     expect(within(card).getAllByTestId(/^home\.org-card\.tile\.[a-z]+$/)).toHaveLength(5);
     const filters = screen.getByTestId('home.head').nextElementSibling!;
     expect(filters).toBe(screen.getByTestId('home.filters'));
@@ -1117,7 +1118,7 @@ describe('the two charts of the subscriptions (ADR-1189 §11)', () => {
     const [day, below] = axes();
     expect(day).toMatch(/^\d+ \d+$/);
     expect(below).toBe(day);
-    // one switch of the period on the whole page, in its filter line; the charts have none, but the one of the preview
+    // one switch of the period for the whole page (`PeriodFilter`); the charts have none, but the one of the preview
     const switches = screen.getAllByRole('radiogroup', { name: 'Time range' });
     expect(switches).toHaveLength(1);
     expect(screen.getByTestId('home.filters')).toContainElement(switches[0]!);
@@ -1290,7 +1291,7 @@ describe('the switch of the start page', () => {
       const tile = within(page).getByTestId('home.deploys');
       await waitFor(() => expect(tile).toHaveAttribute('data-count', '3'));
       expect(tile).toHaveAttribute('href', `/o/${t.org}/deploys`);
-      // the first tile of the page, directly after the filter line, and no row of a request
+      // the first tile of the page (only the period, in place without the shell, before it), and no row of a request
       expect(screen.getByTestId('home.filters').nextElementSibling).toContainElement(tile);
       expect(page.querySelector(`a[href="${link}"]`)).toBeNull();
       expect(within(page).queryByTestId('home.deploys.open')).toBeNull();

@@ -10,7 +10,8 @@
     ["merge_sha", "text"],
     ["failure", "text"],
     ["built_at", "timestamp with time zone"],
-    ["source_read_at", "timestamp with time zone"]
+    ["source_read_at", "timestamp with time zone"],
+    ["proven_at", "timestamp with time zone"]
   ],
   "primary_key": ["repo_id", "number"],
   "plaintext_allowed": [
@@ -21,7 +22,8 @@
     "columns": [
       "the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 sections 4 and 8,",
       "migration 20261214110324_core_pulls)",
-      "the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts)"
+      "the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts)",
+      "until when they prove what GitHub did not show (ADR-1661, migration 20261231132600_core_pull_facts_proven_at)"
     ],
     "primary_key": [
       "ADR-1316 P5"

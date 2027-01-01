@@ -97,6 +97,11 @@ def triage(read: Answers, head_runs: list[dict[str, Any]], **change: Any) -> dic
         ([{"title": "review 1", "message": "no Review 1 comment names the head"}], "gate"),
         ([{"title": "test failed", "message": "assert 1 == 2"}, {"title": None, "message": None}], "plain"),
         ([], "plain"),
+        # somebody, or a newer run, cancelled it: red before, `plain`, so the coordinator ordered its re-run
+        ([{"message": "The run was canceled by @dev-one."}, {"message": "The operation was canceled."}], "unread"),
+        ([{"message": "Canceling since a higher priority waiting request for 'x' exists"}], "unread"),
+        ([{"message": "The operation was canceled."}], "plain"),
+        ([{"message": "The run was canceled by @dev-one."}, {"title": "review 1", "message": "no Review 1"}], "gate"),
         ({"not": "a list"}, "unread"),
         (None, "unread"),
     ],
@@ -164,6 +169,15 @@ def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None
         # a failure of the gate's first step or of ADR-692's hold: never re-run
         ({notes(1): [{"title": "review 1", "message": "no Review 1 comment"}]}, [run_(1)], {}),
         ({notes(1): [{"title": None, "message": APP_NOT_RELEASE}]}, [run_(1)], {}),
+        # a person cancelled it, although its workflow run could be re-run
+        (
+            {
+                notes(1): [{"message": "The run was canceled by @dev-one."}],
+                RUNS: {"workflow_runs": [workflow(50, 1)]},
+            },
+            [run_(1, "cancelled")],
+            {},
+        ),
         # annotations that do not read
         ({notes(1): GitHubAppError("unavailable", 502)}, [run_(1)], {}),
         # a run without its check suite, or whose suite has no workflow run, or two, or one still going
@@ -218,6 +232,116 @@ def test_at_most_reads_annotations_per_build() -> None:
     found = triage(read, runs)
     assert len([path for path in read.reads if path.endswith("/annotations")]) == checks.READS
     assert found["rerun"] == []  # the runs beyond the bound are unread: never re-run
+
+
+LOST = "The self-hosted runner lost communication with the server. Verify the machine is running."
+SHUTDOWN = "The runner has received a shutdown signal."
+STOPPED = "The operation was canceled."
+FAILED_STEP = "Process completed with exit code 1."
+SIGNALLED = "Process completed with exit code 143."
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "messages", "outside"),
+    [
+        ("startup_failure", [], True),
+        ("failure", [LOST], True),
+        ("failure", [SHUTDOWN, SIGNALLED], True),
+        ("failure", ["The job was not acquired by Runner of type hosted even after multiple attempts"], True),
+        ("failure", ["GitHub Actions has encountered an internal error when running your job."], True),
+        ("cancelled", [SHUTDOWN, STOPPED], True),
+        ("cancelled", [STOPPED], True),
+        # a step failed by itself: a failing test, whatever happened to the runner afterwards
+        ("failure", [FAILED_STEP], False),
+        ("failure", [LOST, FAILED_STEP], False),
+        ("cancelled", [STOPPED, FAILED_STEP], False),
+        ("failure", [STOPPED], False),
+        ("failure", [SIGNALLED], False),  # a signal alone proves no runner's end
+        ("failure", ["assert 1 == 2"], False),
+        ("failure", [], False),
+        # somebody, or a newer run, cancelled it
+        ("cancelled", ["The run was canceled by @dev-one.", STOPPED], False),
+        ("cancelled", ["Canceling since a higher priority waiting request for 'x' exists", STOPPED], False),
+        ("cancelled", [], False),
+    ],
+)
+def test_only_a_proven_failure_of_the_runner_or_of_github_is_outside_the_change(
+    conclusion: str, messages: list[str], outside: bool
+) -> None:
+    assert checks.outside(conclusion, messages) is outside
+
+
+def test_the_runs_a_time_limit_and_a_runner_ended_are_named_apart() -> None:
+    limit = "The job running on runner x has exceeded the maximum execution time of 20 minutes."
+    read = Answers(
+        {
+            notes(1): [{"message": limit}, {"message": STOPPED}],
+            notes(2): [{"message": LOST}, {"message": None}, "x"],
+            notes(3): [{"message": FAILED_STEP}],
+            notes(4): {"not": "a list"},
+            notes(6): [],
+        }
+    )
+    red = [run_(1, "cancelled"), run_(2), run_(3), run_(4), run_(5), run_(6, "startup_failure")]
+    others = [run_(7, "success"), run_(8, name="agent/approval"), {**run_(9), "id": None}, run_(10, "timed_out")]
+
+    def ended(runs: list[dict[str, Any]]) -> dict[str, list[int]]:
+        return asyncio.run(checks.ended_outside(read, REPO, runs, VERDICTS))
+
+    assert ended([*red, *others]) == {"time_limit": [1], "runner": [2, 6]}
+    assert read.reads == [notes(ident) for ident in range(1, 7)]
+    assert ended([run_(3)]) == {"time_limit": []}  # the kept facts stay as they were without one
+    read.reads.clear()
+    ended([run_(ident) for ident in range(1, checks.READS + 3)])
+    assert len(read.reads) == checks.READS
+    read.answers[notes(1)] = GitHubAppError("rate_limited", 403)
+    with pytest.raises(GitHubAppError, match="rate_limited"):
+        ended(red)
+
+
+class Paged(Answers):
+    """GitHub as it pages: of a list only the first page, as long as the caller asked for."""
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        return self._found(path)[: int(params["per_page"])]
+
+
+BY_A_PERSON = {"message": "The run was canceled by @dev-one."}
+
+
+@pytest.mark.parametrize(
+    ("first", "named"),
+    [
+        (STOPPED, {"time_limit": [], "runner": [1]}),
+        ("The job has exceeded the maximum execution time of 20 minutes.", {"time_limit": [1]}),
+    ],
+)
+def test_a_run_whose_annotations_fill_the_page_is_not_started_again(first: str, named: dict[str, list[int]]) -> None:
+    """The person's cancellation stands on the second page. Red before: the run was named as ended from outside, so the
+    hub started again what a person had cancelled."""
+    page = [{"message": first}, *({"message": f"note {number}"} for number in range(1, checks.ANNOTATIONS))]
+    read = Paged({notes(1): [*page, BY_A_PERSON]})
+
+    def ended() -> dict[str, list[int]]:
+        return asyncio.run(checks.ended_outside(read, REPO, [run_(1, "cancelled")], VERDICTS))
+
+    assert ended() == {"time_limit": []}
+    read.answers[notes(1)] = page  # exactly one page: the hub cannot tell that nothing follows
+    assert ended() == {"time_limit": []}
+    read.answers[notes(1)] = page[:-1]  # all of them were read
+    assert ended() == named
+
+
+def test_a_plain_failure_whose_annotations_fill_the_page_is_not_re_run() -> None:
+    """What makes the run one that is never re-run stands on the second page. Red before: it was re-run."""
+    page = [{"message": f"note {number}"} for number in range(checks.ANNOTATIONS)]
+    read = Paged({notes(1): [*page, {"title": "review 1", "message": "no Review 1 comment names the head"}]})
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1)]}
+    assert triage(read, [run_(1)])["rerun"] == []
+    read.answers[notes(1)] = page[:-1]
+    assert triage(read, [run_(1)])["rerun"] == [[50, 1]]
+    read.answers[notes(1)] = [{"title": "ci after review 1", "message": MOVED}, *page]
+    assert triage(read, [run_(1)])["stale"] == 1  # what the page says is proven, however much follows
 
 
 @pytest.mark.parametrize("path", [notes(1), RUNS])

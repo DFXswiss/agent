@@ -60,7 +60,8 @@ def queued(checkpoints: Checkpoints, number: int, engine: Engine) -> str:
 
 
 def kept(checkpoints: Checkpoints, number: int, facts: dict[str, Any], head: str = HEAD, base: str = "develop") -> None:
-    """The hub's kept facts of pull request `number`, built at `head` against `base`."""
+    """The hub's kept facts of pull request `number`, built at `head` against `base`; it changes no rules document
+    unless `facts` say so (ADR-4767)."""
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
@@ -70,7 +71,7 @@ def kept(checkpoints: Checkpoints, number: int, facts: dict[str, Any], head: str
         desk.org,
         head,
         base,
-        Jsonb(facts),
+        Jsonb({"rules_files": "none"} | facts),
     )
 
 
@@ -553,7 +554,7 @@ def test_a_refusal_of_a_check_after_an_unclear_write_never_ends_refused(checkpoi
         raise WriterError(SCOPE_REFUSED)
 
     outside.merged_at = refused_scope  # type: ignore[method-assign]
-    later(checkpoints, DUE_AGAIN)
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, outside)
     assert state(checkpoints, scoped_out) == ("queued", executor.MERGE_UNCONFIRMED, 1)
     later(checkpoints, executor.CONFIRM_SECONDS + DUE_AGAIN)

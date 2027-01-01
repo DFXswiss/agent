@@ -202,17 +202,23 @@ async def guarded(
     fell_back: bool = False,
     classes: bool = False,
     records: bool = False,
+    rules_at: str | None = None,
 ) -> Guarded:
     """The facts `draft_hold`, `review1` and `review2` of `head` (module docstring); `fell_back`: a task of the pull
     request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
     `agent_hub.agents.review2_fallback.for_pulls`), so a Review 2 of that model counts as well; `classes`: the switch
     `finding_classes` is on, so a v2 block counts `merge_blockers` in place of `blocks_merge` (ADR-2294); `records`:
     the switch `records_decide` is on, so no review comment releases a person's draft hold and the hold keeps its time
-    for the Review 1 record of exactly the head (`draft_hold.held_since`, `Guarded.held_at`)."""
+    for the Review 1 record of exactly the head (`draft_hold.held_since`, `Guarded.held_at`); `rules_at`: the tip of the
+    base branch where the build knows it, at which the review rules bind (`guard_reviews.guard_reviews`, #4601)."""
     try:
         snap = snapshot_of(repo, pull)
     except ValueError:
         return Guarded("unavailable")
+    # each only named where it says something, so a selection of another form (a test's) is asked as before
+    named: dict[str, Any] = {"classes": True} if classes else {}
+    if rules_at is not None:
+        named["rules_at"] = rules_at
     try:
         try:
             raw = await read.items(f"/repos/{repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
@@ -231,8 +237,7 @@ async def guarded(
                 guard_user_id=NO_GUARD,
                 model=_model(repo, str(_base_ref(pull))),
                 fallback=_fallback(repo, str(_base_ref(pull))) if fell_back else None,
-                # only named while the switch is on, so a selection of another form (a test's) is asked as before
-                **({"classes": True} if classes else {}),
+                **named,
             )
     except guard_reviews.RateLimited as limited:
         raise cast(GitHubAppError, limited.__cause__) from None  # `_getter` raises it from the held read

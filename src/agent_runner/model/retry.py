@@ -18,6 +18,19 @@ idle until a person wrote again, although the instruction was not done.
     does not know is tried again - until `LIMIT_ATTEMPTS` (about `LIMIT_WAIT_S`, the longest limit of a
     subscription): the task waits for capacity instead of stopping for good. An access the hub counts as used up is
     waited for by the model pause until the end its order names (`model.fallback`);
+  * `idle` with `LOGIN_REFUSED` of a **subagent**: a renewal of a subscription revokes the former access token at once,
+    and until the gateway holds the new one, or the hub ordered another access, every request is refused with `401`.
+    Its turn is recorded the same way, so it stays its instruction's turn and the next instructions wait instead of
+    each being used up by the dead token. The hub orders whether, how often and after which waits it is continued
+    (`model_fallback.child_login` of the device state, `policy.child_login`; KONZEPT E-76, ADR-820 section 4): without
+    that field the turn is not continued, this device has no schedule of its own. Before the first device state after a
+    start the hub's order is not known: the turn is recorded `undecided` and stays open, and `run_once` schedules or
+    ends it once that state is there (`_follow_first_state`). Its continuations are counted
+    apart from those after the other errors (`login_attempts` beside `attempts`), both until the instruction's turn ends
+    normally: neither count starts again when the two kinds of error alternate. The hub also decides the access: it
+    gets the `401` as an observation (`model.orders.observed`), and a wait its order names is followed (`align`).
+    After the last wait the child fails as before. A **main session** is left to
+    `model.revocation`, which holds its prompts until its gateway holds a valid access;
   * `idle` without `stop_error` or with another one (a normal end, an error a retry cannot help) removes the row;
   * `prompt_accepted` of any other prompt than this row's continuation removes the row: a person wrote (or a
     platform continuation of its own took the turn on), so this one does not continue it.
@@ -59,7 +72,7 @@ import hashlib
 import math
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any, TypeGuard
+from typing import Any, NamedTuple, TypeGuard
 
 from psycopg import AsyncConnection
 
@@ -78,6 +91,8 @@ from agent_runner.subagents import instructions, remote
 
 RETRYABLE = frozenset({"rate_limit", "overloaded", "server_error"})
 RATE_LIMIT = "rate_limit"
+LOGIN_REFUSED = "authentication_failed"
+"""The provider refused the login of the access: a turn of a subagent is continued after it (module docstring)."""
 BACKOFF_S = (10.0, 180.0, 600.0)
 MAX_ATTEMPTS = len(BACKOFF_S)
 LIMIT_WAIT_S = 8 * 86400.0
@@ -88,7 +103,12 @@ CONTINUATION = (
     "The model provider refused the last request for a while (rate limit or overload), so your last turn ended"
     " early. Continue the interrupted work where you stopped."
 )
+LOGIN_CONTINUATION = (
+    "The model provider refused the login of the last request, so your last turn ended early. Continue the interrupted"
+    " work where you stopped."
+)
 LINE = speaker.check(speaker.PLATFORM_RETRY)
+LOGIN_LINE = speaker.check(speaker.PLATFORM_MODEL_CONTINUATION)
 CAUSE = "retry"
 """The cause of its `runner.platform_prompt` row (HOT-28)."""
 WAITING = frozenset({"idle", "suspended"})
@@ -106,14 +126,18 @@ def prompt_id(session_id: str, failed_at: datetime) -> str:
     return uuid7(int(failed_at.timestamp() * 1000), seed)
 
 
-def retryable(error: object) -> TypeGuard[str]:
-    """`error` (a `stop_error` of the guest) is one the platform continues after."""
-    return isinstance(error, str) and error in RETRYABLE
+def retryable(error: object, depth: int = 0) -> TypeGuard[str]:
+    """`observe` decides the end of a turn of a session of `depth` that ended with `error` (a `stop_error` of the
+    guest): it continues the turn or ends it. A refused login only for a subagent (module docstring)."""
+    return isinstance(error, str) and (error in RETRYABLE or (depth > 0 and error == LOGIN_REFUSED))
 
 
-def backoff(error: str, attempts: int) -> float | None:
-    """The wait before the next continuation of a turn that ended with `error` after `attempts` continuations, None
-    when the platform gives up (module docstring)."""
+def backoff(error: str, attempts: int, login: tuple[float, ...] = ()) -> float | None:
+    """The wait before the next continuation of a turn that ended with `error` after `attempts` continuations of its
+    kind, None when the platform gives up (module docstring). `login`: the hub's waits after a refused login
+    (`policy.child_login`)."""
+    if error == LOGIN_REFUSED:
+        return login[attempts] if attempts < len(login) else None
     if attempts < MAX_ATTEMPTS:
         return BACKOFF_S[attempts]
     if error == RATE_LIMIT and attempts < LIMIT_ATTEMPTS:
@@ -125,13 +149,32 @@ def _line(env: Any, text: str) -> None:
     env.log(f"runner.model {text}")
 
 
-async def _row(conn: AsyncConnection[Any], session_id: str) -> tuple[int, datetime, datetime | None] | None:
+class Failed(NamedTuple):
+    """A row of `runner.turn_retry`: the failed turn and the continuations of its session since the last normal end."""
+
+    stop_error: str
+    failed_at: datetime
+    continued_at: datetime | None
+    attempts: int
+    """Continuations after the errors of `RETRYABLE`."""
+    login_attempts: int
+    """Continuations after a refused login."""
+    undecided: bool
+    """The hub's schedule was not known when the login was refused (`_follow_first_state`)."""
+
+    def used(self, error: str) -> int:
+        """The continuations that count for a turn that ended with `error`."""
+        return self.login_attempts if error == LOGIN_REFUSED else self.attempts
+
+
+async def _row(conn: AsyncConnection[Any], session_id: str) -> Failed | None:
     cursor = await conn.execute(
-        "SELECT attempts, failed_at, continued_at FROM runner.turn_retry WHERE session_id = %s FOR UPDATE",
+        "SELECT stop_error, failed_at, continued_at, attempts, login_attempts, undecided FROM runner.turn_retry"
+        " WHERE session_id = %s FOR UPDATE",
         (session_id,),
     )
     found = await cursor.fetchone()
-    return None if found is None else (int(found[0]), found[1], found[2])
+    return None if found is None else Failed(*found)
 
 
 async def waiting(conn: AsyncConnection[Any], session_id: str) -> bool:
@@ -213,21 +256,26 @@ async def align(
     """The time of a waiting continuation follows the session's access order `seq` (module docstring): its own
     backoff time, or `until` (Unix time of the end of the wait the order names) when that is later; with `until` None
     it is back at its backoff time, so an order that waits no more continues the turn at once. Never before the
-    provider's `not_before` while the session stays on the access it was observed on; only a known, newer order
-    without a wait (the hub moved the session to another access, also in place) releases it (`_released`). A time
-    that moves is reported to the hub (`_report`)."""
+    provider's `not_before` while the session's order is the one it was observed under; a newer order releases it
+    (`_released`): the hub decided after the refusal, so its access or its own wait `until` holds instead. A refusal
+    whose order was not known is bound to the first order seen here, so the next newer one releases it. A time that
+    moves is reported to the hub (`_report`)."""
     cursor = await conn.execute(
-        "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq FROM runner.turn_retry"
-        " WHERE session_id = %s AND continued_at IS NULL FOR UPDATE",
-        (session_id,),
+        "SELECT stop_error, CASE WHEN stop_error = %s THEN login_attempts ELSE attempts END, failed_at, not_before,"
+        " due_at, not_before_seq FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL"
+        " AND NOT undecided FOR UPDATE",
+        (LOGIN_REFUSED, session_id),
     )
     found = await cursor.fetchone()
     if found is None:
         return
-    delay = backoff(found[0], int(found[1]))
-    assert delay is not None  # a waiting row was recorded with a backoff (`observe`)
+    delay = backoff(found[0], int(found[1]), policy.child_login(env.desired))
+    if delay is None:
+        return  # the hub orders no such wait any more: the time it ordered when the turn failed stays
     not_before = found[3]
-    if not_before is not None and _released(found[5], seq, until):
+    if not_before is not None and found[5] is None and seq is not None:
+        await conn.execute("UPDATE runner.turn_retry SET not_before_seq = %s WHERE session_id = %s", (seq, session_id))
+    if not_before is not None and _released(found[5], seq):
         not_before = None
         await conn.execute(
             "UPDATE runner.turn_retry SET not_before = NULL, not_before_seq = NULL WHERE session_id = %s",
@@ -243,13 +291,12 @@ async def align(
     await _report(env, conn, session_id, due)
 
 
-def _released(observed_seq: int | None, seq: int | None, until: float | None) -> bool:
-    """The provider's time no longer holds: the session's order is newer than the order the refusal came under and
-    names no wait (the hub put the session on an access it counts as usable). Only a known, newer order releases it:
-    the same order, an older one (the desired state's entry may lag behind the order a start was given), an order
-    that waits, and a refusal whose order is not known (`observed_seq` None) keep it - a wait that cannot be bound to
-    an access is never given up for the access the session may still be on."""
-    return observed_seq is not None and seq is not None and until is None and seq > observed_seq
+def _released(observed_seq: int | None, seq: int | None) -> bool:
+    """The provider's time no longer holds: the session's order is newer than the order the refusal came under. The
+    same order, an older one (the desired state's entry may lag behind the order a start was given) and a refusal
+    whose order is not known yet (`observed_seq` None; `align` binds it to the order it sees) keep it: the session may
+    still be on the access that refused it."""
+    return observed_seq is not None and seq is not None and seq > observed_seq
 
 
 def _due(failed_at: datetime, delay: float, not_before: datetime | None) -> datetime:
@@ -267,43 +314,57 @@ async def _drop(env: Any, conn: AsyncConnection[Any], session_id: str) -> None:
         await _report(env, conn, session_id, None)
 
 
+async def _give_up(env: Any, conn: AsyncConnection[Any], session: LocalSession, error: str, attempts: int) -> None:
+    """No (further) continuation: the row goes, and a subagent's instruction ends its turn (module docstring)."""
+    await _drop(env, conn, session.id)
+    if session.depth > 0:
+        ended = await instructions.turn_ended(conn, session.id, datetime.fromtimestamp(env.wall(), UTC))
+        await remote.mark_ended(env, conn, session, ended)
+    if error == LOGIN_REFUSED and not policy.child_login(env.desired):
+        _line(env, f"decision_missing field=model_fallback.child_login session_id={session.id}")
+    else:
+        _line(env, f"retry_exhausted session_id={session.id} stop_error={error} attempts={attempts}")
+
+
 async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSession, body: Mapping[str, Any]) -> None:
     """The `session.state` observer (module docstring)."""
     env = journal.env
     state = body.get("state")
     if state == "prompt_accepted":
         found = await _row(conn, session.id)
-        if found is not None and body.get("prompt_id") != prompt_id(session.id, found[1]):
+        if found is not None and body.get("prompt_id") != prompt_id(session.id, found.failed_at):
             await _drop(env, conn, session.id)
         return
     if state != "idle":
         return
     provider = _provider_waits(env).pop(session.id, None)  # the turn ended: its provider's time ends with it
     error = body.get("stop_error")
-    if not retryable(error):
+    if not retryable(error, session.depth):
         await _drop(env, conn, session.id)
         return
     found = await _row(conn, session.id)
-    attempts = 0 if found is None else found[0]
-    delay = backoff(error, attempts)
+    attempts = 0 if found is None else found.used(error)
+    undecided = error == LOGIN_REFUSED and env.desired is None
+    delay = 0.0 if undecided else backoff(error, attempts, policy.child_login(env.desired))
     if delay is None:
-        await _drop(env, conn, session.id)
-        if session.depth > 0:
-            ended = await instructions.turn_ended(conn, session.id, datetime.fromtimestamp(env.wall(), UTC))
-            await remote.mark_ended(env, conn, session, ended)
-        _line(env, f"retry_exhausted session_id={session.id} stop_error={error} attempts={attempts}")
+        await _give_up(env, conn, session, error, attempts)
         return
     now = datetime.fromtimestamp(env.wall(), UTC)
     not_before = None if provider is None else datetime.fromtimestamp(provider[0], UTC)
     observed_seq = None if provider is None else provider[1]
-    due = _due(now, delay, not_before)
+    due = now if undecided else _due(now, delay, not_before)  # undecided: `run_once` looks at it at once
+    # the counts of a row that is there stay as they are (`_continue` raises them)
     await conn.execute(
-        "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at, not_before,"
-        " not_before_seq) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET"
+        "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at, not_before, not_before_seq,"
+        " undecided) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET"
         " stop_error = EXCLUDED.stop_error, failed_at = EXCLUDED.failed_at, due_at = EXCLUDED.due_at,"
-        " not_before = EXCLUDED.not_before, not_before_seq = EXCLUDED.not_before_seq, continued_at = NULL",
-        (session.id, error, now, attempts, due, not_before, observed_seq),
+        " not_before = EXCLUDED.not_before, not_before_seq = EXCLUDED.not_before_seq, continued_at = NULL,"
+        " undecided = EXCLUDED.undecided",
+        (session.id, error, now, due, not_before, observed_seq, undecided),
     )
+    if undecided:
+        _line(env, f"retry_undecided session_id={session.id} stop_error={error}")
+        return
     await _report(env, conn, session.id, due)
     _line(
         env,
@@ -326,25 +387,58 @@ async def run_once(deliverer: Any) -> None:
     now = datetime.fromtimestamp(env.wall(), UTC)
     async with env.transaction() as conn:
         cursor = await conn.execute(
-            "SELECT session_id::text FROM runner.turn_retry WHERE continued_at IS NULL AND due_at <= %s"
+            "SELECT session_id::text, undecided FROM runner.turn_retry WHERE continued_at IS NULL AND due_at <= %s"
             " ORDER BY due_at, session_id",
             (now,),
         )
-        due = [row[0] for row in await cursor.fetchall()]
-    for session_id in due:
+        due = [(row[0], row[1]) for row in await cursor.fetchall()]
+    for session_id, undecided in due:
         async with deliverer.lock(session_id):
-            await _continue(deliverer, session_id)
+            if not undecided:
+                await _continue(deliverer, session_id)
+            elif env.desired is not None:
+                await _follow_first_state(env, session_id)
 
 
-async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None:
-    """The row's attempts and failure time when its session takes the continuation now (module docstring); None when
-    the row was dropped or stays due."""
+async def _follow_first_state(env: SessionEnv, session_id: str) -> None:
+    """The first device state is there: the turn a refused login ended before it is scheduled as the hub orders, or
+    ended (module docstring). A continuation already due by then goes with the next run, after `align` put it behind
+    the wait its access order may name."""
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+        cursor = await conn.execute(
+            "SELECT failed_at, login_attempts, not_before FROM runner.turn_retry"
+            " WHERE session_id = %s AND undecided AND continued_at IS NULL FOR UPDATE",
+            (session_id,),
+        )
+        found = await cursor.fetchone()
+        if found is None:
+            return  # decided, dropped or handed over since this run listed it
+        if session is None or session.state not in WAITING or await _person_waits(conn, session_id):
+            await _drop(env, conn, session_id)
+            return
+        delay = backoff(LOGIN_REFUSED, found[1], policy.child_login(env.desired))
+        if delay is None:
+            await _give_up(env, conn, session, LOGIN_REFUSED, found[1])
+            return
+        due = _due(found[0], delay, found[2])
+        await conn.execute(
+            "UPDATE runner.turn_retry SET due_at = %s, undecided = false WHERE session_id = %s", (due, session_id)
+        )
+        await _report(env, conn, session_id, due)
+    _line(env, f"retry_scheduled session_id={session_id} stop_error={LOGIN_REFUSED} attempt={found[1] + 1}")
+
+
+async def _ready(deliverer: Any, session_id: str) -> Failed | None:
+    """The row when its session takes the continuation now (module docstring); None when it was dropped or stays
+    due."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
         found = await _row(conn, session_id)
-        if found is None or found[2] is not None:
-            # handed over meanwhile (this run listed it before another continuation took the turn on, `handed_over`)
+        if found is None or found.continued_at is not None or found.undecided:
+            # changed since this run listed it: another continuation took the turn on (`handed_over`), or a login was
+            # refused before the first device state, which the next run follows (`_follow_first_state`)
             return None
         person = await _person_waits(conn, session_id)
         if session is not None and session.depth == 0 and session.state == "resuming" and not person:
@@ -361,7 +455,7 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None
         session.depth > 0 or await deliverer.resumer.wake(session, reason=PLATFORM_WAKE, waits_for_room=True) != RESUMED
     ):
         return None
-    return found[0], found[1]
+    return found
 
 
 async def _continue(deliverer: Any, session_id: str) -> None:
@@ -374,22 +468,29 @@ async def _continue(deliverer: Any, session_id: str) -> None:
     row = None if current is None else await vm_running(env, current)
     if row is None:
         return
-    attempts, failed_at = found
-    continued = prompt_id(session_id, failed_at)
+    login = found.stop_error == LOGIN_REFUSED
+    text, line = (LOGIN_CONTINUATION, LOGIN_LINE) if login else (CONTINUATION, LINE)
+    continued = prompt_id(session_id, found.failed_at)
     async with env.transaction() as conn:
         actor = await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=continued, cause=CAUSE)
     try:
         async with await env.client(row) as guest:
             await speaker.register(
-                env, guest, vm_id=row.id, session_id=session_id, prompt_id=continued, text=CONTINUATION, line=LINE
+                env, guest, vm_id=row.id, session_id=session_id, prompt_id=continued, text=text, line=line
             )
     except (GuestError, RunnerError) as exc:
         _line(env, f"retry_failed session_id={session_id} code={exc.code}")
         return
     async with env.transaction() as conn:
         await conn.execute(
-            "UPDATE runner.turn_retry SET attempts = %s, continued_at = %s WHERE session_id = %s",
-            (attempts + 1, datetime.fromtimestamp(env.wall(), UTC), session_id),
+            "UPDATE runner.turn_retry SET attempts = %s, login_attempts = %s, continued_at = %s WHERE session_id = %s",
+            (
+                found.attempts + (not login),
+                found.login_attempts + login,
+                datetime.fromtimestamp(env.wall(), UTC),
+                session_id,
+            ),
         )
         await _report(env, conn, session_id, None)
-    _line(env, f"retry_continued session_id={session_id} attempt={attempts + 1} actor={'yes' if actor else 'none'}")
+    attempt = found.used(found.stop_error) + 1
+    _line(env, f"retry_continued session_id={session_id} attempt={attempt} actor={'yes' if actor else 'none'}")

@@ -25,6 +25,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.pulls import linked as linked_pulls
 from agent_hub.pulls.linked import from_delivery
+from agent_hub.stream import publish
 from tests.platform.hub.commit_waits import watched_pool
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import (
@@ -41,6 +42,7 @@ from tests.platform.hub.contexts.support import (
     tied,
 )
 from tests.platform.hub.contexts.test_pr_stale_people import linked, path, put_person
+from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
 from tests.platform.hub.pulls.routes.support import Seed
 
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
@@ -94,6 +96,7 @@ EARLIER, LATER = NOW - timedelta(minutes=5), NOW + timedelta(minutes=5)
 def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """No link another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "MARKED", linkstates.Asked())
 
 
 def shown(*links: Fact) -> tuple[str, str | None]:
@@ -173,6 +176,12 @@ def shown(*links: Fact) -> tuple[str, str | None]:
         (replace(FACT, outcome="closed", outcome_seen_at=NOW, watch="merged", watch_at=EARLIER), ("ended", "merged")),
         (replace(CORE, outcome="closed", outcome_seen_at=EARLIER, watch="merged"), ("ended", "merged")),
         (replace(NAMED, outcome="closed", outcome_seen_at=EARLIER, watch="merged"), ("ended", "merged")),
+        # the row the hub keeps outside the core repositories (ADR-4675): also one GitHub never answered is open
+        (replace(FACT, named=True, covered="open"), ("open", None)),
+        (replace(FACT, named=True, covered="merged", covered_at=NOW), ("ended", "merged")),
+        (replace(NAMED, covered="closed", covered_at=LATER), ("ended", "closed")),
+        (replace(NAMED, read="closed", covered="open", covered_at=EARLIER), ("ended", "closed")),
+        (replace(FACT, named=True, covered="open", outcome="closed", outcome_seen_at=NOW), ("ended", "closed")),
     ],
 )
 def test_the_state_of_a_link_and_its_reason(fact: Fact, expected: tuple[str, str | None]) -> None:
@@ -269,7 +278,190 @@ def test_only_the_counted_open_link_has_facts_of_its_watch_and_its_place_in_the_
     assert (by_tag["a"].counted, by_tag["a"].kept, by_tag["b"].kept) == (False, None, "unknown")
 
 
+def test_only_an_open_pull_request_from_a_fork_says_so() -> None:
+    """contracts/changes/PR-LINK-FORK.md: `fork` is on each open link of the pull request, and on no other row."""
+    forked = replace(CORE, fork=True, pull="R#1")
+    beside = replace(FACT, tag="b")
+
+    def says(*links: Fact) -> list[bool | None]:
+        return [json.loads(str(row.shown)).get("fork") for row in rows_of(links, {}, NOW)]
+
+    assert says(forked) == [True]
+    assert says(forked, beside) == [True, True]
+    assert says(CORE) == [None]
+    assert says(replace(forked, core="closed")) == [None]
+    assert says(replace(forked, core="merged")) == [None]
+    assert says(replace(forked, listed=False)) == [None]
+    # a link that has ended for itself, and a fork of another pull request, found by the name of a link alone
+    assert says(forked, replace(beside, outcome="closed", outcome_seen_at=LATER)) == [True, None]
+    assert says(replace(CORE, pull="R#1"), replace(NAMED, tag="b", fork=True, pull="R#2")) == [None, None]
+    # links tied to two pull requests: only the one from a fork is marked, and a link without a name shows neither
+    here = replace(CORE, tag="b", pull="R#2")
+    assert says(forked, here) == [True, None]
+    assert says(forked, here, replace(FACT, tag="c")) == [True, None, None]
+    assert says(CORE, replace(forked, tag="b", pull=None)) == [True, True]  # one pull request without a name
+
+
 # --- the job against the database ------------------------------------------------------------------------------------
+
+
+def read_as(checkpoints: Checkpoints, listed: str, *, fork: bool) -> None:
+    """The facts the hub's reader built of the pull request of the repository `listed`."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+        " built_at, source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, now(),"
+        " now() FROM hub.core_pull p WHERE p.repo_id = %s",
+        Jsonb({"fork": fork}),
+        listed,
+    )
+
+
+def test_the_list_says_that_a_pull_request_is_from_a_fork(checkpoints: Checkpoints) -> None:
+    """The facts of the hub's reader decide, only for a repository the platform coordinates; the read of one link says
+    the same as the list."""
+    task, _session = checkpoints.outbox.session()
+    links = [linked(checkpoints, task, number) for number in range(1, 5)]
+    desk = checkpoints.outbox.desk
+    for link, fork, coordinated in zip(links, (True, False, True, None), (True, True, False, True), strict=True):
+        listed, _held = tied(checkpoints, link)
+        desk.execute("UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", coordinated, listed)
+        if fork is not None:
+            read_as(checkpoints, listed, fork=fork)
+    link_pass(checkpoints)
+    rows = {row["tag"]: row for row in page(checkpoints, state="open")["items"]}
+    assert [rows[link].get("fork") for link in links] == [True, None, None, None]
+    status, one = error(checkpoints.scene.reader.browser.get(f"{path(checkpoints)}/1/{links[0]}"))
+    assert (status, one["fork"]) == (200, True)
+    # the branch is in the repository now (another pull request of it): the next pass takes the hint back
+    desk.execute("UPDATE hub.core_pull_facts SET facts = %s", Jsonb({"fork": False}))
+    link_pass(checkpoints)
+    assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [None] * 4
+
+
+def test_an_open_page_learns_once_that_a_pull_request_is_from_a_fork(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    """The pass that stores the mark first sends the link's `pr_watch` frame with `fork`; a later pass, and the pass of
+    a link without the mark, send none."""
+    task, _session = checkpoints.outbox.session()
+    forked, plain = (linked(checkpoints, task, number) for number in (1, 2))
+    repos = [tied(checkpoints, link)[0] for link in (forked, plain)]
+    link_pass(checkpoints)
+
+    def frames() -> list[dict[str, Any]]:
+        found = [dict(entry.data) for entry in published.items() if entry.frame == watch.FRAME]
+        published.clear()
+        return found
+
+    frames()
+    for listed, fork in zip(repos, (True, False), strict=True):
+        read_as(checkpoints, listed, fork=fork)
+    link_pass(checkpoints)
+    wg = str(checkpoints.scene.wg)
+    [row] = [row for row in page(checkpoints, state="open")["items"] if row["tag"] == forked]
+    assert row["fork"] is True
+    shown = {"watch": row["watch"], "untold": row["untold"]}
+    assert frames() == [{"wg_id": wg, "epoch": 1, "tag": forked, **shown, "fork": True}]
+    link_pass(checkpoints)
+    assert frames() == []
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["committed", "taken back"])
+def test_the_pass_after_a_request_that_stored_the_mark_sends_its_frame(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, kept: bool
+) -> None:
+    """A request can store the mark before the pass does (`renew`). The next pass then sends the frame, once; for a
+    mark the request took back with its transaction it sends the one of its own store."""
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    listed, _held = tied(checkpoints, link)
+    link_pass(checkpoints)
+    read_as(checkpoints, listed, fork=True)
+    published.clear()
+    wg, now = UUID(checkpoints.scene.wg), checkpoints.outbox.hub.clock()
+    with checkpoints.outbox.hub.pool.connection() as own, own.transaction(force_rollback=not kept):
+        linkstates.hold(own, wg)
+        assert linkstates.renew(own, wg, [(1, link)], now=now, online=90) == {(1, link)}
+    assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [True if kept else None]
+
+    def forks() -> list[Any]:
+        sent = [entry.data for entry in published.items() if entry.frame == watch.FRAME]
+        published.clear()
+        return [data["tag"] for data in sent if "fork" in data]
+
+    assert forks() == []
+    link_pass(checkpoints)
+    assert forks() == [link]
+    link_pass(checkpoints)
+    assert forks() == []
+
+
+def test_a_failed_pass_leaves_the_marks_of_requests_to_the_next_one(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    listed, _held = tied(checkpoints, link)
+    read_as(checkpoints, listed, fork=True)
+    link_pass(checkpoints)
+    wg = UUID(checkpoints.scene.wg)
+    linkstates.MARKED.add(wg, [(1, link)])  # as `renew` leaves it once the stored row says `fork`
+
+    def refresh(*_: Any, **_named: Any) -> Any:
+        raise psycopg.OperationalError
+
+    monkeypatch.setattr(linkstates, "refresh", refresh)
+    link_pass(checkpoints)
+    assert linkstates.MARKED.take() == {wg: [(1, link)]}
+
+
+def test_a_mark_the_pass_itself_takes_off_the_row_sends_no_frame(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    """A request left the mark to the pass, and the branch is in the repository by then: the pass stores the row
+    without it first, so no open page learns of a fork that is none any more."""
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    listed, _held = tied(checkpoints, link)
+    read_as(checkpoints, listed, fork=True)
+    link_pass(checkpoints)
+    published.clear()
+    linkstates.MARKED.add(UUID(checkpoints.scene.wg), [(1, link)])
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = %s", Jsonb({"fork": False}))
+    link_pass(checkpoints)
+    assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [None]
+    assert [entry.data for entry in published.items() if entry.frame == watch.FRAME and "fork" in entry.data] == []
+    assert linkstates.MARKED.take() == {}
+
+
+def test_a_pass_that_fails_before_its_frames_leaves_its_own_marks_to_the_next_one(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mark is stored and no later pass stores it first again: the next pass sends the frame all the same, once."""
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    listed, _held = tied(checkpoints, link)
+    link_pass(checkpoints)
+    read_as(checkpoints, listed, fork=True)
+    published.clear()
+
+    def forks() -> list[Any]:
+        sent = [entry.data for entry in published.items() if entry.frame == watch.FRAME]
+        published.clear()
+        return [data["tag"] for data in sent if "fork" in data]
+
+    def fails(*_: Any, **_named: Any) -> None:
+        raise psycopg.OperationalError
+
+    with monkeypatch.context() as broken:
+        broken.setattr(linkstates.LinkStates, "_frames", fails)
+        link_pass(checkpoints)
+    assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [True]
+    assert forks() == []
+    link_pass(checkpoints)
+    assert forks() == [link]
+    link_pass(checkpoints)
+    assert forks() == []
 
 
 def watched(checkpoints: Checkpoints, link: str, state: str) -> None:
@@ -362,6 +554,59 @@ def test_the_wrong_stored_links_of_before_are_repaired_by_the_first_pass(checkpo
     outcomes = "SELECT DISTINCT outcome FROM hub.pr_link WHERE wg_id = %s"
     assert checkpoints.outbox.desk.rows(outcomes, checkpoints.scene.wg) == [(None,)]  # no outcome is booked (ADR-1153)
     assert link_pass(checkpoints) == 0  # nothing changed since
+
+
+def test_an_open_tasks_link_outside_the_core_repositories_is_in_its_list(checkpoints: Checkpoints) -> None:
+    """`pr list --task` answered no link for an open task whose pull request lies in no core repository, although
+    `pr show` named the link: the hub reads such a pull request itself only once the task is closed (`pulls.linked`), so
+    the state was `unknown` and the list of open links lacked it. Red before ADR-4675."""
+    task, _session = checkpoints.outbox.session()
+    link, scene, desk = linked(checkpoints, task, 1), checkpoints.scene, checkpoints.outbox.desk
+    now = checkpoints.outbox.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, 'third-org/free', 165, 'device', %s)",
+        scene.wg,
+        link,
+        scene.org,
+        now,
+    )
+    seed = CoveredSeed(checkpoints.outbox.hub.pool, str(scene.org), now)
+    kept = seed.covered("third-org/free", only_created=True, state="not_installed", read_at=None, reconciled_at=None)
+    seed.covered_pull(kept, 165, platform=True, read_at=None)
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("open", None)
+    assert tags(page(checkpoints, state="open", task=task)) == [link]
+    # its merge ends the link, also once nothing else keeps the repository
+    desk.execute("UPDATE hub.covered_pull SET state = 'merged', merged_at = %s, changed_at = %s", now, now)
+    desk.execute("UPDATE hub.covered_repo SET state = 'retired'")
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("ended", "merged")
+    assert tags(page(checkpoints, state="open", task=task)) == []
+
+
+def test_an_open_row_nobody_reads_any_more_opens_no_link(checkpoints: Checkpoints) -> None:
+    """Kept from a time with an owner webhook, of a pull request the platform did not create (ADR-4675)."""
+    task, _session = checkpoints.outbox.session()
+    link, scene, desk = linked(checkpoints, task, 1), checkpoints.scene, checkpoints.outbox.desk
+    now = checkpoints.outbox.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, 'third-org/free', 165, 'device', %s)",
+        scene.wg,
+        link,
+        scene.org,
+        now,
+    )
+    seed = CoveredSeed(checkpoints.outbox.hub.pool, str(scene.org), now)
+    seed.covered_pull(seed.covered("third-org/free", only_created=True), 165)
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link)[0] == "unknown"
+    assert tags(page(checkpoints, state="open", task=task)) == []
+    # with a webhook again its row is read again
+    desk.execute("UPDATE hub.covered_repo SET only_created = false")
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("open", None)
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])
@@ -1464,11 +1709,11 @@ def test_a_workgroup_that_fails_is_filled_again_and_fails_the_start_when_it_stay
     clock, real, calls = Slept(), linkstates.refresh, list[int]()
     monkeypatch.setattr(linkstates, "time", clock)
 
-    def refresh(connection: Any, *values: Any) -> Any:
+    def refresh(connection: Any, *values: Any, **named: Any) -> Any:
         calls.append(1)
         if len(calls) <= linkstates.FILL_ROUNDS + 1:
             connection.execute("SELECT 1 / 0")
-        return real(connection, *values)
+        return real(connection, *values, **named)
 
     monkeypatch.setattr(linkstates, "refresh", refresh)
     with caplog.at_level(logging.ERROR, logger="agent_hub.contexts"):
@@ -1512,7 +1757,7 @@ def test_a_failed_workgroup_is_logged_and_the_pass_goes_on(
     link = linked(checkpoints, task, 1)
     tied(checkpoints, link)
 
-    def refresh(connection: Any, *_: Any) -> Any:
+    def refresh(connection: Any, *_: Any, **_named: Any) -> Any:
         connection.execute("SELECT 1 / 0")
 
     with monkeypatch.context() as patched, caplog.at_level(logging.ERROR, logger="agent_hub.contexts"):

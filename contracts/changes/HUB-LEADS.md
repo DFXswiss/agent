@@ -24,9 +24,9 @@ The setting is behind no feature switch.
 - The table `hub.wg_hub_leads` (`wg_id` primary key, `org_id`, `enabled`, `set_by`, `set_at`) keeps one row per workgroup; switching off keeps the row (rule E-66), and its row history keeps every change, as for `hub.auto_merge_release`.
 - The table comes with hub migration `20261228084800_wg_hub_leads`; the condition every reader puts into a statement it runs anyway is `agent_hub.coordinator.hubleads.on`.
 - Each reader reads the setting of the workgroup of the task or the pull request it decides:
-  - the coordinator's step (`agent_hub.coordinator.store.STEP_ROW`, once per decision), in the sweep (`coordinator.sweep`) and in `coordinator.jobs.step_pull`, which `agent_hub.automerge.hubfacts` calls after a build of a pull request's facts;
+  - the coordinator's step (`agent_hub.coordinator.store.STEP_ROW`, once per decision), in the sweep (`coordinator.sweep`) and in the job `coordinator.step`, which a build of a pull request's facts (`agent_hub.automerge.hubfacts`) and the end of a turn wake;
   - its enrolment (`coordinator.enrol`);
-  - the pull request flow (the second start of a light run that only its time limit ended);
+  - the pull request flow (the second start of a light run that only its time limit or a proven failure of a runner or of GitHub ended);
   - auto-fix (`coordinator.store.leading`).
 - The pull request flow and auto-fix read the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led.
 - The way `hub` of `common.json#/$defs/mode_way` stays: it names a mode the hub switched on itself, now in a workgroup whose setting is on.

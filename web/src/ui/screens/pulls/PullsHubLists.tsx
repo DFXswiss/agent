@@ -9,7 +9,7 @@
 // - `HubObligations` (`…/pulls/obligations`): the merged ones with reviews or fixes pending, of the chosen person and age,
 //   newest first or the oldest first.
 // - `HubPeople` (`…/pulls/people`): every person with open pull requests and the hub's two numbers of each, in the hub's
-//   order (the most first), the only one it has.
+//   one order, the most first.
 //
 // The hub filters, orders and counts (`core/pulls/queries.ts`). The one number of a list is the total the hub stored for
 // exactly its filters, in the introduction; where it stores none the page shows no number, and it never counts its
@@ -117,6 +117,10 @@ function Intro({
   );
 }
 
+/** Whether a list without a row is read once more: what the hub `named` of it stays while the read runs, so the page
+ *  still knows that it is empty, and a filter chosen again is said once, not a second time after its read. */
+const readAgain = ({ status }: Links['list'], named: unknown): boolean => status === 'loading' && named !== undefined;
+
 const NO_FILTERS: readonly FilterDef[] = [];
 /** The orders of the merged ones and of those of an unknown state: the hub knows no need of them. */
 const TIME_SORTS = ['newest', 'oldest'] as const satisfies readonly LinkSort[];
@@ -205,7 +209,7 @@ function LinkListPage({
       tableHead={<PullHead />}
       same={sameValue}
       text={searchText}
-      ready={!locked && (list.status === 'ready' || items.length > 0)}
+      ready={!locked && (list.status === 'ready' || items.length > 0 || readAgain(list, list.total))}
       empty={locked ? <Unlocking org={org} wg={wg} /> : <LinkState links={links} empty={empty} />}
       maxRows={MAX_ROWS}
       hasMore={hasMore}
@@ -322,6 +326,9 @@ interface PersonEntry extends StalePerson {
   readonly to: string;
 }
 
+const personOf = (entry: PersonEntry): string => entry.person;
+const personText = (entry: PersonEntry): string => entry.name;
+
 function PersonRow({ item }: RowProps<PersonEntry>) {
   const { t, locale } = useI18n();
   const { stale } = item;
@@ -394,16 +401,16 @@ export function HubPeople({ scope }: { readonly scope: PullsScope }) {
       }
       searchLabel={t('pulls.people.search')}
       searchPlaceholder={t('pulls.people.search')}
-      // the hub names no number of the persons, and its order (the most first) is the only one it has: the page offers none
+      // the hub names no number of the persons
       uncounted
       listId="pulls.people"
       items={entries}
       // the age filter stands outside the shell
       narrowedBy={age ?? ''}
-      getKey={(entry) => entry.person}
+      getKey={personOf}
       Row={PersonRow}
-      text={(entry) => entry.name}
-      ready={!locked && (list.status === 'ready' || entries.length > 0)}
+      text={personText}
+      ready={!locked && (list.status === 'ready' || entries.length > 0 || readAgain(list, list.openPeople))}
       empty={
         locked ? (
           <Unlocking org={org} wg={wg} />

@@ -1,4 +1,0 @@
-5d761750,2026-12-29T13:24:16.696Z,8.3,,GET /v1/me/pr-involvement
-5d761750,2026-12-29T13:24:12.860Z,7.8,,GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}
-5d761750,2026-12-29T13:24:30.251Z,6.5,,GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}
-5d761750,2026-12-29T13:24:20.591Z,12.1,,POST /v1/me/pr-involvement

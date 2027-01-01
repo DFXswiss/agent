@@ -919,6 +919,23 @@ def test_a_delivery_the_feed_cannot_take_stays_stored_and_is_handed_on_again(
     assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(2,)]
 
 
+@pytest.mark.parametrize("date", ["9999-12-31T23:59:59-12:00", "0001-01-01T00:00:00+14:00"])
+def test_a_commit_s_date_outside_utc_holds_no_later_delivery(watch: Watch, date: str) -> None:
+    """Whoever commits chooses the commit's date, and the time of a push is that date: one that UTC cannot name (a year
+    after 9999 or before 1) is no time, and the relay hands that push and every later delivery on. Red on the old code:
+    each pass raised `OverflowError` at that push, and nothing behind it reached the feed any more."""
+    hook = create(admin(watch), watch=watch)
+    push = gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000)
+    push["head_commit"]["timestamp"] = date
+    first = gh.deliver("push", push, secret_of(hook))
+    second = gh.deliver("push", gh.push(repo(), "refs/heads/main", SHA, OTHER_SHA, 1001), secret_of(hook))
+    post(watch, first)
+    post(watch, second)
+    assert relayed(watch) == 2
+    assert [(row[0], row[4]) for row in stored(watch)] == [(first.delivery_id, SHA), (second.delivery_id, OTHER_SHA)]
+    assert deliveries.extract("push", push).sent_at is None
+
+
 def test_a_relay_that_breaks_hands_the_delivery_on_again(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """A failure outside the savepoint (the connection, the move of the position) rolls the whole step back: the
     position stays, and the next pass hands the same delivery on once."""

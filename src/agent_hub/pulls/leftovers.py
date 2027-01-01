@@ -2,16 +2,18 @@
 such a status, green, red, pending or stopped, says nothing of the head and the stored CI (`hub.core_pull.ci`) leaves
 it out.
 
-Which status is one says the definition `.agent/ci.json` at the tip of the base branch alone, read by the rule both
-merge gates have (`agent_hub.automerge.rules.gate.required_checks_of`). The writers of the stored CI - a webhook's
-hand-off and the reader's reconciliation, both inside a database transaction - hold no definition and ask GitHub for
-none. The build of the facts reads it anyway (`agent_hub.automerge.hubfacts._heavy`) and keeps the contexts of its
-heavy checks with the facts of the head (`KEY`); this module reads them there, by the key of the facts.
+Which status is one says the definition `.agent/ci.json` at the tip of the base branch, read by the rule both merge
+gates have (`agent_hub.automerge.rules.gate.required_checks_of`); for a check that one does not define any more, the
+definition at the base GitHub records for the pull request says it (`hubfacts._heavy`, #4601). The writers
+of the stored CI - a webhook's hand-off and the reader's reconciliation, both inside a database transaction - hold no
+definition and ask GitHub for none. The build of the facts reads it anyway (`agent_hub.automerge.hubfacts._heavy`) and
+keeps the contexts of its heavy checks with the facts of the head (`KEY`); this module reads them there, by the key of
+the facts.
 
 It fails closed: without facts of exactly the head, or with facts of a build that could not read the definition or of a
 repository whose light checks the platform does not run, nothing is a leftover and every status counts. The CI of a
 listed branch (`hub.core_branch.ci`) has no base and no facts, so there every status counts as well. A light check,
-a context the definition does not name and `heavy test rows` are never one.
+a context neither definition names and `heavy test rows` are never one.
 """
 
 from __future__ import annotations
@@ -23,8 +25,8 @@ from uuid import UUID
 from agent_hub.pulls import derive
 
 KEY = "heavy_checks"
-"""The kept fact with the contexts (`agent/<name>`) of the heavy checks the base's definition names, sorted; absent when
-there are none or the definition did not read."""
+"""The kept fact with the contexts (`agent/<name>`) of the heavy checks of the base (`hubfacts._heavy`), sorted; absent
+when there are none or the definition did not read."""
 PREFIX = "agent/"
 """How the context of a check of the CI controller begins (`gate.required_checks_of`): a head without such a status has
 no leftover, so nothing is asked for it."""

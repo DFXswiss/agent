@@ -35,7 +35,7 @@ import {
   reasonValues,
   RULES,
 } from '../../../src/core/merges/model';
-import { changedPlaces, statesOf, treeOf, withParents } from '../../../src/core/merges/tree';
+import { changedPlaces, holdOf, statesOf, treeOf, withParents } from '../../../src/core/merges/tree';
 import de from '../../../src/core/i18n/lazy/merge.de.json';
 import en from '../../../src/core/i18n/lazy/merge.en.json';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -290,6 +290,7 @@ describe('the tree of the merge conditions', () => {
       withFirst({ refreshing: 'yes' }),
       treeAnswer(metPoints(), { facts_built_at: 'soon' }),
       treeAnswer(metPoints(), { facts_outdated: 1 }),
+      treeAnswer(metPoints(), { state: 'gone' }),
       withFirst({ link: { kind: 'elsewhere' } }),
       withFirst({ link: { kind: 'run' } }),
       withFirst({ link: { kind: 'run', id: 0 } }),
@@ -300,15 +301,39 @@ describe('the tree of the merge conditions', () => {
       expect(treeOf(bad, 'dfxswiss/agent', 42), JSON.stringify(bad)?.slice(0, 200)).toBeNull();
   });
 
-  it('tells whether the hub ever read the head and since when the facts shown are outdated', () => {
+  it('reads the one condition a list names, null without one, and refuses one out of form', () => {
+    const found = { code: 'blockers', values: { count: 2 } };
+    expect(holdOf({ kind: 'review1_blockers', found })).toEqual({
+      kind: 'review1_blockers',
+      found: { code: 'blockers', values: { count: '2' } },
+    });
+    expect([holdOf(null), holdOf(undefined)]).toEqual([null, null]);
+    for (const bad of [
+      'all_checks',
+      { kind: 'all_checks' },
+      { kind: 7, found },
+      { kind: 'All checks', found },
+      { kind: 'all_checks', found: { code: 7, values: {} } },
+      { kind: 'all_checks', found: { code: 'A code', values: {} } },
+      { kind: 'all_checks', found: { code: 'blockers', values: null } },
+    ])
+      expect(holdOf(bad), JSON.stringify(bad)).toBeUndefined();
+  });
+
+  it('takes over whether the hub ever read the head, the time of the facts shown and the flag that it reads them again', () => {
     const of = (changes: Record<string, unknown>) => treeOf(treeAnswer(metPoints(), changes), 'dfxswiss/agent', 42);
-    expect(of({})).toMatchObject({ read: true, outdatedSince: null });
-    expect(of({ facts_outdated: true })).toMatchObject({ read: true, outdatedSince: READ_AT });
-    expect(of({ facts_built_at: null })).toMatchObject({ read: false, outdatedSince: null });
+    expect(of({})).toMatchObject({ read: true, factsAt: READ_AT, outdated: false });
+    expect(of({ facts_outdated: true })).toMatchObject({ read: true, factsAt: READ_AT, outdated: true });
+    expect(of({ facts_built_at: null })).toMatchObject({ read: false, factsAt: null, outdated: false });
+    expect([of({}), of({ state: 'closed' }), of({ state: 'merged' })].map((tree) => tree!.ended)).toEqual([
+      false,
+      true,
+      true,
+    ]);
     // a hub from before these fields: the judged head was read
     const before = { facts_built_at: undefined, facts_outdated: undefined };
-    expect(of(before)).toMatchObject({ read: true, outdatedSince: null });
-    expect(of({ ...before, judged: false })).toMatchObject({ read: false, outdatedSince: null });
+    expect(of(before)).toMatchObject({ read: true, factsAt: null, outdated: false });
+    expect(of({ ...before, judged: false })).toMatchObject({ read: false, factsAt: null, outdated: false });
   });
 
   it('names the places of an address, and what changed between two answers', () => {
