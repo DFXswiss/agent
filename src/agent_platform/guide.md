@@ -1949,6 +1949,7 @@ A step names a file by its plain name: `--file` says which files it may read and
 
 A password never passes through you: `vault add --kind login --generate --url https://example.com` makes one and prints only its `item_id`, and `browser type --item <item_id>` types it, only on the site of that `url`.
 `--field username` types another field of the item.
+A browser takes either `evaluate` or vault items, whichever comes first; for the other one run `browser close` and `browser open`.
 
 When the page shows a check for humans, the answer has `human_check` and `human_note`.
 Never try to solve one: run `browser handover --session <session_id>`.

@@ -21,6 +21,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -93,12 +94,35 @@ PAGES: dict[str, tuple[str, bytes]] = {
 <button onclick="pw.type = 'text'">Reveal</button>
 <button onclick="document.getElementById('said').textContent = 'It is ' + pw.value">Tell</button>
 <button onclick="alert('x'.repeat(292) + pw.value)">Alert</button>
-<button onclick="pw.value = ''">Clear</button>
 <label id="empty"><b>Empty</b></label>
 <label>Note<textarea id="note"></textarea></label>
 <div contenteditable="true"><p id="inner">edit</p></div>
 <p id="said">nothing</p>
 </body></html>""",
+    ),
+    "/shows": (
+        "text/html",
+        b"""<!doctype html><html><head><title>Shows</title></head><body>
+<input id="pw" type="password"><div id="host"></div><div id="out"></div>
+<button id="open">open</button><button id="closed">closed</button><button id="field">field</button>
+<button id="upper">upper</button><button id="parts">parts</button><button id="frame">frame</button>
+<button id="option">option</button><button id="hint">hint</button>
+<script>
+const shadow = (mode) => (v) => { host.attachShadow({ mode }).innerHTML = `<p>Signed in as ${v}</p>`; };
+const shows = {
+  open: shadow('open'),
+  closed: shadow('closed'),
+  field: (v) => { host.attachShadow({ mode: 'closed' }).innerHTML = `<input value="${v}">`; },
+  upper: (v) => { out.innerHTML = `<p style="text-transform: uppercase">${v}</p>`; },
+  parts: (v) => { out.innerHTML = Array.from(v, (c) => `<span>${c}</span>`).join(' '); },
+  frame: (v) => { out.innerHTML = `<iframe srcdoc="<p>${v}</p>"></iframe>`; },
+  option: (v) => { out.innerHTML = `<select><option>${v}</option></select>`; },
+  hint: (v) => { out.innerHTML = `<input placeholder="${v}">`; },
+};
+for (const name of Object.keys(shows)) {
+  document.getElementById(name).addEventListener('click', () => shows[name](document.getElementById('pw').value));
+}
+</script></body></html>""",
     ),
     "/moment": ("text/html", b"<!doctype html><title>Just a moment...</title><p>Checking</p>"),
     "/checked": (
@@ -234,6 +258,19 @@ class Helper:
         assert set(answer) == (ANSWER_KEYS | {"image"} if picture else ANSWER_KEYS)
         return answer
 
+    def restart(self) -> None:
+        """The daemon ends, and the next call starts another one in the same state directory."""
+        pid = int((self.state / "serve.pid").read_text(encoding="utf-8"))
+        self.stop()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        raise AssertionError("the daemon still runs")
+
     def stop(self) -> None:
         pid_file = self.state / "serve.pid"
         if pid_file.is_file():
@@ -243,6 +280,16 @@ class Helper:
 
 @pytest.fixture(scope="module")
 def helper(node_env: dict[str, str]) -> Iterator[Helper]:
+    yield from a_browser(node_env)
+
+
+@pytest.fixture
+def fresh(node_env: dict[str, str]) -> Iterator[Helper]:
+    """A browser of its own: one that took a vault secret runs no expression any more, and the other way round."""
+    yield from a_browser(node_env)
+
+
+def a_browser(node_env: dict[str, str]) -> Iterator[Helper]:
     # A short socket path: macOS limits Unix socket paths to 104 bytes.
     base = Path(tempfile.mkdtemp(prefix="wb-", dir="/tmp"))
     instance = Helper(node_env, base / "state", base / "b.sock")
@@ -520,105 +567,139 @@ def unseen(answer: dict[str, Any]) -> bool:
     return "CANARY" not in json.dumps(answer) and "Pw" not in json.dumps(answer)
 
 
-def test_a_vault_secret_is_typed_twice_and_never_answered(helper: Helper, site: str) -> None:
+def test_a_vault_secret_is_typed_twice_and_never_answered(fresh: Helper, site: str) -> None:
     """ADR-5285: password and confirmation from one sealed value; no answer holds it, whatever the page does."""
-    page = helper.call("browser_navigate", url=f"{site}/signup")
+    page = fresh.call("browser_navigate", url=f"{site}/signup")
     for name in ("Password", "Repeat"):
-        typed = helper.call("browser_type", target=ref(page["snapshot"], "textbox", name), secret=sealed(helper, site))
+        typed = fresh.call("browser_type", target=ref(page["snapshot"], "textbox", name), secret=sealed(fresh, site))
         assert (typed["ok"], typed["masked"]) == (True, True), typed["error"]
         assert unseen(typed)
-        page = helper.call("browser_snapshot")
-    compared = helper.call("browser_click", target="text=Compare")
+        page = fresh.call("browser_snapshot")
+    compared = fresh.call("browser_click", target="text=Compare")
     assert f"same {len(CANARY)}" in compared["snapshot"]
-    refused = helper.call("browser_evaluate", expression="document.getElementById('pw').value")
+    refused = fresh.call("browser_evaluate", expression="document.getElementById('pw').value")
     assert refused["ok"] is False
-    assert "An open page holds a secret of the vault" in refused["error"]
+    assert "A secret of the vault was typed in this browser" in refused["error"]
     # the page shows the field as text: the answer masks it and the picture shows dots
-    revealed = helper.call("browser_click", target="text=Reveal")
+    revealed = fresh.call("browser_click", target="text=Reveal")
     assert re.search(r'textbox "Password" \[ref=e[0-9]+\] value="\u2022{4}"', revealed["snapshot"])
     assert unseen(revealed)
-    assert helper.call("browser_screenshot")["ok"] is True
+    assert fresh.call("browser_screenshot")["ok"] is True
     # the page writes it into its text: masked there, and no picture is taken
-    told = helper.call("browser_click", target="text=Tell")
+    told = fresh.call("browser_click", target="text=Tell")
     assert "It is \u2022\u2022\u2022\u2022" in told["snapshot"]
     assert unseen(told)
-    shot = helper.call("browser_screenshot")
+    shot = fresh.call("browser_screenshot")
     assert (shot["ok"], shot["file"]) == (False, None)
     assert "no screenshot is taken" in shot["error"]
     # the form carries it in its address
-    sent = helper.call("browser_click", target="text=Join")
+    sent = fresh.call("browser_click", target="text=Join")
     assert (sent["ok"], sent["title"]) == (True, "Welcome")
     assert "pw=\u2022\u2022\u2022\u2022" in sent["url"]
     assert unseen(sent)
-    read = helper.call("browser_evaluate", expression="[location.href, unescape(location.search)]")
-    assert read["ok"] is True
-    assert unseen(read)
 
 
-def test_a_vault_secret_goes_only_to_its_own_site_and_browser(helper: Helper, site: str) -> None:
-    helper.call("browser_navigate", url=f"{site}/signup")
-    other = helper.call("browser_type", target="#pw", secret=sealed(helper, "https://shop.example"))
+def test_a_vault_secret_goes_only_to_its_own_site_and_browser(fresh: Helper, site: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    other = fresh.call("browser_type", target="#pw", secret=sealed(fresh, "https://shop.example"))
     assert other["ok"] is False
     assert other["error"] == f"The field belongs to {site}, not to the vault item's https://shop.example."
-    for broken in ("AAAA", sealed(helper, "http://shop.example"), sealed(helper, site)[:-4] + "AAAA"):
-        refused = helper.call("browser_type", target="#pw", secret=broken)
+    for broken in ("AAAA", sealed(fresh, "http://shop.example"), sealed(fresh, site)[:-4] + "AAAA"):
+        refused = fresh.call("browser_type", target="#pw", secret=broken)
         assert refused["ok"] is False
         assert refused["error"].startswith("The secret was not sealed for this browser")
-    # a page that ran an expression could hand the value on: it is loaded again first
-    helper.call("browser_evaluate", expression="1")
-    scripted = helper.call("browser_type", target="#pw", secret=sealed(helper, site))
-    assert scripted["ok"] is False
-    assert "reload it" in scripted["error"]
-    helper.call("browser_navigate", history="reload")
-    sent = helper.call("browser_type", target="#pw", secret=sealed(helper, site), submit=True)
+    sent = fresh.call("browser_type", target="#pw", secret=sealed(fresh, site), submit=True)
     assert (sent["ok"], sent["title"]) == (True, "Welcome"), sent["error"]
     assert unseen(sent)
 
 
-def test_a_vault_secret_typed_through_a_label_is_guarded_in_its_field(helper: Helper, site: str) -> None:
+def test_a_vault_secret_typed_through_a_label_is_guarded_in_its_field(fresh: Helper, site: str) -> None:
     """A label stands for its field."""
     backwards = "[...document.querySelectorAll('input, textarea')].map((el) => [...el.value].reverse().join(''))"
     for target in ("text=Password", "text=Note", "#inner", "#note"):
-        helper.call("browser_navigate", url=f"{site}/signup")
-        typed = helper.call("browser_type", target=target, secret=sealed(helper, f"{site}/login?x=1"))
+        fresh.call("browser_navigate", url=f"{site}/signup")
+        typed = fresh.call("browser_type", target=target, secret=sealed(fresh, f"{site}/login?x=1"))
         assert (typed["ok"], typed["masked"]) == (True, True), typed["error"]
         assert unseen(typed)
-        assert helper.call("browser_evaluate", expression=backwards)["ok"] is False
-    helper.call("browser_navigate", url=f"{site}/signup")
+        assert fresh.call("browser_evaluate", expression=backwards)["ok"] is False
+    fresh.call("browser_navigate", url=f"{site}/signup")
     for target in ("text=Empty", "#said", "text=Compare"):
-        refused = helper.call("browser_type", target=target, secret=sealed(helper, site))
+        refused = fresh.call("browser_type", target=target, secret=sealed(fresh, site))
         assert refused["ok"] is False
         assert "no field a vault secret can be typed into" in refused["error"]
-    helper.call("browser_type", target="text=Password", secret=sealed(helper, site))
-    told = helper.call("browser_click", target="text=Alert")  # the limit of a notice cuts the value
+    fresh.call("browser_type", target="text=Password", secret=sealed(fresh, site))
+    told = fresh.call("browser_click", target="text=Alert")  # the limit of a notice cuts the value
     assert "was accepted" in told["notice"]
     assert unseen(told)
-    helper.call("browser_click", target="text=Clear")  # the page may keep what its field no longer shows
-    assert helper.call("browser_evaluate", expression="1")["ok"] is False
-    helper.call("browser_navigate", history="reload")
-    assert helper.call("browser_evaluate", expression="1")["ok"] is True
 
 
-def test_an_expression_reaches_no_page_a_vault_secret_is_typed_into(helper: Helper, site: str) -> None:
-    """After an expression no open page takes a secret until the pages are closed or loaded again alone."""
+@pytest.mark.parametrize("target", ["#user", "#pw"])
+def test_a_browser_that_took_a_vault_secret_runs_no_expression(fresh: Helper, site: str, target: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    refused = fresh.call("browser_type", target=target, secret=sealed(fresh, "https://shop.example"))
+    assert refused["ok"] is False
+    assert fresh.call("browser_navigate", url=f"{site}/signup")["ok"] is True
+    assert fresh.call("browser_type", target=target, secret=sealed(fresh, site))["ok"] is True
 
-    def typed() -> dict[str, Any]:
-        return helper.call("browser_type", target="#pw", secret=sealed(helper, site))
+    def refuses() -> bool:
+        answer = fresh.call("browser_evaluate", expression="1")
+        return answer["ok"] is False and "close the browser and open it again" in answer["error"]
 
-    helper.call("browser_navigate", url=f"{site}/signup")
-    opened = helper.call("browser_evaluate", expression="void (window.other = window.open('/signup'))")
-    assert opened["ok"] is True
-    helper.call("browser_wait", ms=500)
-    assert len(helper.call("browser_tabs", action="list")["tabs"]) == 2
-    for index in (0, 1):
-        helper.call("browser_tabs", action="select", index=index)
-        assert "close the other tabs" in typed()["error"]
-        helper.call("browser_navigate", url=f"{site}/signup")  # loading one of them again is not enough
-        assert "close the other tabs" in typed()["error"]
-    helper.call("browser_tabs", action="close", index=0)
-    assert typed()["ok"] is False
-    helper.call("browser_navigate", history="reload")
-    assert typed()["ok"] is True, "the last page, loaded again"
+    assert refuses()
+    fresh.call("browser_navigate", url=f"{site}/second")
+    assert refuses()
+    back = fresh.call("browser_navigate", history="back")
+    assert unseen(back)
+    assert refuses()
+    fresh.call("browser_tabs", action="new", url=f"{site}/second")
+    fresh.call("browser_tabs", action="close", index=0)
+    assert refuses()
+
+
+def test_a_browser_that_ran_an_expression_takes_no_vault_secret(fresh: Helper, site: str) -> None:
+    def refuses() -> bool:
+        answer = fresh.call("browser_type", target="#pw", secret=sealed(fresh, site))
+        return answer["ok"] is False and "close the browser and open it again" in answer["error"]
+
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    assert fresh.call("browser_evaluate", expression="(() => { throw new Error('boom') })()")["ok"] is False
+    assert refuses(), "an expression that fails ran as well"
+    fresh.call("browser_navigate", history="reload")
+    assert refuses()
+    fresh.call("browser_tabs", action="new", url=f"{site}/signup")
+    fresh.call("browser_tabs", action="close", index=0)
+    assert refuses()
+    fresh.restart()
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    assert refuses(), "the profile outlives the helper"
+
+
+def test_a_helper_that_starts_again_after_a_vault_secret_begins_with_an_empty_profile(fresh: Helper, site: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    kept = fresh.state / "profile" / "kept"
+    kept.touch()
+    fresh.restart()
+    fresh.call("browser_navigate", url=f"{site}/signup")
+    assert kept.exists()
+    assert fresh.call("browser_type", target="#pw", secret=sealed(fresh, site))["ok"] is True
+    fresh.restart()
+    assert fresh.call("browser_navigate", url=f"{site}/signup")["ok"] is True
+    assert not kept.exists()
+    assert fresh.call("browser_evaluate", expression="1")["ok"] is True
+
+
+@pytest.mark.parametrize("where", ["open", "closed", "field", "upper", "parts", "frame", "option", "hint"])
+def test_no_picture_shows_a_vault_secret_wherever_the_page_writes_it(fresh: Helper, site: str, where: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/shows")
+    assert fresh.call("browser_type", target="#pw", secret=sealed(fresh, site, "Canary-Value-42"))["ok"] is True
+    assert fresh.call("browser_screenshot")["ok"] is True, "the field itself is covered"
+    shown = fresh.call("browser_click", target=f"#{where}")
+    assert shown["ok"] is True, shown["error"]
+    assert "Canary" not in json.dumps(shown)
+    shot = fresh.call("browser_screenshot")
+    assert (shot["ok"], shot["file"]) == (False, None)
+    assert "no screenshot is taken" in shot["error"]
+    assert fresh.call("browser_snapshot", picture=True)["image"] is None
 
 
 def test_a_check_for_humans_is_named_until_it_is_passed(helper: Helper, site: str) -> None:

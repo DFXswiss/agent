@@ -2283,7 +2283,8 @@ search is not switched on: open a search page with url, like a person."
   `result` is the answer of §13.4 with `idle_seconds`, `closes_at` and `human_check` (`widget`, `page` or null).
 - `browser_type` takes `secret` instead of `text`: `{url, value}` sealed to the helper's key with HPKE (04-crypto.md §4.13a).
   The helper reads the origin of `url` itself, types the value only into a field of that origin (a label stands for its field), masks it in every later answer and refuses a screenshot that would show it; the record's text is `"••••"`.
-  `browser_evaluate` and a vault value are kept apart: each is refused until the pages the other one used are closed or loaded again.
+  One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.
+  A helper that starts again in the same VM after a vault value was typed begins with an empty profile.
 - The files of `browser_upload` follow the step, at most 100 MiB together; a download or a screenshot follows its answer.
   Nothing of them reaches the session's workspace.
 - An action without an open browser is `not_found`; it opens none.

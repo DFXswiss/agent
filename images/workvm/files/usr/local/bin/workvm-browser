@@ -417,6 +417,50 @@ function maskSecrets(value, forms) {
   return result;
 }
 
+// What a browser was used for, as files beside its profile: what a site keeps in the profile outlives every page and
+// this process. `expression`: `browser_evaluate` ran. `secret`: a vault secret was typed.
+function marked(name) {
+  return fs.existsSync(path.join(DIR, `used-${name}`));
+}
+
+function mark(name) {
+  fs.writeFileSync(path.join(DIR, `used-${name}`), '', { mode: 0o600 });
+}
+
+// this process knows no secret a former one typed and could not mask it: the profile goes, and the browser starts anew
+function forget() {
+  if (!marked('secret')) return;
+  for (const name of ['profile', 'used-secret', 'used-expression']) fs.rmSync(path.join(DIR, name), { recursive: true, force: true });
+}
+
+// a text as it is compared with a picture: without spaces and breaks, and in one case
+function asShown(value) {
+  return value.replace(/[\s\u00ad\u200b]+/g, '').toUpperCase();
+}
+
+// the text a picture of a page shows, from `DOMSnapshot.captureSnapshot` with the style `-webkit-text-security`: what
+// is laid out, in shadow roots too (a covered text stands as dots), and the fields that are not covered
+function shownText({ documents, strings }) {
+  const at = (index) => strings[index] || '';
+  const texts = [];
+  for (const { nodes, layout } of documents) {
+    texts.push(asShown(layout.text.map(at).join('')));
+    const values = new Map();
+    for (const { index, value } of [nodes.inputValue, nodes.textValue]) index.forEach((node, i) => values.set(node, at(value[i])));
+    layout.nodeIndex.forEach((node, i) => {
+      if (values.has(node) && at(layout.styles[i][0]) === 'none') texts.push(asShown(values.get(node)));
+    });
+    nodes.nodeName.forEach((name, node) => {
+      if (at(name) === '#text' && at(nodes.nodeName[nodes.parentIndex[node]]) === 'OPTION') texts.push(asShown(at(nodes.nodeValue[node])));
+      const attributes = nodes.attributes[node] || [];
+      for (let i = 0; i < attributes.length; i += 2) {
+        if (['placeholder', 'alt', 'label'].includes(at(attributes[i]))) texts.push(asShown(at(attributes[i + 1])));
+      }
+    });
+  }
+  return texts.join('\n');
+}
+
 // ---- a check for humans (runs inside the page; the rules of `agent_runner.login.pages.CLASSIFY`) ------------------
 
 function findHumanCheck() {
@@ -480,20 +524,12 @@ class Browser {
     this.queue = Promise.resolve();
     this.pair = newKeyPair();
     this.secrets = []; // the forms of every vault secret typed so far, in this process only
-    this.told = new Set(); // pages whose document took a vault secret
-    this.scripted = new Set(); // pages an expression of `browser_evaluate` used (`taint`)
     for (const page of context.pages()) this.adopt(page, false);
     context.on('page', (page) => this.adopt(page, this.internal === 0));
   }
 
   adopt(page, activate) {
     page.on('dialog', (dialog) => this.answerDialog(dialog));
-    if (this.open(this.scripted)) this.scripted.add(page);
-    page.on('domcontentloaded', () => {
-      this.told.delete(page);
-      // a new document is free of an expression only when no other page can have carried it over
-      if (!this.open(this.scripted, page)) this.scripted.delete(page);
-    });
     page.on('download', (download) => {
       if (!page.__wbExpectDownload) {
         this.note(`A download started (${download.suggestedFilename()}); use browser_download to keep a file.`);
@@ -534,30 +570,23 @@ class Browser {
     return answer;
   }
 
-  // whether a page of `marked` other than `except` is still open
-  open(marked, except) {
-    for (const page of marked) if (page.isClosed()) marked.delete(page);
-    return Array.from(marked).some((page) => page !== except);
-  }
-
-  // the document of the page is complete, so the event that ends the marks of a former one is over
-  async complete(page) {
-    await page.waitForLoadState('domcontentloaded', { timeout: ACTION_MS });
-  }
-
-  // whether the page shows a vault secret as readable text: in its text or in a field that is not covered
+  // whether a picture of the page would show a vault secret, or cannot be checked for one
   async showsSecret(page) {
     if (!this.secrets.length) return false;
+    const forms = this.secrets.map(asShown).filter(Boolean);
     for (const frame of page.frames()) {
-      const seen = await frame
-        .evaluate(() => {
-          const fields = Array.from(document.querySelectorAll('input, textarea')).filter(
-            (el) => el.type !== 'password' && el.type !== 'hidden' && getComputedStyle(el).webkitTextSecurity === 'none',
-          );
-          return [document.body ? document.body.innerText : '', ...fields.map((el) => el.value)].join('\n');
-        })
-        .catch(() => '');
-      if (this.secrets.some((form) => seen.includes(form))) return true;
+      let session = null;
+      try {
+        session = await this.context.newCDPSession(frame === page.mainFrame() ? page : frame);
+        const seen = shownText(await session.send('DOMSnapshot.captureSnapshot', { computedStyles: ['-webkit-text-security'] }));
+        if (forms.some((form) => seen.includes(form))) return true;
+      } catch (error) {
+        // a frame without a session of its own is part of its parent's picture, which was read
+        const read = frame !== page.mainFrame() && (frame.isDetached() || String(error).includes('separate CDP session'));
+        if (!read) return true;
+      } finally {
+        if (session) session.detach().catch(() => {});
+      }
     }
     return false;
   }
@@ -579,15 +608,15 @@ class Browser {
   async typeSecret(args, answer) {
     answer.masked = true;
     const secret = openSecret(this.pair, args.secret);
-    const page = await this.page();
-    if (this.open(this.scripted)) {
-      throw new Error(
-        'browser_evaluate ran in an open page and could read the secret: close the other tabs, then load this page again ' +
-          'or reload it (browser_navigate), before a vault secret is typed.',
-      );
-    }
+    const separate = () => {
+      if (marked('expression')) {
+        throw new Error(
+          'browser_evaluate ran in this browser, so no secret of the vault is typed in it: close the browser and open it again.',
+        );
+      }
+    };
+    separate();
     const field = await this.textField(await (await this.target(args.target)).elementHandle({ timeout: ACTION_MS }));
-    await this.complete(page);
     const frame = await field.ownerFrame();
     let origin = '';
     try {
@@ -602,7 +631,8 @@ class Browser {
     this.secrets.sort((a, b) => b.length - a.length);
     // covered before the value is in it, whatever type the page gives the field later
     await field.evaluate((el) => el.style.setProperty('-webkit-text-security', 'disc', 'important'));
-    this.told.add(page);
+    separate(); // again with the mark, since a call that ran out of time may still run
+    mark('secret');
     await field.fill(secret.value, { timeout: ACTION_MS }); // bound to this document: a page that moved on gets nothing
     if (args.submit) {
       await field.press('Enter', { timeout: ACTION_MS });
@@ -761,6 +791,7 @@ class Browser {
   }
 
   async image(page) {
+    if (await this.showsSecret(page)) return null;
     const session = await this.context.newCDPSession(page);
     try {
       const metrics = await session.send('Page.getLayoutMetrics');
@@ -953,20 +984,13 @@ const TOOLS = {
   async browser_evaluate(args, answer) {
     if (typeof args.expression !== 'string' || !args.expression) throw new Error('expression is required.');
     const page = await this.page();
-    if (this.open(this.told)) {
+    if (marked('secret')) {
       throw new Error(
-        'An open page holds a secret of the vault: send its form, or reload or close that page, before browser_evaluate.',
+        'A secret of the vault was typed in this browser, so no browser_evaluate runs in it: close the browser and open it again.',
       );
     }
-    await this.complete(page);
-    for (const reached of this.pages()) this.scripted.add(reached);
-    let value;
-    try {
-      value = await page.evaluate(args.expression);
-    } finally {
-      await this.complete(page).catch(() => {}); // a document that came meanwhile may be the one it ran in
-      for (const reached of this.pages()) this.scripted.add(reached);
-    }
+    mark('expression');
+    const value = await page.evaluate(args.expression);
     let json = JSON.stringify(value);
     if (json === undefined) json = 'null';
     json = maskSecrets(json, this.secrets); // before the limit cuts it
@@ -1060,12 +1084,23 @@ const TOOLS = {
 
   async browser_screenshot(args, answer) {
     const page = await this.page();
-    if (await this.showsSecret(page)) throw new Error('The page shows a secret of the vault: no screenshot is taken.');
+    const check = async () => {
+      if (await this.showsSecret(page)) {
+        throw new Error('The page shows a secret of the vault or could not be checked for one: no screenshot is taken.');
+      }
+    };
+    await check();
     const dir = path.join(DIR, 'screenshots');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.png`;
     const file = path.join(dir, name);
     await page.screenshot({ path: file, fullPage: args.full_page === true, type: 'png', timeout: ACTION_MS });
+    try {
+      await check(); // the page may have changed meanwhile
+    } catch (error) {
+      fs.rmSync(file, { force: true });
+      throw error;
+    }
     answer.file = { path: file, name, bytes: fs.statSync(file).size };
   },
 };
@@ -1120,7 +1155,8 @@ async function stream(browser, socket, options) {
         clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height, scale },
       })
       .catch(() => null);
-    if (shot && shot.data && cdp === session && page === current) emit(Buffer.from(shot.data, 'base64'));
+    if (!shot || !shot.data || (await browser.showsSecret(page))) return; // the page may have changed meanwhile
+    if (cdp === session && page === current) emit(Buffer.from(shot.data, 'base64'));
   };
   const detach = async () => {
     if (!session) return;
@@ -1227,6 +1263,7 @@ async function serve() {
   }
   const { chromium } = loadPlaywright();
   process.on('unhandledRejection', (error) => process.stderr.write(`workvm-browser: ${message(error)}\n`));
+  forget();
   for (const sub of ['profile', 'downloads', 'screenshots']) fs.mkdirSync(path.join(DIR, sub), { recursive: true, mode: 0o700 });
   fs.chmodSync(DIR, 0o700);
   const screen = await startDisplay();

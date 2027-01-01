@@ -55,8 +55,8 @@ It extends [ADR-085](085-browser-as-platform-operation.md), [ADR-101](101-agent-
   The tool opens the item with the key it already holds, seals the value with the item's `url` to a key of the browser's helper in the VM, and sends only the sealed value.
 - The helper types it only into a field of exactly that `https` origin and answers a refusal otherwise.
   It reads the origin from the item's address itself.
-  It masks the value in every later answer, and it refuses a screenshot while the value stands readable on the page.
-- `evaluate` and a vault value are kept apart: each waits until the pages the other one used are closed or loaded again.
+  It masks the value in every later answer, and it refuses a screenshot while the value stands readable on the page or the page cannot be checked for it.
+- One browser takes either `evaluate` or vault values, whichever comes first; for the other one it is closed and opened again.
 - The value is in no argument, output, event, log, snapshot or screenshot.
 - This is the sign-in part of [ADR-101](101-agent-vault.md) for the person's own agent.
   A session still cannot use it.
