@@ -809,13 +809,17 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
+- `hub.core_pull_merge_after` (ADR-1153): by which level Review 2 follows the merge of a pull request, worked out by the hub; the filter of Part 3 comes before it.
 - `hub.core_pull_wait` (#4684): what the next step of an own open pull request waits for and since when, worked out by the hub for its guard; no route shows it.
 - `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
   Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
+- `hub.core_pull_person_figure` (#4725): the figures of the same page per responsible person, already per reach, here the workgroups a member reads; the repositories of Part 3 become a second part of that reach.
 - `hub.covered_repo`, `hub.covered_pull`, `hub.covered_cursor` ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md)): per organization and repository, for display only.
   Every member of the organization sees their names and titles until the filter of Part 3 applies to them as to the core repositories.
   Since [ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md) they also hold the pull requests the platform created in any further repository, whose name every member sees with the reason why the hub cannot read it.
 - `hub.covered_pull_shown` (ADR-4518): what the page shows of these pull requests, worked out by the hub as `hub.core_pull_shown`; the filter of Part 3 comes before it.
+- `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause` ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)): bound to a listed branch of a core repository, for display only; they follow `hub.core_branch`.
+- `hub.core_branch_rule` (ADR-4679): a rule per repository by its name, for one organization or, without one, for every organization that lists the repository.
 - `hub.moved_target_event`: a report of one session about its own task, with the IDs of pull requests.
 - `hub.person_act`, `hub.github_right`: per organization and repository, not per workgroup; items 18 and 26 say what changes.
 - `hub.github_account`: per person, without a repository (item 25).
@@ -952,7 +956,7 @@ The reader is the person, or for a session the workgroup of its task, also when 
 
 The filter of rows is applied inside the statement that reads, never on the finished page; it uses the prepared reach while that is current, and the live assignments otherwise (section 3.3 of the specification).
 Otherwise the length of a page or its cursor tells how much was left out.
-Each filtered statement stays within 100 ms ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+Each filtered statement stays within its maximum ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 
 ### Read routes with `org:member`, open to the whole organization today
 
@@ -1092,6 +1096,7 @@ The two routes with the filter Platform name no repository and stay as they are.
 | `GET /device/core-pulls/{pull}` | `contexts/routes.py:1047` | title, branches, checks | Device |
 | `GET /device/core-reviews/{owner}/{name}/{head}` | `contexts/routes.py:1088` | reviews of a head | Device |
 | `GET /device/core-local-ci/{pull}` | `contexts/routes.py:1015` | head and records of local checks | Device |
+| `GET /device/core-writer/{owner}/{name}` | `contexts/routes.py:1186` | the company account that writes the repository | Device |
 | `GET /device/pr-watch` | `contexts/routes.py:481` | watched pull requests and names of core repositories | Device |
 | `GET /device/pr-links/{wg}/{epoch}/{tag}` | `contexts/routes.py:468` | link with outcome, body sealed | Device |
 | `GET /device/ci-starts` | `cistart/routes.py:141` | repository, number, head, checks | Device |

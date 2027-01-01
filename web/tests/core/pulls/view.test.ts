@@ -31,6 +31,7 @@ import {
   linkList,
   listKey,
   lastState,
+  listLoading,
   listPage,
   type PullLink,
   type PullStatus,
@@ -761,24 +762,47 @@ describe('slice pulls', () => {
         again();
         send(store, end);
         expect(shown(store)).toBe(end);
-        const first = store.getState().pulls.lastEnd;
-        expect(first).toEqual({ id });
-        // the same end sent again stays live and is no further end
+        // the same end sent again stays live
         send(store, end);
         expect(shown(store)).toBe(end);
-        expect(store.getState().pulls.lastEnd).toBe(first);
         // the hub's next row holds it open with that end beside it: opened again, also when the frame is sent once more
         load(store, STORED.open, { state: end, checkedAt: LATER, current: true });
         expect(shown(store)).toBe('open');
         send(store, end);
         expect(shown(store)).toBe('open');
-        expect(store.getState().pulls.lastEnd).toBe(first);
         // an end reported with the time of the last check is one as well, and a merge state after it takes it back
         again();
         send(store, end, LOADED);
         expect(shown(store)).toBe(end);
         send(store, 'clean', LATER);
         expect(shown(store)).toBe('open');
+      },
+    );
+
+    // the frame arrives before the read of the list, while it runs, or while the first one runs; the row it brings
+    // names an older check, the same one, a later one or none: the stored row stands in every case
+    it.each(['before', 'during', 'the first'] as const)(
+      'takes a row as the hub answered it over a frame that arrived (%s)',
+      (arrives) => {
+        const reading = listKey(WGID, null);
+        for (const at of [LOADED, LATER, LAST, null]) {
+          for (const frame of ['merged', 'closed', 'conflict', null] as const) {
+            const store = createStore();
+            const watch: PullWatch | undefined =
+              at === null ? undefined : { state: 'clean', checkedAt: at, current: true };
+            const says = () =>
+              frame === null
+                ? applyFrame(store, 'pr_watch', { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null }, 0)
+                : send(store, frame);
+            if (arrives !== 'the first') load(store, STORED.open, watch);
+            if (arrives === 'before') says();
+            listLoading(store, reading);
+            if (arrives !== 'before') says();
+            load(store, STORED.open, watch);
+            expect(store.getState().pulls.links[id]?.watch, `${at} ${frame}`).toEqual(watch);
+            expect(shown(store), `${at} ${frame}`).toBe('open');
+          }
+        }
       },
     );
 
@@ -848,6 +872,11 @@ describe('slice pulls', () => {
     expect(shown().fork).toBe(true);
     applyFrame(store, 'pr_watch', frame, 0);
     expect(shown().fork).toBe(true);
+    // an ended pull request needs no checks any more: the hint goes with the frame that ends it
+    const watch = { state: 'merged', checked_at: '2026-12-31T10:00:00.000Z', conflict_since: null, told_at: null };
+    applyFrame(store, 'pr_watch', { ...frame, watch: { ...watch, current: true } }, 0);
+    expect(shown().watch?.state).toBe('merged');
+    expect('fork' in shown()).toBe(false);
   });
 
   it('sets and clears the untold of a link from the pr_watch frame (ADR-608, the bound)', () => {

@@ -875,9 +875,12 @@ WEB_NOT_READ = {
         "e2e/platform/specs/e2e-46-billing.spec.ts",
         "e2e/platform/specs/e2e-61-no-approval.spec.ts",
     },
+    "docs/platform/measurements/page-times.csv": {"web/e2e/volume/maximum.ts"},
+    "docs/platform/measurements/response-times.csv": {"web/e2e/volume/maximum.ts"},
     "docs/platform/runbooks/hub-operation.md": {"web/tests/ui/platform-ops-sources.test.tsx"},
     "docs/platform/spec/06-web.md": {"web/tests/ui/shell.test.tsx"},
     "scripts/hub_test_server.py": {"web/e2e/fixtures/global-setup.ts"},
+    "scripts/list_entries.py": {"web/e2e/volume/maximum.ts"},
     "src/agent_hub/static": {"web/e2e/fixtures/env.ts", "web/scripts/build.mjs", "web/vite.config.ts"},
     "tests/vectors/passkey.json": {"web/tests/core/net/signing.test.ts"},
 }

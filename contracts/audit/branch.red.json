@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/branch.red.json",
+  "title": "audit detail branch.red",
+  "description": "detail of audit rows with action branch.red: the hub opened, changed or closed the red phase of a listed branch of a core repository (ADR-4679, agent_hub.pulls.redbranch); actor hub, target core_branch/<its row>. step is what happened and reason why: red_check (a check failed), row_expired (a row of a list expired without an event of GitHub), unfinished_run (a run never ended and no check failed), causes_changed, checks_green, unlisted (the hub no longer follows the branch). red_id is the red phase; before and causes name the open causes before and after as kind:reason joined by commas, none without one. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "step": {
+      "type": "string",
+      "enum": [
+        "opened",
+        "changed",
+        "closed"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "red_check",
+        "row_expired",
+        "unfinished_run",
+        "causes_changed",
+        "checks_green",
+        "unlisted"
+      ]
+    },
+    "red_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "before": {
+      "type": "string",
+      "pattern": "^[a-z_:,]{1,256}$"
+    },
+    "causes": {
+      "type": "string",
+      "pattern": "^[a-z_:,]{1,256}$"
+    }
+  },
+  "required": [
+    "step",
+    "reason",
+    "red_id",
+    "before",
+    "causes"
+  ],
+  "additionalProperties": false
+}

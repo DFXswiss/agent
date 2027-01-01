@@ -167,7 +167,7 @@ def test_such_a_session_keeps_its_waiting_work_vm_as_well(scene: Moves, state: s
 
 
 @pytest.mark.parametrize("running", [False, True], ids=["no-test-run", "test-run"])
-@pytest.mark.parametrize("state", ["stopping", "stopped"])
+@pytest.mark.parametrize("state", ["stopping", "stopped", "failed"])
 @pytest.mark.parametrize("wait", [0, 4], ids=["before-retry", "judged"])
 def test_the_end_of_the_session_ends_its_waiting_start(scene: Moves, state: str, running: bool, wait: int) -> None:
     _, session = scene.task(state="working")

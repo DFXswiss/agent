@@ -12,7 +12,8 @@
         "device_missing",
         "quota_choice",
         "assigned",
-        "merge"
+        "merge",
+        "model_refused"
       ]
     },
     {
@@ -33,11 +34,18 @@
         "conflict_untold",
         "urgency_hold",
         "pulls_unfinished",
-        "model_refused",
         "wake_undelivered",
         "wake_pending",
         "wake_unknown",
-        "pulls_unheard"
+        "pulls_unheard",
+        "model_retry",
+        "ended_early",
+        "end_unchecked",
+        "result_unread",
+        "pull_missing",
+        "terminal_open",
+        "files_unsaved",
+        "files_unknown"
       ]
     },
     {
@@ -49,8 +57,7 @@
         "working",
         "operation",
         "subagents",
-        "github_wait",
-        "model_retry"
+        "github_wait"
       ]
     },
     {

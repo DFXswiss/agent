@@ -1,6 +1,6 @@
 """U-HUB-tasks (timing, ADR-1191; #2825, inventory entry docs/platform/hub-call-inventory/V3.md): `GET
-/v1/tasks/{task}/queue` answers within 100 ms, each single request, and so does each of its statements - the whole queue
-as well as a page of it with `limit` and `after`.
+/v1/tasks/{task}/queue` answers within the maximum, each single request, and so does each of its statements - the whole
+queue as well as a page of it with `limit` and `after`.
 
 The volume, seeded as fixture setup: a task whose main session took `DELIVERED` prompts and has more waiting in its
 queue - 1,000, and as many as the call lists without a `limit` (`QUEUE_MAX`), each a test of its own -, all past
@@ -25,15 +25,15 @@ from typing import Any
 import pytest
 
 from agent_hub.app import freeze_start_heap
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.tasks import queue as task_queue
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import Desk
 
-BOUND_MS = 100.0
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+BOUND_MS = maximum.of_ms("GET /v1/tasks/{task}/queue")
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
 RUNS = 50
 DELIVERED = 1_600
 OTHERS = 30
@@ -123,7 +123,7 @@ def _seed(desk: Desk, database: HubDatabase, waiting: int) -> str:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("waiting", [1_000, task_queue.QUEUE_MAX])
-def test_the_queue_and_its_pages_answer_within_100_ms_at_volume(
+def test_the_queue_and_its_pages_answer_within_the_maximum_at_volume(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, waiting: int
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limit of one client

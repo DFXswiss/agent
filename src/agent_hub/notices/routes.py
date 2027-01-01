@@ -24,6 +24,7 @@ from pydantic import Field
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.errors import busy
 from agent_hub.features import COORDINATOR_CHECK_TRIAGE, FINDING_CLASSES, RECORDS_DECIDE, WORK_THROUGH, Switches
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
@@ -31,7 +32,7 @@ from agent_hub.monitorops.notices import LIST_MAX
 from agent_hub.records import outside, outside_read
 from agent_hub.workgroups.routes import path_id
 
-from . import coordinator, early_stop, monitor, moved_target, note, pull, supervision
+from . import coordinator, early_stop, model_wake, monitor, moved_target, note, pull, supervision
 
 router = HubRouter()
 NOTICE_HINT = "notice_now"
@@ -108,7 +109,9 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     found += supervision.listed(connection, device, LIST_MAX - len(found), now)
     found += moved_target.listed(connection, device, LIST_MAX - len(found), now)
     found += early_stop.listed(connection, device, LIST_MAX - len(found), now, switches)
-    return [*found, *note.listed(connection, device, LIST_MAX - len(found))]
+    found += note.listed(connection, device, LIST_MAX - len(found))
+    # the hub's continuations after a refusal of the model provider (ADR-4686), of the kind `supervision`, the room left
+    return [*found, *model_wake.listed(connection, device, LIST_MAX - len(found), now)]
 
 
 @router.post("/v1/device/notices/{id}", auth="device", right="device:any")
@@ -116,9 +119,12 @@ async def post_notice(context: Context, principal: ActiveDevice, id: str, body: 
     """The device's outcome of the notice `id` of the kind `body.kind` (module docstring)."""
     device, key, now = device_id(principal), path_id(id), context.clock()
     covers = [UUID(item) for item in body.covers]
-    return await _in_transaction(
+    answer = await _in_transaction(
         context,
         lambda connection: OUTCOMES_OF[body.kind](
             connection, device, key, body.outcome, session=UUID(body.session_id), covers=covers, now=now
         ),
     )
+    if answer.get("state") == coordinator.AGAIN:
+        raise busy()  # after the commit: what could be kept of the report stays kept
+    return answer

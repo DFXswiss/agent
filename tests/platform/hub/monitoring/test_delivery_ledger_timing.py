@@ -1,6 +1,6 @@
 """U-HUB-delivery-ledger-timing (ADR-1191, ADR-2032 S1a): `GET /v1/platform/github-mirror` and every statement of the
-job `deliveryledger.compare` read by key, on a real PostgreSQL, and stay below 100 ms on each call at the volume of a
-webhook whose secret was wrong for GitHub's whole three days, beside 49 more hooks with open gaps of their own.
+job `deliveryledger.compare` read by key, on a real PostgreSQL, and stay below the maximum on each call at the volume of
+a webhook whose secret was wrong for GitHub's whole three days, beside 49 more hooks with open gaps of their own.
 
 Every test run asserts the plans, on `1 / SHARE` of the volume below: those of the job in
 `test_every_gap_statement_reads_only_the_hook_s_own_rows`, those of the route in `test_delivery_ledger.py`, because
@@ -29,8 +29,8 @@ totals), since the route reads the mirror's figures while the switch `github_mir
 never by counting those rows -, and asserts the plan of each of its statements.
 Each route call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole stack (`Timer` of the
 auto-fix timing test); each statement by the wall clock around it, in its own transaction, as the job runs it.
-Every one of the `CALLS` measured calls stays below 100 ms; the 99th percentile and the median are printed as an aid
-for reports. Before the measurement each gap statement's plan is asserted (`_gap_plans`): every scan of
+Every one of the `CALLS` measured calls stays below the maximum; the 99th percentile and the median are printed as an
+aid for reports. Before the measurement each gap statement's plan is asserted (`_gap_plans`): every scan of
 `hub.gh_delivery_gap` is an index scan of the named index with a condition on `hook` (or on the primary key `id` of a
 row found so), never a sequential scan, so its cost does not grow with the other hooks' gaps; `close_stored` reads
 `hub.github_delivery_raw` by a range of its primary key.
@@ -162,7 +162,7 @@ ASKS_SEED = (
     " attempt_id) SELECT %(measured)s, 'refused-' || g, 'push', 502, 'failed', %(before)s, %(before)s, 8000000 + g"
     " FROM generate_series(1, %(refused)s) g",
 )
-"""The measured hook's asks of `test_every_statement_of_the_job_stays_below_100_ms` (L5 of
+"""The measured hook's asks of `test_every_statement_of_the_job_stays_below_the_maximum` (L5 of
 Review 2): `RECOVERED` pending ones (`pend-`) and `ROUNDS` open due ones (`take-`), each `take`
 call counting one and each `answered` call recording its answer; `ROUNDS` whose content is due (`content-`), each read
 counted and closed once; `redelivery.SPENT_ROWS` with spent asks that are due for nothing (`spent-`), a batch of them
@@ -193,7 +193,7 @@ def _seed(watch: Watch, owner: psycopg.Connection[Any], share: int = 1) -> None:
 
 
 def _seed_asks(owner: psycopg.Connection[Any], now: datetime) -> None:
-    """The measured hook's own asks (`ASKS_SEED`) of `test_every_statement_of_the_job_stays_below_100_ms`."""
+    """The measured hook's own asks (`ASKS_SEED`) of `test_every_statement_of_the_job_stays_below_the_maximum`."""
     seeded = {
         "measured": HOOK,
         "now": now,
@@ -208,7 +208,7 @@ def _seed_asks(owner: psycopg.Connection[Any], now: datetime) -> None:
 
 
 def _assert_asks_changed(pool: Any) -> None:
-    """After the measurement of `test_every_statement_of_the_job_stays_below_100_ms`: every measured `take` counted
+    """After the measurement of `test_every_statement_of_the_job_stays_below_the_maximum`: every measured `take` counted
     its ask, every measured `answered` recorded it and every measured `recover_pending` recorded a full batch."""
     with pool.connection() as connection:
         [[unanswered]] = connection.execute(
@@ -311,7 +311,7 @@ def _route_plans(connection: Any) -> None:
 
 
 @pytest.mark.timing
-def test_the_operator_route_stays_below_100_ms(
+def test_the_operator_route_stays_below_the_maximum(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With the switch `github_mirror` on (the test hub's state) the route also reads the mirror's figures at the volume
@@ -568,12 +568,13 @@ def _reserve(now: Any) -> dict[str, Callable[[Any], Any]]:
         "close_content (CLOSE_CONTENT)": closed_content,
         "active_hook (ACTIVE_HOOK)": lambda c: webhooks.active_hook(c, uuid.uuid4(), now),
         "repositories (REPOSITORIES)": lambda c: askstore.repositories(c, 7),
+        "ours (OURS)": lambda c: askstore.ours(c, 7),
         "note_hold": lambda c: askstore.note_hold(c, HOOK, None, now),
     }
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_job_stays_below_100_ms(
+def test_every_statement_of_the_job_stays_below_the_maximum(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _seed(watch, owner)

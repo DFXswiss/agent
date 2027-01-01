@@ -1,6 +1,6 @@
 """U-HUB-coordinator (timing, ADR-1191): both routes of the workgroup setting whether the hub leads
-(`agent_hub.coordinator.hubleads`) and every statement behind them stay within 100 ms on every single call, in the hub's
-process on a real PostgreSQL - also while another connection holds the organization's row, as an append to the
+(`agent_hub.coordinator.hubleads`) and every statement behind them stay within the maximum on every single call, in the
+hub's process on a real PostgreSQL - also while another connection holds the organization's row, as an append to the
 organization's log does from its first check to its commit (the blocker of the review of #3745).
 
 Volume: `WORKGROUPS` workgroups of the organization, each with its row of the setting, and `MEMBERS` members of the
@@ -77,7 +77,7 @@ def _within(measured: dict[str, list[float]]) -> None:
 
 
 @pytest.mark.timing
-def test_every_request_of_the_setting_stays_below_100_ms(
+def test_every_request_of_the_setting_stays_below_the_maximum(
     ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, migrated_db)
@@ -115,7 +115,7 @@ def test_every_request_of_the_setting_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_setting_stays_below_100_ms(ops: Ops, migrated_db: HubDatabase) -> None:
+def test_every_statement_of_the_setting_stays_below_the_maximum(ops: Ops, migrated_db: HubDatabase) -> None:
     _seed(ops, migrated_db)
     scene, desk, pool, clock = ops.scene, ops.desk, ops.hub.pool, ops.hub.app.state.hub.clock
     org, wg, admin, reader = UUID(desk.org), UUID(desk.wg), UUID(scene.admin.id), UUID(scene.reader.id)

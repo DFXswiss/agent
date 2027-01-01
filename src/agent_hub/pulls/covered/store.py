@@ -16,6 +16,18 @@ them does; without them the comments decide.
 **The responsible task** (`TASKS`), for display only: the task that registered the pull request
 (`hub.pull_record_pull`), else the one of its newest open link (`hub.pr_link_pull`), else the one its title names. No
 row of `hub.core_pull_task` is written.
+
+**The order of the rows.** A transaction that writes the row of a repository and rows of its pull requests takes the
+repository's row first, everywhere: the reader holds it before it looks at a pull request (`hold`, in `write_read`,
+`write_gone` and `write_unread`), as `write_listed` and the job `pulls.covered_repos` do (`repos.settle`). So two of
+them never wait for each other's rows. A delivery writes pull requests alone.
+
+**A name is not the repository** (`Repo.github_id`, `covered_repo.name_taken_at`). GitHub gives the name of a renamed
+or deleted repository to another one. A read is bound to the repository it was asked for: its claim keeps GitHub's ID
+the row had (`Claim.github_id`), and under the row's lock an answer whose row keeps another ID by then writes nothing
+(`same`). What other tables say of a pull request by the repository's name - a registration, a link, a review record -
+counts only from the time the present repository took the name (`SINCE`): the pull request of the same number there
+inherits no attribution and no result of the one before.
 """
 
 from __future__ import annotations
@@ -77,6 +89,29 @@ NAMED: LiteralString = (
 )
 """The read rows of a name. With GitHub's ID of the repository a delivery names, a row that keeps another ID is left
 out: GitHub gives the name of a renamed or deleted repository to another one, and a delivery can arrive late."""
+
+
+HOLD: LiteralString = "SELECT c.github_id FROM hub.covered_repo c WHERE c.id = %s FOR NO KEY UPDATE"
+"""The repository's row, held until the transaction ends, with GitHub's ID it keeps now. The lock is the one an update
+of the row takes: it waits for every other writer of the row and for no insert of a pull request, which only needs the
+row to stay (the foreign key)."""
+SINCE: LiteralString = "coalesce(c.name_taken_at, '-infinity')"
+"""From when on a word other tables keep by the name of the covered repository `c` is one of the repository that has
+the name now (module docstring): from the time another repository took the name, by GitHub's ID, and always for a
+name no other repository took."""
+
+
+def hold(connection: Any, repo: Repo) -> int | None:
+    """Hold the repository's row to the end of the transaction, before any row of its pull requests (module docstring,
+    "The order of the rows"); GitHub's ID the row keeps now, None while it has none."""
+    row = connection.execute(HOLD, (repo.id,)).fetchone()
+    return None if row is None or row[0] is None else int(row[0])
+
+
+def same(kept: int | None, asked: int | None) -> bool:
+    """Whether the row that keeps GitHub's ID `kept` is of the repository with the ID `asked`. An unknown ID on either
+    side says nothing against it, as for a delivery (`NAMED`)."""
+    return kept is None or asked is None or kept == asked
 
 
 def readable(connection: Any, org_id: UUID | str) -> list[Repo]:
@@ -289,10 +324,16 @@ DUE: LiteralString = (
 CLAIM: LiteralString = (
     "WITH claimed AS (UPDATE hub.covered_pull SET asked_at = %(now)s, due_at = %(again)s WHERE repo_id = %(repo)s"
     " AND number = %(number)s AND state = 'open')"
-    " SELECT p.generation FROM hub.covered_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+    " SELECT c.github_id, (SELECT p.generation FROM hub.covered_pull p WHERE p.repo_id = c.id"
+    " AND p.number = %(number)s) FROM hub.covered_repo c WHERE c.id = %(repo)s"
 )
-"""Claim the open pull request and answer the `generation` of its row, open or ended, in one statement: the claim does
-not change it. No row: the hub does not hold the pull request."""
+"""Claim the open pull request and answer GitHub's ID its repository's row keeps and the `generation` of its row, open
+or ended, in one statement: the claim does not change them. No `generation`: the hub does not hold the pull request."""
+ENDED: LiteralString = (
+    "SELECT c.github_id, p.generation FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id"
+    " WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.state <> 'open'"
+)
+"""The same of a pull request the hub holds as ended, without a write: no row for one that is open (`claim_ended`)."""
 OPEN: LiteralString = (
     "SELECT p.number, p.updated_at, p.head_sha, p.mergeable, p.mergeable_current, p.rollup, p.comments,"
     " p.read_at IS NOT NULL FROM hub.covered_pull p WHERE p.repo_id = %s AND p.state = 'open'"
@@ -337,13 +378,33 @@ class Claim(NamedTuple):
     wrote and for one the hub does not hold. A delivery that comes while GitHub answers gives the row a new one, so the
     answer finds another number and is not written: GitHub's `updated_at` has the precision of a second and does not
     tell the two apart."""
+    github_id: int | None = None
+    """GitHub's ID the repository's row kept when the read was claimed, None while it had none. The answer is of that
+    repository: where the row keeps another ID when the answer is written, another repository took the name
+    meanwhile, and nothing of the answer is stored (`same`). The `generation` does not tell this: the rows of the
+    repository before are set back to 0 (`OTHER`), the number of a row no delivery wrote."""
+
+
+def _claimed(row: Any, again: datetime) -> Claim:
+    ident, generation = (None, None) if row is None else row
+    return Claim(again, 0 if generation is None else int(generation), None if ident is None else int(ident))
 
 
 def claim(connection: Any, repo: Repo, number: int, now: datetime) -> Claim:
     """GitHub is asked for the pull request now; what the answer is compared with when it is written (`Claim`)."""
     again = now + timedelta(seconds=CLAIM_SECONDS)
     row = connection.execute(CLAIM, {"repo": repo.id, "number": number, "now": now, "again": again}).fetchone()
-    return Claim(again, 0 if row is None else int(row[0]))
+    return _claimed(row, again)
+
+
+def claim_ended(connection: Any, repo: Repo, number: int, now: datetime) -> Claim | None:
+    """GitHub is asked now whether a pull request the hub holds as ended is open again (`reader._read_ended`): the
+    claim of that read, None where the row is open by now or is not held. Nothing is written: an ended row has no next
+    read to claim, and one that was opened again since it was chosen keeps the read that is due for it, which the
+    claim of an open row would put off by `CLAIM_SECONDS`. The claim's `again` is `now`, a time no open row keeps as
+    its next read."""
+    row = connection.execute(ENDED, {"repo": repo.id, "number": number}).fetchone()
+    return None if row is None else _claimed(row, now)
 
 
 @dataclass(frozen=True)
@@ -366,7 +427,12 @@ def open_pulls(connection: Any, repo: Repo) -> dict[int, Open]:
 
 # ------------------------------------------------------------------------------------------------- a read of GitHub
 
-OUTSIDE: LiteralString = "SELECT q.id FROM hub.pull_record_pull q WHERE q.org_id = %s AND q.repo = %s AND q.number = %s"
+OUTSIDE: LiteralString = (
+    "SELECT q.id, c.name_taken_at FROM hub.pull_record_pull q LEFT JOIN hub.covered_repo c ON c.id = %s"
+    " WHERE q.org_id = %s AND q.repo = %s AND q.number = %s"
+)
+"""The platform's row of the pull request's records, which names it by the repository's name, and since when that name
+is the covered repository's (`SINCE`): a record from before is one of the repository that had the name."""
 _ROLLUP = re.compile(r"[A-Z_]{1,32}")
 MERGE_STATES = {"MERGEABLE": "clean", "CONFLICTING": "conflict"}
 
@@ -377,7 +443,8 @@ def rollup_of(value: str | None) -> str | None:
 
 
 def reviews(connection: Any, repo: Repo, pull: Pull, comments: Iterable[Comment]) -> dict[str, Any]:
-    """The review columns of a read (module docstring)."""
+    """The review columns of a read (module docstring). A review record from before the repository took its name is
+    one of the repository that had the name and does not count, also at the same head (`OUTSIDE`)."""
     from agent_hub.records import outside  # noqa: PLC0415 - the records import the pulls area
 
     model = core.review2_model(repo.full_name, pull.base)
@@ -385,8 +452,10 @@ def reviews(connection: Any, repo: Repo, pull: Pull, comments: Iterable[Comment]
     of_comments = [(comment, review) for comment, review in read if review is not None]
     row = None
     if outside.kept():
-        row = connection.execute(OUTSIDE, (repo.org_id, repo.full_name, pull.number)).fetchone()
+        row = connection.execute(OUTSIDE, (repo.id, repo.org_id, repo.full_name, pull.number)).fetchone()
     records = [] if row is None else connection.execute(outside.REVIEWS, (row[0], pull.head_sha)).fetchall()
+    since = None if row is None else row[1]
+    records = [record for record in records if since is None or record[3] >= since]
     values: dict[str, Any] = {}
     for run in (1, 2):
         result, head = _of_comments(of_comments, run, model)
@@ -430,7 +499,7 @@ def overtaken(before: Mapping[str, Any] | None, claim: Claim) -> bool:
     return before is not None and before["generation"] != claim.generation
 
 
-def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, claim: Claim, now: datetime) -> None:
+def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, claim: Claim, now: datetime) -> bool:
     """Store a full read GitHub was asked for at `asked`. Its next read is none, unless one was asked for since
     (`due_at` is no longer the claim's `again`) or GitHub still works out the merge state: then once after
     `READ_SECONDS` and every `CLAIM_SECONDS` from there on.
@@ -439,15 +508,21 @@ def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, clai
     or one with a new head. The answer is the older one when a delivery wrote the row since the claim (`overtaken`),
     whatever the two say of `updated_at`, which has the precision of a second; and when its `updated_at` is before the
     stored one, as a delivery is (`agent_hub.pulls.covered.delivery`). Nothing of it is written then, so no closed pull
-    request comes back and no head goes back; an open one is read again (`STALE`)."""
+    request comes back and no head goes back; an open one is read again (`STALE`).
+
+    False, with nothing written at all, where the repository's row keeps another GitHub ID than when the read was
+    claimed (`Claim.github_id`): the answer is of the repository that had the name before. The row of the repository
+    is held first (`hold`, module docstring)."""
     again = claim.again
+    if not same(hold(connection, repo), claim.github_id):
+        return False
     before = found(connection, repo, pull.number)
     if before is not None and (overtaken(before, claim) or before["updated_at"] > pull.updated_at):
         later = asked + timedelta(seconds=READ_SECONDS)
         given = {"repo": repo.id, "number": pull.number, "asked": asked, "again": again, "later": later}
         connection.execute(STALE, given)
         connection.execute(READ, (now, repo.id))
-        return
+        return True
     merge = MERGE_STATES.get(pull.mergeable)
     counted = [
         derive.CheckRow(check.kind, check.workflow, check.name, check.github_id, check.conclusion)
@@ -483,6 +558,7 @@ def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, clai
     values["due_at"] = min((at for at in (due_at, since) if at is not None), default=None)
     put(connection, repo, pull.number, values, before=before, now=now)
     connection.execute(READ, (now, repo.id))
+    return True
 
 
 class Unread(IntEnum):
@@ -495,6 +571,9 @@ class Unread(IntEnum):
     OVERTAKEN = 2
     """The hub holds it as ended by a delivery that is newer than the list that names it open: the stored state stays,
     and only a fresh list can say whether it was reopened since (`write_again`)."""
+    OTHER = 3
+    """The repository's row keeps another GitHub ID than the failed read was asked with: another repository took the
+    name, and nothing of this read or of its list is stored."""
 
 
 def write_unread(
@@ -522,7 +601,13 @@ def write_unread(
 
     In the last two the list is the older word also at the same `updated_at`, which has the precision of a second
     (`Unread.OVERTAKEN`). A pull request that was reopened without a delivery between has no such row and is open
-    again. It is read again `CLAIM_SECONDS` after `asked`."""
+    again. It is read again `CLAIM_SECONDS` after `asked`.
+
+    Nothing is stored where the repository's row, held first (`hold`), keeps another GitHub ID than the read was
+    asked with - the claim's, or the one the pass read with the row for a read that failed before its claim
+    (`Unread.OTHER`)."""
+    if not same(hold(connection, repo), repo.github_id if claim is None else claim.github_id):
+        return Unread.OTHER
     before = found(connection, repo, number)
     names_open = before is not None and before["state"] != "open" and listed is not None and listed.state == "open"
     newer = names_open and before is not None and listed is not None and listed.updated_at >= before["updated_at"]
@@ -577,27 +662,35 @@ GONE: LiteralString = (
 )
 
 
-def write_gone(connection: Any, repo: Repo, number: int, *, claim: Claim, now: datetime) -> None:
+def write_gone(connection: Any, repo: Repo, number: int, *, claim: Claim, now: datetime) -> bool:
     """GitHub answered that it has no such pull request (moved with its repository, or removed): it is open no more.
     Not when something came for it since the read was claimed - `due_at` is no longer the claim's `again`, or a
     delivery wrote the row (`generation` is no longer the claim's): a delivery may have stored a newer state than this
-    answer, so the read that delivery made due decides (`delivery`, `soon`)."""
+    answer, so the read that delivery made due decides (`delivery`, `soon`).
+
+    False, with nothing written, where the repository's row, held first (`hold`), keeps another GitHub ID than when
+    the read was claimed: the answer says nothing of the repository that has the name now."""
+    if not same(hold(connection, repo), claim.github_id):
+        return False
     values = {"repo": repo.id, "number": number, "now": now, "again": claim.again, "generation": claim.generation}
     connection.execute(GONE, values)
+    return True
 
 
 LISTED: LiteralString = (
-    "WITH old AS (SELECT c.github_id FROM hub.covered_repo c WHERE c.id = %(id)s FOR UPDATE)"
+    "WITH old AS (SELECT c.github_id FROM hub.covered_repo c WHERE c.id = %(id)s FOR NO KEY UPDATE)"
     " UPDATE hub.covered_repo c SET github_id = %(github_id)s, private = %(private)s,"
     " default_branch = coalesce(%(default_branch)s, c.default_branch), state = 'covered', read_at = %(now)s,"
     " read_error = NULL, read_failure = NULL,"
-    " archive_told_at = CASE WHEN c.github_id <> %(github_id)s THEN NULL ELSE c.archive_told_at END"
+    " archive_told_at = CASE WHEN c.github_id <> %(github_id)s THEN NULL ELSE c.archive_told_at END,"
+    " name_taken_at = CASE WHEN c.github_id <> %(github_id)s THEN %(now)s ELSE c.name_taken_at END"
     " FROM old WHERE c.id = %(id)s AND c.state IN ('covered', 'forbidden')"
     " AND (c.github_id IS NULL OR c.github_id = %(github_id)s OR c.github_id = %(was)s::bigint)"
     " RETURNING old.github_id"
 )
 """The facts of the repository GitHub answered, and GitHub's ID the row kept before. With another ID the word of a
-`repository` delivery of the repository that had the name before is no word of this one.
+`repository` delivery of the repository that had the name before is no word of this one, and the row keeps from when
+on the name is this repository's (`name_taken_at`, `SINCE`).
 
 Nothing is written where the row keeps an ID that is neither the answer's nor the one the reader's pass read with the
 row (`was`, `Repo.github_id`): the job `pulls.covered_repos` wrote it since, from a list of the installations that may
@@ -608,10 +701,11 @@ OTHER: LiteralString = (
     " closed_at = coalesce(p.closed_at, %(now)s), updated_at = 'epoch'::timestamptz, generation = 0, due_at = NULL,"
     " merge_ready = false, changed_at = %(now)s, mergeable = NULL, mergeable_current = false, ci = 'none',"
     " rollup = NULL, comments = 0, review1_result = NULL, review1_head_sha = NULL, review1_on_head = false,"
-    " review2_result = NULL, review2_head_sha = NULL, review2_on_head = false"
+    " review2_result = NULL, review2_head_sha = NULL, review2_on_head = false, platform = false,"
+    " responsible_task = NULL"
     " FROM hub.covered_repo c WHERE c.id = p.repo_id"
     " AND c.org_id = %(org)s AND c.full_name = ANY(%(names)s)"
-    " AND (p.state = 'open' OR p.updated_at > 'epoch'::timestamptz)"
+    " AND (p.state = 'open' OR p.updated_at > 'epoch'::timestamptz OR p.platform OR p.responsible_task IS NOT NULL)"
 )
 """Another repository took the name of each of `names`, by GitHub's ID: the pull requests the hub holds under the name
 are those of the repository that had it before. Each is ended and steps behind every answer GitHub gives of the new
@@ -619,8 +713,11 @@ repository - its `updated_at` is 1970 and its `generation` 0, as of a row GitHub
 request of the same number there is written by its first delivery or read, whatever time the old row had.
 Its checks, merge state and reviews go with it: the pull request of the same number in the new repository inherits
 none of them, also with the same head (the same commits pushed to a repository created anew).
-Whether the platform created a pull request and which task answers for it other tables say by the repository's name
-(`created`, `TASKS`), so those two stay as they say."""
+Nor does it inherit who created the pull request of before and which task answered for it: `platform` and
+`responsible_task` go as well. Other tables say both by the repository's name (`created`, `TASKS`), and what they said
+before the name was taken was said of the repository before, so it is not taken in again (`SINCE`, which the write of
+the new ID sets in the same transaction: `LISTED`, `repos.KEEP`). A registration from then on is one of the repository
+that has the name and counts as everywhere."""
 
 
 def write_other(connection: Any, org_id: UUID, names: Collection[str], now: datetime) -> None:
@@ -636,7 +733,10 @@ INCOMPLETE: LiteralString = (
 RECONCILED: LiteralString = (
     "UPDATE hub.covered_repo SET reconciled_at = %(started)s, incomplete_since = NULL,"
     " interval_seconds = %(interval)s, due_at = %(due)s WHERE id = %(id)s AND state = 'covered'"
+    " AND (%(github_id)s::bigint IS NULL OR github_id IS NULL OR github_id = %(github_id)s::bigint) RETURNING id"
 )
+"""Not where the row keeps another GitHub ID than the reconciliation's list named: that list is of the repository that
+had the name before, and the one that has it now is not read yet (`write_reconciled`)."""
 REFUSED: LiteralString = (
     "UPDATE hub.covered_repo SET state = CASE WHEN %(error)s = 'forbidden' THEN 'forbidden' ELSE 'not_installed' END,"
     " read_at = %(now)s, read_error = %(error)s, read_failure = NULL, interval_seconds = 1800, due_at = %(due)s"
@@ -676,11 +776,18 @@ def write_incomplete(connection: Any, repo: Repo, started: datetime) -> None:
     connection.execute(INCOMPLETE, {"id": repo.id, "started": started})
 
 
-def write_reconciled(connection: Any, repo: Repo, started: datetime, interval: int) -> None:
+def write_reconciled(
+    connection: Any, repo: Repo, started: datetime, interval: int, *, github_id: int | None = None
+) -> bool:
     """Every open pull request of the reconciliation begun at `started` is stored; its next one follows the lane. The
-    count is current from here on, for as long as `repos.COUNTABLE` says."""
+    count is current from here on, for as long as `repos.COUNTABLE` says.
+
+    `github_id` is GitHub's ID of the repository whose list that reconciliation read. False, with nothing written,
+    where the row keeps another one by now (`RECONCILED`) or is covered no more: the repository stays as the writer of
+    the new ID left it, due and without a complete reconciliation."""
     due_at = started + timedelta(seconds=interval)
-    connection.execute(RECONCILED, {"id": repo.id, "started": started, "interval": interval, "due": due_at})
+    values = {"id": repo.id, "started": started, "interval": interval, "due": due_at, "github_id": github_id}
+    return connection.execute(RECONCILED, values).fetchone() is not None
 
 
 def write_refused(connection: Any, repo: Repo, error: str, now: datetime) -> None:
@@ -709,10 +816,10 @@ def write_paused(connection: Any, org_id: UUID | str, held: Collection[UUID]) ->
 TASKS: LiteralString = (
     "UPDATE hub.covered_pull u SET responsible_task = f.task FROM (SELECT p.id, coalesce("
     "(SELECT q.task_id FROM hub.pull_record_pull q WHERE q.org_id = p.org_id AND q.repo = c.full_name"
-    " AND q.number = p.number),"
+    " AND q.number = p.number AND COALESCE(q.registered_at, q.head_at) >= " + SINCE + "),"
     " (SELECT l.task_id FROM hub.pr_link_pull n JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch"
     " AND l.tag = n.tag WHERE n.repo = c.full_name AND n.number = p.number AND n.org_id = p.org_id"
-    " AND l.outcome IS NULL ORDER BY l.created_at DESC, l.task_id LIMIT 1),"
+    " AND l.outcome IS NULL AND n.named_at >= " + SINCE + " ORDER BY l.created_at DESC, l.task_id LIMIT 1),"
     " (SELECT (array_agg(z.id))[1] FROM (SELECT t.id FROM hub.task t WHERE t.org_id = p.org_id AND t.id BETWEEN"
     " CASE WHEN p.title ~ '^[0-9a-f]{8} - ' THEN (left(p.title, 8) || '-0000-0000-0000-000000000000')::uuid END"
     " AND CASE WHEN p.title ~ '^[0-9a-f]{8} - ' THEN (left(p.title, 8) || '-ffff-ffff-ffff-ffffffffffff')::uuid END"
@@ -721,7 +828,11 @@ TASKS: LiteralString = (
     " WHERE u.id = f.id AND u.responsible_task IS DISTINCT FROM f.task"
 )
 """The responsible task of the pull requests (module docstring), each source one probe of its key per row; the title
-rule is that of `agent_hub.pulls.tasks.title_task`."""
+rule is that of `agent_hub.pulls.tasks.title_task`. A registration and a link name the pull request by the
+repository's name: one from before the repository took the name is of the pull request with that number in the
+repository before and says nothing here (`SINCE`; `named_at` is when the link got the name). The time of the newest
+registration of a row is `head_at`, or `registered_at` while a session's read alone names the head and `head_at` is
+1970 (`agent_hub.records.outside`, `_REGISTERED`). The title is the pull request's own."""
 RECORDED: LiteralString = (
     "UPDATE hub.covered_pull p SET due_at = "
     + _SOON

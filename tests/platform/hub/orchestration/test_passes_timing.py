@@ -1,5 +1,5 @@
-"""Timing (ADR-1191): the calls of the passes answer within 100 ms in the hub's process on a real PostgreSQL, and so
-does every step the job, the fetch of the notices and the attention record take for them.
+"""Timing (ADR-1191): the calls of the passes answer within the maximum in the hub's process on a real PostgreSQL, and
+so does every step the job, the fetch of the notices and the attention record take for them.
 
 Volume: 1,000 users with a hosted orchestrator and 200 watched tasks each, none of which works; 2,000 tasks that work,
 each watched by another user, which every look reads; 200,000 leads of other users; the measured user with 5,600 watched
@@ -97,7 +97,7 @@ class Traced:
 
 
 @pytest.mark.timing
-def test_the_passes_stay_below_100_ms(
+def test_the_passes_stay_below_the_maximum(
     crew: Crew, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

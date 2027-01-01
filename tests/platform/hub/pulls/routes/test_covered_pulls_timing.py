@@ -26,8 +26,8 @@ import psycopg
 import pytest
 
 from agent_hub.coordinator import nextstore
-from agent_hub.http import limits, timing
-from agent_hub.pulls import every, history, shown
+from agent_hub.http import limits, maximum, timing
+from agent_hub.pulls import every, history, persons, shown
 from agent_hub.stream import publish
 from agent_hub.webhooks import relay
 from tests.platform.hub.conftest import HubDatabase
@@ -39,7 +39,7 @@ from tests.platform.hub.quiet import quiet
 
 CORE, COVERED, CORE_OPEN, COVERED_OPEN, ENDED = 30, 120, 200, 800, 20
 ROUNDS = 5
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 COLUMNS = (
     "id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha, created_at, updated_at,"
@@ -95,7 +95,13 @@ SEEDED = (
     "hub.core_pull_task",
     "hub.core_pull_open_snapshot",
 )
-STORED = ("hub.core_pull_shown", "hub.covered_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+STORED = (
+    "hub.core_pull_shown",
+    "hub.covered_pull_shown",
+    "hub.core_pull_figure",
+    "hub.core_pull_person_figure",
+    "hub.core_pull_counted",
+)
 SETTING = [f"example-org/core-{r}" for r in range(1, 8)]
 JOBS = {"next_steps": (nextstore.JOB.name, nextstore.run_job), "history": ("pulls.open_history", history.run_job)}
 
@@ -145,12 +151,17 @@ def read(desk: Desk, route: str, times: dict[str, list[float]], **query: str) ->
 def questions(desk: Desk) -> list[tuple[str, dict[str, str]]]:
     """Every read the test measures (module docstring)."""
     form = {"form": every.FORM}
-    scope = {"wg": str(desk.scene.wg), "person": str(desk.scene.writer.id), **form}
+    person = {"person": str(desk.scene.writer.id)}
+    scope = {"wg": str(desk.scene.wg), **person, "form": every.FORM_WG}
     found: list[tuple[str, dict[str, str]]] = [("open-all", {"kind": "all", "sort": s, **form}) for s in every.SORTS]
     found += [("open-all", {"limit": "10", **form}), ("open-all", {"person": "none", **form}), ("open-all", scope)]
     found += [("open-all", {"state": state, **form}) for state in shown.STATES]
     found += [("open-all", {"repo": f"example-org/other-{COVERED // 2}", **form})]
     found += [("open-counts", {}), ("open-counts", {"limit": "10"}), ("open-counts", scope)]
+    # one bar over every workgroup the caller reads (`agent_hub.pulls.persons`)
+    for bar in (person, {"person": persons.NOBODY}, {"person": persons.HIDDEN}):
+        found += [("open-all", {"kind": "all", **bar, **form}), ("open-counts", {"age": "24h", **bar, **form})]
+        found += [("open-list", {"repo": "example-org/core-1", **bar, **form})]
     found += [("open-list", {"repo": repo}) for repo in ("example-org/core-1", "example-org/other-1")]
     found += [("open-history", {"days": "30"}), ("open-history", {"days": "30", **scope}), ("states", {})]
     return found
