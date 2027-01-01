@@ -918,11 +918,15 @@ def tell(connection: Connection, wg: UUID, effects: Effects) -> None:
         effects.org_frame(found[0], FRAME, {"org_id": str(found[0]), "wg_id": str(wg)}, wg_id=wg)
 
 
-def figures(connection: Connection, wg: UUID, tasks: Iterable[UUID | None] = ()) -> bool:
+def figures(connection: Connection, wg: UUID, tasks: Iterable[UUID | None] = (), *, whole: bool = True) -> bool:
     """Store the figures of the workgroup by its rows as they stand in the caller's transaction, which has `hold`, and
-    the totals of the lists of `tasks`; whether one of these numbers changed."""
-    found = connection.execute(_FIGURES, {"wg": wg}, prepare=False).fetchone()
-    changed = found is not None and bool(found[0])
+    the totals of the lists of `tasks`; whether one of these numbers changed. Without `whole` only the totals: the
+    figures read every live row of the workgroup, and a caller that writes the rows of a workgroup in many
+    transactions stores them once after the last one (`refresh`, `late`)."""
+    changed = False
+    if whole:
+        found = connection.execute(_FIGURES, {"wg": wg}, prepare=False).fetchone()
+        changed = found is not None and bool(found[0])
     counted = sorted({task for task in tasks if task is not None})
     if counted:
         changed = connection.execute(_TOTALS, (counted,), prepare=False).rowcount > 0 or changed
@@ -1073,6 +1077,7 @@ def _keep(
     tasks: Iterable[UUID | None] = (),
     news: News | None = None,
     marked: list[Key] | None = None,
+    late: bool = False,
 ) -> tuple[int, bool]:
     """Write the rows of `groups` that changed and, when some did, the workgroup's figures and the totals of the tasks
     whose links they are or were, all under the caller's `hold`; the number of rows written, and whether a list or a
@@ -1080,7 +1085,8 @@ def _keep(
     since the facts were read is left out as a whole: what that one stored is newer. With `whole` (`renew`, whose facts
     are read under the lock) every row is written, and the figures and the totals of `tasks` always. `news` gets the
     workgroup when a row that showed an auto-merge shows another reason now. The links whose written row says `fork` and
-    whose row before did not are added to `marked`."""
+    whose row before did not are added to `marked`. With `late` the workgroup's figures are left to the caller, which
+    stores them after its last write (`refresh`); the totals of the tasks are stored here all the same."""
     keys = [row.key for group in groups for row, _version in group]
     found = connection.execute(_KEPT, _params(wg, keys), prepare=False).fetchall() if keys else []
     versions = {(row[0], row[1]): row[2] for row in found}
@@ -1097,7 +1103,7 @@ def _keep(
     if written or whole:
         both = [row for key in written for row in (before[key], after[key])]
         counted = {row[name] for row in both for name in ("task_id", "watcher_id")}
-        changed = figures(connection, wg, counted.union(tasks)) or changed
+        changed = figures(connection, wg, counted.union(tasks), whole=not late) or changed
     if news is not None:
         merges = {(row[0], row[1]): row[3]["auto_merge"] for row in found if (row[3] or {}).get("auto_merge")}
         views = [(merges[key], after[key]["shown"].get("auto_merge") or {}) for key in written if key in merges]
@@ -1116,15 +1122,17 @@ def _write(
     groups: Sequence[Group],
     news: News | None = None,
     marked: list[Key] | None = None,
+    *,
+    late: bool = False,
 ) -> int:
     """`_keep` in a transaction of its own, for the job, and the frame of what it changed after its commit (`tell`);
-    `news` gets the workgroup after the commit."""
+    `news` gets the workgroup after the commit. `late` as `_keep`."""
     found: News = {}
     frames = Effects()
     with connection.transaction():
         connection.execute(_DERIVED)
         hold(connection, wg)
-        written, changed = _keep(connection, wg, groups, whole=False, news=found, marked=marked)
+        written, changed = _keep(connection, wg, groups, whole=False, news=found, marked=marked, late=late)
         if changed:
             tell(connection, wg, frames)
     if news is not None and found:
@@ -1533,12 +1541,17 @@ def refresh(
     *,
     news: News | None = None,
     marked: list[Key] | None = None,
+    late: bool = False,
 ) -> tuple[int, dict[Key, str]]:
     """Work out the links `keys` of a workgroup with every link of their pull requests and write what changed with the
     workgroup's figures, `CHUNK` links at a time: the number of changed rows, and the links to settle. A pull request
     whose links changed since the batches were planned is asked of the next pass. The caller has no transaction open.
     `news` gets the workgroup once a stored row shows another reason of its auto-merge (`_keep`). The links whose stored
-    row says `fork` from now on are added to `marked`."""
+    row says `fork` from now on are added to `marked`. With `late` (the first fill, which writes every link of a
+    workgroup) the figures are stored once after the last write instead of with every one: they read every live row of
+    the workgroup, so stored with each `CHUNK` the time of the fill grew with the square of the workgroup's links. Until
+    then the figures are those of before; when a write fails on the way, the next pass stores them (it does so
+    whenever it changed nothing)."""
     groups: list[Group] = []
     ends: dict[Key, str] = {}
     changed = 0
@@ -1557,11 +1570,11 @@ def refresh(
         groups += some
         ends.update(ended)
         if sum(len(group) for group in groups) >= CHUNK:
-            changed += _write(connection, wg, groups, news, marked)
+            changed += _write(connection, wg, groups, news, marked, late=late)
             groups = []
     if groups:
-        changed += _write(connection, wg, groups, news, marked)
-    if not changed:
+        changed += _write(connection, wg, groups, news, marked, late=late)
+    if late or not changed:
         frames = Effects()
         with connection.transaction():
             connection.execute(_DERIVED)
@@ -1829,7 +1842,7 @@ def _fill(connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, 
         with connection.transaction():
             connection.execute(_DERIVED)
             connection.execute(_MAKE, _params(wg, keys[start : start + CHUNK]), prepare=False)
-    refresh(connection, wg, keys, now, online)
+    refresh(connection, wg, keys, now, online, late=True)
 
 
 def fill(context: Any) -> int:

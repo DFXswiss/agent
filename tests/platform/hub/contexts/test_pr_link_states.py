@@ -1680,6 +1680,26 @@ def test_the_fill_makes_and_works_out_every_row_once(checkpoints: Checkpoints, o
     assert linkstates.fill(job_context(checkpoints)) == 0
 
 
+def test_the_fill_stores_the_figures_of_a_workgroup_once_after_its_last_rows(
+    checkpoints: Checkpoints, old_links: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figures read every live row of the workgroup: stored with each write of rows, the time of the fill grew with
+    the square of the workgroup's links (2.4 ms a link at 33,333 links, 1.4 ms at 10,000). With one link per write the
+    fill writes its rows twice here and reads the workgroup once, after them; the figures are those of all rows."""
+    monkeypatch.setattr(linkstates, "BATCH", 1)
+    monkeypatch.setattr(linkstates, "CHUNK", 1)
+    real, wholes = linkstates.figures, list[bool]()
+
+    def figures(connection: Any, wg: Any, tasks: Any = (), *, whole: bool = True) -> bool:
+        wholes.append(whole)
+        return real(connection, wg, tasks, whole=whole)
+
+    monkeypatch.setattr(linkstates, "figures", figures)
+    assert linkstates.fill(job_context(checkpoints)) == len(old_links)
+    assert wholes == [False, False, True]
+    assert page(checkpoints, state="open")["counts"]["open"] == len(old_links)
+
+
 def test_a_second_starter_waits_for_the_first_and_fills_what_it_left(
     checkpoints: Checkpoints, old_links: list[str], owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
