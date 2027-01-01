@@ -1838,6 +1838,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `params_event_id` NULL, `result_event_id` NULL, `created_at` (session request time), `decided_at`, `started_at`, `finished_at`, `executor_id` NULL (hub migration `20261210111730_central_executor`; partial indexes `operation_executor_open` (`executor_id`,`decided_at`) WHERE open and `operation_routed` (`device_id`,`decided_at`) WHERE `executor_id` IS NOT NULL;
     for the field `routed` of the desired state `operation_routed_open` (`device_id`,`decided_at`,`id`) WHERE routed and open and `operation_routed_finished` (`device_id`,`finished_at`) WHERE routed, built concurrently, hub migration `20261216141431_operation_routed_window_indexes`)
     The partial index `operation_verdict` (`session_id`,`decided_at`,`id`, only `review.verdict`; hub migration `20261230142718_operation_verdict`, #4537) finds the verdict that gave a review record.
+    The partial index `operation_placed_unanswered` (`session_id`,`created_at`,`finished_at`, only a `workvm.request` or `test.run` that failed `workvm_unavailable`; hub migration `20270101001218_placed_unanswered_requests`, built concurrently, #4913) finds the failed start around the start of a placed VM (`agent_hub.scheduler.health.PLACED_SQL`).
     The indexes `operation_wg_type` (`wg_id`,`type`,`state`,`created_at` DESC,`id` DESC) and `operation_wg_state` (`wg_id`,`state`,`created_at` DESC,`id` DESC), built concurrently (hub migration `20261226160743_operation_filter_indexes`, V54), list a workgroup's operations of a type or state.
     for the search of the job `operations.expire` the partial index `operation_unstarted` (`created_at`,`id`) WHERE `state` IN (`received`,`accepted`), built concurrently, hub migration `20261224193351_operation_unstarted_index`;
     for its search of lost operations (ADR-4685) the partial index `operation_executing` (`started_at`,`id`) WHERE `state` = `executing`, built concurrently, hub migration `20261231071100_step_wake_indexes`;
@@ -4557,7 +4558,7 @@ migration `20261231193500_turn_retry_login_attempts`: `login_attempts`, the cont
 and `undecided`, a refused login read before the first device state, which names the hub's schedule), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
 usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; ADR-062 §3 (migrations `20261231130500_billing_item`, `20261231165000_billing_item_sharers`):
-`billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`)
+`billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`, with every tick it combines in `ticks`)
 with the number of sessions that share its VM (`sharers`),
 and `billing_meter.began`, when the meter saw the VM first; KOR-45:
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and

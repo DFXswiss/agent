@@ -530,6 +530,9 @@ CORE_REPO_REFERRERS = (
     # ADR-3726 (migration `20261228123000_person_acts`): the role GitHub gives a named account in a listed core
     # repository, no pull request state
     "github_right",
+    # ADR-4767 (migration `20261231140500_rules_release`): who released a pull request of a listed core repository that
+    # changes rules documents, by its number and the head released, no pull request state
+    "rules_release",
     # the hub's own light checks (migration `20261230133000_hub_ci_controller`): a head of a pull request of a listed
     # core repository the hub checks - number, head, base and the task that bears it -, no state of the pull request
     "ci_head",
