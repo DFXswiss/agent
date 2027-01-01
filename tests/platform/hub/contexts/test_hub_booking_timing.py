@@ -24,7 +24,7 @@ from tests.platform.hub.automerge.reasons_timing import BOUND_SECONDS, SEEDED, p
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_hub_outcomes_timing import ENDS, _run
-from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN, REPO
+from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN
 from tests.platform.hub.quiet import quiet
 
 CURRENT = """

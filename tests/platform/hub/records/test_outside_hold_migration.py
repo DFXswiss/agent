@@ -133,7 +133,7 @@ def test_the_combined_verdicts_of_earlier_holds_are_taken_back(hub_db: HubDataba
             writer.execute(say, (who, pull))
         writer.execute(
             "UPDATE hub.pull_record_pull SET refused_by = 'person', ready_head = head_sha, ready_at = %s,"
-            " ready_outcome = 'refused:github_403', facts = facts || '{\"draft\": true}' WHERE id = %s",
+            " ready_operation = gen_random_uuid(), ready_outcome = 'refused:github_403', facts = facts || '{\"draft\": true}' WHERE id = %s",
             (BUILT, refused),
         )
         writer.execute("UPDATE hub.pull_record_pull SET state = 'closed' WHERE id = %s", (closed,))

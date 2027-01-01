@@ -603,8 +603,9 @@ _LINKS = (
     " LEFT JOIN hub.auto_merge_state a ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag"
     " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]))"
 )
-NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', true)"
-"""JIT off for the rest of the transaction before `_LINKS` (`links`), as `contexts.linkstates` has it for its pass: the
+NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', %s)"
+"""JIT off before `_LINKS` (`links`), for the rest of the transaction (true) or, where each statement runs on its own, of
+the session, which the pool resets after its borrower (false). As `contexts.linkstates` has it for its pass: the
 planner counts every branch of `PULL_OFF` for every link, most of which no link takes, so its estimate passes
 `jit_above_cost` from a few links on. The compilation took about 160 ms in every call, the statement itself 2 ms for 50
 links and 6 ms for 200 (#4999, `test_opt_out_timing.py`)."""
@@ -689,12 +690,13 @@ def _link(row: tuple[Any, ...]) -> Link:
     )
 
 
-def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
-    """The links of `keys` that exist, by `(wg_id as text, epoch, tag)`."""
+def links(connection: Connection, keys: Iterable[Key], *, alone: bool = False) -> dict[Key, Link]:
+    """The links of `keys` that exist, by `(wg_id as text, epoch, tag)`. `alone`: the connection is in autocommit, where
+    a setting of the transaction would end with the statement that makes it (`NO_JIT`); the pool must reset it."""
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
-    connection.execute(NO_JIT)
+    connection.execute(NO_JIT, (not alone,))
     rows = connection.execute(
         _LINKS,
         {
@@ -783,8 +785,8 @@ def assignment(link: Link) -> dict[str, Any] | None:
 
 def assignments(connection: Connection, keys: Iterable[Key]) -> dict[Key, dict[str, Any]]:
     """The `auto_merge` of the candidates among `keys` and of the links whose outcome is pending
-    (`GET /v1/device/pr-watch`)."""
-    found = {key: assignment(link) for key, link in links(connection, keys).items()}
+    (`GET /v1/device/pr-watch`, which runs each statement on its own: `links`, `alone`)."""
+    found = {key: assignment(link) for key, link in links(connection, keys, alone=True).items()}
     return {key: value for key, value in found.items() if value is not None}
 
 

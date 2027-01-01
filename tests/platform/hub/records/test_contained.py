@@ -602,7 +602,7 @@ def test_the_reader_passes_the_switch_of_its_job_to_its_write(monkeypatch: pytes
         connection: object, repo: object, pull: object, context: pull_store.Context, **kwargs: object
     ) -> Any:
         passed.append(context.count_contained)
-        return SimpleNamespace(changed=False, pending=False, refused=False)
+        return SimpleNamespace(changed=False, pending=False, refused=False, ci=None)
 
     release = _github_pull(40, state="open", base="staging", head="develop")
     monkeypatch.setattr(pull_reader, "repository_error", lambda answer: None)
