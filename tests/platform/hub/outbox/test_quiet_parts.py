@@ -1,9 +1,9 @@
 """U-HUB-outbox-quiet-parts (ADR-1191): a part of a push that holds no event and never took the audit lock spends none
 of the parts a push may run with them (`agent_hub.outbox.process`, rule 2, `PARTS` and `QUIET_PARTS`).
 
-A `usage` item that books a charge (a platform device) or a cost of a device's key (an org device on platform access)
-stands in a part of its own between the events around it. Counted like every other part, two of them ended a push:
-events, usage, events, usage are four parts.
+A `usage` item that books a cost of a device's key (an org device on platform access) stands in a part of its own
+between the events around it. Counted like every other part, two of them ended a push: events, usage, events, usage are
+four parts. On a platform device its charge is written at the end of the part, so it shares one with the events.
 
 - A push that alternates between events and such items stores `PARTS` parts of each kind in one request, in request
   order, and charges every item once; its copy is answered from the receipts and charges nothing.
@@ -84,7 +84,7 @@ def _platform(outbox: Outbox) -> None:
 
 def _charging(outbox: Outbox, seq: int, session: str) -> Json:
     """A `usage` item of platform access with a cost: on an org device it weighs on the device's key, on a platform
-    device it is charged, so it shares no part with an event (`process._free`)."""
+    device it is charged; only the former shares no part with an event (`process._free`)."""
     found = outbox.usage(seq, session)
     found["body"].update(access_origin="platform", model=FLASH)
     return found
@@ -118,7 +118,9 @@ def _now(outbox: Outbox) -> dict[str, list[tuple[Any, ...]]]:
 def test_a_push_stores_the_charging_usage_between_its_events_in_one_request(
     outbox: Outbox, pushes: parts.Pushes, platform: bool
 ) -> None:
-    """Eight parts: before, the push ended after the second `usage` item, with four."""
+    """Eight parts on an org device: before, the push ended after the second `usage` item, with four. One part on a
+    platform device."""
+    ran = 1 if platform else process.PARTS + process.QUIET_PARTS
     session = outbox.session()[1]
     if platform:
         _platform(outbox)
@@ -147,7 +149,7 @@ def test_a_push_stores_the_charging_usage_between_its_events_in_one_request(
         assert [row[1] for row in stored["charge"]] == list(range(2, 2 * PAIRS + 1, 2))
         assert len(set(amounts)) == 1
         assert amounts[0] > 0
-    assert counted(pushes) == ({process.PARTS + process.QUIET_PARTS: 1}, 0)
+    assert counted(pushes) == ({ran: 1}, 0)
 
     again = outbox.push(*items, pace=False)
     assert again.status_code == 200, again.text
@@ -155,7 +157,7 @@ def test_a_push_stores_the_charging_usage_between_its_events_in_one_request(
     assert [one["status"] for one in again.json()["results"]] == ["replayed"] * 2 * PAIRS
     assert _now(outbox) == wanted
     assert len(outbox.receipts()) == 2 * PAIRS
-    assert counted(pushes) == ({1: 1, process.PARTS + process.QUIET_PARTS: 1}, 0)
+    assert counted(pushes) == ({1: 2} if platform else {1: 1, ran: 1}, 0)
 
 
 def test_the_parts_that_may_take_the_audit_lock_stay_at_most_four(outbox: Outbox, pushes: parts.Pushes) -> None:

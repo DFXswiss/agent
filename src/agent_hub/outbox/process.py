@@ -34,8 +34,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    alone, none refused, the audit lock never taken), then answers what they stored: `acked_through` =
    the last stored item, no later result, as after a reseal, and the runner pushes the rest from there. A quiet
    part holds nothing the whole hub waits for, so it does not spend the parts that do: a `usage` item that books a
-   charge or a cost of a device's key stands between the events around it in a part of its own, and while it
-   counted like them a push stored two such items and ended, so a busy device fell hours behind. Once the `PARTS`
+   cost of a device's key stands between the events around it in a part of its own, and while it counted like them
+   a push stored two such items and ended, so a busy device fell hours behind. Once the `PARTS`
    are spent a part is stored only if it is quiet (`spent`, `PartsSpent`); another one is rolled back and ends the
    push. A failure of
    the first part fails the push; one of a later part ends it at the part before, and the runner's next push
@@ -899,8 +899,8 @@ FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) |
 def _free(push: PushContext, item: RawItem, body: object) -> bool:
     """The item may share its part with events (rule 2a). It takes no lock other writers wait for before the end of the
     part - a `metrics` item, a `job_memory` item (it adds a row of the pushing device alone), a `runtime` item that
-    runs no statement (`PushContext.quiet`) and a `usage` item that books no charge and no cost of a device's key - or
-    only locks behind the audit lock, which the part takes before the first of them (`REPORTS`)."""
+    runs no statement (`PushContext.quiet`) and a `usage` item that books no cost of a device's key (its charge on a
+    platform device is written at the end of the part, `agent_hub.billing.charges`) - or only locks behind the audit lock, which the part takes before the first of them (`REPORTS`)."""
     if item.item_kind not in FREE_KINDS:
         return False
     if isinstance(body, Unparsed):  # refused in its place, by nothing but its rejection
@@ -908,10 +908,9 @@ def _free(push: PushContext, item: RawItem, body: object) -> bool:
     if isinstance(body, RuntimeBody):
         return item.origin_seq in push.quiet
     if isinstance(body, UsageBody):
-        # a platform device's access is charged at once; an org device's cost of platform access weighs on its key's row
-        platform = push.platform_device()
+        # an org device's cost of platform access weighs on its key's row; a platform device has no such key
         weighs = body.access_origin == dfx.PLATFORM and body.delta.cost_micro_usd != 0
-        return body.access_origin == "own" or not (platform or weighs)
+        return not weighs or push.platform_device()
     return True
 
 

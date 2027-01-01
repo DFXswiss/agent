@@ -7,6 +7,8 @@
 - Two devices that charge the same persons at once never wait for each other in a circle.
 - Without an exchange rate a charge is stored in dollars alone.
 - A charge the key refuses adds to no sum, also among good ones.
+- The tokens of `usage` items are charged in the same statement, as their items charged them one by one, and share a
+  part with events and reports; two devices that do so for the same persons never wait for each other in a circle.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from agent_hub.billing import charges
 from agent_hub.crypto.encoding import format_time
 from agent_hub.outbox import process, runtime
 from agent_hub.outbox.bodies import RawItem
+from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.billing.support import FLASH, Bill, package_list, price_list
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
@@ -258,3 +261,136 @@ def test_a_charge_the_key_refuses_adds_to_no_sum(bill: Bill) -> None:
     assert (len(bill.charges()), held) == (2, 5000)
     assert bill.pending() == amount == bill.charges()[-1][1]
     assert bill.rows("SELECT amount_micro_usd, quantity FROM hub.charge_person_daily") == [(amount, 5000)]
+
+
+ALERT = {"alert": "vm_budget_exceeded", "value": 2}
+
+
+def _tokens(bill: Bill, seq: int, session: str, ago: timedelta = timedelta(0), **fields: Any) -> Json:
+    """A `usage` item of platform access whose request ended `ago`."""
+    body = {**usage_body(session, input_tokens=1000 + seq), "model": FLASH, "access_origin": "platform"}
+    return item(seq, "usage", {**body, "at": format_time(bill.hub.clock() - ago), **fields})
+
+
+def test_a_push_stores_the_tokens_its_items_charged_one_by_one(bill: Bill) -> None:
+    """Over two prices, two exchange rates, a time before the first price and every kind of person, beside charges of
+    runtime, whose rows of the day and of the person are others."""
+    outbox, scene = bill.meter.outbox, bill.scene
+    bill.platform()
+    task, first = bill.meter.session("platform")
+    _other, second = bill.meter.session("platform")
+    created = bill.hub.clock() - timedelta(days=4)
+    bill.execute("UPDATE hub.session SET created_at = %s", created)
+    scene.append(scene.writer, scene.prompt(scene.writer, task))
+    now = bill.hub.clock()
+    bill.add_prices(price_list(), now - timedelta(days=2), version=1)
+    dearer = price_list()
+    dearer["tokens"]["factors"] = dict.fromkeys(dearer["tokens"]["factors"], 3)
+    bill.add_prices(dearer, now - timedelta(minutes=2), version=2)
+    bill.set_rate((now - timedelta(days=2)).date().isoformat(), 88_120_000)
+    bill.set_rate(now.date().isoformat(), 91_000_000)
+    writer, stranger = scene.writer.id, scene.stranger.id
+    items = [
+        _tokens(bill, 1, second),
+        _tokens(bill, 2, first, triggered_by=writer),
+        _tokens(bill, 3, first, triggered_by=stranger),  # wrote no prompt
+        _tokens(bill, 4, second, triggered_by=writer),  # wrote none of this task
+        _tokens(bill, 5, first, timedelta(minutes=5), triggered_by=writer),  # the first price, read again for it
+        _held(bill, 6, first, triggered_by=writer),
+        _tokens(bill, 7, first, timedelta(days=1)),  # the first exchange rate
+        _tokens(bill, 8, second, timedelta(days=3)),  # before the first price: free
+        _tokens(bill, 9, first, access_origin="own"),
+        _tokens(bill, 10, first, timedelta(minutes=2), triggered_by=writer),  # as the second price begins
+    ]
+    root = bill.hub.config.platform_root_key
+    with bill.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        for found in items:
+            raw = [RawItem.model_validate(found)]
+            process.process(connection, UUID(bill.device.id), raw, now=now, root_key=root)
+        wanted = _stored(connection)
+    outbox.ok(*items)
+    with bill.hub.pool.connection() as connection:
+        stored = _stored(connection)
+    assert stored == wanted
+    versions = {row[5]: row[10] for row in stored["charge"]}
+    assert versions == {1: 2, 2: 2, 3: 2, 4: 2, 5: 1, 6: 2, 7: 1, 10: 2}
+    assert [row[5] for row in stored["charge"] if row[16] is not None] == [2, 5, 6, 10]
+    assert len({row[12] for row in stored["charge"]}) == 2  # two exchange rates, and none is missing
+    counted = bill.rows("SELECT kind, sum(quantity)::bigint FROM hub.charge_daily GROUP BY 1 ORDER BY 1")
+    persons = bill.rows("SELECT kind, sum(quantity)::bigint FROM hub.charge_person_daily GROUP BY 1 ORDER BY 1")
+    tokens = [json.loads(row[11]) for row in stored["charge"] if row[7] == "tokens"]
+    names = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    assert counted == persons == [("runtime", 5000), ("tokens", sum(one[name] for one in tokens for name in names))]
+
+
+def test_charged_tokens_share_a_part_with_events_and_reports(
+    bill: Bill, sent: Sent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push that alternates between events, reports and charged tokens is one part, and what the charges read is
+    read once: the statements grow only by those every `usage` item has."""
+    outbox = bill.meter.outbox
+    timer = Timer(outbox.hub.app.middleware_stack)
+    monkeypatch.setattr(outbox.hub.app, "middleware_stack", timer)
+    bill.platform()
+    bill.add_prices()
+    session = bill.meter.session("platform")[1]
+    outbox.ok(outbox.output(1, session), _tokens(bill, 2, session))
+    seq, found = 2, {}
+    for origin in ("own", "platform"):
+        for pairs in (10, 50):
+            items = [outbox.audit(seq + 1, "runner.alert", ALERT, target_kind="device")]
+            seq += 1
+            for _ in range(pairs):
+                items += [
+                    outbox.output(seq + 1, session),
+                    _tokens(bill, seq + 2, session, access_origin=origin, triggered_by=bill.scene.writer.id),
+                ]
+                seq += 2
+            sent.runs.clear()
+            timer.seen.clear()
+            assert {status for _seq, status, _error in outbox.statuses(*items)} == {"ok"}
+            took = max(timer.seen) * 1000
+            assert sent.runs == [WHOLE]
+            assert sent.all.count(charges.WRITE) == (origin == "platform")
+            found[origin, pairs] = len(sent.all)
+            print(f"{origin}: {pairs} events and {pairs} usage items: {len(sent.all)} statements, {took:.1f} ms")
+    own, charged = (found[origin, 50] - found[origin, 10] for origin in ("own", "platform"))
+    assert charged == own, found
+    assert len([row for row in bill.charges() if row[0] == "tokens"]) == 1 + 10 + 50
+
+
+@pytest.mark.parametrize("events", [False, True], ids=["tokens alone", "beside events"])
+def test_two_devices_charge_tokens_of_the_same_persons(bill: Bill, events: bool) -> None:
+    """Neither push waits for the other in a circle, whatever the order of its items: both wait for the first person's
+    row, or, beside events of one workgroup, one for that row and the other for the scope head the first holds."""
+    outbox, scene = bill.meter.outbox, bill.scene
+    devices = (bill.device, scene.other_device)
+    bill.add_prices()
+    nobody = str(UUID(int=0))
+    persons = [nobody, scene.writer.id]
+    pushes = []
+    for device, order in zip(devices, (persons, persons[::-1]), strict=True):
+        bill.platform(device)
+        task, session = bill.meter.session("platform", device)
+        scene.append(scene.writer, scene.prompt(scene.writer, task))
+        named = [None if person == nobody else person for person in order]
+        outbox.ok(*(_tokens(bill, seq, session, triggered_by=one) for seq, one in enumerate(named, 1)), device=device)
+        items = [
+            _tokens(bill, 3, session, triggered_by=named[0]),
+            _held(bill, 4, session, triggered_by=named[1]),
+            _tokens(bill, 5, session, triggered_by=named[1]),
+        ]
+        if events:
+            items.append(outbox.output(6, session, device))
+        pushes.append((device, items))
+    before = bill.pending()
+    pool = bill.hub.pool
+    with ThreadPoolExecutor(2) as pushing:
+        with pool.connection() as other, other.transaction():
+            other.execute("SELECT 1 FROM hub.charge_person_daily WHERE user_id = %s FOR UPDATE", (persons[0],))
+            answers = [pushing.submit(outbox.statuses, *found, device=device) for device, found in pushes]
+            until_waiting(pool, 2, what="both pushes (for the row or the scope head)")
+        assert [status for answer in answers for _seq, status, _error in answer.result(30)] == ["ok"] * (6 + 2 * events)
+    assert bill.pending() > before
+    assert bill.rows("SELECT sum(amount_micro_usd) FROM hub.charge_person_daily") == [(bill.pending(),)]
+    assert bill.rows("SELECT sum(amount_micro_usd) FROM hub.charge_daily") == [(bill.pending(),)]
