@@ -313,7 +313,8 @@ def test_the_conditions_of_a_watched_link_count_for_the_pull_request(checkpoints
     with desk.hub.pool.connection() as connection:
         named = {"org": desk.org, "wg": desk.wg, "repo": "invented-org/invented-core", "number": NUMBER}
         found = connection.execute(merge_requests.COORDINATOR_HOLD, named).fetchone()
-        assert found is not None and found[2] is True
+        assert found is not None
+        assert found[2] is True
         [(stored,)] = connection.execute(
             f"SELECT jsonb_agg(s.conditions) FROM {merge_requests.settings_of('%(repo)s', '%(number)s')} s"
             " WHERE s.epoch = 2",

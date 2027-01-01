@@ -590,9 +590,9 @@ def test_a_merge_order_begins_the_pass_when_it_is_given_and_when_it_ends(
 def test_an_end_the_hub_reads_begins_the_pass(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str]
 ) -> None:
-    """The delivery of GitHub that closed the pull request begins the pass after its commit, and so does one that gave it
-    a title with a task's prefix, which may tie a link of that task to it (to-do of #5191). Nothing that opens or ends
-    none and names no task anew does."""
+    """The delivery of GitHub that closed the pull request begins the pass after its commit, and so does one that gave
+    it a title with a task's prefix, which may tie a link of that task to it (to-do of #5191). Nothing that opens or
+    ends none and names no task anew does."""
     titled = {"changes": {"title": {"from": "An invented change"}}}
     task, _session = checkpoints.outbox.session()
     link = made(checkpoints, task, 1)
