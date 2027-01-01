@@ -192,9 +192,7 @@ _NOTED = (
     + _WORKS
     + ", CASE WHEN f.repo_id IS NULL OR f.source_read_at IS NULL OR f.source_read_at < p.changed_at"
     " THEN coalesce(p.changed_at, p.read_at) END,"
-    " CASE WHEN p.state = 'open' THEN coalesce("
-    + hubfacts.BUILT_FOR
-    + ", false) ELSE false END,"
+    " CASE WHEN p.state = 'open' THEN coalesce(" + hubfacts.BUILT_FOR + ", false) ELSE false END,"
     " ARRAY(SELECT a.task_id FROM hub.task_attention a WHERE a.task_id IN (SELECT l.task_id FROM hub.core_pull_task l"
     " WHERE l.repo_id = p.repo_id AND l.number = p.number) AND a.reason = ANY(%(reasons)s))"
     " FROM n JOIN hub.core_pull p ON p.repo_id = n.repo_id AND p.number = n.number"

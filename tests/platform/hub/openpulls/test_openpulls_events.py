@@ -17,6 +17,7 @@ import pytest
 
 from agent_hub import signals
 from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention import store as attention_store
 from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import nextstore
 from agent_hub.coordinator import noted as coordinator_noted
@@ -109,7 +110,8 @@ def _built(ops: Ops, scene: Scene) -> None:
     facts (`hubfacts.BUILT_FOR`)."""
     involvement, tag = uuid7(), f"w{1:041d}A"
     ops.desk.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, now())",
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
         ops.scene.wg,
         tag,
         scene.task,
@@ -147,7 +149,7 @@ def _changed(ops: Ops, scene: Scene, at: datetime) -> None:
 def _after(ops: Ops, scene: Scene) -> datetime:
     """A time the guard may act at, not before the newest change of the scene, which has the database's own time."""
     [(changed,)] = ops.desk.rows("SELECT changed_at FROM hub.core_pull WHERE repo_id = %s", scene.repo)
-    return max(scene.ended + LATER, changed)
+    return max(scene.ended + LATER, cast(datetime, changed))
 
 
 def test_an_event_and_then_the_deadline_act_without_a_pass(
@@ -371,7 +373,7 @@ def test_a_status_that_fails_stops_no_other(
     _state(ops, scene, "closed")
     tasks = [UUID(scene.task)]
     with monkeypatch.context() as patch:
-        patch.setattr(attention_jobs.store, "refresh", _never)
+        patch.setattr(attention_store, "refresh", _never)
         assert attention_jobs.follow(ops.hub.app.state.hub, tasks) == 1
     assert f"refresh of task {scene.task} failed" in caplog.text
     assert attention_jobs.FOLLOWED.left() == {}
