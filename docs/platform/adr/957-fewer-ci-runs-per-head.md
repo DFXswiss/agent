@@ -314,8 +314,9 @@ The groups, their keys and what a push or a close cancels are unchanged.
   - A head that only takes the base branch in, or only adds CSV files such as the rows of the heavy runs, keeps its reviews ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)), and the hub's reader carries the record within seconds.
   - A pull request that no task leads gets its light runs without a Review 1 (`agent_hub.prflow.unled`).
   A dispatch in these cases can come before the link of its group has started, and that link then cancels the run, as the limit below says.
-  A cancelled run is not green, and the hub's plan runs a red light check of the head once more (`agent_hub.prflow.plan`, ADR-1467 section 2; `agent_hub.prflow.unled.WANTED` for a pull request no task leads), by then after the chain has ended.
-  The cost is the runner time of the cancelled start and the wait until that second start.
+  No second start follows by itself in this repository: the hub retries no red light run here (`agent_hub.coordinator.light.manual_retry`, ADR-1467), it does not read a run that a newer one cancelled as a result, and a pull request no task leads gets nothing more either.
+  Such a head then has no green light result, and the hub does not merge it until a new start: a new head, or a person's `/agent-ci run` comment for exactly that head (CONTRIBUTING.md).
+  That the two cases above can meet the chain in this way stays open and is no part of this verification.
 - Limit: with the switch `coordinator_light_on_push` on, a session dispatches on push, and a run dispatched before the link of its group has started is cancelled by that link, because the newer entry of a group with `cancel-in-progress: true` cancels the older one.
   Only a dispatch after that link has started cancels the link instead.
   So the dispatch on push must wait for the end of the chain of its push before that switch goes on.
