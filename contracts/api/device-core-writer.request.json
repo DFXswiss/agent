@@ -3,83 +3,152 @@
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-writer.request.json",
   "title": "GET /v1/device/core-writer/{owner}/{name} request",
   "description": "query parameters: session, the device's session whose operation writes; act, what it writes: branch (a commit or a push to branch, or a new branch when branch is absent), pull (a new pull request with the head branch, required) or change (title, text, draft or state of the pull request number, required); branch has at most 255 characters, whatever their bytes in UTF-8. The rest are facts of the device: fork=1, the task's own operations wrote the branch last, or made the commit to push, in a fork; here=1, the same in the repository itself, or the branch was found there after the answer unknown; chosen=1, the acting identity was chosen for the operation, its session, its task or by a default; login, the acting GitHub account; opened, the record the task's own operation on the device opened the pull request with; passed, the record named last, whose App may not write the repository",
-  "type": "object",
-  "properties": {
-    "session": {
-      "$ref": "../common.json#/$defs/uuid"
-    },
-    "act": {
-      "type": "string",
-      "enum": [
-        "branch",
-        "pull",
-        "change"
-      ]
-    },
-    "branch": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 255
-    },
-    "number": {
-      "type": "string",
-      "pattern": "^[1-9][0-9]{0,9}$"
-    },
-    "fork": {
-      "type": "string",
-      "const": "1"
-    },
-    "here": {
-      "type": "string",
-      "const": "1"
-    },
-    "chosen": {
-      "type": "string",
-      "const": "1"
-    },
-    "login": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{1,100}$"
-    },
-    "opened": {
-      "$ref": "../common.json#/$defs/uuid"
-    },
-    "passed": {
-      "$ref": "../common.json#/$defs/uuid"
-    }
-  },
-  "required": [
-    "session",
-    "act"
-  ],
-  "anyOf": [
+  "oneOf": [
     {
+      "type": "object",
       "properties": {
+        "session": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
         "act": {
+          "type": "string",
           "const": "branch"
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "number": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,9}$"
+        },
+        "fork": {
+          "type": "string",
+          "const": "1"
+        },
+        "here": {
+          "type": "string",
+          "const": "1"
+        },
+        "chosen": {
+          "type": "string",
+          "const": "1"
+        },
+        "login": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+        },
+        "opened": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "passed": {
+          "$ref": "../common.json#/$defs/uuid"
         }
-      }
+      },
+      "required": [
+        "session",
+        "act"
+      ],
+      "additionalProperties": false
     },
     {
+      "type": "object",
       "properties": {
+        "session": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
         "act": {
+          "type": "string",
           "const": "pull"
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "number": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,9}$"
+        },
+        "fork": {
+          "type": "string",
+          "const": "1"
+        },
+        "here": {
+          "type": "string",
+          "const": "1"
+        },
+        "chosen": {
+          "type": "string",
+          "const": "1"
+        },
+        "login": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+        },
+        "opened": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "passed": {
+          "$ref": "../common.json#/$defs/uuid"
         }
       },
       "required": [
+        "session",
+        "act",
         "branch"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
+      "type": "object",
       "properties": {
+        "session": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
         "act": {
+          "type": "string",
           "const": "change"
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "number": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,9}$"
+        },
+        "fork": {
+          "type": "string",
+          "const": "1"
+        },
+        "here": {
+          "type": "string",
+          "const": "1"
+        },
+        "chosen": {
+          "type": "string",
+          "const": "1"
+        },
+        "login": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,100}$"
+        },
+        "opened": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "passed": {
+          "$ref": "../common.json#/$defs/uuid"
         }
       },
       "required": [
+        "session",
+        "act",
         "number"
-      ]
+      ],
+      "additionalProperties": false
     }
-  ],
-  "additionalProperties": false
+  ]
 }

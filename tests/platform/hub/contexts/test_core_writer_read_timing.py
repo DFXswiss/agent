@@ -16,7 +16,9 @@ import gc
 import pytest
 
 from agent_hub.http import limits, timing
+from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_core_pull_task import (  # the fixtures by name, as pytest finds them here
     CoreOrg,
     core_org,  # noqa: F401
@@ -26,7 +28,6 @@ from tests.platform.hub.contexts.test_core_pull_task import (  # the fixtures by
 from tests.platform.hub.contexts.test_core_writer_read import (
     LOGIN,
     OTHER_APP,
-    REPO,
     core,
     covered,
     path,
@@ -35,7 +36,9 @@ from tests.platform.hub.contexts.test_core_writer_read import (
     record,
     wrote,
 )
+from tests.platform.hub.contexts.test_pr_involvement import REPO
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
 
 CALLS, WARM = 200, 20
 PULLS, OPEN = 5_000, 200
@@ -45,6 +48,7 @@ COVERED_PULLS, COVERED_OPEN = 10_000, 500
 WRITES, APPS, REPOS = 50_000, 20, 500
 """The writes of branches the hub keeps, the further Apps of the workgroup, and what the installation reaches."""
 OUTSIDE = "someone-else/tool"
+SEEDED = ("hub.core_pull", "hub.core_pull_facts", "hub.covered_pull", "hub.core_head_write", "hub.installation_reach")
 _PULLS = """
 INSERT INTO hub.{table} SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'number', 100 + i,
   'head', 'branch-' || i, 'author', 'person-' || i %% 40, 'state', CASE WHEN i <= %s THEN 'open' ELSE 'closed' END,
@@ -62,8 +66,8 @@ FROM hub.core_head_write w, generate_series(1, %s) i WHERE w.repo_id = %s
 """
 
 
-def filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
-    """A volume above production's in every table the statement reads, with the statistics PostgreSQL keeps of it."""
+def _filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
+    """A volume above production's in every table the statement reads (`SEEDED`)."""
     for table, open_, every, found in (
         ("core_pull", OPEN, PULLS, repo_id),
         ("covered_pull", COVERED_OPEN, COVERED_PULLS, outside),
@@ -74,24 +78,36 @@ def filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
     for index in range(APPS):
         record(ops, app=OTHER_APP + index, slug=f"other-app-{index}")
     reach(ops, *(f"someone-else/repo-{index}" for index in range(REPOS)), OUTSIDE, REPO.lower())
-    for table in ("core_pull", "covered_pull", "core_pull_facts", "core_head_write", "installation_reach"):
-        ops.desk.execute(f"ANALYZE hub.{table}")
+
+
+@pytest.fixture
+def filled(
+    ops: Ops,  # noqa: F811
+    core_org: CoreOrg,  # noqa: F811
+    migrated_db: HubDatabase,
+) -> tuple[str, str]:
+    """The scene at its volume as marked fixture setup (`tests/platform/hub/statement_budget.py`), vacuumed and analyzed
+    before the first measured call (`quiet`); the record that writes and the session that asks."""
+    with statement_budget.fixture_setup("filled"):
+        repo_id = core(ops, core_org)
+        writer = record(ops)
+        pulled(ops, repo_id, fork=True, author=LOGIN)
+        task, session = ops.session()
+        wrote(ops, repo_id, task)
+        _filled(ops, repo_id, covered(ops, author=LOGIN))
+    quiet(migrated_db, *SEEDED)
+    return writer, session
 
 
 @pytest.mark.timing
 def test_the_account_that_writes_and_each_statement_stay_below_100_ms(
     ops: Ops,  # noqa: F811
-    core_org: CoreOrg,  # noqa: F811
+    filled: tuple[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
-    repo_id = core(ops, core_org)
-    writer = record(ops)
-    pulled(ops, repo_id, fork=True, author=LOGIN)
-    task, session = ops.session()
-    wrote(ops, repo_id, task)
-    filled(ops, repo_id, covered(ops, author=LOGIN))
+    writer, session = filled
     figures_now = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures_now)
     timer = Timer(ops.hub.app.middleware_stack)

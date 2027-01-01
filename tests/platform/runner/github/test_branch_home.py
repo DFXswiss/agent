@@ -249,7 +249,7 @@ def test_an_installation_of_the_owner_that_does_not_carry_the_operation_is_passe
         hub.writer = await kit.company(installations=LISTED)
         await choose(kit.env.pool, enabled=[(company, WG), (hub.writer, WG)], session_id=sid, task_id=TASK)
         op = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"})
-        assert "fork" not in ok(op, PULL_TYPE)  # the acting account opens it from the repository's branch itself
+        assert ok(op, PULL_TYPE)["fork"] == FORK  # no App is left: the acting account's own way
         assert acted(op) not in (company, hub.writer)
         assert hub.asked[-1] == {"act": "pull", "branch": "topic", "here": "1", "passed": hub.writer}
 
@@ -359,7 +359,12 @@ def test_a_branch_whose_place_cannot_be_read_is_written_nowhere(
     whether the branch is in the fork. Where an account writes the repository the operation is refused and names the
     way out; where none does, the place changes nothing."""
     github = start_github(world=forked_world())
-    advance(github, REPO, "work", {"later.txt": "later\n"})
+    world = github.double.world
+    for owner, name in (tuple(FORK.split("/")), ("octo-org", "hello")):
+        there = world.repo(owner, name)
+        assert there is not None
+        there.refs[WORK] = there.refs["refs/heads/main"]
+        advance(github, f"{owner}/{name}", "work", {"later.txt": "later\n"})
     push = {"id": RECORD, "type": PUSH_TYPE, "state": "succeeded", "error_code": None, "result_event_id": RECORD}
 
     async def body(r: R10) -> None:

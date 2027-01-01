@@ -181,7 +181,8 @@ def test_query_requests_are_text(index: dict[str, Any], contracts: Contracts) ->
         if e["request_kind"] != "query" or e["request"] is None:
             continue
         schema = contracts.schemas[e["request"]]
-        assert schema["type"] == "object", e
-        for name, prop in schema["properties"].items():
-            for text in text_schemas(contracts, e["request"], prop):
-                assert text["type"] == "string", (e["path"], name)
+        for shape in schema.get("oneOf", [schema]):
+            assert shape["type"] == "object", e
+            for name, prop in shape["properties"].items():
+                for text in text_schemas(contracts, e["request"], prop):
+                    assert text["type"] == "string", (e["path"], name)

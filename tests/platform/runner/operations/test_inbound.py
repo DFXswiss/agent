@@ -665,7 +665,7 @@ def remote_result(
     op = uuid7()
     body = {"operation_id": op, **outcome}
     ts = f"2026-11-21T12:30:{second:02}.000Z"
-    named = {"ref": op, "task": task, "event_id": event_id}
+    named: dict[str, Any] = {"ref": op, "task": task, "event_id": event_id}
     kit_.env.world.add_event(WG, seq, seal(org, "rdev", "operation.result", label=f"r{seq}", body=body, ts=ts, **named))
     return op
 
