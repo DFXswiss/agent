@@ -35,7 +35,8 @@ kind, alone or with one of `state`, `next`, `repo` and `person=none`; null for a
 without a current count and while no repository has a current count, when a page goes on by `more` and `next` alone.
 `uncounted` names the repositories of the setting without a current count, whose pull requests no row holds. The filters
 are the hub's, checked by the route: `kind`, `repo` (an entry of the setting, any case, else `404 not_found`), `state`,
-`next`, the scope `wg` and `person` (`overview.scope`), `person=none` (without a responsible task), `age` (`AGES`: open
+`next`, the scope `wg` and `person` (the scopes of `agent_hub.pulls.overview`, with `form=3` a person over every
+workgroup the caller reads, `none` or `hidden`), `person=none` (without a responsible task), `age` (`AGES`: open
 for longer than a day, a week or 30 days; while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age
 filter at the top, ADR-1516 section 11) and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time,
 `changed` by the newest change, `state` by the order of precedence of `state`, then newest first).
@@ -64,7 +65,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import age, overview, shown
+from agent_hub.pulls import age, overview, persons, shown
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger(__name__)
@@ -83,6 +84,12 @@ HOURS = {**AGES, **PAGE_AGES}
 SORTS = ("newest", "oldest", "changed", "state")
 NONE = "none"
 """`person=none`: the open pull requests without a responsible task."""
+FORM = "3"
+"""`form` of the present client: it knows the present words (module docstring), and a person it names counts over every
+workgroup the caller reads (`agent_hub.pulls.persons`, ADR-1516 section 16)."""
+FORM_WG = "2"
+"""`form` of a client from before section 16: it knows the same words, and a person it names is one of a workgroup."""
+FORMS = (FORM_WG, FORM)
 UNKNOWN = "unknown"
 LATER_STEPS = frozenset(
     {
@@ -102,8 +109,6 @@ LATER_STEPS = frozenset(
 """The steps of `work` added since the page checks the word it gets (`_work`): a page loaded before one of them refuses
 the whole list for a word it does not know, but it knows the step `unknown` beside the hub's own word. A new word of
 `agent_hub.coordinator.nextstep.STEPS` belongs here too."""
-FORM = "2"
-"""`form` of a client that knows the present words (module docstring)."""
 STATES = (*shown.STATES, shown.REVIEW)
 """The filter `state`: each state, and the former one of both `shown.REVIEWS`."""
 
@@ -173,7 +178,7 @@ class Filter:
         return next((name for name, hours in age.AGES.items() if hours == HOURS.get(self.age or "")), shown.ALL)
 
 
-def _conditions(found: Filter, scope: shown.Scope) -> LiteralString:
+def _conditions(found: Filter, scope: persons.Scope) -> LiteralString:
     """The condition on the counted rows `s` of either table (`shown.SOURCES`) for the filters that are set."""
     conditions = scope.rows("s")
     if found.kind != shown.ALL:
@@ -198,7 +203,7 @@ _SHOWN: LiteralString = (
 """The stored columns of a row, in one order for both tables."""
 
 
-def _statement(found: Filter, scope: shown.Scope) -> LiteralString:
+def _statement(found: Filter, scope: persons.Scope) -> LiteralString:
     """The one statement of a page (module docstring) for the filters that are set: the first rows of each table by its
     own index, each with GitHub's facts, and of these the first ones of the page."""
     order, keyset = _ORDERS[found.sort]
@@ -280,18 +285,21 @@ def _former(row: Mapping[str, Any]) -> dict[str, Any]:
     return {**row, "state": state, "next": actor}
 
 
-def _total(connection: Connection, org_id: UUID, found: Filter, scope: shown.Scope, repo: str | None) -> int | None:
-    """The stored figure with exactly the filters of `found`, None where the hub keeps none (module docstring)."""
+def _total(connection: Connection, org_id: UUID, found: Filter, scope: persons.Scope, repo: str | None) -> int | None:
+    """The stored figure with exactly the filters of `found`, None where the hub keeps none (module docstring) or has
+    not counted it yet for the workgroups the caller reads (`persons.read`)."""
     figure = found.figure()
     if figure is None:
         return None
     name, key = figure
-    figures = shown.read_figures(connection, org_id, scope, found.older())
+    figures = persons.read(connection, org_id, scope, found.older())
+    if figures is None:
+        return None
     return figures.get((found.kind, name, str(repo) if name == shown.REPO else key), 0)
 
 
 def open_all(
-    connection: Connection, org_id: UUID, user: UUID, found: Filter, scope: shown.Scope = shown.WHOLE
+    connection: Connection, org_id: UUID, user: UUID, found: Filter, scope: persons.Scope = shown.WHOLE
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-all` (module docstring) for the caller `user` and the pull requests
     of `scope`; `not_found` for a `repo` the setting does not name, `400 request_invalid` for an `after` that is no pull

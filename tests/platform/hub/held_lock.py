@@ -1,27 +1,34 @@
-"""A lock of the hub held by another transaction, for the tests of jobs that must not wait for it (ADR-4716 section 7,
-`agent_hub.jobs.turns`)."""
+"""A lock of the hub held by another transaction, or by several that queue for it, for the tests of jobs that must not
+wait for it (ADR-4716 section 7, `agent_hub.jobs.turns`)."""
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from typing import Any
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.jobs.turns import REFUSALS, WAITS_MS
+from agent_hub.db.pool import open_pool
+from agent_hub.jobs.turns import HOLDING_MS, PASS_WAIT_MS, WAITS_MS
 
-PASS_S = 2.0
-"""The longest pass of a job while the lock is held all the time: its refused steps wait at most `REFUSALS` times the
-longest of `WAITS_MS`, about a second, and the rest is the work of the pass and of the test."""
-assert REFUSALS * max(WAITS_MS) / 1000 < PASS_S
+PASS_S = 4.5
+"""The longest pass of a job while the lock is held all the time: its steps with long waits take less than
+`PASS_WAIT_MS` and one longest wait of `WAITS_MS`, and the rest is the work of the pass and of the test."""
+assert (PASS_WAIT_MS + max(WAITS_MS)) / 1000 < PASS_S
+TAKE = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
+WRITERS, WRITE_S = 8, 0.08
+"""The writers of `queued` and how long each holds the lock: as many as production's samples showed waiting at once, and
+together longer than the waits of a step that was refused three times."""
+assert WRITERS * WRITE_S * 1000 > 1.5 * HOLDING_MS
 
 
 @contextmanager
 def held(pool: Any, key: int = AUDIT_LOCK) -> Iterator[None]:
     """Another transaction holds the advisory lock `key`, the global audit lock unless named, until the block ends."""
     with pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (key,))
+        connection.execute(TAKE, (key,))
         yield
 
 
@@ -32,3 +39,53 @@ def brief[T](run: Callable[[], T]) -> T:
     took = time.monotonic() - began
     assert took < PASS_S, f"the pass held its thread for {took:.1f} s"
     return found
+
+
+@contextmanager
+def queued(database: Any) -> Iterator[None]:
+    """`WRITERS` other writers of the hub, each on a connection of its own to `database` (`HubConfig.database`), take
+    the global audit lock again and again until the block ends, so it is never free and all but one of them always
+    wait for it. The block begins once they do."""
+    ended = threading.Event()
+
+    def writes() -> None:
+        with pool.connection() as connection:
+            while not ended.is_set():
+                with connection.transaction():
+                    connection.execute(TAKE, (AUDIT_LOCK,))
+                    time.sleep(WRITE_S)
+
+    with closing(open_pool(database, min_size=1, max_size=WRITERS + 1, name="queued")) as pool:
+        threads = [threading.Thread(target=writes, daemon=True) for _ in range(WRITERS)]
+        for thread in threads:
+            thread.start()
+        try:
+            with pool.connection() as connection:
+                until = time.monotonic() + 20
+                while _waiting(connection) < WRITERS - 1:
+                    assert time.monotonic() < until, "the writers do not queue"
+                    time.sleep(0.01)
+            yield
+        finally:
+            ended.set()
+            for thread in threads:
+                thread.join(20)
+
+
+def _waiting(connection: Any) -> int:
+    """The sessions that wait for the global audit lock."""
+    found = connection.execute(
+        "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND NOT granted"
+        " AND classid = 0 AND objid = %s",
+        (AUDIT_LOCK,),
+    ).fetchone()
+    return int(found[0])
+
+
+def passes_until(done: Callable[[], bool], run: Callable[[], object], most: int = 40) -> int:
+    """How many passes `run` of a job needed until `done`, each no longer than a pass may be; fails after `most`."""
+    for count in range(1, most + 1):
+        brief(run)
+        if done():
+            return count
+    raise AssertionError(f"the job has not finished its work after {most} passes")

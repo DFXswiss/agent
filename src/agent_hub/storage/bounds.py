@@ -809,6 +809,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "per organization with an overview setting at most one per scope (the setting, a workgroup, a person in"
             " it), age, kind and figure (ADR-1516 section 13)",
         ),
+        "core_pull_person_figure": (
+            "entity",
+            "per organization with an overview setting and set of workgroups its members read, of those with an open"
+            " pull request, at most one per person, age, kind and figure (ADR-1516 section 16)",
+        ),
         "core_pull_open_window": (
             "entity",
             "at most 12 per organization with an overview setting: three windows times four ages (ADR-1516 section 13)",

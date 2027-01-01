@@ -1,0 +1,1387 @@
+"""U-HUB-tasks (ADR-4681): the hub closes a task whose result is delivered (`agent_hub.tasks.delivered`), in the job
+`contexts.pulls_done`.
+
+Red on the old state: the job booked only tasks with a linked pull request whose last outcome came after the last
+reopen, so a task without a pull request, and one reopened after its pull requests ended, stayed `done/idle` until a
+person closed it. Three of the five tasks of 2026-12-31 closed by hand although they were finished are rebuilt here
+(01a2c928, 01a2c9aa, 01a2c761); the other two waited for the review facts of a merge the hub had read itself
+(`tests/platform/hub/contexts/test_hub_clean_facts.py`)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta
+from time import perf_counter
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub import signals
+from agent_hub.attention import store as attention
+from agent_hub.audit.chain import wait_audit_lock
+from agent_hub.contexts import jobs
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.earlystop import jobs as early_jobs
+from agent_hub.earlystop import rule
+from agent_hub.earlystop import store as early_store
+from agent_hub.notifications import signals as worker
+from agent_hub.sessions import taskstate
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion, delivered, looks, pending
+from agent_runner.pings import note, wake
+from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, _added, _repo
+from tests.platform.hub.resting_sessions import unreported
+from tests.platform.hub.tasks.support import audit_rows
+
+QUIET = delivered.QUIET.total_seconds()
+
+
+@pytest.fixture(autouse=True)
+def first_pass() -> Iterator[None]:
+    """A hub that just started: the job begins at the first task (`jobs._after`), and no event named one."""
+    _restart()
+    yield
+    _restart()
+
+
+def _restart() -> None:
+    jobs._after[0] = delivered.FIRST
+    jobs._HOURLY.began = None
+    jobs._ENDED.clear()
+    jobs._DELIVERED.clear()
+    looks.CLOSES.clear()
+    looks.TODOS.clear()
+
+
+def checked(ops: Ops, session: str, version: int = rule.VERSION) -> str:
+    """The runner's report that the guest checked the end of the session's turn (ADR-4681 section 7), sent after the
+    turn's `idle` transition; the hub's answer to it."""
+    item = ops.outbox.audit(ops.outbox.position() + 1, "session.turn_checked", {"rule": version}, session_id=session)
+    [(_seq, status, _error)] = ops.outbox.statuses(item)
+    return str(status)
+
+
+def ends(ops: Ops, session: str) -> None:
+    """The turn ends normally, and its end was checked."""
+    ops.desk.transition(session, "idle")
+    assert checked(ops, session) == "ok"
+
+
+def _pass(ops: Ops) -> int:
+    return jobs.pulls_done(ops.hub.app.state.hub)
+
+
+def _wait(ops: Ops, seconds: float = QUIET) -> None:
+    ops.hub.clock.advance(seconds)
+
+
+def _state(ops: Ops, task: str) -> tuple[Any, ...]:
+    return tuple(ops.desk.rows("SELECT state, status, completed_by FROM hub.task WHERE id = %s", task)[0])
+
+
+def _why(ops: Ops, task: str) -> str | None:
+    with ops.hub.pool.connection() as connection:
+        return delivered.held(connection, UUID(task), ops.hub.clock()).why
+
+
+def _prompt(ops: Ops, task: str) -> None:
+    ops.hub.clock.advance(1)
+    response = ops.desk.prompt(ops.scene.writer, task)
+    assert response.status_code == 200, response.text
+    ops.hub.clock.advance(1)
+
+
+def _says(ops: Ops, session: str) -> None:
+    [(_seq, status, error)] = ops.outbox.statuses(ops.outbox.output(ops.outbox.position() + 1, session))
+    assert status == "ok", error
+
+
+def _turn(ops: Ops, session: str, *, answer: bool = True, reason: str | None = None, proven: bool = True) -> datetime:
+    """A turn of the session, with an answer and a checked end (`proven`) unless said otherwise; when it ended."""
+    ops.desk.transition(session, "working")
+    ops.hub.clock.advance(20)
+    if answer:
+        _says(ops, session)
+    ops.hub.clock.advance(1)
+    ops.desk.transition(session, "idle", reason)
+    ended: datetime = ops.hub.clock()
+    if proven and reason is None:
+        assert checked(ops, session) == "ok"
+    return ended
+
+
+def _asked(ops: Ops) -> tuple[str, str]:
+    """A task whose first turn ended and that a person prompted since."""
+    task, session = ops.session()
+    ops.desk.transition(session, "idle")
+    _prompt(ops, task)
+    return task, session
+
+
+def _involved(ops: Ops, repo: str, task: str, role: str) -> None:
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'operation', %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+        str(uuid7()),
+        role,
+        ops.hub.clock(),
+    )
+
+
+def _closed(ops: Ops, task: str) -> bool:
+    return _state(ops, task) == ("closed", "completed", "system")
+
+
+# ------------------------------------------------------------------------------------------ the named tasks
+
+
+def test_a_review_task_without_a_pull_request_closes_after_the_quiet_time(ops: Ops) -> None:
+    """01a2c928 (a review ordered as a task of its own): its session answered and rested, the early-stop check found
+    the end legitimate, and nothing could ever close it (`completion._waiting`: no pull request is `pulls_open`)."""
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    _early_stop(ops, task, session, "legitimate")
+    _wait(ops, QUIET - 1)
+    assert (_pass(ops), _state(ops, task)[0]) == (0, "idle")  # a person can still answer
+    _wait(ops, 1)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    [close] = audit_rows(ops.desk, "task.close")  # checked against its detail contract
+    assert (close[0], close[2]) == ("hub", task)
+    assert close[3] == {"by": "system", "reason": "result_delivered", "at": format_time(ended)}
+    assert _pass(ops) == 0  # closed once
+    assert len(audit_rows(ops.desk, "task.close")) == 1
+
+
+def test_a_task_that_only_read_and_reviewed_an_open_pull_request_closes(ops: Ops) -> None:
+    """01a2c9aa: the review task named the pull request of another task, which stayed open. A person's prompt had just
+    begun the next turn when it was closed by hand, so the hub leaves it alone until that turn ended too."""
+    task, session = _asked(ops)
+    repo = _repo(ops)
+    for role in ("read", "reviewed", "commented"):
+        _involved(ops, repo, task, role)
+    _turn(ops, session)
+    _wait(ops, 50)
+    _prompt(ops, task)
+    ops.desk.transition(session, "working")
+    _wait(ops)
+    assert (_pass(ops), _state(ops, task)[0]) == (0, "working")
+    _says(ops, session)
+    ends(ops, session)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_a_task_reopened_after_its_last_merge_closes_after_its_next_turn(ops: Ops) -> None:
+    """01a2c761: all pull requests ended, a person closed the task, reopened it by its status and had it work again. No
+    outcome came after the reopen, so `pulls_done` never booked it (`completion.REOPENED`)."""
+    task, session = _asked(ops)
+    client = ops.fleet.client(ops.device)
+    link = client.post("/v1/device/pr-links", json={"session_id": session, "epoch": 1, "tag": TAG})
+    assert link.status_code == 200, link.text
+    _turn(ops, session)
+    outcome = {"session_id": session, "epoch": 1, "tag": TAG, "outcome": "merged", "at": format_time(ops.hub.clock())}
+    assert client.post("/v1/device/pr-outcomes", json={"items": [outcome]}).status_code == 200
+    assert _closed(ops, task)  # the rule of the ended pull requests, with the report itself
+    ops.desk.transition(session, "stopped")
+    browser = ops.scene.writer.browser
+    ops.hub.clock.advance(1)
+    assert browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"}).status_code == 200
+    _wait(ops)
+    assert _pass(ops) == 0  # reopened and nothing done since: the person's word counts
+    _prompt(ops, task)
+    [(newest,)] = ops.desk.rows(
+        "SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
+        task,
+    )
+    ops.desk.execute(
+        "UPDATE hub.session SET device_id = %s, state = 'agent_starting' WHERE id = %s", ops.device.id, newest
+    )
+    ops.scene.sessions[newest] = (task, ops.desk.wg)
+    ended = _turn(ops, newest)
+    assert _pass(ops) == 0
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    last = audit_rows(ops.desk, "task.close")[-1]
+    assert last[3] == {"by": "system", "reason": "result_delivered", "at": format_time(ended), "pulls": 1}
+
+
+# ------------------------------------------------------------------------------------------ what keeps a task open
+
+
+def _early_stop(ops: Ops, task: str, session: str, *decisions: str) -> None:
+    """The early-stop check found the session's last turn end, and its final decision when named."""
+    [(seq,)] = ops.desk.rows(
+        "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s AND state = 'idle'", session
+    )
+    case, now = str(uuid7()), ops.hub.clock()
+    who = (ops.desk.org, ops.desk.wg, task, session)
+    ops.desk.execute(
+        "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
+        " turn_at, turn_seq, device_id, at) VALUES (%s, %s, %s, %s, %s, %s, 'found', 1, 'question', %s, %s, %s, %s)",
+        *(case, case, *who, now, seq, ops.device.id, now),
+    )
+    for decision in decisions:
+        ops.desk.execute(
+            "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, reason, at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 'final', %s, %s)",
+            *(str(uuid7()), case, *who, decision, now),
+        )
+
+
+def _undecided(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _early_stop(ops, task, session)
+
+
+def _broken_off(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _early_stop(ops, task, session, "limit")
+
+
+def _silent(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session, answer=False)
+
+
+def _credit(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session, reason="credit_exhausted")
+
+
+def _prompted(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _prompt(ops, task)
+
+
+def _monitor(ops: Ops, task: str, session: str) -> None:
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    _turn(ops, session)
+
+
+def _mode(ops: Ops, task: str, mode: str) -> None:
+    """A person put the task into the mode."""
+    ops.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
+        " VALUES (%s, %s, 1, 'on', %s, 'web', %s)",
+        *(task, mode, ops.scene.writer.id, ops.hub.clock()),
+    )
+
+
+def _child(ops: Ops, task: str, session: str, state: str = "working") -> None:
+    """A subagent of the session is in `state`, while the task's row still says `idle`."""
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s)",
+        *(str(uuid7()), task, ops.desk.org, ops.desk.wg, ops.scene.writer.id, session, state, ops.hub.clock()),
+    )
+
+
+def _coordinator(ops: Ops, task: str, session: str) -> None:
+    _mode(ops, task, "coordinator")
+    _turn(ops, session)
+
+
+def _subagent(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _child(ops, task, session)
+
+
+def _question(ops: Ops, _task: str, session: str) -> None:
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    ops.finish(ops.asked(session))
+    ops.desk.transition(session, "idle")
+
+
+def _operation(ops: Ops, _task: str, session: str) -> None:
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    ops.decide(session, "github.get_checks")  # accepted, its end not reported
+    ops.desk.transition(session, "idle")
+
+
+def _todo(ops: Ops, _task: str, session: str) -> None:
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    ops.finish(_added(ops, session)["id"])
+    ends(ops, session)
+
+
+def _pushed(ops: Ops, task: str, session: str) -> None:
+    _involved(ops, _repo(ops), task, "pushed")
+    _turn(ops, session)
+
+
+def _stopped(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session)
+    assert ops.scene.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"}).status_code == 200
+
+
+def _unlinked(ops: Ops, _task: str, session: str) -> None:
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    ops.finish(ops.decide(session, "github.create_pull_request")[0])
+    ends(ops, session)
+
+
+KEPT: dict[str, Callable[[Ops, str, str], None]] = {
+    "early_stop_undecided": _undecided,
+    "early_stop_final": _broken_off,
+    "no_answer": _silent,
+    "turn_cut": _credit,
+    "prompt_waits": _prompted,
+    "monitor": _monitor,
+    "coordinator": _coordinator,
+    "subagent_works": _subagent,
+    "question": _question,
+    "operation_runs": _operation,
+    "open_todo": _todo,
+    "own_open_pull": _pushed,
+    "stopped": _stopped,
+    "link_awaited": _unlinked,
+}
+
+
+@pytest.mark.parametrize("case", sorted(KEPT))
+def test_a_task_stays_open_while_anything_of_it_is(ops: Ops, case: str) -> None:
+    task, session = _asked(ops)
+    KEPT[case](ops, task, session)
+    _wait(ops)  # the moment every finished task of this file closes
+    assert _pass(ops) == 0
+    assert _state(ops, task)[0] != "closed"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_closing_needs_and_sets_neither_the_hub_leads_setting_nor_a_working_mode(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    off = "SELECT (SELECT count(*) FROM hub.wg_hub_leads), (SELECT count(*) FROM hub.task_mode)"
+    assert ops.desk.rows(off) == [(0, 0)]
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    assert ops.desk.rows(off) == [(0, 0)]
+
+
+def test_the_mode_auto_merge_keeps_no_task_open(ops: Ops) -> None:
+    """It only decides about pull requests: a finished task without one would stay open for ever."""
+    task, session = _asked(ops)
+    _mode(ops, task, "auto_merge")
+    _turn(ops, session)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def _looks(ops: Ops, task: str) -> int:
+    """How many passes of one hour, one a minute, look at the task."""
+    seen = 0
+    for _ in range(60):
+        _wait(ops, 60)
+        with ops.hub.pool.connection() as connection:
+            seen += UUID(task) in delivered.candidates(connection, ops.hub.clock())
+    return seen
+
+
+def test_an_unchanged_task_is_looked_at_once_an_hour(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _silent(ops, task, session)
+    _wait(ops)
+    with ops.hub.pool.connection() as connection:
+        assert delivered.candidates(connection, ops.hub.clock()) == {UUID(task): True}
+    _wait(ops, delivered.RECENT.total_seconds())
+    assert _looks(ops, task) == 1
+
+
+def test_a_task_that_rested_while_the_hub_was_down_closes_within_the_hour(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops, 86400)
+    closed = 0
+    for _ in range(60):
+        _wait(ops, 60)
+        closed += _pass(ops)
+    assert closed == 1
+    assert _closed(ops, task)
+    assert len(audit_rows(ops.desk, "task.close")) == 1
+
+
+def test_the_reasons_of_the_rule_are_told_apart(ops: Ops) -> None:
+    """`held` names its first reason: the table above would also pass when one early point kept every task open."""
+    found = {}
+    for case in (
+        *("early_stop_undecided", "no_answer", "turn_cut", "monitor", "coordinator", "subagent_works"),
+        *("operation_runs", "link_awaited", "prompt_waits"),
+    ):
+        task, session = _asked(ops)
+        KEPT[case](ops, task, session)
+        _wait(ops)
+        found[case] = _why(ops, task)
+    assert found == {
+        "early_stop_undecided": "early_stop",
+        "no_answer": "no_answer",
+        "turn_cut": "turn_cut",
+        "monitor": "led",
+        "coordinator": "led",
+        "subagent_works": "not_quiet",
+        "operation_runs": pending.OPERATION,
+        "link_awaited": completion.PULLS_OPEN,
+        "prompt_waits": completion.PROMPT,
+    }
+
+
+# ------------------------------------------------------------------------------------------ a wait is no end (E-106)
+
+
+def _ordered(op_type: str, *steps: str) -> Callable[[Ops, str, str], None]:
+    """The turn ordered an operation of the type whose end was never reported; `steps` it took since."""
+
+    def order(ops: Ops, _task: str, session: str) -> None:
+        ops.desk.transition(session, "working")
+        _says(ops, session)
+        operation, _answer = ops.decide(session, "github.get_checks")
+        ops.desk.execute("UPDATE hub.operation SET type = %s WHERE id = %s", op_type, operation)
+        for state in steps:
+            ops.step(operation, state)
+        ops.desk.transition(session, "idle")
+
+    return order
+
+
+def _subagent_starts(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _child(ops, task, session, "requested")
+
+
+def _retry_due(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session, reason="model_rate_limit")
+
+
+def _quota(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session)
+    later = ops.hub.clock() + timedelta(hours=2)
+    ops.desk.execute("UPDATE hub.session SET wait_until = %s WHERE id = %s", later, session)
+
+
+def _offline(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session)
+    ops.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", ops.hub.clock(), ops.device.id)
+
+
+def _retired(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session)
+    ops.desk.execute("UPDATE hub.device SET retired_at = %s WHERE id = %s", ops.hub.clock(), ops.device.id)
+
+
+WAITS: dict[str, tuple[Callable[[Ops, str, str], None], str]] = {
+    "test_run_waits_for_its_vm": (_ordered("test.run"), pending.OPERATION),
+    "test_run_under_way": (_ordered("test.run", "executing"), pending.OPERATION),
+    "checks": (_ordered("github.get_checks", "executing"), pending.OPERATION),
+    "subagent_ordered": (_ordered("subagent.request"), pending.OPERATION),
+    "subagent_starts": (_subagent_starts, "not_quiet"),
+    "provider_retry": (_retry_due, pending.MODEL_PROVIDER),
+    "quota": (_quota, pending.QUOTA),
+    "person": (_question, "attention"),
+    "device_offline": (_offline, pending.SILENT),
+    "device_retired": (_retired, pending.SILENT),
+}
+
+
+def _stored_at_rest(ops: Ops, task: str) -> None:
+    """The stored state and record call the task finished, whatever is pending."""
+    ops.desk.execute("UPDATE hub.task SET state = 'idle', state_reason = NULL WHERE id = %s", task)
+    ops.desk.execute(
+        "UPDATE hub.task_attention SET category = 'done', reason = 'idle', ref_kind = NULL, ref_id = NULL,"
+        " wait_until = NULL WHERE task_id = %s",
+        task,
+    )
+
+
+def _merged(ops: Ops, task: str, session: str, tag: str = TAG) -> None:
+    """The one pull request the task opened is merged: the older rule (`completion.complete_all`) decides it."""
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+        " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s, 'merged', %s, %s)",
+        *(ops.desk.wg, tag, task, session, now, now, now),
+    )
+
+
+ENDED_WAITS: dict[str, Callable[[Ops, str, str], None]] = {
+    **{case: wait for case, (wait, _why_open) in WAITS.items() if case != "person"},
+    "person": _credit,  # nobody waits for the answer of a question any more (ADR-2911), but a person tops up a balance
+    "prompt_waits": _prompted,
+    "early_stop_undecided": _undecided,
+    "early_stop_final": _broken_off,
+}
+
+
+@pytest.mark.parametrize("case", sorted(ENDED_WAITS))
+def test_a_waiting_task_whose_pull_requests_all_ended_is_not_closed(ops: Ops, case: str) -> None:
+    """The rule of the ended pull requests shares the check of the new one (`completion.waits_sent`). Red before: it
+    read the stored state and record alone, so it closed a task with an undelivered prompt, and one of a silent
+    device."""
+    task, session = _asked(ops)
+    ENDED_WAITS[case](ops, task, session)
+    _merged(ops, task, session)
+    _stored_at_rest(ops, task)
+    _wait(ops)
+    assert _pass(ops) == 0
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        verdict = completion.complete_if_done(connection, UUID(task), ops.hub.clock(), Effects())
+    assert verdict == completion.Verdict(completion.OPEN, completion.AGENT)
+    assert _state(ops, task)[0] != "closed"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_a_task_whose_pull_requests_ended_closes_once_its_prompt_is_answered(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _prompted(ops, task, session)
+    _merged(ops, task, session)
+    assert _pass(ops) == 0
+    _turn(ops, session)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    [close] = audit_rows(ops.desk, "task.close")
+    assert close[3]["reason"] == completion.REASON
+
+
+@pytest.mark.parametrize("case", sorted(WAITS))
+def test_a_waiting_task_is_not_closed_although_it_is_stored_at_rest(ops: Ops, case: str) -> None:
+    """The rule reads what is pending: the stored state and record alone would call each of these tasks finished."""
+    wait, why = WAITS[case]
+    task, session = _asked(ops)
+    wait(ops, task, session)
+    _stored_at_rest(ops, task)
+    _wait(ops)
+    with ops.hub.pool.connection() as connection:
+        assert delivered.candidates(connection, ops.hub.clock()) == {UUID(task): True}
+    assert _why(ops, task) == why
+    assert _pass(ops) == 0
+    assert _state(ops, task)[0] == "idle"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_a_waiting_task_stored_in_a_state_of_its_own_is_not_closed(ops: Ops) -> None:
+    """The rule holds as well once a waiting task is no longer stored as `idle`."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    ops.desk.execute("UPDATE hub.task SET state = 'starting' WHERE id = %s", task)
+    _wait(ops)
+    assert (_why(ops, task), _pass(ops)) == ("not_quiet", 0)
+
+
+def test_a_finished_task_closes_once_its_device_is_back(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _offline(ops, task, session)
+    _wait(ops)
+    assert _pass(ops) == 0
+    ops.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", ops.device.id)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_a_pushed_pull_request_that_ended_keeps_nothing_open(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _pushed(ops, task, session)
+    _wait(ops)
+    assert (_why(ops, task), _pass(ops)) == (completion.PULLS_OPEN, 0)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE head_sha = %s", HEAD)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+# ------------------------------------------------------------------------------------------ a turn that stopped early
+
+
+def _record(ops: Ops, task: str) -> tuple[Any, ...]:
+    """The stored attention record, which page, CLI and Agent API read: category, reason, ref and beginning."""
+    query = "SELECT category, reason, ref_id::text, since FROM hub.task_attention WHERE task_id = %s"
+    return tuple(ops.desk.rows(query, task)[0])
+
+
+@pytest.mark.parametrize("decisions", [(), ("limit",)])
+def test_a_task_whose_turn_stopped_early_stays_open_and_says_so(ops: Ops, decisions: tuple[str, ...]) -> None:
+    """Red before: the task stayed `done/idle`, "Result ready", and nothing said why the hub left it open."""
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    _early_stop(ops, task, session, *decisions)
+    _wait(ops, QUIET - 1)
+    assert _pass(ops) == 0
+    # a continuation the hub ordered may still be on its way; the rows are written here without the job of the check,
+    # which shows a case the hub gave up at once (`test_a_case_the_hub_gave_up_is_shown_at_once`)
+    assert _record(ops, task)[:2] == ("done", "idle")
+    _wait(ops, 1)
+    assert _pass(ops) == 0
+    shown = ("blocked", "ended_early", session, ended)
+    assert _record(ops, task) == shown
+    _wait(ops, 60)
+    assert _pass(ops) == 0
+    assert _record(ops, task) == shown
+    assert _state(ops, task)[0] == "idle"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_the_next_turn_ends_the_record_of_an_early_stop_and_the_task_closes(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[1]) == (0, "ended_early")
+    _prompt(ops, task)
+    _turn(ops, session)
+    assert _record(ops, task)[:2] == ("done", "idle")
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_a_late_decision_that_the_end_was_legitimate_closes_the_task(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[1]) == (0, "ended_early")
+    ops.desk.execute(
+        "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, reason, at)"
+        " SELECT %s, case_id, org_id, wg_id, task_id, session_id, 'final', 'legitimate', %s"
+        " FROM hub.early_stop_event WHERE task_id = %s AND event = 'found'",
+        *(str(uuid7()), ops.hub.clock(), task),
+    )
+    assert _pass(ops) == 1  # the rule derives the record now and never reads the stored one
+    assert _closed(ops, task)
+
+
+@pytest.mark.parametrize("decision", pending.SETTLED)
+def test_a_settled_early_stop_keeps_no_task_of_ended_pull_requests_open(ops: Ops, decision: str) -> None:
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _early_stop(ops, task, session, decision)
+    _merged(ops, task, session)
+    _stored_at_rest(ops, task)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    [close] = audit_rows(ops.desk, "task.close")
+    assert close[3]["reason"] == completion.REASON
+
+
+@pytest.mark.parametrize("version", [None, 2**31 - 1])
+def test_a_task_whose_turn_end_nobody_checked_stays_open_as_unknown(ops: Ops, version: int | None) -> None:
+    """Red before: a runner new enough counted as the proof, although the rule may be off, the session may have
+    started without it, or the guest's process started again. An earlier checked turn proves nothing about this one."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+    _prompt(ops, task)
+    ended = _turn(ops, session, proven=False)
+    _wait(ops)
+    assert _why(ops, task) == "end_unchecked"
+    assert _pass(ops) == 0
+    assert _record(ops, task) == ("blocked", "end_unchecked", session, ended)
+    _prompt(ops, task)
+    _turn(ops, session)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_the_proof_of_a_checked_turn_binds_to_its_own_end_alone(ops: Ops) -> None:
+    """The report proves the session's newest transition, and only when that one is the end of a turn; a version of the
+    rule the hub never wrote and a subagent's session are refused."""
+    _task, session = _asked(ops)
+    kept = "SELECT checked_turn_seq FROM hub.session WHERE id = %s"
+    ops.desk.transition(session, "working")
+    assert checked(ops, session) == "ok"
+    assert ops.desk.rows(kept, session) == [(None,)]  # no turn ended: nothing is proven
+    ops.desk.transition(session, "idle")
+    assert checked(ops, session, 2**31 - 1) == "rejected"
+    assert ops.desk.rows(kept, session) == [(None,)]
+    assert checked(ops, session) == "ok"
+    newest = "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s"
+    assert ops.desk.rows(kept, session) == ops.desk.rows(newest, session)
+    ops.desk.execute("UPDATE hub.session SET depth = 1, checked_turn_seq = NULL WHERE id = %s", session)
+    assert checked(ops, session) == "rejected"
+    assert ops.desk.rows(kept, session) == [(None,)]
+
+
+def test_an_unchecked_turn_keeps_no_task_of_ended_pull_requests_open(ops: Ops) -> None:
+    """The merge is the proof of the end there, not the turn (`completion`)."""
+    task, session = _asked(ops)
+    _turn(ops, session, proven=False)
+    _merged(ops, task, session)
+    _stored_at_rest(ops, task)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+# ------------------------------------------------------------------------------------------ a close loses nothing
+
+
+def reported(ops: Ops, session: str, workspace: str = "git", *, terminal: bool = False) -> str:
+    """The runner's report of the session at rest (ADR-4681 section 8); the hub's answer to it."""
+    detail = {"workspace": workspace, "terminal": terminal}
+    item = ops.outbox.audit(ops.outbox.position() + 1, "session.rest", detail, session_id=session)
+    [(_seq, status, _error)] = ops.outbox.statuses(item)
+    return str(status)
+
+
+def _unpublished(ops: Ops, session: str) -> None:
+    """The session changed a repository and knows no pull request (`session.pr_missing`)."""
+    assert reported(ops, session) == "ok"
+    ops.desk.execute("UPDATE hub.session SET draft_missing_since = %s WHERE id = %s", ops.hub.clock(), session)
+
+
+def _helper(ops: Ops, task: str, session: str) -> None:
+    """A subagent finished its turn before the main session's rest began and was not ended."""
+    assert reported(ops, session) == "ok"
+    _child(ops, task, session, "idle")
+    [(child,)] = ops.desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 1", task)
+    before = ops.hub.clock() - timedelta(minutes=5)
+    for seq, state in ((1, "working"), (2, "idle")):
+        ops.desk.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at) VALUES (%s, %s, %s, %s, %s)",
+            *(child, seq, state, before, before),
+        )
+
+
+UNSAVED: dict[str, tuple[Callable[[Ops, str, str], object], str]] = {
+    "no_report": (lambda _ops, _task, _session: None, "files_unknown"),
+    "device_cannot_say": (lambda ops, _task, session: reported(ops, session, "unknown"), "files_unknown"),
+    "files": (lambda ops, _task, session: reported(ops, session, "git_unsaved"), "files_unsaved"),
+    "terminal": (lambda ops, _task, session: reported(ops, session, terminal=True), "terminal_open"),
+    "no_pull": (lambda ops, _task, session: _unpublished(ops, session), "pull_missing"),
+    "helper": (_helper, "files_unknown"),
+}
+
+
+@pytest.mark.parametrize(
+    ("case", "merged"),
+    # a merged pull request of the task holds the change that had none
+    [(case, merged) for case in sorted(UNSAVED) for merged in (False, True) if (case, merged) != ("no_pull", True)],
+)
+def test_a_task_whose_close_may_lose_something_stays_open_and_says_so(
+    ops: Ops, owner: psycopg.Connection[Any], case: str, merged: bool
+) -> None:
+    """Red before: both rules of the job closed it, the device wiped the files git did not hold, and a person's terminal
+    ended with the text in it. A merged pull request proves that its own changes are saved, not that nothing else is."""
+    unreported(owner)
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    leave, reason = UNSAVED[case]
+    leave(ops, task, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    assert _pass(ops) == 0
+    assert _record(ops, task) == ("blocked", reason, session, ended)
+    assert _why(ops, task) == reason
+    assert audit_rows(ops.desk, "task.close") == []
+    worker.wait()  # nobody is told a second time that the turn ended
+    told = "SELECT ref FROM hub.notification WHERE task_id = %s AND kind = 'task.attention'"
+    assert ops.desk.rows(told, task) == []
+    # what ends it: the files are saved, the terminal is gone, the helper is ended, a pull request holds the change
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE task_id = %s AND depth = 1", task)
+    ops.desk.execute("UPDATE hub.session SET draft_missing_since = NULL WHERE id = %s", session)
+    assert reported(ops, session) == "ok"
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_a_report_counts_for_its_own_rest_alone(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    assert reported(ops, session) == "ok"
+    _prompt(ops, task)
+    ops.desk.transition(session, "working")
+    assert reported(ops, session, "git_unsaved") == "ok"  # it works again: the report is about no rest
+    assert ops.desk.rows("SELECT rest_workspace FROM hub.session WHERE id = %s", session) == [("git",)]
+    _says(ops, session)
+    ends(ops, session)
+    _wait(ops)
+    assert (_why(ops, task), _pass(ops)) == ("files_unknown", 0)
+    ops.desk.transition(session, "suspended")
+    assert reported(ops, session) == "ok"
+    assert _why(ops, task) != "files_unknown"
+    ops.desk.execute("UPDATE hub.session SET depth = 1 WHERE id = %s", session)
+    assert reported(ops, session) == "rejected"
+
+
+# ------------------------------------------------------------------------------------------ a result nobody read
+
+
+def _derived(ops: Ops, task: str) -> None:
+    """The attention record of the task as the hub writes it with a change of a wake."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        attention.refresh(connection, UUID(task), ops.hub.clock(), Effects())
+
+
+def _taken(ops: Ops, task: str) -> None:
+    """The device took the hub's wake (ADR-4685), and no turn followed yet: only the device can wake the session now."""
+    ops.desk.execute(
+        "UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL"
+        " WHERE session_id IN (SELECT id FROM hub.session WHERE task_id = %s)",
+        *(ops.hub.clock(), task),
+    )
+    _derived(ops, task)
+
+
+def _operation_ended_late(ops: Ops, session: str) -> str:
+    """The turn ended to wait for an operation, which finished a minute later; its ID."""
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    operation, _answer = ops.decide(session, "github.get_checks")
+    ends(ops, session)
+    ops.hub.clock.advance(60)
+    ops.finish(operation)
+    return operation
+
+
+def _late_operation(ops: Ops, task: str, session: str) -> None:
+    """The turn ended to wait for an operation; it finished later, and its wake began no turn."""
+    _operation_ended_late(ops, session)
+    _taken(ops, task)
+
+
+def _late_subagent(ops: Ops, task: str, session: str) -> None:
+    """The turn ended to wait for a subagent, which finished and ended later."""
+    _turn(ops, session)
+    _child(ops, task, session, "stopped")
+    later = ops.hub.clock() + timedelta(seconds=60)
+    ops.desk.execute("UPDATE hub.session SET ended_at = %s WHERE task_id = %s AND depth = 1", later, task)
+
+
+@pytest.mark.parametrize("merged", [False, True])
+@pytest.mark.parametrize("leave", [_late_operation, _late_subagent])
+def test_a_task_stays_open_until_its_agent_read_what_its_turn_waited_for(
+    ops: Ops, leave: Callable[[Ops, str, str], None], merged: bool
+) -> None:
+    """Red before: nothing of it ran any more, so the hub closed it 15 minutes after the turn, before the late wake, and
+    one whose pull requests are merged (`merged`) at once."""
+    task, session = _asked(ops)
+    leave(ops, task, session)
+    if merged:
+        _merged(ops, task, session)
+        assert _pass(ops) == 0  # that rule waits for no quiet time
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            assert completion.pulls_ended(connection, ops.hub.clock()) == []
+            verdict = completion.complete_if_done(connection, UUID(task), ops.hub.clock(), Effects())
+        assert verdict == completion.Verdict(completion.OPEN, completion.AGENT)  # as a device's report is answered
+    _wait(ops)
+    assert _pass(ops) == 0
+    assert _why(ops, task) == "result_unread"
+    assert _record(ops, task)[:2] == ("blocked", "result_unread")
+    _wait(ops, pending.WAKE_WINDOW.total_seconds() - QUIET)
+    assert _pass(ops) == 0
+    assert _why(ops, task) == "result_unread"  # the device tries for an hour
+    _prompt(ops, task)
+    _turn(ops, session)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+@pytest.mark.parametrize("merged", [False, True])
+@pytest.mark.parametrize("leave", [_late_operation, _late_subagent])
+def test_a_lost_wake_ends_its_wait_and_the_task_closes(
+    ops: Ops, caplog: pytest.LogCaptureFixture, leave: Callable[[Ops, str, str], None], merged: bool
+) -> None:
+    """Red before: a wake its device could not hand over within its hour never came, and the finished task stayed
+    `blocked/result_unread` for ever, one of merged pull requests as well."""
+    task, session = _asked(ops)
+    leave(ops, task, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[1]) == (0, "result_unread")
+    jobs._HOURLY.began = ops.hub.clock() - looks.MAKE_UP - timedelta(minutes=1)
+    # both ended at most a minute after the turn: the bound counts from there
+    _wait(ops, pending.WAKE_BOUND.total_seconds() - QUIET - 60)
+    assert (_pass(ops), _why(ops, task)) == (0, "result_unread")
+    _wait(ops, 121)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    assert not [line for line in caplog.messages if "its event was lost" in line]  # time ended it, no event
+
+
+def test_a_lost_wake_leaves_the_next_reason_to_be_shown(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """What a close may lose still holds the task: the record names it once the wake is lost, in the next pass."""
+    unreported(owner)
+    task, session = _asked(ops)
+    _late_operation(ops, task, session)
+    assert reported(ops, session, "git_unsaved") == "ok"
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[1]) == (0, "result_unread")
+    _wait(ops, pending.WAKE_BOUND.total_seconds())
+    assert _pass(ops) == 0
+    assert _record(ops, task)[:2] == ("blocked", "files_unsaved")
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_the_hubs_own_wake_holds_the_task_and_a_given_up_one_is_shown(ops: Ops, merged: bool) -> None:
+    """ADR-4685: while the hub wakes the agent for the end of a step, no rule closes the task. Once it gave up, a
+    person sees that; a task whose pull requests are merged closes when the device's own hour has passed as well."""
+    task, session = _asked(ops)
+    _operation_ended_late(ops, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[:2]) == (0, ("blocked", "wake_pending"))
+    ops.desk.execute(
+        "UPDATE hub.session_ping SET next_at = 'infinity', gave_up_at = %s, gave_up_reason = 'undelivered'"
+        " WHERE session_id = %s",
+        *(ops.hub.clock(), session),
+    )
+    _derived(ops, task)
+    assert (_pass(ops), _record(ops, task)[:2]) == (0, ("blocked", "wake_undelivered"))
+    _wait(ops, pending.WAKE_BOUND.total_seconds())
+    assert _pass(ops) == int(merged)
+    assert _closed(ops, task) is merged
+
+
+def _late(op_type: str, by: Callable[[Ops, str, str], str] | None = None) -> Callable[[Ops, str, str], None]:
+    """An operation of the type ends a minute after the turn; `by` names the session that requested it."""
+
+    def leave(ops: Ops, task: str, session: str) -> None:
+        operation = _operation_ended_late(ops, session)
+        ops.desk.execute("UPDATE hub.operation SET type = %s WHERE id = %s", op_type, operation)
+        if by is not None:
+            child = by(ops, task, session)
+            ops.desk.execute("UPDATE hub.operation SET session_id = %s WHERE id = %s", child, operation)
+        _taken(ops, task)  # the hub itself wakes nobody for these (`agent_hub.notifications.steps`)
+
+    return leave
+
+
+def _ended_child(ops: Ops, task: str, session: str) -> str:
+    """A subagent that ended before the main session's turn."""
+    _child(ops, task, session, "stopped")
+    [(child,)] = ops.desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 1", task)
+    ended = ops.hub.clock() - timedelta(minutes=10)
+    ops.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", ended, child)
+    return str(child)
+
+
+def _grandchild(ops: Ops, task: str, session: str) -> None:
+    """A subagent of a subagent ended after the main session's turn; only its own parent is woken for it."""
+    _turn(ops, session)
+    child = _ended_child(ops, task, session)
+    _child(ops, task, child, "stopped")
+    later = ops.hub.clock() + timedelta(seconds=60)
+    ops.desk.execute("UPDATE hub.session SET depth = 2, ended_at = %s WHERE parent_session_id = %s", later, child)
+
+
+def _stopped_child(ops: Ops, task: str, session: str) -> None:
+    """The session stopped its subagent, which ended a minute after the turn."""
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    operation, _answer = ops.decide(session, "github.get_checks")
+    ops.finish(operation)
+    ops.desk.execute("UPDATE hub.operation SET type = 'subagent.stop' WHERE id = %s", operation)
+    ends(ops, session)
+    _child(ops, task, session, "stopped")
+    later = ops.hub.clock() + timedelta(seconds=60)
+    ops.desk.execute("UPDATE hub.session SET ended_at = %s WHERE task_id = %s AND depth = 1", later, task)
+
+
+NOBODY_WOKEN: dict[str, Callable[[Ops, str, str], None]] = {
+    "note": _late("pull.note"),
+    "own_report": _late(pending.REPORT),
+    "operation_of_a_subagent": _late("test.run", _ended_child),
+    "subagent_of_a_subagent": _grandchild,
+}
+
+
+@pytest.mark.parametrize("merged", [False, True])
+@pytest.mark.parametrize("case", sorted(NOBODY_WOKEN))
+def test_what_wakes_nobody_holds_no_task(ops: Ops, case: str, merged: bool) -> None:
+    """Red before: each of these counted as a result its agent had not read, and no wake ever ended that."""
+    task, session = _asked(ops)
+    NOBODY_WOKEN[case](ops, task, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+IN_THE_MODE = {
+    **{name: _late(name) for name in ("browser.close", "mac.release", "subagent.stop", "workvm.release")},
+    "stopped_child": _stopped_child,
+}
+
+
+@pytest.mark.parametrize("case", sorted(IN_THE_MODE))
+def test_what_the_coordinator_mode_leaves_quiet_holds_no_task_of_ended_pull_requests(ops: Ops, case: str) -> None:
+    """In that mode these wake nobody (`agent_hub.coordinator.turns`); without it each of them wakes the session."""
+    for led in (False, True):
+        task, session = _asked(ops)
+        if led:
+            _mode(ops, task, "coordinator")
+        IN_THE_MODE[case](ops, task, session)
+        _merged(ops, task, session, TAG if led else OTHER)
+        _wait(ops)
+        assert _pass(ops) == int(led)
+        assert _closed(ops, task) is led
+
+
+def test_the_hub_and_the_device_agree_on_what_wakes_a_session() -> None:
+    assert pending.WAKE_WINDOW.total_seconds() == wake.WINDOW_S
+    assert ", ".join(f"'{name}'" for name in sorted(note.ASK)) == pending._NO_WAKE
+    assert ", ".join(f"'{state}'" for state in wake.REFUSED) == pending._REFUSED
+
+
+# ------------------------------------------------------------------------------------------ an event acts at once
+
+
+def _slot(ops: Ops, task: str) -> bool:
+    """Whether this minute is the one of the task's hourly look."""
+    return bool(delivered.due(ops.hub.clock())["slot"] == UUID(task).bytes[15] % 60)
+
+
+def _unwatched(ops: Ops, task: str) -> None:
+    """Nothing of the resting task changed lately, and the minute is not its own: no pass looks at it by itself."""
+    _pass(ops)  # its record names what holds it open
+    _wait(ops, delivered.RECENT.total_seconds() + 60)
+    while _slot(ops, task):
+        _wait(ops, 60)
+    with ops.hub.pool.connection() as connection:
+        assert delivered.candidates(connection, ops.hub.clock()) == {}
+
+
+def _pull_ended(ops: Ops, _task: str, _session: str) -> None:
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", NUMBER)
+    signals.emit("pulls.changed", repo_id=UUID(repo), number=NUMBER)
+
+
+def _took_part(ops: Ops, task: str, session: str) -> None:
+    """The task pushed to a pull request of a repository the hub keeps no state of."""
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, %s, %s)",
+        *(str(uuid7()), ops.desk.wg, OTHER, task, session, "A" * 379, now, now),
+    )
+    _turn(ops, session)
+
+
+def _link_ended(ops: Ops, _task: str, _session: str) -> None:
+    """The task that opened it reported its end."""
+    other, session = ops.session()
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+        " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s, 'merged', %s, %s)",
+        *(ops.desk.wg, OTHER, other, session, now, now, now),
+    )
+    completion.link_ended(UUID(ops.desk.wg), 1, OTHER)
+
+
+def _device_back(ops: Ops, _task: str, _session: str) -> None:
+    ops.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", ops.device.id)
+    signals.emit("device.presence", device_id=UUID(ops.device.id), online=1)
+
+
+def _mode_on(ops: Ops, task: str, session: str) -> None:
+    _mode(ops, task, "monitor")
+    _turn(ops, session)
+
+
+def _mode_off(ops: Ops, task: str, _session: str) -> None:
+    ops.desk.execute("UPDATE hub.task_mode SET state = 'off' WHERE task_id = %s", task)
+    signals.emit("task.mode", task_id=UUID(task))
+
+
+EVENTS: dict[str, tuple[Callable[[Ops, str, str], None], Callable[[Ops, str, str], None]]] = {
+    "pull_ended": (_pushed, _pull_ended),
+    "link_ended": (_took_part, _link_ended),
+    "device_back": (_offline, _device_back),
+    "mode_off": (_mode_on, _mode_off),
+}
+
+
+@pytest.mark.parametrize("case", sorted(EVENTS))
+def test_an_event_that_finishes_a_task_closes_it_in_the_next_pass(
+    ops: Ops, caplog: pytest.LogCaptureFixture, case: str
+) -> None:
+    """Red before: only the hourly look found it, so the task stayed open for up to an hour."""
+    hold, end = EVENTS[case]
+    task, session = _asked(ops)
+    hold(ops, task, session)
+    _wait(ops)
+    _unwatched(ops, task)
+    assert (_pass(ops), _state(ops, task)[0]) == (0, "idle")
+    end(ops, task, session)
+    worker.wait()
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    assert not [line for line in caplog.messages if "its event was lost" in line]
+
+
+def test_the_report_of_the_files_closes_the_task_in_the_next_pass(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    _unwatched(ops, task)
+    assert _pass(ops) == 0
+    assert _record(ops, task)[:2] == ("blocked", "files_unknown")
+    assert reported(ops, session) == "ok"
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def _decided(ops: Ops, monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
+    """The job of the early-stop check decides the one open case with `reason`."""
+
+    def decide(connection: Any, case: early_store.Case, now: datetime) -> early_store.Decided:
+        return early_store._final(connection, case, now, reason)
+
+    monkeypatch.setattr(early_store, "decide", decide)
+    counted: dict[str, int] = {}
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        [case] = early_store.undecided(connection, now, 10)[0]
+    early_jobs._decide(ops.hub.app.state.hub, case, now, counted)
+    assert counted == {reason: 1}
+
+
+@pytest.mark.parametrize("reason", pending.BROKEN_OFF)
+def test_a_case_the_hub_gave_up_is_shown_at_once(ops: Ops, monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
+    """Red before: the task read `done/idle`, "Result ready", for 15 minutes although no continuation could come."""
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    _early_stop(ops, task, session)
+    _wait(ops, 5)
+    _decided(ops, monkeypatch, reason)
+    assert _record(ops, task) == ("blocked", "ended_early", session, ended)
+
+
+def test_a_late_decision_of_the_early_stop_check_closes_the_task_in_the_next_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    _wait(ops)
+    _unwatched(ops, task)
+    assert _record(ops, task)[1] == "ended_early"
+    _decided(ops, monkeypatch, "legitimate")
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_what_only_the_hourly_look_finds_is_logged_as_a_lost_event(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
+    task, session = _asked(ops)
+    _pushed(ops, task, session)
+    _wait(ops)
+    _unwatched(ops, task)
+    jobs._HOURLY.began = ops.hub.clock() - looks.MAKE_UP - timedelta(minutes=1)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", NUMBER)  # nobody tells it
+    while not _slot(ops, task):
+        assert _pass(ops) == 0
+        _wait(ops, 60)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    lost = f"contexts.pulls_done task={task} closed by the hourly look alone: its event was lost"
+    assert [record.levelname for record in caplog.records if record.getMessage() == lost] == ["ERROR"]
+
+
+# ------------------------------------------------------------------------------------------ passes, races, restarts
+
+
+def test_a_prompt_reopens_the_closed_task(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    assert _pass(ops) == 1
+    _prompt(ops, task)
+    assert _state(ops, task)[0] != "closed"
+    assert _pass(ops) == 0
+
+
+def test_a_prompt_between_the_read_and_the_lock_keeps_the_task_open(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule is read again under the task's lock (`close_if_delivered`)."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    lock = taskstate.lock_task
+
+    def prompted_first(connection: Any, task_id: UUID) -> Any:
+        _prompt(ops, task)
+        return lock(connection, task_id)
+
+    monkeypatch.setattr(delivered, "lock_task", prompted_first)
+    assert _pass(ops) == 0
+    assert _state(ops, task)[0] != "closed"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_two_hubs_close_a_task_once(ops: Ops) -> None:
+    """A second pass that decided before the first one committed finds the task closed under its lock."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        assert delivered.held(connection, UUID(task), now).why is None
+    assert _pass(ops) == 1
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert delivered.close_if_delivered(connection, UUID(task), now, Effects()) is None
+    assert len(audit_rows(ops.desk, "task.close")) == 1
+
+
+def test_a_pass_looks_at_its_limit_and_goes_on_and_a_restart_begins_again(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tasks the rule holds open never keep a later one from its turn; the position is no fact, so a hub that
+    restarted finds every task again."""
+    monkeypatch.setattr(delivered, "LIMIT", 1)
+    monkeypatch.setattr(delivered.candidates, "__defaults__", (delivered.FIRST, 1))
+    held, finished = sorted([_asked(ops), _asked(ops)])
+    _silent(ops, *held)
+    _turn(ops, finished[1])
+    _wait(ops)
+    assert _pass(ops) == 0  # the first task, held open
+    _restart()  # the hub restarts
+    assert _pass(ops) == 0
+    assert _pass(ops) == 1  # the next pass goes on after it
+    assert _closed(ops, finished[0])
+    assert _state(ops, held[0])[0] == "idle"
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_a_pass_waits_for_a_held_lock_only_a_moment_and_takes_the_task_again(
+    ops: Ops, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture, merged: bool
+) -> None:
+    """Red before: the step waited for the global audit lock as long as another transaction held it, with a thread of
+    the job runner and a connection of the pool."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    with owner.transaction():
+        wait_audit_lock(owner)
+        began = perf_counter()
+        assert _pass(ops) == 0
+        assert perf_counter() - began < 5  # it would never end otherwise
+    assert UUID(task) in {**jobs._ENDED.left(), **jobs._DELIVERED.left()}
+    assert not [line for line in caplog.messages if "failed" in line]  # a refused step is no failure
+    assert _state(ops, task)[0] == "idle"
+    _wait(ops, delivered.RECENT.total_seconds() + 60)  # nothing but the place it kept names it any more
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    assert {**jobs._ENDED.left(), **jobs._DELIVERED.left()} == {}
+
+
+def test_a_failing_task_does_not_stop_the_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    failing, other = sorted([_asked(ops), _asked(ops)])
+    for _task, session in (failing, other):
+        _turn(ops, session)
+    _wait(ops)
+    close = delivered.close_if_delivered
+
+    def broken(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> str | None:
+        if str(task_id) == failing[0]:
+            raise RuntimeError("a defect of one task")
+        return close(connection, task_id, now, effects)
+
+    monkeypatch.setattr(delivered, "close_if_delivered", broken)
+    assert _pass(ops) == 1
+    assert _closed(ops, other[0])
+    assert _state(ops, failing[0])[0] == "idle"
+    assert f"contexts.pulls_done task={failing[0]} failed" in caplog.messages
+
+
+def test_a_failing_close_of_ended_pull_requests_stops_neither_rule(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red before: the first task whose close raised ended the whole pass, in every pass, so no task without a pull
+    request closed any more."""
+    failing, other = sorted([_asked(ops), _asked(ops)])
+    review = _asked(ops)
+    for _task, session in (failing, other, review):
+        _turn(ops, session)
+    _merged(ops, *failing)
+    _merged(ops, *other, OTHER)
+    _wait(ops)
+    book, close = completion.complete_if_done, delivered.close_if_delivered
+
+    def refuse(task_id: UUID) -> None:
+        if str(task_id) == failing[0]:
+            raise RuntimeError("a defect of one task")
+
+    def booked(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> completion.Verdict:
+        refuse(task_id)
+        return book(connection, task_id, now, effects)
+
+    def closed(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> str | None:
+        refuse(task_id)
+        return close(connection, task_id, now, effects)
+
+    monkeypatch.setattr(completion, "complete_if_done", booked)
+    monkeypatch.setattr(delivered, "close_if_delivered", closed)
+    assert _pass(ops) == 2
+    assert _closed(ops, other[0])
+    assert _closed(ops, review[0])
+    assert _state(ops, failing[0])[0] == "idle"
+    reasons = {row[3]["reason"] for row in audit_rows(ops.desk, "task.close")}
+    assert reasons == {completion.REASON, delivered.REASON}
+    assert caplog.messages.count(f"contexts.pulls_done task={failing[0]} failed") == 2  # once per rule
+
+
+# ------------------------------------------------------------------------------------------ the statements
+
+
+@pytest.mark.parametrize("statement", ["_TURN", "_OPEN_PULL", "_WAITS"])
+def test_the_rule_reads_the_events_and_links_of_its_task_alone(
+    ops: Ops, owner: psycopg.Connection[Any], statement: str
+) -> None:
+    """Every table that grows with the platform's use is read by an index (ADR-1191). `enable_seqscan` off makes the
+    plan independent of the few rows of a test: a table without a usable index is scanned all the same."""
+    parameters: Any = {
+        "task": str(uuid7()),
+        "quiet": ops.hub.clock(),
+        "roles": list(delivered.OWN_ROLES),
+        "running": list(completion.RUNNING),
+    }
+    if statement == "_WAITS":
+        text, parameters = completion._WAITS, ([UUID(uuid7())], ops.hub.clock())
+    else:
+        text = getattr(delivered, statement)
+    with owner.transaction():
+        owner.execute("SET LOCAL enable_seqscan = off")
+        [(plan,)] = owner.execute("EXPLAIN (FORMAT JSON) " + text, parameters).fetchall()
+    nodes, scanned = [plan[0]["Plan"]], []
+    while nodes:
+        node = nodes.pop()
+        nodes += node.get("Plans", [])
+        if node["Node Type"] == "Seq Scan":
+            scanned.append(node["Relation Name"])
+    assert not set(scanned) & {
+        "event",
+        "session",
+        "session_transition",
+        "task",
+        "core_pull",
+        "core_pull_task",
+        "pr_involvement",
+        "pr_link",
+        "early_stop_event",
+        "operation",
+        "device",
+    }, scanned

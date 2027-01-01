@@ -197,7 +197,7 @@ SEEDED = (
 ANALYZE = "ANALYZE " + ", ".join(SEEDED)
 """The tables `SEED`, `LED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
-STORED = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+STORED = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_person_figure", "hub.core_pull_counted")
 """What the job stores and the list reads."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 

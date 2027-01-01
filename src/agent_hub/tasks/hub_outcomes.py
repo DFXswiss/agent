@@ -529,7 +529,7 @@ def _book(connection: Connection, decisions: Sequence[Decision], now: datetime, 
     of its link: the pass of the stored states begins after the commit (`agent_hub.contexts.linkstates.wake`)."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the tasks area
     from agent_hub.pulls.covered import created as created_pulls  # noqa: PLC0415 - the pulls area imports the tasks
-    from agent_hub.tasks import hub_booking  # noqa: PLC0415 - the booking imports this module
+    from agent_hub.tasks import completion, hub_booking  # noqa: PLC0415 - the booking imports this module
 
     for decision in decisions:
         if decision.book is None or done.tried >= BOOK_MAX:
@@ -540,6 +540,7 @@ def _book(connection: Connection, decisions: Sequence[Decision], now: datetime, 
             booked = hub_booking.book(connection, *decision.book, now, effects, over=decision.over)
         if booked:
             created_pulls.wake()  # the outcome of a link is stored
+            completion.link_ended(*decision.book[0])
         effects.flush()
         if booked:
             linkstates.wake()
