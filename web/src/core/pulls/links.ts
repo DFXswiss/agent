@@ -5,7 +5,9 @@
 //   thrown. The workgroup's list asks only for the open links (`state=open`, contracts/changes/PR-LIST-OPEN.md; the
 //   hub answers the counted link of each pull request, PR-LINK-SAME); a task's list holds all of its links. Only the
 //   newest read of a list writes it: a read that a later one of the same list overtook (a page that reads anew while an older read still opens its rows) writes neither its answer nor its
-//   failure, so a list never goes back to an older state of the hub. Every row carries the merge state the platform keeps (`watch`, ADR-608),
+//   failure, so a list never goes back to an older state of the hub. Lists share their rows: a row that a read which
+//   began later wrote, of whichever list, stays over the answer of a read that began before it (`listPage`), so a slow
+//   first read of one list never puts an older row over the one a later read of another list brought. Every row carries the merge state the platform keeps (`watch`, ADR-608),
 //   which the row shows at once (`core/pulls/view.ts`). Which tasks have links, and how many, the hub says on the task row (`pr_links`, `pr_open`,
 //   contracts/changes/PR-LINKS.md): the situation view loads a task's own list only when its row names links (or its
 //   record is `blocked/conflict_untold`) and never reads the links of the whole workgroup to filter them per task. A
@@ -427,19 +429,34 @@ async function readLinks(
   return { items, nextCursor: body.next_cursor as string | null, figures };
 }
 
-/** The number of the newest read of each list of a store (module comment: only the newest read writes its list). */
-const newestReads = new WeakMap<Store, Map<string, number>>();
+/** The reads of the lists of a store: how many began, and the number of the newest one of each list (module comment:
+ *  only the newest read writes its list). */
+interface Reads {
+  began: number;
+  readonly newest: Map<string, number>;
+}
 
-/** Begins a read of the list `key`; the returned function tells whether it is still the newest read of that list. */
-function beginRead(store: Store, key: string): () => boolean {
-  let reads = newestReads.get(store);
+const readsOf = new WeakMap<Store, Reads>();
+
+/** A read of a list: its number among all reads of the store's lists, in the order they began (`listPage` leaves a row
+ *  that a read with a higher number wrote), and whether it is still the newest read of its own list. */
+interface Reading {
+  readonly number: number;
+  readonly newest: () => boolean;
+}
+
+/** Begins a read of the list `key`. */
+function beginRead(store: Store, key: string): Reading {
+  let reads = readsOf.get(store);
   if (reads === undefined) {
-    reads = new Map();
-    newestReads.set(store, reads);
+    reads = { began: 0, newest: new Map() };
+    readsOf.set(store, reads);
   }
-  const mine = (reads.get(key) ?? 0) + 1;
-  reads.set(key, mine);
-  return () => reads.get(key) === mine;
+  reads.began += 1;
+  const number = reads.began;
+  const { newest } = reads;
+  newest.set(key, number);
+  return { number, newest: () => newest.get(key) === number };
 }
 
 /**
@@ -464,9 +481,9 @@ export async function loadLinks(
   const known = store.getState().pulls.lists[key];
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
-  const newest = beginRead(store, key);
+  const reading = beginRead(store, key);
   // an answer after a sign-out, or of a read a newer read of the list overtook, writes nothing
-  const current = () => store.generation === generation && newest();
+  const current = () => store.generation === generation && reading.newest();
   const pages = options.again === true && known !== undefined ? Math.ceil(known.ids.length / LIST_LIMIT) : 1;
   const read = (cursor: string | null) => readPage(context, org, wg, task, cursor, LIST_LIMIT);
   listLoading(store, key);
@@ -482,7 +499,7 @@ export async function loadLinks(
     return;
   }
   if (!current()) return;
-  listPage(store, key, page.items, page.nextCursor, !more, page.figures);
+  listPage(store, key, page.items, page.nextCursor, !more, page.figures, reading.number);
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
 }
 
@@ -530,8 +547,8 @@ export async function loadQuery(
   const more = mode === 'next';
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
-  const newest = beginRead(store, key);
-  const current = () => store.generation === generation && newest();
+  const reading = beginRead(store, key);
+  const current = () => store.generation === generation && reading.newest();
   const read = async (cursor: string | null): Promise<Page | null> => {
     const params = new URLSearchParams(search);
     if (cursor !== null) params.set('cursor', cursor);
@@ -562,7 +579,7 @@ export async function loadQuery(
     if (current()) listFailed(store, key, sendErrorCode(error));
     return;
   }
-  listPage(store, key, rows ? items : [], rows ? next : null, !more, figures);
+  listPage(store, key, rows ? items : [], rows ? next : null, !more, figures, reading.number);
   if (rows) await readAutoFix(context, org, pullsOf(items));
 }
 
