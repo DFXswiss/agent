@@ -305,6 +305,7 @@ A person starts both reviews, the release review and the security review, on the
   While the newest review the pull request has at that head has no result, its state is shown.
   Otherwise the result is the one a release gate counts for the commit, also when another release pull request with the same head has it (section "How a release gate learns the result").
   The hub reads all of it from its own rows; nothing asks GitHub.
+  `GET /v1/me/release-reviews` answers the same for every organization of the person that keeps the release, page by page; the page of the pull request asks it.
   Amended on 2026-12-28 ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md), not built yet): from its package RA-07 on it answers only who reaches the repository, and everybody else as for an unknown pull request.
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.

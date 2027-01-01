@@ -33,7 +33,7 @@ import { idOf, TS } from '../core/log/world';
 import { metPoints, treeAnswer } from '../core/merges/tree-answers';
 import { actsPage, actsRoute, connectAccount, right } from '../core/personacts/acts-hub';
 import { pullAnswer } from '../core/records/fixtures';
-import { answer } from '../core/release/reviews-hub';
+import { answer, MINE, mine } from '../core/release/reviews-hub';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { readOn } from './reach';
@@ -458,12 +458,16 @@ describe('the reviews of a release', () => {
     act(() => t.store.update('config', (config) => ({ ...config, config: { ...config.config, features } as never })));
     oneRead(t, linked ? [[t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)]] : []);
     t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => pullAnswer({ number: EXAMPLE.number, ...row }));
-    const route = `GET /v1/orgs/${t.org}/release-reviews`;
-    t.client.on(route, () => reviews(t));
+    t.client.on(MINE, () => reviews(t));
     mount(t, SCREEN, PATH);
-    return () => t.client.of(route);
+    return () => t.client.of(MINE);
   }
-  const kept = (t: TaskWorld) => answer(t.wg, { number: EXAMPLE.number });
+  /** The hub's answer for the release of the example, with the grants in the workgroups `granted`. */
+  const releaseIn = (t: TaskWorld, granted: readonly string[], target?: string) =>
+    mine([[t.org, answer(t.wg, { number: EXAMPLE.number, start_in: granted })]], target);
+  const kept = (t: TaskWorld) => releaseIn(t, [t.wg]);
+  /** No organization keeps the pull request as a release. */
+  const nowhere = () => mine([]);
   const fails = (code: string, status: number) => () => {
     throw new HubError(code, status);
   };
@@ -491,7 +495,7 @@ describe('the reviews of a release', () => {
     oneRead(t, []);
     const row = { ...pullAnswer({ number: EXAMPLE.number }), ...RELEASE, state: 'open' };
     t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => row);
-    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => kept(t));
+    t.client.on(MINE, () => kept(t));
     const at = '2026-12-01T10:00:00.000Z';
     const grant = { id: OTHER, person_id: t.me.id, repo: 'dfxswiss/agent', base: 'main', release: true, until: null };
     const kept_by = { set_by: t.me.id, set_at: at, revoked_by: null, revoked_at: null };
@@ -515,7 +519,7 @@ describe('the reviews of a release', () => {
     oneRead(t, []);
     const row = { ...pullAnswer({ number: EXAMPLE.number }), ...RELEASE, state: 'open' };
     t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => row);
-    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => kept(t));
+    t.client.on(MINE, () => kept(t));
     const none = { grants: [], cut: false, can_manage: false };
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => none);
     t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
@@ -539,20 +543,21 @@ describe('the reviews of a release', () => {
     base(t, [t.wg, ...others]);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
     oneRead(t, []);
-    const [reviews, acts] = [`GET /v1/orgs/${t.org}/release-reviews`, `GET ${actsRoute(t)}`];
-    for (const route of [reviews, acts]) t.client.on(route, fails('not_found', 404));
+    const acts = `GET ${actsRoute(t)}`;
+    t.client.on(MINE, nowhere);
+    t.client.on(acts, fails('not_found', 404));
     t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, fails('not_found', 404));
     const none = { grants: [], cut: false, can_manage: false };
     for (const wg of [t.wg, ...others]) t.client.on(`GET /v1/workgroups/${wg}/merge-grants`, () => none);
     mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
     await waitFor(() => expect(t.client.of(acts)).toHaveLength(1));
-    await waitFor(() => expect(t.client.of(reviews)).toHaveLength(1));
+    await waitFor(() => expect(t.client.of(MINE)).toHaveLength(1));
     await act(async () => undefined);
     expect(screen.queryByTestId('release.approve')).toBeNull();
     // the hub learns of the release: the answer for the grants names ten other workgroups
     const row = { ...pullAnswer({ number: EXAMPLE.number }), ...RELEASE, state: 'open' };
     t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => row);
-    t.client.on(reviews, () => answer(t.wg, { number: EXAMPLE.number, start_in: others }));
+    t.client.on(MINE, () => releaseIn(t, others));
     t.client.on(acts, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
     const own = { act: 'merge', refusal: null, conditions: ['checks_unread'], right: right(), node_id: null };
     t.client.on(`GET /v1/workgroups/${t.wg}/release-overview`, (_body, target) => {
@@ -574,7 +579,7 @@ describe('the reviews of a release', () => {
     oneRead(t, [[t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)]]);
     const pull = `GET ${pullPath(t.org, EXAMPLE)}`;
     t.client.on(pull, () => ({ ...pullAnswer({ number: EXAMPLE.number }), ...RELEASE, state: 'open' }));
-    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => kept(t));
+    t.client.on(MINE, () => kept(t));
     const grants = { grants: [], cut: false, can_manage: false };
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => grants);
     const conditions = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
@@ -619,7 +624,6 @@ describe('the reviews of a release', () => {
       'GET /v1/wraps': 'the wrapped keys the browser opens names with',
       'PUT /v1/me/github-account': 'names the account of the person to the hub',
       [`GET /v1/tasks/${TASK}`]: 'one task',
-      [`GET /v1/orgs/${t.org}/release-reviews`]: 'the two reviews of a release, with at most ten workgroups',
       [`GET ${wg}/merge-grants`]: 'whether the person holds a grant (`holdsGrant`)',
       [`GET ${wg}/pulls/DFXswiss/agent/${EXAMPLE.number}/merge-conditions`]: 'a tree the hub bounds to ten a level',
       [`GET ${wg}/release-approvals`]: 'the one request of the proposed text',
@@ -660,9 +664,9 @@ describe('the reviews of a release', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, async () => {
+    t.client.on(MINE, async () => {
       await gate;
-      return answer(t.wg, { number: EXAMPLE.number, start_in: granted });
+      return releaseIn(t, granted);
     });
     const grants = (wg: string) => `GET /v1/workgroups/${wg}/merge-grants`;
     for (const wg of [t.wg, ...others]) t.client.on(grants(wg), () => ({ grants: [], cut: false, can_manage: false }));
@@ -678,7 +682,7 @@ describe('the reviews of a release', () => {
     await waitFor(() => expect(screen.getAllByTestId('release.places.item')).toHaveLength(10));
     const all = screen.getByTestId('release.places.overview.show-all');
     expect(all).toHaveAttribute('href', `${PATH}/all?list=release`);
-    // the hub names no total of them, so the link names none
+    // the own workgroup is none of the grants: the page adds nothing up, so the link names no number
     expect(all).toHaveTextContent(/^Show all$/);
     const last = granted[9]!;
     await waitFor(() => expect(asked()).toEqual(expect.arrayContaining([own, ...granted.slice(0, 9)])));
@@ -704,10 +708,37 @@ describe('the reviews of a release', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(PATH));
   });
 
+  it('name the total of the hub on the page and bring every further page of its list', async () => {
+    const t = await taskWorld();
+    profile(t);
+    const granted = await workgroups(t, 12);
+    base(t, [t.wg, ...granted]);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    oneRead(t, []);
+    t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => pullAnswer({ number: EXAMPLE.number, ...RELEASE }));
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: granted[0]! }));
+    t.client.on(MINE, (_body, target) => releaseIn(t, granted, target));
+    for (const wg of granted)
+      t.client.on(`GET /v1/workgroups/${wg}/merge-grants`, () => ({ grants: [], cut: false, can_manage: false }));
+    mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
+    await waitFor(() => expect(screen.getAllByTestId('release.places.item')).toHaveLength(10));
+    const all = screen.getByTestId('release.places.overview.show-all');
+    await waitFor(() => expect(all).toHaveTextContent(/^Show all 12$/));
+    fireEvent.click(all);
+    await screen.findByTestId('release.all');
+    await waitFor(() => expect(screen.getByTestId('release.all.count')).toHaveAttribute('data-count', '12'));
+    fireEvent.change(screen.getByTestId('release.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(screen.getAllByTestId('release.all.place')).toHaveLength(12));
+    const asked = t.client.of(MINE).map(({ target }) => new URLSearchParams(target.split('?')[1]));
+    expect(asked.some((query) => query.get('part') === 'places')).toBe(true);
+    for (const query of asked) expect(query.get('limit')).toBe('10');
+  });
+
   it('list no workgroup of the release action for another repository', async () => {
     const t = await taskWorld();
     profile(t);
     oneRead(t, []);
+    t.client.on(MINE, nowhere);
     mount(t, SCREEN, '/github/DFXswiss/app/pull/1526/all?list=release');
     expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'loading');
     await waitFor(() => expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'ready'));
@@ -720,7 +751,7 @@ describe('the reviews of a release', () => {
     base(t, [t.wg]);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
     t.client.on('GET /v1/me/pr-involvement', fails('unavailable', 503));
-    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => answer(t.wg, { number: EXAMPLE.number, start_in: [] }));
+    t.client.on(MINE, () => releaseIn(t, []));
     const acts = `GET ${actsRoute(t)}`;
     t.client.on(acts, fails('unavailable', 503));
     mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
@@ -762,7 +793,7 @@ describe('the reviews of a release', () => {
       if (await gate) throw new HubError('unavailable', 503);
       return null;
     };
-    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => reads());
+    t.client.on(MINE, () => reads());
     mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
     await waitFor(() => expect(t.client.of(`GET ${actsRoute(t)}`)).toHaveLength(1));
     await act(async () => undefined);
@@ -786,7 +817,7 @@ describe('the reviews of a release', () => {
     profile(t);
     base(t, [t.wg]);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
-    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, fails('not_found', 404));
+    t.client.on(MINE, nowhere);
     const row = { ...EXAMPLE, repo: 'dfxswiss/agent', base: 'main', head: 'hotfix', release_wg: null };
     t.client.on(`GET ${actsRoute(t)}`, () => actsPage(row));
     mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
@@ -800,14 +831,13 @@ describe('the reviews of a release', () => {
     const [own, granted] = await workgroups(t, 2);
     base(t, [t.wg, own!, granted!]);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
-    const reviews = `GET /v1/orgs/${t.org}/release-reviews`;
-    t.client.on(reviews, fails('not_found', 404));
+    t.client.on(MINE, nowhere);
     const acts = `GET ${actsRoute(t)}`;
     t.client.on(acts, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: null }));
     mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
     await waitFor(() => expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'ready'));
     // the release opens on GitHub, the hub learns of it and says so
-    t.client.on(reviews, () => answer(t.wg, { number: EXAMPLE.number, start_in: [granted!] }));
+    t.client.on(MINE, () => releaseIn(t, [granted!]));
     t.client.on(acts, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: own! }));
     act(() => frames.pulls(t.store, { org_id: t.org }));
     const shown = () => screen.queryAllByTestId('release.all.place').map((row) => row.dataset.wg);
@@ -819,7 +849,7 @@ describe('the reviews of a release', () => {
     profile(t);
     base(t, [t.wg]);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
-    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => answer(t.wg, { number: EXAMPLE.number, start_in: [] }));
+    t.client.on(MINE, () => releaseIn(t, []));
     const acts = `GET ${actsRoute(t)}`;
     const named = (wg: string | null) => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: wg });
     let late: (value: unknown) => void = () => undefined;
@@ -840,8 +870,7 @@ describe('the reviews of a release', () => {
       profile(t);
       base(t, [t.wg]);
       act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
-      const reviews = answer(t.wg, { number: EXAMPLE.number, start_in: [] });
-      t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => reviews);
+      t.client.on(MINE, () => releaseIn(t, []));
       const acts = `GET ${actsRoute(t)}`;
       const named = actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg });
       const frame = () => act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -888,7 +917,7 @@ describe('the reviews of a release', () => {
   it('show nothing on every other pull request, however often the page reads', async () => {
     const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
     for (const options of [{}, UNLINKED]) {
-      const calls = await page({ base: 'develop', head: 'fix-typo' }, fails('not_found', 404), options);
+      const calls = await page({ base: 'develop', head: 'fix-typo' }, nowhere, options);
       await waitFor(() => expect(calls()).toHaveLength(1));
       again();
       await waitFor(() => expect(calls()).toHaveLength(2));
@@ -908,11 +937,10 @@ describe('the reviews of a release', () => {
       oneRead(t, await Promise.all(linked.map(async (wg) => [wg, await linkIn(t, wg, TASK, EXAMPLE)] as const)));
       const row = { ...pullAnswer({ number: EXAMPLE.number }), base: 'develop', head: 'fix-typo', state: 'open' };
       t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => row);
-      const reviews = `GET /v1/orgs/${t.org}/release-reviews`;
-      t.client.on(reviews, fails('not_found', 404));
+      t.client.on(MINE, nowhere);
       mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
       await screen.findAllByTestId('deeplink.hit');
-      await waitFor(() => expect(t.client.of(reviews)).not.toHaveLength(0));
+      await waitFor(() => expect(t.client.of(MINE)).not.toHaveLength(0));
       await act(async () => undefined);
       expect(screen.queryByTestId('release.places')).toBeNull();
       expect(screen.queryByTestId('release.places.overview.show-all')).toBeNull();
