@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_doubles.ci.github import CiGitHub, Installation
 from agent_hub.ghmirror import cireports
 from agent_runner.ci import aggregate
-from agent_runner.ci.check_runs import FILE, Book, Creation, Place, Word, place_of
+from agent_runner.ci.check_runs import FILE, OLDER_END, Book, Creation, Place, Word, place_of
 from agent_runner.ci.controller import RUN_ENDED, Controller
 from agent_runner.ci.definition import STAMP, stamped
 from agent_runner.ci.github import (
@@ -1115,9 +1115,78 @@ def test_a_refused_creation_is_not_repeated_before_the_hub_answers(tmp_path: Pat
     scene.double.installations[11].permissions["checks"] = "write"
     scene.ticks(20)
     for name in (UNIT, LINT, ALL):  # the right is back as well: a check run again, and in both forms a status already
-        shown = scene.statuses(name)[-1] if reports == "both" else scene.runs(name)[-1][0]
-        assert shown == "success"
+        assert scene.runs(name)[-1][0] == "success"
+        assert reports == "check_runs" or scene.statuses(name)[-1] == "success"
     assert scene.unfinished() == []
+
+
+@pytest.mark.parametrize("reports", ["both", "statuses"])
+def test_a_last_report_the_hub_held_back_becomes_a_check_run_beside_its_status(tmp_path: Path, reports: str) -> None:
+    """GitHub refused one creation, the right is back, and the hub is silent for the last report alone. Red on the old
+    state: the red run of the start before stayed the newest one beside the green status."""
+    scene = Scene(tmp_path)
+    _reports(scene, "failure", "failed")
+    scene.start(reports)
+    repository = scene.control.config.repositories[0]
+    scene.double.faults["check_runs"] = [(403, {})]
+    _reports(scene, "pending", "queued")
+    scene.record.down = True
+    _reports(scene, "success", "passed")
+    for _ in range(3):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert (scene.runs(UNIT), scene.statuses(UNIT)[-1]) == ([("failure", "failed")], "success")
+    scene.start(reports)
+    scene.record.down = False
+    for _ in range(3):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.runs(UNIT) == [("failure", "failed"), ("success", "passed")]
+    assert scene.created() == 3
+    assert scene.record.without == [{"name": UNIT, "report": "queued"}]
+
+
+def test_the_same_conclusion_with_a_new_text_becomes_a_check_run_beside_its_status(tmp_path: Path) -> None:
+    """Red on the old state: the hub's answer about the refused `success` was taken for the next one, which then never
+    became a check run."""
+    scene = Scene(tmp_path, "both")
+    scene.double.faults["check_runs"] = [(403, {})]
+    _reports(scene, "success", "passed")
+    scene.time += 10
+    _reports(scene, "success", "passed again")
+    assert scene.runs(UNIT) == [("success", "passed again")]
+    assert scene.statuses(UNIT) == ["success", "success"]
+
+
+def test_an_owed_check_run_github_refuses_is_not_sent_with_every_poll(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, "both", pull_requests="write", contents="read", statuses="write")
+    _reports(scene, "pending", "queued")
+    scene.record.down = True
+    _reports(scene, "success", "passed")
+    scene.record.down = False
+    for _ in range(6):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.created() == 2
+
+
+def test_an_owed_check_run_of_a_commit_nobody_follows_is_forgotten(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, "both")
+    scene.double.faults["check_runs"] = [(403, {})]
+    _reports(scene, "pending", "queued")
+    scene.record.down = True
+    _reports(scene, "success", "passed")
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], set()))
+    assert (scene.app.runs.places, scene.created()) == ({}, 1)
+
+
+def test_a_full_book_keeps_a_place_that_owes_a_check_run() -> None:
+    book = Book(kept=1)
+    book.place((REPO, SHA, UNIT)).owed = True
+    book.place((REPO, SHA, LINT))
+    book.place((REPO, SHA, ALL))
+    assert list(book.places) == [(REPO, SHA, UNIT), (REPO, SHA, ALL)]
 
 
 def test_a_refused_end_is_not_repeated_before_the_hub_answers(tmp_path: Path) -> None:
@@ -1158,6 +1227,22 @@ def test_the_refused_end_of_an_earlier_run_waits_for_the_hub_as_well(tmp_path: P
     scene.time += 10
     asyncio.run(scene.app.tidy_runs(repository, {SHA}))
     assert scene.runs(UNIT) == [("cancelled", REPLACED), ("in_progress", "running")]
+    assert scene.record.without == [{"name": UNIT, "report": "cancelled"}]
+
+
+def test_the_answer_about_a_refused_end_is_none_about_the_next_report(tmp_path: Path) -> None:
+    """The end of the first run was refused, and the check ends in an error, `cancelled` as well. Red on the old state:
+    a red status was posted and the run stayed unfinished for a poll."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.double.faults["check_run"] = [(403, {})]
+    _reports(scene, "pending", "running")
+    scene.time += 10
+    _reports(scene, "error", "the machine is gone")
+    assert scene.runs(UNIT) == [("queued", "queued"), ("cancelled", "the machine is gone")]
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("cancelled", "the machine is gone")]
+    assert scene.statuses(UNIT) == []
     assert scene.record.without == [{"name": UNIT, "report": "cancelled"}]
 
 
@@ -1256,9 +1341,10 @@ def test_a_silent_hub_is_asked_once_in_ten_seconds_for_each_refused_name(tmp_pat
 
 def test_the_refused_report_outlives_a_restart_and_an_unknown_one_does_not() -> None:
     key = (REPO, SHA, UNIT)
-    place = Place(word=Word("success", "passed"), refused="success")
-    entry = json.loads(json.dumps(place.entry(key)))
-    assert place_of(entry) == (key, place)
+    for refused in (OLDER_END, "success"):
+        place = Place(word=Word("success", "passed"), refused=refused, owed=True)
+        entry = json.loads(json.dumps(place.entry(key)))
+        assert place_of(entry) == (key, place)
     others: tuple[object, ...] = ("passed", 1, [], None)
     for other in others:
         found = place_of({**entry, "refused": other})

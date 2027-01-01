@@ -140,7 +140,7 @@ from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_cli.pr_guard_config import CONFIG_PATH as GUARD_CONFIG
 from agent_cli.pr_guard_config import PrGuardConfigError, load_pr_guard_config
 from agent_runner.ci import aggregate, light
-from agent_runner.ci.check_runs import Book, Commit, Creation, Key, Place, Word
+from agent_runner.ci.check_runs import OLDER_END, Book, Commit, Creation, Key, Place, Word
 from agent_runner.ci.definition import PATH, STAMP, stamped, version_in
 from agent_runner.ci.reports import CREATIONS_MAX, Decision, OwnRun, Reports, reports_of
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
@@ -895,7 +895,8 @@ class AppGitHub:
                 self.failed("check_run")
                 self.log(f"ci.check_run_forbidden context={context} state={state}")
             if repository.as_statuses:
-                return  # the status says it already; the check run follows with a poll (`tidy_runs`)
+                self.runs.save()
+                return  # the status says it already; the check run follows with a poll (`Place.owed`, `tidy_runs`)
             if refused.kind == AWAITED:
                 raise
             if refused.kind == "forbidden":
@@ -910,17 +911,19 @@ class AppGitHub:
 
     async def _after_refusal(self, repository: Repository, key: Key, place: Place) -> str | None:
         """Ask the hub about the report GitHub refused as a check run (`Place.refused`, E-76): the report it lets go out
-        as a commit status, None where GitHub refused none. After its answer a check run of the name may be written
-        again. While it does not say, the report stays refused and nothing of the name goes to GitHub (`AWAITED`)."""
-        report = place.refused
-        if report is None:
+        as a commit status, None where GitHub refused none or the end of an earlier run (`OLDER_END`, for the hub a
+        `cancelled`). After its answer a check run of the name may be written again. While it does not say, the report
+        stays refused and nothing of the name goes to GitHub (`AWAITED`)."""
+        refused = place.refused
+        if refused is None:
             return None
+        report = "cancelled" if refused == OLDER_END else refused
         found = await self._reported(repository, key[1], refused={"name": key[2], "report": report})
         if found is None or found.as_status != (key[2], report):
             raise GitHubUnavailable(AWAITED)
         place.refused = None
         self.runs.save()
-        return report
+        return None if refused == OLDER_END else report
 
     def _refused(self, key: Key, place: Place, report: str) -> None:
         """GitHub answered a write of a check run that says `report` with `403`: no further one of the name before the
@@ -982,21 +985,27 @@ class AppGitHub:
             raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
         key = (repository.key, sha, context)
         place = self.runs.place(key)
-        place.word = Word(state, description, target_url)
-        if await self._after_refusal(repository, key, place) == self._report(key, place.word):
+        place.word, place.owed = Word(state, description, target_url), repository.as_statuses
+        answered = await self._after_refusal(repository, key, place)
+        if answered == self._report(key, place.word) and not repository.as_statuses:
             raise GitHubUnavailable(AS_STATUS)  # the hub's answer to the report GitHub refused before
         return await self._show(repository, key, place, place.word)
 
     async def _show(self, repository: Repository, key: Key, place: Place, word: Word) -> int:
         """Bring the newest check run of `key` to what `word` says (`_write`). A report GitHub refuses is kept
-        (`Place.refused`): the hub is asked about it before the next check run of the name is written."""
+        (`Place.refused`): the hub is asked about it before the next check run of the name is written. Written or
+        refused it is owed no more (`Place.owed`), or a right that stays away would cost a write with every poll."""
         await self._after_refusal(repository, key, place)
         try:
-            return await self._write(repository, key, place, word)
+            number = await self._write(repository, key, place, word)
         except GitHubUnavailable as error:
             if error.kind == "forbidden":
+                place.owed = False
                 self._refused(key, place, self._report(key, word))
             raise
+        place.owed = False
+        self.runs.save()
+        return number
 
     async def _write(self, repository: Repository, key: Key, place: Place, word: Word) -> int:
         """The writes of `_show`.
@@ -1327,7 +1336,7 @@ class AppGitHub:
                     self.failed("check_run")
                     self.log(f"ci.github_failed call=check_run error={error.kind}")
                     if error.kind == "forbidden":
-                        self._refused(key, place, "cancelled")
+                        self._refused(key, place, OLDER_END)
                         break
                     continue
                 self.ended.append(number)
@@ -1378,6 +1387,8 @@ class AppGitHub:
         - an earlier run GitHub did not let end is ended, an unfinished run behind its last report is brought up to it
           (GitHub had refused it, `forbidden`, and the hub answered since, or its creation got no answer), and a status
           that stands beside it as well (`_beside`);
+        - a last report that went out as a status alone while the hub was awaited is written as a check run
+          (`Place.owed`);
         - commits with nothing left to do are forgotten.
 
         A failed call is counted and logged; the next poll does the rest."""
@@ -1411,7 +1422,8 @@ class AppGitHub:
         word = place.word
         if word is None or given_up:
             return  # taken up from the hub's record, and no report of this controller names it; or nobody follows it
-        if place.asked is not None or (place.open and place.shown != word):  # the run asked for may turn up yet
+        owed = (place.owed and followed) or (place.open and place.shown != word)
+        if owed or place.asked is not None:  # the run asked for may turn up yet
             await self._show(repository, key, place, word)
         if repository.as_statuses or key[1] not in shas or word.state == NEUTRAL:
             return
