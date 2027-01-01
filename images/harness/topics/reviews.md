@@ -2,6 +2,7 @@
 # Reviews
 
 A pull request gets Review 1 and Review 2 of its head.
+A pull request of DFXswiss/agent that changes nothing but result rows of test runs gets neither: order and await none.
 Which of them Ready and a merge wait for says `docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need".
 Each must find no defect that holds the merge at the current head.
 A rule of its repository's `CONTRIBUTING.md`, or of a file in `rules/` that applies to the change, wins.
