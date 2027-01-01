@@ -112,3 +112,32 @@ def test_only_the_same_device_and_body_join_and_a_failure_is_the_answer_of_both(
     assert [str(end) for end in asyncio.run(scene())] == ["lost"] * 4
     assert len(ran) == 3
     assert not copies._RUNNING
+
+
+@pytest.mark.parametrize("failure", [None, ValueError("lost")])
+def test_the_answer_of_a_long_registration_is_kept_for_the_repeat(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, failure: Exception | None
+) -> None:
+    """Its requests may have been given up, so the next one gets the answer; a failure is never kept."""
+    monkeypatch.setattr(copies, "WAITED_SECONDS", 0.0)
+    monkeypatch.setattr(copies, "KEPT_SECONDS", 0.2)
+    body, device = _body(ops), UUID(ops.device.id)
+    ran: list[None] = []
+
+    async def scene() -> list[int]:
+        async def registered() -> dict[str, Any]:
+            ran.append(None)
+            if failure is not None:
+                raise failure
+            return {"state": "accepted"}
+
+        counts = []
+        for pause in (0.0, 0.0, 0.5):
+            await asyncio.sleep(pause)
+            await asyncio.gather(copies.joined(device, body, registered), return_exceptions=True)
+            counts.append(len(ran))
+        await asyncio.sleep(0.5)
+        return counts
+
+    assert asyncio.run(scene()) == ([1, 1, 2] if failure is None else [1, 2, 3])
+    assert not copies._RUNNING

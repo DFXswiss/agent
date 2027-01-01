@@ -109,7 +109,7 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                 device=device,
                 kind=principal.attributes.get("kind"),
                 operation=body.operation_id,
-                now=now,
+                now=context.clock(),  # the ticket's time runs from here, however long the registration waited
             )
             outcome.body.update(ticket)
             outcome.effects.flush()
