@@ -11,11 +11,12 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_guest import prompts, sessions
+from agent_guest import delivery, prompts, sessions
 from agent_guest.codex_terminal import Typed
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import control as control_routes
@@ -202,7 +203,7 @@ def test_a_pause_interrupts_and_suspends_and_the_waiting_prompt_runs_once_after_
 def test_an_interrupt_without_a_pause_only_delays_the_waiting_prompt(
     manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sessions, "PIPED_SETTLE_SECONDS", 0.05)
+    monkeypatch.setattr(delivery, "INTERRUPT_SETTLE_SECONDS", 0.05)
     launcher = launched(manager, context)
     working(manager, context, launcher)
     prompted(manager, context, QUEUED, "Next.")
@@ -292,6 +293,30 @@ def test_the_third_program_is_never_suspended(manager: sessions.SessionManager, 
         control_routes.suspend(context, SESSION)
     assert state_of(context) == "idle"
     manager.stop(SESSION)
+
+
+@pytest.mark.parametrize("program", ["second", "third"])
+@pytest.mark.parametrize("taken", [True, False])
+def test_an_interrupt_holds_the_next_prompt_only_where_a_suspend_can_follow(
+    manager: sessions.SessionManager, context: ControlContext, program: str, taken: bool
+) -> None:
+    """An interrupt the program refuses leaves what was noted before."""
+    if program == "second":
+        enable(manager, ThreadLauncher())
+    else:
+        third.enable(manager, third.FakeLauncher())
+    manager.create(codex_request() if program == "second" else third.agy_request())
+    worker = sessions._CodexRunning(manager._starts[SESSION], [], {})
+    protocol: Any = SimpleNamespace(interrupt=lambda: SimpleNamespace(failure=None if taken else "refused"))
+    worker.protocol = protocol
+    manager._codex[SESSION] = worker
+    if taken:
+        manager.interrupt_codex(SESSION)
+    else:
+        with pytest.raises(sessions.SessionError, match="state_conflict"):
+            manager.interrupt_codex(SESSION)
+    del manager._codex[SESSION]
+    assert (worker.settle_until is not None) is (taken and program == "second")
 
 
 def test_a_used_up_subscription_ends_the_turn_idle_and_the_next_turn_runs(

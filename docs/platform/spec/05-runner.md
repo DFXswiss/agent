@@ -2328,6 +2328,8 @@ A row without it gets no line.
   start of the API process) carries `context_answered`; the runner carries them, the compaction hooks and the turn ends
   as the audit `session.context_fact`,
   and the hub ends a session whose conversation stays too long (`agent_hub.sessions.overflow`).
+  The same two facts come from the second program's gateway route (`relay_gateway._journal`): the refusal is read by the provider's error code from the event that ends a stream or from an error answer, and only a request that offers tools counts as one of the agent's own loop, not the program's summary request.
+  A conversation a person shortens in the second program's terminal is journaled as `PreCompact` and, once finished, `PostCompact`.
   A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
   `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:
@@ -4044,7 +4046,7 @@ Otherwise the runner provisions the direct form:
   As Claude Code's gateway journals one `usage` record per forwarded request (§10.4,
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
-  `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`, `context_answered`.
   Both programs' meters read the form and the events of an answer by one rule (`agent_guest.answers`).
   Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`; a UTF-8 byte order mark and white space before it are passed over.
   A line of an event stream ends at CR LF, CR or LF, and the `data` lines of one event are joined, wherever the answer is split.
