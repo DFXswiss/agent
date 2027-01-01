@@ -1029,9 +1029,6 @@
   "src/agent_hub/evaluation/decide.py": {
    "MAX_BLOCKERS": "answer"
   },
-  "src/agent_hub/evaluation/hold.py": {
-   "PAGE": "page"
-  },
   "src/agent_hub/events/chosen.py": {
    "CHOSEN_MAX": "page"
   },
