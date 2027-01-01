@@ -1046,43 +1046,45 @@ tied to this very pull request, from when the organization listed the repository
 link without a name may be this pull request's as well - one made before its device named pull requests, or under an
 older key epoch -, so an `off` of it holds too while it is marked same as a named or a tied link (`pr_link_root`,
 `held.TIED_LINKS`) or belongs to a task the hub knows worked on the pull request (`pr_link_task`): the row's, a named
-link's, one in a working role under a named link (`OWNING_ROLES`, `pr_involvement_pull`) or one that gave a record of it (`pull_record_outside_by_pull`). In
-doubt the hub does not merge, a person still can. A name (`agent-platform pr name`) ends that doubt. Once the
-organization lists the repository only the named links count here: the row is a leftover then, and the core pull request
-has its own (`off_at`)."""
+link's, one in a working role under a named link (`OWNING_ROLES`, `pr_involvement_pull`) or one that gave a record of it
+(`pull_record_outside_by_pull`). In doubt the hub does not merge, a person still can. A name (`agent-platform pr name`)
+ends that doubt. Once the organization lists the repository only the named links count here: the row is a leftover then,
+and the core pull request has its own (`off_at`)."""
 _OWN_NAME = (
     "SELECT n.org_id, n.repo, n.number FROM hub.pr_link_pull n"
     " WHERE n.wg_id = {link}.wg_id AND n.epoch = {link}.epoch AND n.tag = {link}.tag"
 )
 _LINK_GROUP = {"wg": "{link}.wg_id", "root": f"({_ROOT.format(a='{link}')})"}
-_LINK_PULL = (
-    f"(SELECT o.org_id, o.repo, o.number FROM ({_OWN_NAME}"
-    " UNION ALL SELECT min(n.org_id::text)::uuid, min(n.repo), min(n.number) FROM "
-    + held.MEMBERS.format(**_LINK_GROUP)
+_GROUP_NAMES = (
+    held.MEMBERS.format(**_LINK_GROUP)
     + " JOIN hub.pr_link_pull n ON n.wg_id = g.wg_id AND n.epoch = g.epoch AND n.tag = g.tag"
-    f" WHERE NOT EXISTS ({_OWN_NAME}) HAVING count(DISTINCT (n.org_id, n.repo, n.number)) = 1"
-    " UNION ALL SELECT z.org_id, z.repo, z.number FROM "
+)
+_TIED_PULL = (
+    "SELECT z.org_id, z.repo, z.number FROM "
     + held.TIED_PULL.format(**_LINK_GROUP).replace("{newest}", _TIE_OF)
-    + " z(org_id, repo, number) WHERE NOT EXISTS (SELECT 1 FROM "
-    + held.MEMBERS.format(**_LINK_GROUP)
-    + " JOIN hub.pr_link_pull n ON n.wg_id = g.wg_id AND n.epoch = g.epoch AND n.tag = g.tag)[gate]) o WHERE "
+    + f" z(org_id, repo, number) WHERE NOT EXISTS (SELECT 1 FROM {_GROUP_NAMES})"
+)
+NAMED_PULL = (
+    f"(SELECT o.org_id, o.repo, o.number FROM ({_OWN_NAME}"
+    f" UNION ALL SELECT min(n.org_id::text)::uuid, min(n.repo), min(n.number) FROM {_GROUP_NAMES}"
+    f" WHERE NOT EXISTS ({_OWN_NAME}) HAVING count(DISTINCT (n.org_id, n.repo, n.number)) = 1) o WHERE "
     + held.TIED.format(**_LINK_GROUP, pull="o.org_id, o.repo, o.number").replace("{newest}", _TIE_OF)
     + " IS NOT FALSE)"
 )
-LINK_PULL = _LINK_PULL.replace("[gate]", "")
-"""The one pull request the link `{link}` (a row of `hub.pr_link`) says it is: its own name, else the name the links
-marked same with it agree on, else, while none of them has a name, the one of a repository the organization took off its
-list that the hub's own records tie them to (`held.TIED_PULL`) - none where they contradict each other, as
-`agent_hub.pulls.linked` spreads none, and none where those records tie a link of the group to another pull request
-(`held.TIED`). So a setting of one link never reaches a pull request the link may not be."""
-GROUP_PULL = _LINK_PULL.replace(
-    "[gate]",
-    " AND EXISTS (SELECT 1 FROM "
+"""The one pull request the link `{link}` (a row of `hub.pr_link`) says it is by a name: its own one, else the name the
+links marked same with it agree on - none where they contradict each other, as `agent_hub.pulls.linked` spreads none,
+and none where the hub's own records tie a link of the group to another pull request (`held.TIED`)."""
+LINK_PULL = f"(SELECT * FROM {NAMED_PULL} np UNION ALL {_TIED_PULL})"
+"""`NAMED_PULL`, or, while no link of the group has a name, the pull request of a repository the organization took off
+its list that the hub's own records tie them to (`held.TIED_PULL`). So a setting of one link never reaches a pull
+request the link may not be."""
+GROUP_TIE = (
+    f"({_TIED_PULL} AND EXISTS (SELECT 1 FROM "
     + held.MEMBERS.format(**_LINK_GROUP)
-    + " WHERE (g.epoch, g.tag) <> ({link}.epoch, {link}.tag))",
+    + " WHERE (g.epoch, g.tag) <> ({link}.epoch, {link}.tag)))"
 )
-"""`LINK_PULL` for a statement over many links that looks at the link's own tie itself: the ties of a link that is
-marked same with no other one are not read here, which would cost each link its `NEWEST_ROWS` again."""
+"""The pull request of a link without a name or a tie of its own by the ties of the links marked same with it: nothing,
+and no tie read, for a link marked same with no other one."""
 _AMONG = f" WHERE (fm.wg_id, {_ROOT.format(a='fm')}) IN (SELECT o.wg_id, o.root_epoch, o.root_tag FROM offs o))"
 OFF_AMONG: LiteralString = _outside_off(
     f"(EXISTS (SELECT 1 FROM {_NAMED}{_AMONG} OR EXISTS (SELECT 1 FROM {TIED_LINKS.format(pull='p')} fm{_AMONG})",
@@ -1106,13 +1108,18 @@ OFFS: LiteralString = (
 
 RELEASE_ROWS = 50
 """The most holds one `RELEASE` ends: it runs in a person's request under the global audit lock as well."""
-RELEASE = (
-    OFFS
-    + ", free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
-    f" AND p.merge_failure = 'held:opt_out' AND NOT {OFF_AMONG}"
+RELEASED: LiteralString = (
+    "p.org_id = %(org)s AND p.state = 'open' AND p.merge_failure = 'held:opt_out' AND NOT " + OFF_AMONG
+)
+"""The rows `p` whose hold `RELEASE` ends, after `OFFS`."""
+ENDS: LiteralString = (
     f" ORDER BY p.id LIMIT {RELEASE_ROWS} FOR NO KEY UPDATE OF p SKIP LOCKED)"
     " UPDATE hub.pull_record_pull u SET merge_failure = CASE WHEN u.merge_asked = u.merge_head THEN 'held:asked' END"
     " FROM free WHERE u.id = free.id RETURNING u.id"
+)
+"""The end of a statement that ends the holds of the rows `p` it selects as `free`."""
+RELEASE: LiteralString = (
+    OFFS + ", free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE " + RELEASED + ENDS
 )
 """End the hold `held:opt_out` of the organization's rows that no `off` holds any more, whatever ended it - a setting, a
 name, a mark, a merged link - and whether or not the pull request is ready for its merge now, without a build and
@@ -1122,7 +1129,8 @@ audited itself. It runs in the transaction of a person's setting (`agent_hub.aut
 nobody has to tell there which pull requests the link held - by its name, a mark, its task, a role or a record -, and in
 `records.outside_follow.settle` right after every other change. One range of `pull_record_pull_opt_out`, which holds the
 rows held for an `off` alone, and the unnamed links set `off` read once (`pr_link_auto_merge_off`). What is beyond
-`RELEASE_ROWS` ends in the next transaction of `settle`, what another transaction holds with its next pass."""
+`RELEASE_ROWS` ends in the next transaction of `settle`; what another transaction holds is left out here, and the job
+looks for it again until it is free (`records.outside_follow.LEFT`)."""
 PULL_OFF = (
     "(EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
     + off_at("p", "r.id", "%(number)s")

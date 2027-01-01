@@ -80,9 +80,11 @@ Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.autom
 direct call once #2550 is merged.
 
 Statements (none while GitHub is called; ADR-1191): `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row
-and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `requests.RELEASE`,
-`outside_follow.FOLLOW`, `CANDIDATES`, `HELD`, `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`,
-and `ASKED` or `HOLD` per pass of the job, and `ROW` with the workgroup's criteria per assessment of the executor.
+and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`,
+`outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the job;
+`AGAIN` with `ROW` and `JUDGED` per row it finds, `requests.RELEASE`, `outside_follow.ADMIT`, `outside_follow.FOLLOW`
+and `outside_follow.LEFT` per pass of the job `records.outside_follow`; and `ROW` with the workgroup's criteria per
+assessment of the executor.
 """
 
 from __future__ import annotations
@@ -107,7 +109,8 @@ from agent_hub.automerge.conditions import CHECKS, Conditions, Facts
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.jobs import Job
+from agent_hub.jobs import Job, next_pass
+from agent_hub.jobs import wakes as job_wakes
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import contract as merge_contract
 from agent_hub.mergepolicy import engine as merge_engine
@@ -125,9 +128,14 @@ PER_PASS = 1
 HOUR_MAX = 30
 """The most builds in any hour of this process (`BUILDS`): each reads GitHub as a build of a core pull request does."""
 INTERVAL_SECONDS = 10.0
-FOLLOW_SECONDS = 60.0
-"""The interval of the job `records.outside_follow`, which its wakes begin (`follow`); every pass of
-`records.outside_merge` does its work too."""
+FOLLOW_SECONDS = 10.0
+"""The interval of the job `records.outside_follow`, which its wakes begin (`follow`): only the safety net of a lost
+one."""
+RETRIES = (0.1, 0.2, 0.4, 0.8)
+"""The seconds after which that job looks again for a row another transaction held, one entry per try, the last one for
+every later try: the row follows within a second after that transaction ended."""
+AGAIN_ROWS = 10
+"""The most rows one transaction of `judge_again` judges, each with `ROW` and one write."""
 LIMIT = 20
 """The most rows with a build one pass of the job reads (`CANDIDATES`)."""
 NO_CHECKS = outside_ready.NO_CHECKS
@@ -310,6 +318,19 @@ HOLD: LiteralString = (
 )
 """Why the hub asks nothing for the build of the row's head, until its next build (`KEEP`), and the two parts of who can
 merge it (`merger`)."""
+AGAIN: LiteralString = (
+    "SELECT p.id, p.repo, p.number, p.hold FROM hub.pull_record_pull p WHERE "
+    + outside_follow.UNJUDGED
+    + f" ORDER BY p.id LIMIT {AGAIN_ROWS} FOR NO KEY UPDATE OF p SKIP LOCKED"
+)
+"""The next held rows of the organization `judge_again` judges, held to the end of its transaction."""
+JUDGED: LiteralString = (
+    "UPDATE hub.pull_record_pull SET by_person = %(person)s,"
+    " refused_by = CASE WHEN hold IN ('held:ready_refused', 'held:light_refused') THEN %(who)s ELSE refused_by END,"
+    " merge_by = CASE WHEN hold IN ('held:ready_refused', 'held:light_refused') THEN merge_by ELSE %(who)s END"
+    " WHERE id = %(id)s"
+)
+"""The two parts of who can merge the hold the row shows (`merger`), by its primary key."""
 
 
 def _code(text: object) -> str:
@@ -769,12 +790,9 @@ def _one(pool: Any, pending: Any, now: datetime, scope: Any) -> str:
 
 
 def run_pass(pool: Any, now: datetime, scope: Any) -> dict[str, int]:
-    """One pass of the job (module docstring, step 3); the count of each outcome. First the holds no `off` holds any
-    more end, so their rows are asked again on a build that is still fresh in this pass, and who can merge the others
-    follows (`outside_follow.settle`): mostly nothing is left, since the job `records.outside_follow` did it already."""
+    """One pass of the job (module docstring, step 3); the count of each outcome. A row whose hold the job
+    `records.outside_follow` ended is asked again here on its build while that is fresh."""
     fresh = now - timedelta(seconds=hubfacts.MAX_AGE_S)
-    if scope is not None:
-        _follow(pool, scope, "records.outside_merge")
     with transaction(pool) as connection:
         rows = connection.execute(CANDIDATES, {"fresh": fresh, "limit": LIMIT}).fetchall()
     counted: dict[str, int] = {}
@@ -794,22 +812,86 @@ def sweep(context: Any) -> dict[str, int]:
     return run_pass(context.pool, context.clock(), github_access.scope_for(context.config))
 
 
-def _follow(pool: Any, scope: Any, job: str) -> int:
-    """`outside_follow.settle` for the organization of the installation's `scope`, logged for `job`."""
-    ended = outside_follow.settle(pool, UUID(str(scope.org_id)))
-    if ended:
-        LOG.info("%s ended %s holds of a link set off", job, ended)
-    return ended
+def judge_again(pool: Any, org: UUID) -> int:
+    """Judge who can merge the held pull requests of `org` no judgement of that kind is kept of
+    (`outside_follow.UNJUDGED`), from the facts the row has; the number judged. A setting or a role that commits
+    meanwhile wakes the job, whose next pass lets these rows follow as well."""
+    judged_rows = 0
+    while True:
+        with outside_hold.announced(pool, follow=False) as connection:
+            rows = connection.execute(AGAIN, {"org": org}).fetchall()
+            for row_id, repo, number, hold in rows:
+                found = merger_at(connection, org, str(repo), int(number), str(hold))
+                _who, kept, person = ("person", "person", False) if found is None else found
+                connection.execute(JUDGED, {"id": row_id, "who": kept, "person": person})
+        judged_rows += len(rows)
+        if len(rows) < AGAIN_ROWS:
+            return judged_rows
+
+
+@dataclasses.dataclass
+class _Watch:
+    """What the job `records.outside_follow` knows of how its passes began, in the process alone, as the relay of the
+    webhooks does (`agent_hub.webhooks.relay._Watch`)."""
+
+    started: bool = False
+    """Whether a pass of this process ran: its first one writes what changed while no process listened, no lost
+    wake."""
+    seen: int = 0
+    """The wakes before the newest pass began: one that came while that pass ran counts for the next one too."""
+    owed: bool = False
+    """Whether the pass before failed or left a row another transaction held, and was no timed one: what began it
+    counts for the next one too."""
+    tries: int = 0
+    """The passes in a row that left such a row."""
+    late: list[UUID] = dataclasses.field(default_factory=list)
+    """The rows a pass corrected that the timer alone began, judged when the next one begins (`_lost`)."""
+
+
+WATCH = _Watch()
+LOST = (
+    "records.outside_follow row=%s corrected by the timed pass: no wake announced the change of a link or a role"
+    " (a defect of the event path)"
+)
+"""The log line of a hold only the timed pass let follow (KONZEPT E-105, CONTRIBUTING.md, the hard rule of events,
+point 6)."""
+
+
+def _lost(told: bool) -> None:
+    """Log each row the timed pass before corrected without a wake (`WATCH.late`). `told`: a wake came since that pass
+    began, so the change had committed right before its wake, and no event was lost."""
+    late, WATCH.late = WATCH.late, []
+    for row in () if told else late:
+        LOG.warning(LOST, row)
 
 
 def follow(context: Any) -> int:
-    """The job `records.outside_follow`, woken by whoever changed a link (`outside_hold.wake`): the holds follow the
-    links now (`outside_follow.settle`), under the switches of `sweep`; the number of holds ended. A job of its own,
-    since a pass of `records.outside_merge` may judge many rows before it looks again."""
+    """The job `records.outside_follow`, woken by whoever changed a link or a role (`outside_hold.wake`): the holds
+    follow now (`outside_follow.settle`), under the switches of `sweep`; the number of holds ended. A row another
+    transaction holds is no reason to wait for the timer: the next pass begins after the next of `RETRIES`, until
+    nothing is left. What the timer alone finds was announced by nobody and is logged (`_lost`)."""
     if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
         return 0
     scope = github_access.scope_for(context.config)
-    return 0 if scope is None else _follow(context.pool, scope, outside_hold.FOLLOW_JOB)
+    if scope is None:
+        return 0
+    woken = job_wakes(outside_hold.FOLLOW_JOB)
+    told = woken != WATCH.seen
+    _lost(told)
+    timed = WATCH.started and not told and not WATCH.owed
+    WATCH.seen, WATCH.started, WATCH.owed = woken, True, not timed
+    org = UUID(str(scope.org_id))
+    again = judge_again(context.pool, org)
+    done = outside_follow.settle(context.pool, org)
+    if timed:
+        WATCH.late = [*done.ended, *done.followed]
+    WATCH.owed = done.left and not timed
+    WATCH.tries = WATCH.tries + 1 if done.left else 0
+    if done.left:
+        next_pass(outside_hold.FOLLOW_JOB, RETRIES[min(WATCH.tries, len(RETRIES)) - 1])
+    if done.ended or again:
+        LOG.info("%s ended %d holds, judged %d again", outside_hold.FOLLOW_JOB, len(done.ended), again)
+    return len(done.ended)
 
 
 JOBS = (

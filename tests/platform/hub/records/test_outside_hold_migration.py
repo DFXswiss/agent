@@ -1,7 +1,8 @@
 """MIG-01 for migration 20270101014500_pull_record_pull_by_person: the hold of a build that
 20261231183000_pull_record_pull_hold cleared comes back with its reason and time, although the pull request is not ready
 and gets no new build, whether that migration runs in the same deployment or ran in an earlier one (Review 2 of #4788);
-a row that was never held stays without a hold."""
+a row that was never held stays without a hold. And for migration 20270101062000_pull_record_pull_judged_again: who can
+merge a hold from before `by_person` is judged again (Review 2 of #4956)."""
 
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from tests.platform.hub.conftest import HubDatabase, uuid7
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
 CLEARS = "20261231183000_pull_record_pull_hold.sql"
 RESTORES = "20270101014500_pull_record_pull_by_person.sql"
+JUDGES_AGAIN = "20270101062000_pull_record_pull_judged_again.sql"
 BUILT = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
 ORG, WG, TASK = uuid7(), uuid7(), uuid7()
 HEAD = "d" * 40
@@ -110,4 +112,37 @@ def test_the_hold_an_earlier_migration_cleared_comes_back(hub_db: HubDatabase, t
 
 def test_the_restoring_migration_comes_after_the_clearing_one() -> None:
     names = [path.name for path in sorted(MIGRATIONS.glob("*.sql"))]
-    assert names.index(CLEARS) < names.index(RESTORES)
+    assert names.index(CLEARS) < names.index(RESTORES) < names.index(JUDGES_AGAIN)
+
+
+def test_the_combined_verdicts_of_earlier_holds_are_taken_back(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """Review 2 of #4956: a `person` written before `by_person` also said that a link was `off` or no admin's task
+    created the pull request, so it stayed after both were gone. Each `person` of an open hold is taken back for the hub
+    to judge (`outside_merge.judge_again`); the page shows a person until then, and what is not open stays."""
+    _until(hub_db, tmp_path, RESTORES, including=False)
+    row = {"org": ORG, "wg": WG, "task": TASK, "head": HEAD, "at": BUILT}
+    build = {"built": HEAD, "base": "develop", "facts": "{}", "built_at": BUILT}
+    built, hub, refused, closed = (uuid7() for _ in range(4))
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        for number, pull in enumerate((built, hub, refused, closed), start=3):
+            failure = None if pull == refused else "held:pr_text"
+            writer.execute(ROW, {**row, **build, "failure": failure, "id": pull, "number": number})
+        say = "UPDATE hub.pull_record_pull SET merge_by = %s WHERE id = %s"
+        for pull, who in ((built, "person"), (hub, "hub"), (closed, "person")):
+            writer.execute(say, (who, pull))
+        writer.execute(
+            "UPDATE hub.pull_record_pull SET refused_by = 'person', ready_head = head_sha, ready_at = %s,"
+            " ready_outcome = 'refused:github_403', facts = facts || '{\"draft\": true}' WHERE id = %s",
+            (BUILT, refused),
+        )
+        writer.execute("UPDATE hub.pull_record_pull SET state = 'closed' WHERE id = %s", (closed,))
+    assert run_migrate(hub_db.migrate_env())[1] == 0
+    shows = "SELECT hold, hold_by, merge_by, refused_by FROM hub.pull_record_pull WHERE id = %s"
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        rows = [writer.execute(shows, (pull,)).fetchone() for pull in (built, hub, refused, closed)]
+    assert rows == [
+        ("held:pr_text", "person", None, None),
+        ("held:pr_text", "hub", "hub", None),
+        ("held:ready_refused", "person", None, None),
+        (None, None, "person", None),
+    ]

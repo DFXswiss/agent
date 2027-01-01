@@ -165,8 +165,9 @@ def judged(ops: Ops) -> tuple[Any, tuple[str, ...]]:
 
 
 def merged(ops: Ops, scope: Any = None) -> dict[str, int]:
-    """One pass of the job `records.outside_merge`."""
+    """What the job `records.outside_follow` settles, then one pass of the job `records.outside_merge`."""
     found = Installation(ops.desk.org) if scope is None else scope
+    outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
     return outside_merge.run_pass(ops.hub.pool, ops.hub.clock(), found)
 
 
@@ -888,7 +889,8 @@ def test_holds_beyond_the_limit_of_one_statement_end_at_once(ops: Ops, frames_se
     )
     set_to(ops, key, "inherit")
     frames_sent.clear()
-    assert outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org))) == more + 1
+    done = outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+    assert (len(set(done.ended)), done.left) == (more + 1, False)
     assert set(marks(ops)) == {(None, None)}
     assert frames_sent == [str(ops.desk.org)] * 2
 
@@ -1630,6 +1632,7 @@ def test_the_job_that_follows_the_links_runs_behind_the_same_switches(
     assert merged(ops) == {"opt_out": 1}
     set_to(ops, key, "inherit")
     monkeypatch.setattr(github_access, "scope_for", lambda _config: Installation(ops.desk.org))
+    monkeypatch.setattr(outside_merge, "WATCH", outside_merge._Watch())
     assert outside_merge.follow(context(ops, switches)) == ended
     assert (shown(ops) is None) is bool(ended)
     [job] = [one for one in outside_merge.JOBS if one.name == outside_hold.FOLLOW_JOB]

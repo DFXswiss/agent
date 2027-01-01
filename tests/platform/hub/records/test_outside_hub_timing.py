@@ -25,7 +25,8 @@ and the statements that look for an `off` of any link of a pull request (`reques
 link per pull request and `UNNAMED` unnamed links of the task every row belongs to, once more while one of those
 unnamed links alone holds every held row, and the whole request of a setting that takes back `FAN` - 1 other links;
 and who can merge the held rows (`outside_follow.FOLLOW`, #4956) with the whole setting and the whole append of a role
-that change it, and the whole registrations of a Ready and of a review record that end a hold (`outside_hold.MOVED`).
+that change it, and the other statements of the job `records.outside_follow` (#4999: `outside_follow.ADMIT`, `LEFT`,
+`outside_merge.AGAIN` and `JUDGED`), and the whole registrations of a Ready and of a review record that end a hold (`outside_hold.MOVED`).
 Every request and every statement must hold the bound, no percentile
 (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: it runs only in a
 measuring run."""
@@ -726,6 +727,9 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
                 found, ms = _timed(partial(connection.execute, statement, values))
                 assert found.fetchall() == []  # the one `off` holds them all
                 took.setdefault(f"one unnamed: {case}", []).append(ms)
+            found, ms = _timed(partial(connection.execute, outside_follow.LEFT, release))
+            assert found.fetchone() == (False,)
+            took.setdefault("one unnamed: what is left, none", []).append(ms)
         # Review 2 of #4791: the held rows by their index, never by a walk of the table
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + requests.RELEASE, release).fetchall())
     assert "Seq Scan on pull_record_pull" not in plan, plan
@@ -822,7 +826,10 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
             with ops.hub.pool.connection() as connection:
                 found, ms = _timed(partial(connection.execute, outside_follow.FOLLOW, follow))
                 assert found.rowcount == rows
-            took.setdefault(f"who can merge follows, {case}", []).append(ms)
+                took.setdefault(f"who can merge follows, {case}", []).append(ms)
+                left, ms = _timed(partial(connection.execute, outside_follow.LEFT, follow))
+                assert left.fetchone() == (rows > 0,)  # of the more than 1,000 held rows the rest still has to
+                took.setdefault(f"what is left, {case}", []).append(ms)
         assert owner.execute(who).fetchall() == moved
         owner.execute(back)
         owner.execute(setting, ("inherit", wg, epoch, tag_))
@@ -836,10 +843,49 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
     plan = "\n".join(str(row[0]) for row in lines)
     assert "Seq Scan on pull_record_pull" not in plan, plan
     assert "pull_record_pull_hub_merges" in plan, plan
+    _judged_again(ops, owner, took)
     _roles(ops, owner, monkeypatch, task, took)
+    _admitted(ops, owner, task, took)
     _within(took)
-    slowest = max(took["who can merge follows, as many as it may"]) / 1000
-    measured_work("outside_hold.follow", slowest, f"{outside_follow.FOLLOW_ROWS} rows at once")
+    # Review 2 of #4956: a pass that changes nothing reads every row, so it may be the slower one
+    slowest = max(max(times) for case, times in took.items() if case.startswith("who can merge follows")) / 1000
+    measured_work("outside_hold.follow", slowest, f"the slower of no row and {outside_follow.FOLLOW_ROWS} at once")
+
+
+def _judged_again(ops: Ops, owner: psycopg.Connection[Any], took: dict[str, list[float]]) -> None:
+    """The statements of `outside_merge.judge_again` while every held row waits for it, each round a whole
+    transaction of it; nothing is left of a round in the next one."""
+    owner.execute("UPDATE hub.pull_record_pull SET merge_by = NULL WHERE hold IS NOT NULL")
+    for _round in range(ROUNDS):
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            found, ms = _timed(partial(connection.execute, outside_merge.AGAIN, {"org": ops.desk.org}))
+            rows = found.fetchall()
+            assert len(rows) == outside_merge.AGAIN_ROWS
+            took.setdefault("judge again, the rows", []).append(ms)
+            for row_id, repo, number, hold in rows:
+                merger, ms = _timed(partial(outside_merge.merger_at, connection, ops.desk.org, repo, number, hold))
+                took.setdefault("judge again, one row", []).append(ms)
+                kept = {"id": row_id, "who": merger[1], "person": merger[2]}
+                _cursor, ms = _timed(partial(connection.execute, outside_merge.JUDGED, kept))
+                took.setdefault("judge again, one write", []).append(ms)
+    owner.execute("UPDATE hub.pull_record_pull SET merge_by = 'hub' WHERE hold IS NOT NULL")
+
+
+def _admitted(ops: Ops, owner: psycopg.Connection[Any], task: str, took: dict[str, list[float]]) -> None:
+    """Every held row is held for the role of the one person: `outside_follow.ADMIT` while the person is a member, and
+    as many holds as it may end once the person is an admin."""
+    owner.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:not_admin' WHERE merge_failure LIKE 'held:%'")
+    role = (
+        "UPDATE hub.org_member SET role = %s WHERE org_id = %s AND kind = 'user'"
+        " AND principal_id = (SELECT owner_id FROM hub.task WHERE id = %s)"
+    )
+    for _round in range(ROUNDS):
+        for case, value, rows in (("none", "member", 0), ("as many as it may", "admin", requests.RELEASE_ROWS)):
+            owner.execute(role, (value, ops.desk.org, task))
+            with ops.hub.pool.connection() as connection:
+                found, ms = _timed(partial(connection.execute, outside_follow.ADMIT, {"org": ops.desk.org}))
+                assert len(found.fetchall()) == rows
+            took.setdefault(f"holds for a role end, {case}", []).append(ms)
 
 
 def _one_unnamed(owner: psycopg.Connection[Any]) -> tuple[Any, ...]:
