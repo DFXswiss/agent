@@ -464,9 +464,9 @@ def test_a_part_runs_again_after_a_deadlock_once_also_across_the_turn(
 
     def run(*args: Any, **kwargs: Any) -> Any:
         calls.append(kwargs["turn"])
-        if len(calls) == 3:
+        if len(calls) == 4:
             third.set()
-        if len(calls) in (1, 3):
+        if len(calls) in (1, 4):
             raise psycopg.errors.DeadlockDetected("a deadlock")
         return process.process(*args, **kwargs)
 
@@ -478,7 +478,8 @@ def test_a_part_runs_again_after_a_deadlock_once_also_across_the_turn(
         assert third.wait(30), calls
     pushing.join(30)  # the audit row of the failed write needs the lock
     assert answers[0].status_code == 503
-    assert calls == [False, False, True]  # the deadlock, the refused item behind the held lock, the second deadlock
+    # the deadlock, the refused item without savepoints, the same behind the held lock, the second deadlock
+    assert calls == [False, False, False, True]
     assert outbox.position() == 0
 
 
