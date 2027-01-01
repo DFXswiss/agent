@@ -245,10 +245,16 @@ def require_choice(connection: Connection, identity_id: UUID, human: UUID, *, wg
 
 
 def require_feature(
-    connection: Connection, org_id: UUID | str, root_key: bytes, feature: str = GITHUB_IDENTITIES
+    connection: Connection,
+    org_id: UUID | str,
+    root_key: bytes,
+    feature: str = GITHUB_IDENTITIES,
+    *,
+    share: bool = True,
 ) -> None:
-    """The feature gate (module docstring): `409 peer_outdated` with the outdated devices."""
-    devices = [str(device) for device in org_device_ids(connection, org_id, root_key)]
+    """The feature gate (module docstring): `409 peer_outdated` with the outdated devices; with `share` off the
+    organization's row is read without a lock, for a caller that holds it against an append already."""
+    devices = [str(device) for device in org_device_ids(connection, org_id, root_key, share=share)]
     outdated = outdated_devices(connection, devices, feature)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
