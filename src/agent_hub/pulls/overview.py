@@ -29,7 +29,7 @@
   and not by a timer (CONTRIBUTING E-105). Its size lies beside its names: the statement that
   writes them sets `size` (the trigger of migration `20261231082400_pull_overview_size`), so these reads count nothing
   either (Review 2 of #4672). The entry of each name, not counted and marked as without a current count, lies there
-  as well (`unsettled`, the trigger of migration `20270101220502_pull_overview_unsettled`), so these reads build and
+  as well (`unsettled`, the trigger of migration `20270101235000_pull_overview_unsettled`), so these reads build and
   mark no entry (Review 2 of #5076).
 
 The two reads below answer stored rows and figures only (ADR-1516 section 13, KONZEPT E-101): the job

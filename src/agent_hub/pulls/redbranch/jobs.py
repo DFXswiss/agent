@@ -30,17 +30,19 @@ committed a verdict beside it and read the value of before; whoever commits last
 although none of its branches changed with it is a missed event as well, and it logs that in the same way.
 
 What a pass committed goes to the pages in any case, also where a later part of it fails. Behind that a pass that
-changed something sends the notices of the phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those
-left over.
+changed something wakes the job that orders the repairs (`agent_hub.redrepair`, ADR-4983) and sends the notices of the
+phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those left over.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from agent_hub import redrepair
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames
@@ -67,10 +69,12 @@ class Find(NamedTuple):
 
 
 class Judged(NamedTuple):
-    """A branch with something new: what the judge said, and the organization whose page shows it differently now."""
+    """A branch with something new: what the judge said, the organization whose page shows it differently now, and the
+    notices written with it."""
 
     said: rules.Verdict | rules.Wait
     org: UUID | None
+    written: Collection[notices.Key] = ()
 
 
 class Passes:
@@ -92,12 +96,13 @@ class Passes:
     def run(self, context: Any) -> int:
         """One pass (module docstring); the number of branches judged."""
         changed: set[UUID] = set()
+        own: set[notices.Key] = set()
         if told.TOLD.lost():  # as after a start: a sweep now, which names nothing, nor does what was found before
             self.swept_at = None
             self.finds.clear()
         before, swept, now = self.swept_at, False, context.clock()
         try:
-            found = self._pass(context, now, changed)
+            found = self._pass(context, now, changed, own)
             swept = self.swept_at != before
             return found
         except Exception:
@@ -106,12 +111,13 @@ class Passes:
         finally:
             if changed:
                 frames.send(sorted(changed, key=str))
+                redrepair.announce()
             if changed or swept:
-                notices.deliver(context.pool, context.clock(), since=now)
+                notices.deliver(context.pool, context.clock, own)
 
-    def _pass(self, context: Any, now: datetime, changed: set[UUID]) -> int:
-        """`run` from `now`, which adds the organizations whose page shows something differently to `changed` as it
-        commits."""
+    def _pass(self, context: Any, now: datetime, changed: set[UUID], own: set[notices.Key]) -> int:
+        """`run` from `now`, which adds the organizations whose page shows something differently to `changed` and
+        the notices it wrote to `own`, each as it commits."""
         announced = told.TOLD.take()
         self._report(announced, now)
         announced |= self.owed | set(self.busy)
@@ -125,7 +131,7 @@ class Passes:
             self.swept_at = now
         if asked is not None and not asked:
             return 0
-        with transaction(context.pool) as connection:
+        with transaction(context.pool) as connection:  # a branch no longer followed writes no notice
             ended = store.close_unlisted(connection, now, asked)
             held = store.unclosed(connection, asked)
         changed |= {gone.org_id for gone in ended if gone.red}
@@ -141,6 +147,7 @@ class Passes:
             judged = self._judge(context, one, now, busy)
             if judged is None:
                 continue
+            own.update(judged.written)
             if judged.org is not None:
                 changed.add(judged.org)
                 moved.add(one.repo_id)
@@ -166,9 +173,9 @@ class Passes:
                 told.TOLD.remind(one.repo_id, said.until, now)
             if not store.news(one, said):
                 return None
-            with transaction(context.pool) as connection:
+            with notices.collecting() as written, transaction(context.pool) as connection:
                 if store.take(connection, one.id):
-                    return Judged(said, store.step(connection, one.id, context.clock()))
+                    return Judged(said, store.step(connection, one.id, context.clock()), written)
         except Exception:
             LOG.exception("pulls.red_branches branch=%s not judged", one.id)
             return None

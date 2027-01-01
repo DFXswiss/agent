@@ -95,16 +95,22 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The turn of the row does not tell this, since the rows of the repository before are set back to the turn 0 of a row no delivery wrote.
   A reconciliation that still waits for pull requests keeps the ID its list named (`Waiting.github_id` in `src/agent_hub/pulls/covered/reader.py`): where the row keeps another one at the start of a pass it is dropped, and its last read never completes the repository that has the name now (`RECONCILED`).
   That repository stays due and without a complete reconciliation, as the writer of the new ID left it, and the next pass asks for its list.
+  Within a pass the same holds for a read that fails: the word of the list is stored only where the list's ID is the one the read was claimed with (`_read` in `src/agent_hub/pulls/covered/reader.py`).
+  A refusal of the repository is written only where the row still keeps the ID the refused read asked, so the repository that took the name while GitHub answered is not shown as refused (`write_refused`).
 - Every transaction that writes the row of a repository and rows of its pull requests takes the repository's row first.
   The reader holds it before it looks at a pull request (`hold` in `src/agent_hub/pulls/covered/store.py`), with the lock an update takes, which waits for no insert of a pull request.
   The job `pulls.covered_repos` writes the rows of the repositories before it ends the pull requests of a name another repository took (`settle`), and the job `pulls.covered_created` retires a repository in a transaction of its own.
+  The job `pulls.covered_repos` holds every row of a repository it goes on to write in the order of the names, in one statement (`KEPT_IDS` in `src/agent_hub/pulls/covered/repos.py`), as a batch of the job `pulls.covered_created` takes the rows of its repositories.
   So two of them never wait for each other's rows.
   No request waits for such a hold (ADR-1191).
   The registration of a release pull request (`POST /v1/device/pr-involvement`, ADR-4675) adds the row of a repository the hub has none of and takes no lock of a row that exists (`KEEP_NEW_REPO` in `src/agent_hub/pulls/covered/created.py`).
   A retired repository that got such a pull request is brought back by the job `pulls.covered_created`, which the request wakes (`REVIVED`).
   That holds for a pull request GitHub was never asked for, and for one the hub read before: the request makes the read of such a row due at once (`KEEP_PULL`), and a read that is due and was not asked for since brings the repository back.
   A read the reader put off itself, due a fixed time after its ask, brings nothing back, so a repository another job retires again is not brought back for ever.
+  The job cannot tell that read from a request that comes soon after an ask: a row GitHub was asked for within `AGAIN_SECONDS` (300 seconds) before the request made it due brings nothing back either.
+  Only the minute job `pulls.covered_repos` covers that repository again then, as it covers every retired repository an installation reaches with an open pull request the platform created (`_state` in `src/agent_hub/pulls/covered/repos.py`).
   A repository the job brings back in a timed pass that no wake announced is a lost event of the request's wake: the job logs it as a defect of the event path, by the ID of the repository's row (`_lost` in `src/agent_hub/pulls/covered/created.py`, rule E-105 point 6).
+  The request commits before it wakes the job, so the job judges what a timed pass found only when its next pass begins: a wake that came by then announced it, and nothing is logged.
   The holds take the lock of an update and not the one of a key change, so the insert of a pull request, by a delivery or a request, waits for none of them.
   The relay's transaction of a `repository` delivery, which goes on to store the row of the repositories outside the figures, holds the rows of the repository the same way (`TOLD` in `src/agent_hub/pulls/covered/delivery.py`).
   A registration of a pull request whose row a delivery wrote already sets `platform` in that row, so it can wait for one write transaction of that same pull request and for nothing else.

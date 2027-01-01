@@ -770,7 +770,7 @@ and the course over time ends at them (`agent_hub.pulls.course`). An entry a hub
 def _uncounted(name: str) -> dict[str, Any]:
     """The entry of a repository of a setting no pass has settled yet: not counted, and one of `uncounted`. The
     setting's row stores the same entry of each of its names (`hub.core_pull_overview.unsettled`, the trigger of
-    migration `20270101220502_pull_overview_unsettled`), which `counted` answers while no row of
+    migration `20270101235000_pull_overview_unsettled`), which `counted` answers while no row of
     `hub.core_pull_counted` exists."""
     return {"name": name, "id": None, "current": False, "worked_at": None, UNCOUNTED: True}
 
@@ -983,7 +983,7 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     present = _with_created(present, own)
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
     kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
-    # never back: a save settles by the time of the last pass (`after_save`), and another pass may have ended since
+    # never back: two hubs of a deployment settle in turn, and their clocks differ
     settled = max([now, *(datetime.fromisoformat(repo[SETTLED]) for repo in kept.values() if SETTLED in repo)])
     read = [(one.repo, one.source) for one in present if one.repo is not None and one.current and not one.only_created]
     done = frozenset(worked)
@@ -1131,7 +1131,7 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
 
     Without a row the state is the one `first` stores, read from the stored setting: the entry of each of its names in
     order, none counted and each marked as without a current count, as the setting's row stores them
-    (`hub.core_pull_overview.unsettled`, migration `20270101220502_pull_overview_unsettled`), and its size as that row
+    (`hub.core_pull_overview.unsettled`, migration `20270101235000_pull_overview_unsettled`), and its size as that row
     stores it (`size`, migration `20261231082400_pull_overview_size`); both are written with the names by the
     statement that writes them, so this read builds no entry and marks none (Review 2 of #5076). None and 0 without a
     setting. A first

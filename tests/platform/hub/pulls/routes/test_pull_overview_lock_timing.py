@@ -813,7 +813,7 @@ MARKED = 3
 """How many of the stored entries of the setting's row the test leaves marked as without a current count: a read that
 marks the names at the request would name all of `EIGHT`, one that reads the stored entries names these. The trigger
 `core_pull_overview_unsettled` stores the entries with the names (migration
-`20270101220502_pull_overview_unsettled`)."""
+`20270101235000_pull_overview_unsettled`)."""
 
 
 def _stored_unsettled(database: HubDatabase, org: UUID) -> list[dict[str, Any]] | None:

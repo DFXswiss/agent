@@ -27,7 +27,7 @@ A covered one the hub once read completely, whose read is no longer current, sti
 
 - The job `coordinator.next_steps` stores with each entry of `hub.core_pull_counted.repos` whether it is one of `uncounted` (the entry's key `uncounted`).
 - The request selects the stored entries with that mark and works out nothing.
-- Before the organization's row of `hub.core_pull_counted` exists, the entries are those the setting's row stores: `hub.core_pull_overview.unsettled` holds one entry per name, not counted and marked, written by the statement that writes the names (migration `20270101220502_pull_overview_unsettled`, follow-up of #5076).
+- Before the organization's row of `hub.core_pull_counted` exists, the entries are those the setting's row stores: `hub.core_pull_overview.unsettled` holds one entry per name, not counted and marked, written by the statement that writes the names (migration `20270101235000_pull_overview_unsettled`, follow-up of #5076).
   The request reads them and marks none itself, also when the first save left the row of the counts out and the pass that held it rolled back.
 - An entry of `hub.core_pull_counted.repos` a hub from before stored has no such key, and a hub from before can store such a row again during a deployment.
   The answer then says `uncounted_named` false until the first pass of the job of the present hub.

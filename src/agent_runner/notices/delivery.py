@@ -44,7 +44,7 @@ wake of the hub's supervision of a task's pull requests is a notice about its br
 ADR-1490; so are the notes of other tasks about its pull requests, ADR-2925; so is the hub's answer of the moved-target
 check, ADR-1316 P9b, as the runner's own answer was before, and the hub's continuation of an early stop, #2194, which
 continues the same instruction as that answer does)."""
-REPORT_UNLISTED = frozenset({"coordinator", "moved_target", "early_stop", "note"})
+REPORT_UNLISTED = frozenset({"coordinator", "moved_target", "early_stop", "note", "pull"})
 """The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
 hub lists a moved-target answer only while its session has ended its turn, so after the session took the prompt a
 lost report (a `503` of the hub's audit lock, a transport error) would never reach the hub: the session's audit would
@@ -54,11 +54,21 @@ stop (#2194) is listed the same way, so its delivery reaches the session's audit
 tasks (ADR-2925): with a further note the hub lists another notice that covers the reported ones too (`_overlaps`),
 as it does once the oldest job of a coordinator's prompt is gone or a further one came.
 So are the jobs of the coordinator (ADR-1417 section 5): the hub does not list every job while its session's turn runs,
-and a pull request gets no further job before its last one is delivered. Every other kind is forgotten with its listing,
-as before; one the hub lists again is reported `delivered` from the runner's store (`taken`)."""
-COVERS_KEPT = frozenset({"coordinator"})
+and a pull request gets no further job before its last one is delivered.
+So is a notice of an open pull request (ADR-1517 section 10): the guard takes an order back once its step was done, and
+a hub that never learns of the delivery counts no wake and orders the next one too early. Every other kind is forgotten
+with its listing, as before; one the hub lists again is reported `delivered` from the runner's store (`taken`)."""
+STORED = frozenset({"pull"})
+"""The kinds of `REPORT_UNLISTED` whose open report is kept in the runner's store (`notice_unreported`, `unreported`),
+so a restart of the daemon does not lose it (#5303). The hub lists a job of the coordinator again instead."""
+JOBS = frozenset({"coordinator"})
+"""The kinds whose `covers` are jobs of their own: another prompt may hold one of them (`taken`, `pending`). Those of a
+notice of an open pull request are the order and the marks of the rows its text names, which its next order may share:
+they say nothing of another prompt."""
+COVERS_KEPT = JOBS | STORED
 """The kinds whose hand-over keeps the notice's `covers` with its platform prompt (`notice_covers`, `_keeping`): one
-prompt holds several jobs, and a second hand-over of one starts a second review or fix (#4699)."""
+prompt holds several jobs, and a second hand-over of one starts a second review or fix (#4699); and the report of a
+notice of an open pull request names exactly the rows the session got, whatever the hub lists by then."""
 PENDING_S = 900.0
 """How long a notice waits, by the rest of its session added up over its turns, for a registered prompt that holds one
 of its jobs and that the guest neither accepted nor refused (`pending`): the bound of the hub for a job not confirmed
@@ -86,7 +96,8 @@ again after the hub no longer lists it under its ID, while the hub keeps refusin
 fetch before the hub's `Retry-After` passed sends nothing and does not count): about an hour at the tick of
 `events.TICK_S`; then it is given up (`report_given_up`), so `Memory.unreported` stays bounded (the hub
 counts the answer as delivered after its own hold, `agent_hub.movedtarget.store.DELIVERY_HOLD_MAX`), as on develop. A
-continuation bound to its notice (`REGISTERED`) is never given up by a count (`_settle_unlisted`)."""
+continuation bound to its notice (`REGISTERED`) is never given up by a count (`_settle_unlisted`), nor is a report kept
+in the store (`STORED`, `_report_stored`) once the guest accepted its prompt."""
 DELIVERED, HELD = "delivered", "held"
 REGISTERED = "registered"
 """Not an outcome the hub learns: the continuation of an early stop went to a guest of
@@ -165,6 +176,17 @@ class Wait:
         return math.inf if self.since is None else PENDING_S - self.rested - (now - self.since)
 
 
+@dataclass(frozen=True)
+class Answer:
+    """What the guest's answer to the registration of a prompt with jobs tells (`_keeping`)."""
+
+    covers: list[str]
+    """The jobs the prompt at the guest holds."""
+    earlier: tuple[str | None, bool] | None = None
+    """Only when the guest did not take the registration: the attempt bound before it, and whether the guest's refusal
+    of that one was stored before it. None after `2xx`."""
+
+
 @dataclass
 class Memory:
     """What the fetches of this daemon keep between rounds, only for the notices the hub lists."""
@@ -186,6 +208,8 @@ class Memory:
     bound_after: tuple[Any, str] | None = None
     """Where the next page of bound continuations starts: the creation time and the prompt ID of the last one of a full
     page, None to start from the oldest (`bound`)."""
+    unreported_after: tuple[Any, str] | None = None
+    """Where the next page of the open reports of the runner's store starts, as `bound_after` (`unreported`)."""
     not_before: dict[Key, float] = field(default_factory=dict)
     """Notice and session -> the time of the daemon's loop before which its outcome is not reported again: the hub's
     own `Retry-After` of a refusal that holds (`429`, `5xx`). Kept until the hub took the outcome or that time passed,
@@ -195,9 +219,9 @@ class Memory:
     waits: dict[str, Wait] = field(default_factory=dict)
     """The ID of a prompt a listed notice waited for -> how long its session rested since (`pending`); it ends once the
     guest accepted or refused the prompt or the session ended (`observed`)."""
-    unstored: dict[tuple[str, str], list[str]] = field(default_factory=dict)
-    """The ID of a prompt and its session -> the jobs of the text the guest took (`2xx`), until they are stored: when
-    that fails, the next fetch stores them before it hands anything (`_store_taken`)."""
+    unstored: dict[tuple[str, str], Answer] = field(default_factory=dict)
+    """The ID of a prompt and its session -> what the guest's answer to its registration tells, until that is stored:
+    when storing it fails, it is stored before anything else is handed (`_store_answers`)."""
     tried: set[Key] = field(default_factory=set)
     """What this fetch reported already, whatever became of it: each report goes at most once per fetch."""
     told: list[Notice] = field(default_factory=list)
@@ -369,8 +393,9 @@ async def hand(context: Any, notice: Notice) -> str:
             context, notice.session_id, notice.prompt_id, notice.text, line=line, cause=CAUSES[notice.kind], **extra
         )
     finally:
-        RETRIES.pop(notice.prompt_id, None)  # the registration is over, with or without an answer (`_keeping`)
-    memory(context).unstored.pop((notice.prompt_id, notice.session_id), None)  # no failure: what it took is stored
+        unstored = memory(context).unstored.get((notice.prompt_id, notice.session_id))
+        if unstored is None or unstored.earlier is None:  # else a refusal still counts with it (`_store_answers`)
+            RETRIES.pop(notice.prompt_id, None)  # the registration is over, with or without an answer (`_keeping`)
     if not handed:
         if carried:
             await unbind(context, notice)
@@ -383,11 +408,13 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
     guest never replaces the text of a prompt ID (`agent_guest.prompts.PromptRegistry.register`), so its answer tells
     which text it holds:
 
-    - `2xx`: the one of this registration, so exactly the notice's jobs. Until that is stored the daemon keeps it itself
-      (`Memory.unstored`): the row may still name fewer jobs, and one it lacks would be handed under another ID too.
+    - `2xx`: the one of this registration, so exactly the notice's jobs.
     - `state_conflict`: it accepted that same text before, or its session is not active: nothing new is known.
     - Any other refusal, as `id_conflict` for another text than the one it holds: nothing of this registration, so
       what was kept before stays.
+
+    Until the answer is stored the daemon keeps it itself (`Memory.unstored`), also when no transaction could be opened
+    for it: the row names only the jobs of both lists meanwhile, and one it lacks would be handed under another ID too.
 
     Until the answer, and when it is lost, the guest may hold an earlier text or this one: only the jobs both name are
     kept (`sending`), so a job the session may not have got is handed again, never lost. A job only one of them names
@@ -410,8 +437,13 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
     bound again with it, so its jobs are handed at once (#5236).
 
     Once the registration is about to go, a wait for the prompt starts anew (`Memory.waits`), whatever becomes of the
-    answer: the guest may have got the prompt again just now, and the end of the old wait would hand its jobs twice."""
+    answer: the guest may have got the prompt again just now, and the end of the old wait would hand its jobs twice.
+
+    Of a notice of an open pull request the same is kept: the order and the marks of the rows its text names take the
+    place of the jobs, so a mark the session may not have got is not reported. With them goes the open report
+    (`notice_unreported`, `STORED`), which counts once the guest accepted the prompt (`unreported`)."""
     covers = list(notice.covers)
+    unreported_id = notice.id if notice.kind in STORED else None
     # the jobs kept before, those kept until the answer, the attempt bound before, and whether the guest refused it
     earlier: list[tuple[list[str], list[str], str | None, bool]] = []
 
@@ -423,30 +455,30 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
         before = [notice.id] if listed is None else list(listed)
         both = [item for item in before if item in covers] if before and not refused else covers
         earlier.append((before, both, bound, refused))
-        RETRIES[notice.prompt_id] = Retry(bound)  # before the commit: a refusal read from now on waits for this row
+        # before the commit: a refusal read from now on waits for this row
+        RETRIES[notice.prompt_id] = Retry(notice.session_id, bound)
         attempt = _attempt(bound)
         named = await current_guest(conn, vm_id, JOBS_ATTEMPT)
         # the guest holds nothing of the prompt: nothing was sent, or it refused the list the runner knows
         first = bound is None and (not before or (listed is not None and refused))
-        values = (both, None if first and not named else attempt, notice.prompt_id, notice.session_id)
-        await conn.execute(_SEND, values)
+        sends = None if first and not named else attempt
+        await conn.execute(_SEND, (both, sends, unreported_id, notice.prompt_id, notice.session_id))
         return attempt if named else None
 
     def sent() -> None:
         memory(context).waits.pop(notice.prompt_id, None)
 
-    async def answered(conn: Any, refusal: str | None) -> None:
+    async def answered(refusal: str | None) -> None:
         if not earlier:
             return
         before, both, bound, refused = earlier[0]
         if refusal is None:
-            memory(context).unstored[notice.prompt_id, notice.session_id] = covers  # until the commit (`hand`)
-            await conn.execute(_KEEP, (covers, notice.prompt_id, notice.session_id))
+            answer = Answer(covers)
         else:
-            held = both if before and refusal == "state_conflict" else before
-            await conn.execute(_LOCK, (notice.prompt_id, notice.session_id))  # a refusal being stored comes first
-            refused = refused or RETRIES[notice.prompt_id].refused
-            await conn.execute(_BACK, (held, bound, refused, notice.prompt_id, notice.session_id))
+            answer = Answer(both if before and refusal == "state_conflict" else before, (bound, refused))
+        # before any transaction is opened: that can fail as well, and the guest tells this only once
+        memory(context).unstored[notice.prompt_id, notice.session_id] = answer
+        await _store_answers(context)
 
     return {"sending": sending, "sent": sent, "answered": answered}
 
@@ -607,11 +639,11 @@ _KEPT = (
 """The jobs kept with the prompt about to be registered, the attempt bound with it and whether the guest refused that
 one, while the guest has not accepted the prompt (`_keeping`; the primary key)."""
 _SEND = (
-    "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempt = %s::uuid, refused_at = NULL"
-    " WHERE prompt_id = %s AND session_id = %s"
+    "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempt = %s::uuid, refused_at = NULL,"
+    " notice_unreported = %s::uuid WHERE prompt_id = %s AND session_id = %s"
 )
-"""The registration about to be sent (`_keeping`; the primary key). The refusal of an earlier one, which `_KEPT` read,
-goes with the attempt it named."""
+"""The registration about to be sent (`_keeping`; the primary key), with its open report (`STORED`). The refusal of an
+earlier one, which `_KEPT` read, goes with the attempt it named."""
 _LOCK = "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s FOR UPDATE"
 """Waits for a refusal the journal is storing (`acting.prompt_refused`), before it is read (`_keeping`; the primary
 key)."""
@@ -643,6 +675,17 @@ _PENDING = (
 """The other prompts of the session that hold one of `covers` and were neither accepted nor refused (`pending`; the
 partial index `platform_prompt_jobs` on the jobs, so the lock of the session's row is not held longer for a session
 with a long history)."""
+_UNREPORTED = (
+    "SELECT notice_unreported::text, session_id::text, prompt_id::text, notice_covers::text[], created_at"
+    " FROM runner.platform_prompt WHERE notice_unreported IS NOT NULL AND accepted_at IS NOT NULL"
+    " AND (created_at, prompt_id) > (%s::timestamptz, %s::uuid) ORDER BY created_at, prompt_id LIMIT %s"
+)
+"""One page of the accepted prompts whose `delivered` the hub has not taken, after `Memory.unreported_after`
+(`unreported`; the partial index `platform_prompt_unreported`, a range on its two columns)."""
+_CLEAR = (
+    "UPDATE runner.platform_prompt SET notice_unreported = NULL WHERE prompt_id = %s AND notice_unreported = %s::uuid"
+)
+"""The hub took the report or answered `404` (`cleared`; the primary key)."""
 _DECIDED = (
     "SELECT p.accepted_at IS NOT NULL, p.refused_at IS NOT NULL, t.turn FROM (SELECT 1) AS one"
     " LEFT JOIN runner.platform_prompt p ON p.prompt_id = %(prompt)s AND p.session_id = %(session)s"
@@ -699,6 +742,40 @@ async def _waits(context: Any, notice: Notice, seconds: float) -> None:
         await conn.execute(_WAIT, (seconds, notice.prompt_id, notice.id))
 
 
+async def unreported(context: Any) -> list[Notice]:
+    """The next page (`BOUND_LIMIT`, as `bound`) of the notices of `STORED` whose prompt the guest accepted and whose
+    `delivered` the hub has not taken, each with the `covers` its prompt holds: what `run_once` reports, listed or not,
+    also after a restart of the daemon. Only the IDs are kept: text and line are empty here. Empty without a
+    deliverer."""
+    deliverer = deliverer_for(context)
+    if deliverer is None:
+        return []
+    kept = memory(context)
+    async with deliverer.env.transaction() as conn:
+        values = (*(kept.unreported_after or _FIRST), BOUND_LIMIT)
+        page = await (await conn.execute(_UNREPORTED, values)).fetchall()
+    kept.unreported_after = (page[-1][4], str(page[-1][2])) if len(page) >= BOUND_LIMIT else None
+    return [
+        Notice(ident, "pull", session, prompt, "", "", _own_covers(ident, covers))
+        for ident, session, prompt, covers, _created in page
+    ]
+
+
+async def cleared(context: Any, notice: Notice) -> None:
+    """The hub took the `delivered` of the notice of `STORED`: its report is no longer open (`_CLEAR`)."""
+    deliverer = deliverer_for(context)
+    if deliverer is None:
+        return
+    async with deliverer.env.transaction() as conn:
+        await conn.execute(_CLEAR, (notice.prompt_id, notice.id))
+
+
+def _own_covers(ident: str, covers: Iterable[str] | None) -> tuple[str, ...]:
+    """The `covers` kept with the prompt of the notice `ident`, which itself always comes first, as the hub reads a
+    report (`agent_hub.notices.pull.outcome`); the notice alone where none are kept."""
+    return ident, *(item for item in covers or () if item != ident)
+
+
 async def settled(context: Any, notice: Notice) -> str | None:
     """The outcome of a continuation registered with its turn (`REGISTERED`): `delivered` once the guest accepted it
     (`credentials.acting.prompt_accepted` marks its platform prompt, whatever attempt it took); `held` once the guest
@@ -731,15 +808,16 @@ async def taken(context: Any, notice: Notice) -> tuple[str, ...]:
     (`state_conflict`), so the notice would be reported `held` at every turn end and never leave the hub's list, and
     under another prompt ID the session would do the same work twice.
 
-    A kind of `COVERS_KEPT` finds each of its jobs in the prompt that held it (`notice_covers`), also when the hub lists
-    it under another ID by now, because the oldest job of that prompt ended (#4699). Of every other kind, and of a
-    prompt handed before the list was kept, only the ID is known, which the item that names the prompt stands for: an
-    item that arrived later stands in `covers` under the same prompt ID, so the hub lists every other one again. Empty
-    without a deliverer."""
+    A kind of `JOBS` finds each of its jobs in the prompt that held it (`notice_covers`), also when the hub lists
+    it under another ID by now, because the oldest job of that prompt ended (#4699). Of a kind of `STORED` the answer is
+    what its own prompt holds, also where the hub's `covers` changed since: the marks of the rows the handed text named.
+    Of every other kind, and of a prompt handed before the list was kept, only the ID is known, which the item that
+    names the prompt stands for: an item that arrived later stands in `covers` under the same prompt ID, so the hub
+    lists every other one again. Empty without a deliverer."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return ()
-    several = notice.kind in COVERS_KEPT
+    several = notice.kind in JOBS
     values = {
         "prompt": notice.prompt_id,
         "session": notice.session_id,
@@ -747,6 +825,8 @@ async def taken(context: Any, notice: Notice) -> tuple[str, ...]:
     }
     async with deliverer.env.transaction() as conn:
         rows = await (await conn.execute(_TAKEN, values)).fetchall()
+    if rows and notice.kind in STORED:
+        return _own_covers(notice.id, rows[0][1])
     held = {notice.id} if any(own and not (several and covers) for own, covers in rows) else set()
     for _own, covers in rows:
         held.update(covers or () if several else ())
@@ -769,7 +849,7 @@ async def pending(context: Any, notice: Notice) -> bool:
 
     The session's row is locked while its state is noted: the journal changes that state under the same lock and takes
     the time of its report there (`noted`), so an older state never replaces a newer one (`Wait.seen`)."""
-    deliverer = deliverer_for(context) if notice.kind in COVERS_KEPT else None
+    deliverer = deliverer_for(context) if notice.kind in JOBS else None
     if deliverer is None:
         return False
     values = {"prompt": notice.prompt_id, "session": notice.session_id, "covers": list(notice.covers)}
@@ -864,9 +944,9 @@ async def run_once(context: Any) -> int:
     also after the hub no longer lists it (`Memory.unreported`). A continuation bound to its notice (`bound`, the
     runner's store) is settled by its acceptance, listed or not, registered once more while it is listed and not settled
     (`again`), and its outcome is reported until the hub took it; only then is it unbound (`_told`). A listed notice
-    whose platform prompt is bound is never handed again, whatever page of `bound` its binding is on. A failure of one
-    notice is logged and ends only that notice's round. Jobs a report left over are fetched again at once
-    (`_follow`)."""
+    whose platform prompt is bound is never handed again, whatever page of `bound` its binding is on. The open reports
+    of the runner's store follow (`_report_stored`), then those this daemon alone remembers. A failure of one notice is
+    logged and ends only that notice's round. Jobs a report left over are fetched again at once (`_follow`)."""
     kept = memory(context)
     for wait in kept.waits.values():
         wait.holds = False  # before the fetch, so one that fails never makes the loop spin (`_pause`)
@@ -879,7 +959,7 @@ async def run_once(context: Any) -> int:
     listed = {notice.key for notice in notices}
     prompts = {notice.prompt_id for notice in notices if notice.kind in IDLE_ONLY}
     try:
-        await _store_taken(context, kept)
+        await _store_answers(context)
         held_over = await bound(context, prompts)
     except Exception as exc:  # the runner's store: nothing is handed this round, the next fetch reads it again
         _line(context, f"bound_failed error={type(exc).__name__}")
@@ -898,22 +978,38 @@ async def run_once(context: Any) -> int:
         except Exception as exc:  # this notice only: the next fetch carries it again
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
     await _settle_unlisted(context, kept, prompts, held_over)
+    await _report_stored(context, kept)
     await _report_unlisted(context, kept, listed)
     _follow(context, kept, notices)
     return len(notices)
 
 
-async def _store_taken(context: Any, kept: Memory) -> None:
-    """Store the jobs of the prompts the guest took whose storing failed (`Memory.unstored`). It comes before the
-    notices of a fetch, and its failure ends that fetch (`run_once`), so none of these jobs is handed under another
-    prompt ID."""
+async def _store_answers(context: Any) -> None:
+    """Store what the guest's answers tell of its prompts (`Memory.unstored`): right after an answer (`_keeping`), and
+    when that failed before the notices of a fetch, which the next failure ends (`run_once`), and before each further
+    hand-over (`_listed`). So no job the guest may hold is handed under another prompt ID meanwhile.
+
+    A refusal read while the registration was under way (`acting.RETRIES`) is stored with the guest's answer to it. The
+    journal marked no row then and sent no `NOTIFY` (`session_state`), so the fetch is woken here, once per such
+    refusal: one stored before the registration woke it already."""
+    kept = memory(context)
     deliverer = deliverer_for(context) if kept.unstored else None
     if deliverer is None:
         return
-    async with deliverer.env.transaction() as conn:
-        for (prompt, session), covers in kept.unstored.items():
-            await conn.execute(_KEEP, (covers, prompt, session))
-    kept.unstored.clear()
+    for (prompt, session), answer in list(kept.unstored.items()):
+        late = False
+        async with deliverer.env.transaction() as conn:
+            if answer.earlier is None:
+                await conn.execute(_KEEP, (answer.covers, prompt, session))
+            else:
+                attempt, refused = answer.earlier
+                await conn.execute(_LOCK, (prompt, session))  # a refusal being stored comes first
+                late = not refused and prompt in RETRIES and RETRIES[prompt].refused
+                await conn.execute(_BACK, (answer.covers, attempt, refused or late, prompt, session))
+        del kept.unstored[prompt, session]
+        RETRIES.pop(prompt, None)
+        if late:
+            wake(context)
 
 
 def _follow(context: Any, kept: Memory, notices: Collection[Notice]) -> None:
@@ -951,6 +1047,7 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
         if outcome is None:
             await again(context, notice)
     else:
+        await _store_answers(context)  # of a notice of this fetch whose storing failed: it may hold one of these jobs
         waits = await pending(context, notice)  # before `taken`, so a prompt accepted between the two is seen there
         had = await taken(context, notice)
         if had:
@@ -993,10 +1090,15 @@ def _delivered(kept: Memory, notice: Notice, outcome: str) -> None:
 
 
 async def _told(context: Any, kept: Memory, notice: Notice, outcome: str, binding: Notice | None) -> None:
-    """A bound continuation whose outcome the hub took (`report`) is unbound (`binding`, as `bound` read it); one the
-    hub has not taken stays bound and is settled and reported again with a later fetch."""
-    if binding is not None and kept.reported.get(notice.key) == outcome:
+    """A bound continuation whose outcome the hub took (`report`) is unbound (`binding`, as `bound` read it), and the
+    open report of a `delivered` of `STORED` ends (`cleared`); one the hub has not taken stays and is reported again
+    with a later fetch."""
+    if kept.reported.get(notice.key) != outcome:
+        return
+    if binding is not None:
         await unbind(context, binding)
+    elif outcome == DELIVERED and notice.kind in STORED:
+        await cleared(context, notice)
 
 
 async def _settle_unlisted(context: Any, kept: Memory, prompts: set[str], held_over: Mapping[str, Notice]) -> None:
@@ -1015,6 +1117,26 @@ async def _settle_unlisted(context: Any, kept: Memory, prompts: set[str], held_o
             if outcome is not None:
                 await report(context, notice, outcome, stored=True)
                 await _told(context, kept, notice, outcome, notice)
+        except Exception as exc:
+            _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
+
+
+async def _report_stored(context: Any, kept: Memory) -> None:
+    """The `delivered` of every notice on the page `unreported` read, listed or not, unless this fetch tried it already
+    (`Memory.tried`): reported with every fetch until the hub took it or answered `404`, by no count given up (rule
+    E-76). The hub's `Retry-After` is kept by the daemon alone here, so after a restart one report may come earlier. A
+    read that fails ends this part, a report that fails only its own."""
+    try:
+        page = await unreported(context)
+    except Exception as exc:  # the runner's store: the next fetch reads it again
+        _line(context, f"unreported_failed error={type(exc).__name__}")
+        return
+    for notice in page:
+        if notice.key in kept.tried:
+            continue
+        try:
+            await report(context, notice, DELIVERED)
+            await _told(context, kept, notice, DELIVERED, None)
         except Exception as exc:
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
 
@@ -1038,6 +1160,7 @@ async def _report_unlisted(context: Any, kept: Memory, listed: set[Key]) -> None
             continue
         try:  # no longer listed (the session took the prompt and works): the delivery still reaches the hub
             await report(context, notice, DELIVERED)
+            await _told(context, kept, notice, DELIVERED, None)
         except Exception as exc:
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
 
@@ -1058,7 +1181,7 @@ async def hint(context: Any, _hint: Mapping[str, object]) -> None:
 
 def wake(context: Any) -> None:
     """Fetch the notices at once (`run`): for the hint, once the guest accepted or refused a prompt a notice may wait
-    for (`tasks.listen`), and for the jobs a report left over (`_follow`)."""
+    for (`tasks.listen`, `_store_answers`), and for the jobs a report left over (`_follow`)."""
     _wake(context).set()
 
 

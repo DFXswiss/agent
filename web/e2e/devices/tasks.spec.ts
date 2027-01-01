@@ -49,7 +49,8 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(rows).toHaveCount(2);
   const firstRow = rows.filter({ hasText: 'First question' });
   const secondRow = rows.filter({ hasText: 'Second question' });
-  await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Running');
+  // the agent of the second task has not started: a start is a wait, never shown as running (ADR-4759)
+  await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Goes on by itself');
   await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Running');
   // the rows carry the prototype's cells (title, workgroup, state, last activity) and no person
   // (`TaskCardTable`)

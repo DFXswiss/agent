@@ -19,7 +19,7 @@ from decimal import Decimal
 from typing import Any
 
 from agent_hub.central.store import MEASUREMENT, executor_facts
-from agent_hub.db.kept import Read
+from agent_hub.db.kept import Read, rows
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.usage import binding
 from agent_hub.usage.budget import MICRO, utc_day
@@ -31,18 +31,27 @@ def usd(micro: int) -> float:
     return float(Decimal(micro) / MICRO)
 
 
+def spent_read(request: StateRequest, assigned: list[str]) -> Read:
+    """The read of today's platform spend of the organizations `assigned`."""
+    return Read(
+        "SELECT org_id::text, sum(cost_micro_usd) FROM hub.usage_daily WHERE day = %s AND org_id = ANY(%s::uuid[])"
+        " GROUP BY org_id",
+        (utc_day(request.now), assigned),
+    )
+
+
+def assigned_orgs(request: StateRequest) -> list[str]:
+    """The organizations with a workgroup assigned to the device."""
+    return sorted({str(org) for org, _wg in request.view.assigned()})
+
+
 def platform_budget(request: StateRequest) -> dict[str, Any] | None:
     """The `platform_budget` field (module docstring)."""
     limit = request.config.platform_budget_usd_per_org_day
     if limit is None:
         return None
-    assigned = sorted({str(org) for org, _wg in request.view.assigned()})
-    rows = request.connection.execute(
-        "SELECT org_id::text, sum(cost_micro_usd) FROM hub.usage_daily WHERE day = %s AND org_id = ANY(%s::uuid[])"
-        " GROUP BY org_id",
-        (utc_day(request.now), assigned),
-    ).fetchall()
-    spent = {str(org): int(total) for org, total in rows}
+    assigned = assigned_orgs(request)
+    spent = {str(org): int(total) for org, total in rows(request.connection, spent_read(request, assigned))}
     return {"usd_per_org_day": float(limit), "spent_today_by_org": {org: usd(spent.get(org, 0)) for org in assigned}}
 
 
@@ -68,4 +77,10 @@ def lists(request: StateRequest) -> tuple[Read, ...]:
     return (candidates_read(request.device_id, subscription_kinds(request.config.features)),)
 
 
-SECTION = Section(("quota_poll_owners", "platform_budget"), provide, lists)
+def ahead(request: StateRequest) -> tuple[Read, ...]:
+    """The read of `platform_budget`, while the hub has a budget."""
+    limit = request.config.platform_budget_usd_per_org_day
+    return () if limit is None else (spent_read(request, assigned_orgs(request)),)
+
+
+SECTION = Section(("quota_poll_owners", "platform_budget"), provide, lists, ahead)
