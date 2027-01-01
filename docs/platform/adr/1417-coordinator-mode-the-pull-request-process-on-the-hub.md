@@ -668,6 +668,7 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
   Since 2026-12-31 the alert rule `agent-hub-coordinator-standstill` fires once the count of the late starts, or of the waits with the reason `silent`, stays above 0 for 5 minutes.
   It reads the count of each cause and no single pull request, so one that ends while another begins keeps it above 0.
   The hub counts both from its kept states (`agent_hub.coordinator.standstill`) for its textfile, so a restart forgets none.
+  A kept state counts only while the hub leads the workgroup of its task (`hubleads.on`), so switching the leading off ends the count at once, although the mode of the task stays on.
   One is enough, because the hub counted 15 or 2 minutes before it names either; the 5 minutes leave out what its next passes still repair.
   Whether the light checks of a head started is decided from the check runs and statuses GitHub delivers to the hub (`hub.core_check`, and `hub.gh_workflow_run` for the file of a run), so a throttled reader or another status on the head does not hide that they are missing.
   The workflow of a delivered run without a name is the one of its check suite in the mirror (`hub.gh_check_run`); until that is known the run claims nothing, so checks that run are not called late (`store.Delivered`).
@@ -872,7 +873,11 @@ This amends the addendum "The hub leads every pull request": what it says for th
   A result the hub holds moves it on at once, and a review is started again only once the run has ended or its longest wait passed, so no review is ordered twice.
   What reads by itself stays: the rounds and their total (ADR-4718), and for the same head its carried reviews, its scope, the hub's own writes, its closing step, its age in the queue for the heavy runs and the time it waited for a red base.
   A job `closing` no session got is lost with the state, so the head does not count as closed and the job comes again.
-  Where the hub posts the closing comment itself and that write does not read, the job stays lost, because a second comment could follow.
+  Where the hub posts the closing comment itself, the job comes again only with the kept write of that comment for the head; where that write does not read or is missing, the job stays lost, because a second comment could follow.
+  A closing comment the hub recorded stays the hub's also while it cannot write, so the session is not told to post it as well.
+  What belongs to the head stays only where the state names the same repository, number and head, because two pull requests may have one head.
+  A state without a readable repository or number passes on neither its reviews nor its scope nor its writes.
+  A head it calls closed then still gets no second closing job, unless the hub's closing record alone counts, which no comment can repeat.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
   A hand-back is given once more, because nothing else continues that pull request.
   Known limit: a session may get a job to fix the head or its conflict a second time.
