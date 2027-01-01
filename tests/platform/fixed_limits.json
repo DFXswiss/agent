@@ -298,6 +298,12 @@
    "MAX_OPEN_PER_SOURCE": "open",
    "NETWORK_LIMITS": "rate"
   },
+  "src/agent_hub/alerts/evaluate.py": {
+   "SERIES_MAX": "answer"
+  },
+  "src/agent_hub/alerts/routes.py": {
+   "ALERTS_MAX": "answer"
+  },
   "src/agent_hub/analysis/reads.py": {
    "LIST_MAX": "page",
    "MAX_DAYS": "page",
@@ -488,6 +494,9 @@
   "src/agent_hub/automerge/store.py": {
    "MAX_REFUSALS": "retry",
    "SETTLED_MAX": "rate"
+  },
+  "src/agent_hub/automerge/takenin.py": {
+   "NOT_OURS_MAX": "size"
   },
   "src/agent_hub/automerge/unchanged.py": {
    "SEEN_MAX": "size"
@@ -5528,6 +5537,9 @@
   "contracts/api/personal-rules-list.response.json": {
    "/properties/personal_rules/maxItems": "open"
   },
+  "contracts/api/platform-alerts.response.json": {
+   "/properties/alerts/maxItems": "answer"
+  },
   "contracts/api/platform-build-rules-get.response.json": {
    "/properties/published/maxItems": "page",
    "/properties/rules/maxItems": "answer"
@@ -6449,6 +6461,7 @@
   },
   "contracts/audit/pr.merge_request.json": {
    "/properties/attempts/maximum": "retry",
+   "/properties/base_round/maximum": "retry",
    "/properties/github_status/maximum": "external"
   },
   "contracts/audit/pr.note.json": {

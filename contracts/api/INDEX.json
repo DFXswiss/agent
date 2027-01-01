@@ -6431,6 +6431,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/alerts",
+      "name": "platform-alerts",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-alerts.request.json",
+      "response": "api/platform-alerts.response.json",
+      "read_resource": "platform.alerts",
+      "streaming": false,
+      "owner": "ADR-4754"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
       "section": "4.8",
