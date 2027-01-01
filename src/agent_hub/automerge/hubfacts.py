@@ -2706,7 +2706,7 @@ async def _check_facts(
             **checks.light_alone(*both, verdicts, left.ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
             **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored),
         }
-        details = check_details.with_passed(
+        details = check_details.with_workflows(
             {
                 "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
                 "helpers": check_details.helpers(both[0], left.ignored or frozenset()),

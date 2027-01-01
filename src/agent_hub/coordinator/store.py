@@ -1741,6 +1741,7 @@ def _led(
         "untied": work.untied,
         "held": personwaits.waits(connection, pull[0]),
         "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), failed),
+        "first_loss": failed is not None and check_details.first_loss(failed),
     }
 
 

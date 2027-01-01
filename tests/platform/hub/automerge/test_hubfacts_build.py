@@ -876,6 +876,7 @@ def test_the_details_name_the_helper_jobs_and_the_runs_the_time_limit_stopped(ru
         "not_started": [],
         "helpers": ["${{ matrix.name }}", canceller],
         "time_limit": [21],
+        "first_loss": True,
     }
 
 
@@ -922,11 +923,41 @@ def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_
     }
     for ident in (21, 22):
         read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
-    assert build(read).facts["check_details"]["passed"] == [".github/workflows/green.yml"]
+    details = build(read).facts["check_details"]
+    assert details["passed"] == [".github/workflows/green.yml"]
+    assert (details["running"], details["first_loss"]) == ([".github/workflows/again.yml"], True)
     # without such a run no start follows that needs the names, so the facts stay as they were
     for ident in (21, 22):
         read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = []
-    assert "passed" not in build(read).facts["check_details"]
+    assert not {"passed", "running", "first_loss"} & set(build(read).facts["check_details"])
+
+
+@pytest.mark.parametrize(
+    ("runs", "running", "first"),
+    [
+        ([_ended("a.yml", "cancelled", 1), _ended("b.yml", None, 2, status="in_progress")], ["b.yml"], True),
+        ([_ended("a.yml", "cancelled", 1), _ended("b.yml", None, 2, status="queued")], ["b.yml"], True),
+        # its job is lost already, so it cannot pass: started again at once, not waited for
+        ([_ended("a.yml", None, 1, status="in_progress"), _ended("b.yml", "success", 2)], None, True),
+        ([_ended("a.yml", "skipped", 3, hour=9), _ended("a.yml", "cancelled", 1)], None, True),
+        # it was started once more, and that run was lost as well
+        ([_ended("a.yml", "cancelled", 3, hour=9), _ended("a.yml", "cancelled", 1)], None, None),
+        ([_ended("a.yml", "cancelled", 1), _ended("b.yml", "cancelled", 2)], None, True),
+    ],
+)
+def test_the_details_name_what_still_runs_and_whether_a_lost_workflow_was_started_again(
+    rules: Rules, runs: list[dict[str, Any]], running: list[str] | None, first: bool | None
+) -> None:
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"] = {"workflow_runs": runs}
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("unit", "cancelled", suite=1, ident=21)]
+    }
+    message = "The runner has received a shutdown signal."
+    read.answers[f"/repos/{REPO}/check-runs/21/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    expected = None if running is None else [f".github/workflows/{name}" for name in running]
+    assert (details.get("running"), details.get("first_loss")) == (expected, first)
 
 
 def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:

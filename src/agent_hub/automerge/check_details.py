@@ -13,7 +13,12 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
   there when there is one). The flow starts such a head once more (`agent_hub.prflow.facts.time_limited`).
 - `passed`: the workflows that passed on the head, by their path, only there beside a run of `time_limit` or `runner`:
   the newest run of the head that was not skipped succeeded, and none of its check runs is such an ended one. That
-  start leaves them out (`agent_hub.prflow.live._passed`).
+  start leaves them out (`agent_hub.prflow.live._kept_going`).
+- `running`: the workflows that still run on the head, by their path, under the same condition: that newest run has not
+  completed, and none of its check runs is such an ended one. That start leaves them out as well; a run that lost a job
+  cannot pass any more, so its workflow is started again at once.
+- `first_loss`: true, and only there, when each workflow whose newest run lost a check run that way has no other run of
+  the head that was not skipped: none of them was started once more yet (`agent_hub.prflow.plan._restarted`).
 - `ignores` (`HELD`): what the hub judged itself and holds the head, as `[name, reason]`: the rows of the list of test
   runs the pull request ignores and may not (`agent_hub.automerge.ignores`, ADR-3374; only there when it ignores one
   longer than `develop` does), and, by a reason of `HUB_REASONS` (ADR-3826), the control check the hub judged and that
@@ -36,6 +41,10 @@ from agent_hub.automerge.rules import checks, database_notice
 KEY = "check_details"
 PASSED = "passed"
 """The key of the workflows that passed beside a run something outside the change ended (module docstring)."""
+RUNNING = "running"
+"""The key of the workflows that still run beside such a run (module docstring)."""
+FIRST_LOSS = "first_loss"
+"""The key that says that no workflow such an end stopped was started once more yet (module docstring)."""
 HELD = "ignores"
 """The key of what the hub judged itself and holds the head (module docstring; `agent_hub.automerge.ignores.KEY`)."""
 NOTICE_MISSING = database_notice.MISSING
@@ -89,22 +98,38 @@ def not_started(
     return found
 
 
-def with_passed(
+def with_workflows(
     details: dict[str, Any], workflow_runs: Sequence[dict[str, Any]] | None, runs: Sequence[Mapping[str, Any]]
 ) -> dict[str, Any]:
-    """The `details` with `PASSED` where it belongs (module docstring), by the workflow runs of the head alone (None:
-    they did not read) and its check `runs`."""
+    """The `details` with `PASSED`, `RUNNING` and `FIRST_LOSS` where they belong (module docstring), by the workflow
+    runs of the head alone (None: they did not read) and its check `runs`."""
     ended = {*details.get("time_limit", ()), *details.get("runner", ())}
     if not ended or workflow_runs is None:
         return details
     stopped = {run["suite"] for run in runs if run["id"] in ended}
     worked = [run for run in workflow_runs if not checks.skipped(run)]
-    found: list[str] = []
+    passed: list[str] = []
+    running: list[str] = []
+    lost: list[int] = []  # of each workflow an end stopped, how many runs it has
     for path in sorted({str(run["path"]) for run in worked}):
-        last = checks.newest([run for run in worked if run["path"] == path])
-        if last is not None and last["status"] == "completed" and last["conclusion"] == "success":
-            found += [path] if last["suite"] not in stopped else []
-    return {**details, PASSED: found} if found else details
+        own = [run for run in worked if run["path"] == path]
+        last = checks.newest(own)
+        if last is None:
+            continue
+        if last["suite"] in stopped:
+            lost.append(len(own))
+        elif last["status"] != "completed":
+            running.append(path)
+        elif last["conclusion"] == "success":
+            passed.append(path)
+    found: dict[str, Any] = {PASSED: passed, RUNNING: running, FIRST_LOSS: bool(lost) and set(lost) == {1}}
+    return {**details, **{key: value for key, value in found.items() if value}}
+
+
+def first_loss(kept: Mapping[str, Any]) -> bool:
+    """Whether the kept facts of a head say `FIRST_LOSS`; false where they do not name it."""
+    details = kept.get(KEY)
+    return isinstance(details, Mapping) and details.get(FIRST_LOSS) is True
 
 
 def helpers(runs: Sequence[Mapping[str, Any]], ignored: Collection[int]) -> list[str]:
