@@ -1569,11 +1569,8 @@ def _name(value: object, absent: str) -> str:
     return text or absent
 
 
-def _github_id(value: object) -> int | None:
-    """GitHub's ID of a check run, check suite, workflow run or status, as `hub.core_check.github_id` keeps it: a whole
-    number above zero; None out of form. It is the one judgement of an ID, so no two entries meet at a value that names
-    none (`_left_out`)."""
-    return value if type(value) is int and 0 < value < 2**63 else None
+_github_id = checks.github_id
+"""The one judgement of GitHub's ID of a check run, check suite, workflow run or status."""
 
 
 def _is_count(value: object) -> TypeGuard[int]:
@@ -1593,10 +1590,11 @@ def _is_path(value: object) -> TypeGuard[str]:
     return all(part not in ("", ".", "..") for part in value.split("/"))
 
 
-_WORKFLOW_FILE_RE = re.compile(r"\.github/workflows/[ !-$&-.0-~]+\.(?:yml|yaml)")
+_WORKFLOW_FILE_RE = re.compile(r"\.github/workflows/[ !-$&-.0-?A-~]+\.(?:yml|yaml)")
 """The path of a workflow file, also one with a space in its name, which `guard_config.WORKFLOW_PATH_RE` refuses in the
-configuration: printable ASCII without a further `/`. A `%` may be a second way to write another character, which would
-make a file of the listing look deleted, so such a path stays out (`_left_out`)."""
+configuration: printable ASCII without a further `/`. A `%` may be a second way to write another character and an `@`
+sets a ref apart from a path, either of which would make a file of the listing look deleted, so such a path stays out
+(`_left_out`)."""
 
 
 ODD_SUITE = 0
@@ -2036,18 +2034,20 @@ def _jobs_path(repo: str, run: Mapping[str, Any]) -> str | None:
 
 async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int] | None:
     """GitHub's IDs of the jobs of the skipped workflow run `run`, each the ID of its check run; None where the list
-    does not read, is no list or names one entry that is no skipped job of exactly this attempt.
+    does not read, is no list, is not whole by GitHub's `total_count` (`_all_given`; one page is read, and no canceller
+    has more jobs) or names one entry that is no skipped job of exactly this attempt.
     GitHub lists a check run a workflow wrote with its token there as well, as a job of the run whose suite it was added
     to. Only the address GitHub gives it (`html_url`) tells the two apart: a job's names the workflow run and the job,
     a written one's only the check run (`/runs/{id}`), whatever `details_url` its writer set; `html_url` is no
     parameter of the API that writes one. Measured at 00b6a912 of DFXswiss/agent (ADR-695, addendum of 2026-12-31)."""
     path = _jobs_path(repo, run)
     try:
-        listed = None if path is None else _obj(await read.get(path, {"per_page": PAGE})).get("jobs")
+        answer = {} if path is None else _obj(await read.get(path, {"per_page": PAGE}))
     except GitHubAppError as error:
         _swallow(error)
         return None
-    if not isinstance(listed, list):
+    listed = answer.get("jobs")
+    if not isinstance(listed, list) or not _all_given(listed, [answer.get("total_count")]):
         return None
     found: set[int] = set()
     for job in map(_obj, listed):
@@ -4680,9 +4680,12 @@ def _inputs(context: Any, job: _Job) -> str:
     return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, *rules))
 
 
-def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dict[str, str] | None:
+def _covers(
+    read: AppRead, ask: Ask, job: _Job, base: str, merge: object, *, default: object = None
+) -> dict[str, str] | None:
     """The branches with their tips a read of the build stands on, none for one that stands on another input of
-    `unchanged`; None for a read nothing there answers for."""
+    `unchanged`; None for a read nothing there answers for. `default` is the default branch of the repository, whose
+    listing of the workflows a build may read beside the base's (`_left_out`)."""
     held, query = cast(mirrored.Mirrored, job.held), _query(dict(ask.params))
     path, root = ask.path, f"/repos/{held.repo}"
     if _ANNOTATIONS_RE.fullmatch(path) is not None:  # an empty list may still grow
@@ -4691,7 +4694,8 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
     of_repo = (root, f"{root}/rules/branches/{base}")
     if _defined(held, path, query):  # the definition or the workflows at the base's tip (`_definition`, `_heavy`)
         ref = dict(query)["ref"]
-        return {base: ref} if job.tips.get(base) == ref else None
+        names = {base, default} if _listed(held, ask) is not None and isinstance(default, str) else {base}
+        return {name: ref for name in sorted(names) if job.tips.get(name) == ref} or None
     if path in (*of_pull, *of_repo) or BLOBS in path or _fixed(path, query):
         return {}
     if _CONTENTS_RE.fullmatch(path) is not None:
@@ -4704,11 +4708,12 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
 
 def _defined(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> bool:
     """Whether a read is the definition of the checks at a SHA (`_definition_file`) in a repository whose light checks
-    the platform runs, or the listing of the base's workflows at a SHA (`_base_workflows`) in any: it stands on the
-    base only where that SHA is the base's proven tip (`_covers`), so a build that judged the definition or the listing
-    of an older or newer commit than the proven one is not remembered, and one whose base moved since is built again
-    (`unchanged.Seen.same` compares the tips). The read of the tip itself (`_tip`) is no read a build stands on: it
-    only names this SHA."""
+    the platform runs, or the listing of the workflows at a SHA (`_base_workflows`) in any: it stands on the base only
+    where that SHA is the base's proven tip (`_covers`), so a build that judged the definition or the listing of an
+    older or newer commit than the proven one is not remembered, and one whose base moved since is built again
+    (`unchanged.Seen.same` compares the tips). The listing of a default branch that is not the base stands on that
+    branch in the same way, beside the base's own (`_seen`). The read of the tip itself (`_tip`) is no read a build
+    stands on: it only names this SHA."""
     ref, root = dict(query).get("ref"), f"/repos/{held.repo}/contents/"
     return (
         (
@@ -4719,6 +4724,14 @@ def _defined(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> boo
         and ref is not None
         and _SHA_IN.fullmatch(ref) is not None
     )
+
+
+def _listed(held: mirrored.Mirrored, ask: Ask) -> str | None:
+    """The SHA whose workflows a read lists (`_base_workflows`), None for any other read."""
+    query = _query(dict(ask.params))
+    if not ask.path.endswith(f"/{WORKFLOWS_DIR.rstrip('/')}") or not _defined(held, ask.path, query):
+        return None
+    return dict(query)["ref"]
 
 
 STATUS_PAGES = frozenset((("page", str(number)), ("per_page", str(PAGE))) for number in range(1, CHECK_PAGES + 1))
@@ -4780,9 +4793,13 @@ def _seen(
     if not isinstance(mergeable, bool) or not final or built.facts.get("head_at") == _ms(job.at):
         return None
     merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
-    tips = {base: tip}
+    # the base's listing is always read first: one at another commit that is the default branch's tip proves nothing
+    listed = {_listed(held, ask) for ask in asks} - {None}
+    if listed and tip not in listed:
+        return None
+    tips, default = {base: tip}, _obj(_obj(pull.get("base")).get("repo")).get("default_branch")
     for ask in asks:
-        found = _covers(read, ask, job, base, merge)
+        found = _covers(read, ask, job, base, merge, default=default)
         if found is None:
             return None
         tips.update(found)
