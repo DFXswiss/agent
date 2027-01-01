@@ -2228,7 +2228,7 @@ with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a
 rescheduled one only when the first choice opened none, so the choice was made again), `unpaid`, `none` (it never
 reported a score), `stale(<seconds>)`, `full(<what is short>)`, `refused`, `running_vm_elsewhere`, `strained(<strains joined by +>)`, `failing(<start
 failures>)`, `delayed(<prompts waiting>)` - or `-`.
-In the same transaction the hub decides the model access of the session it places (ADR-818 §1, §8; `agent_hub.models.access`); only for a child its registration places on another device than its parent's it decides right after the answer (§8.3).
+In the same transaction the hub decides the model access of the session it places (ADR-818 §1, §8; `agent_hub.models.access`), also of a child its registration places on another device than its parent's (§8.3).
 The decision writes the access order in `hub.session_access`, the decision with every
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
 seq= kind= source= key= wait= reason= applied= candidates=<key>=<rank>|unread|<reason>,…`.
@@ -6059,7 +6059,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Default `24h`; another `range` or `sort` and an `after` that is no `next_after` are `400 request_invalid`.
 - Method and path: `GET /v1/platform/alerts` **(new, ADR-4754)**
   - Auth, right: browser, `platform:admin`
-  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the job `alerts.evaluate` stored it last, at most 1407 rows (read resource `platform.alerts`).
+  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the job `alerts.evaluate` stored it last, at most 1449 rows (read resource `platform.alerts`).
     A rule has one row, or one per series that is not in order; the rows stand in the stored order: firing critical, firing warning, pending, no data, in order.
     `state` is `firing`, `pending`, `no_data` or `ok`; `no_data` names its `reason`, and the reason `more_series` says that a rule has more series that are not in order than the list shows.
     From `stale_at` on a reader shows the state as unknown, also an `ok`.
@@ -6763,7 +6763,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `sessions[].release:{reason:"device_short",within_s,cut,prompt_event_id?,requested_at}` – the hub asks the device to release this main session (`prompt_event_id` exactly with `cut: true`: the queue prompt of the turn to cut and repeat;
     `requested_at`: the hub's time and identity of the request, new for every new request after `busy`, after its timeout or after the session's next start), each `requested_at` answered once with `session_release` (05-runner.md §6.7);
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
-    the device starts it although it did not ask for it; listed once the hub decided its model access, right after the answer of its registration, §8.3), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
+    the device starts it although it did not ask for it; its model access is decided with its placement, §8.3), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
     `sessions[].parent_rests:true` (ADR-093 addendum PR-4761) – the parent of this `suspended` child and every ancestor rest and nobody is about to instruct it (05-runner.md §3.6 step 0): its device may end it before its outdated VM moves, also when the parent has no session on that device; left out otherwise;
     `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
     each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
@@ -9028,13 +9028,11 @@ allows it - so the owner's default comes back with `required: true` as well, and
 binding -, else the default of the ordered kind: the platform default with `required: true` for DFX access, and
 `model_id: null` with `required: false` for a subscription or an API key (the agent's own default runs there; also
 for a parent's binding to its family's default).
-A child the registration places on another device (`child_elsewhere`) starts from its own device's state, never from this answer, so the hub decides its access right after the answer (ADR-1191 §4, `agent_hub.sessions.child_retry.begin`).
-Until that decision is made `GET /v1/device/state` of its device does not list it, and `GET /v1/me` counts it in `access_decisions`; the hint `session.start` follows the decision.
-This first decision waits for no decision made again for a live session: it has a worker of its own in the hub (`agent_hub.models.pending`, "Two lanes").
-While it is open the state of the parent's device lists the child with the `reason` `access_pending`, so `get_subagent_result` and the `pending` answer of the request say what the start waits for.
-A child that waits without a device (`child_elsewhere` as well) has no such open decision, so `GET /v1/me` does not count it: the hub decides its access in the transaction that places it (`agent_hub.sessions.child_retry.place`).
-For both the first answer has `child_access: null`, and its `child_model` names the model the access is then decided for.
-A repeated registration (`replayed: true`) answers the order as it stands at that moment: `null` until the hub decided, then the child's current order; the parent's runner carries out neither for a child on another device.
+A child the registration places on another device (`child_elsewhere`) starts from its own device's state, never from this answer; the hub decides its access in the registration's transaction all the same, so once the answer is given `GET /v1/device/state` of its device lists it with its order and the hint `session.start` is sent (#4724).
+For a child that waits without a device (`child_elsewhere` as well) the hub decides in the transaction that places it (`agent_hub.sessions.child_retry.place`): the first answer has `child_access: null`, and its `child_model` names the model the access is then decided for.
+A repeated registration (`replayed: true`) answers the order as it stands at that moment; the parent's runner carries out no order for a child on another device.
+A placed child without an order is a defect: the job `sessions.first_start` finds it at the hub's start and every five seconds, starts it and logs it (`agent_hub.sessions.first_start`).
+Only a start an older hub left undecided is still named as a wait: `GET /v1/me` counts it in `access_decisions` (`children`), and the state of the parent's device lists the child with the `reason` `access_pending` until that job has started it.
 While the order bound nothing (it names no access): the
 registration's `child_model`, else the subagent setting's, else the task's, with `required: true` unless the hub chose
 it as an executor or role model (ADR-1012 §4), else the owner's default with

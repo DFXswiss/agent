@@ -2378,6 +2378,11 @@ The backup exports none of them: a restored hub projects its audit again.
     `clean` boolean NULL (a start only: whether the row before it is a `stop`; NULL for the first row), `oom_kill` bigint NULL (a start only: the container's cgroup v2 `memory.events` `oom_kill`, NULL where it cannot be read); index `hub_start_at` (`at`)
   - Notes: one row per start of the hub process and per orderly stop of a process that recorded its start (`agent_hub.health.restarts`, hub migration `20261222203500_hub_start`), a few a day; the evidence of the hub's restarts and of the kills for memory (`08-monitoring.md` §3.1);
     append-only (E-66: the writer may only read and insert, the triggers refuse every change); not exported (no org's data)
+- Table: `hub_wait`
+  - Columns: `slot` integer PK (0 to 1999), `minute` timestamptz, `kind` CHECK in (`lock`,`queue`), `subject` text (`advisory:<number>`, `row` or `access_pending`), `holder` text (the route's template, job or worker that held the lock or should work on the queue), `holder_state` text, `place` text (up to 1024 bytes: the code locations of its thread);
+    `samples` integer, `waiting` integer, `waited_seconds` real, `held_seconds` real, `seen_at` timestamptz; UNIQUE (`minute`, `kind`, `subject`, `holder`); index `hub_wait_seen` (`seen_at`)
+  - Notes: what the hub's own work waited for in the database (`agent_hub.db.lockwatch`, hub migration `20261231143000_hub_wait`, `08-monitoring.md` §3): a lock of which a wait or the holder's transaction took longer than 3 seconds, and the queue of the access decisions while it closed nothing for 30 seconds;
+    a ring of 2,000 rows, one per minute, kind, subject and holder: a new row takes the place of the oldest one, nothing is deleted; no statement and no ID of a person, task or session; not exported (no org's data)
 - Table: `gh_repo`
   - Columns: (`id` bigint (GitHub's repository ID), `owner`) PK, `owner_id` bigint, `owner_login`, `full_name` (lower case), `private`, `fork`, `archived`, `default_ref` NULL, `deleted`, `fact_digest` bytea (32), `seq` NULL, `as_of`, `written_at`, `source` (`delivery`, `import`, `read`); indexes (`full_name`, `as_of` DESC), (`owner_id`)
     and since ADR-2032 S3b `gh_repo_newest` (`id`, `as_of` DESC, `owner`): the rows of a repository ID newest first (`agent_hub.ghmirror.store.OTHERS`)
@@ -4230,6 +4235,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `renewal_claim` and `quota_unopened` (short-lived state of the renewal and of the election; a renewal is a version of `credential`), `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
   - Tables (ADR-1049 §3): `milestone_pr_check` (the rows of `milestone_pr` whose kept state the job `milestones.evaluate` checks again; the state is in `pr_link` and `pr_link_watch`)
+  - Tables (#4724): `hub_wait` (a ring of 2,000 rows of what the hub's own work waited for, measured anew by the running process as its log is; `agent_hub.db.lockwatch`)
   - Tables (ADR-2852): `ci_wait` (when the hub last had no room for a waiting CI check; its controller asks again every few seconds)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)
   - Tables (ADR-3035): `fleet_device_step`, `fleet_platform_step` (recomputed by the job `monitoring.fleet_steps` from the append-only `device_load` and from `metric_rollup`)
