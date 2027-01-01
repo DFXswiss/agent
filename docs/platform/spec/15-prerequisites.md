@@ -754,7 +754,7 @@ packages that add them.
   - Where: session suspension, session failure (a subagent)
   - Class: `technical`
   - Why it is needed: every model access the session may use is used up for now (the provider's quota); moving from the owner's own subscription to paid DFX access without consent would spend the organization's credit against the user's voluntary choice (E-11, ADR-081 §1)
-  - Handling: the step the platform starts (E-05): the platform first passes over the used-up subscription within its cost class by itself; with nothing allowed left the task waits with its release time (`working/quota_wait` "continues at 14:05") and continues by itself;
+  - Handling: the step the platform starts (E-05): the platform first passes over the used-up subscription within its cost class by itself; with nothing allowed left the task waits with its release time (`blocked/quota_wait` "continues at 14:05") and continues by itself;
     when DFX access would be available the card `quota_choice` offers "Continue with DFX access" (the task's consent) and, to the owner, "Always" (`fallback.own_to_dfx`), also as `agent-platform task model-consent` and `settings set --fallback on`; a new subagent session fails and its parent learns it (ADR-081 §3);
     a running subagent's turn waits and is continued once its access is free (§4 point 4, `model.retry`)
   - Started by: runner (fallback, wait, continuation), web client and agent tool (card)

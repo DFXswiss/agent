@@ -1396,7 +1396,7 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
     hub.tasks[task]["sessions"] = [{"session": stuck, "transitions": []}]
     mac = Mac(tmp_path)
     window.window_log(signed_in(tool), mac.make(), task, rounds=1)
-    assert "== The session's start is stuck: The task's session has waited on its device" in mac.text()
+    assert "== The session's start is stuck: A session of the task has been starting on its device" in mac.text()
     # so is a resume that does not end
     row.update(state="working")
     since = [{"state": "resuming", "at": "2026-01-01T00:00:00.000Z"}]

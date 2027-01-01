@@ -66,8 +66,48 @@ BUDGET_STEP = "The running time of this event against the CI budget"
 ESTIMATE = "estimate"
 """A figure no run has measured yet, each with its basis in `ESTIMATES`; the first run after the merge measures it and
 replaces it."""
-PUSH_ESTIMATE = 15
-"""The part `web` on a push: it starts, decides that the run does not need its work and ends within seconds."""
+PUSH_WEB_RUNS: dict[str, tuple[tuple[int, str], ...]] = {
+    "develop": (
+        (6, "53137646266"),
+        (4, "53136752649"),
+        (4, "53099745885"),
+        (5, "53097921199"),
+        (4, "53097074240"),
+        (5, "53095637832"),
+        (3, "53093970095"),
+        (4, "53091376980"),
+    ),
+    "staging": (
+        (4, "53136210466"),
+        (6, "53133664333"),
+        (3, "53132193014"),
+        (3, "53130247624"),
+        (4, "53038264653"),
+        (5, "53036742032"),
+        (4, "53011409349"),
+        (3, "52998281508"),
+    ),
+    "main": (
+        (6, "53136916783"),
+        (5, "53130421270"),
+        (4, "53038308496"),
+        (4, "53034027455"),
+        (3, "53010676386"),
+        (5, "52987259274"),
+        (5, "52917181710"),
+        (4, "52866796801"),
+    ),
+}
+"""The part `web` on a push, as the eight newest successful push runs of each branch measured it on GitHub's run page:
+it starts, decides that the run does not need its work and ends within seconds. They replaced its former estimate of
+15 s."""
+
+
+def push_web(event: str) -> tuple[int, str]:
+    """The figure of the part `web` on a push to `event`: the longest of its measured runs, with its run."""
+    return max(PUSH_WEB_RUNS[event], key=lambda measured: measured[0])
+
+
 WEB_ESTIMATE: tuple[tuple[str, int, str], ...] = (
     ("the longest job `web checks` on a runner of its own", 169, "51618189195"),
     ("the longest job `release build` on a runner of its own, with the launcher check", 153, "51644832146"),
@@ -156,16 +196,15 @@ WARM_UPDATE: dict[tuple[str, str], tuple[int, str]] = {
 1cab3c27 had saved. 351 s of jobs, 364 s with the gate's dispatch; named beside `INVENTORY`, which keeps the longest,
 cold measurement of each job."""
 ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
-    **{(event, (CHECK, "web")): PUSH_ESTIMATE for event in PLATFORM_BASIS},
     **{(event, (CHECK, "platform")): platform_estimate(event) for event in PLATFORM_BASIS},
     **{(event, (STATIC, "static")): STATIC_ESTIMATE for event in PLATFORM_BASIS},
     **{(event, (CHECK, BEGIN)): BEGIN_ESTIMATE for event in ("pull_request", *PLATFORM_BASIS)},
 }
 """Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate. Besides the new job
-`begin` only the pushes to develop, staging and main keep estimates: no push has run since ADR-2775, and the first push
-run of each measures and replaces them. The pull request update is measured cold (`COLD_UPDATE`) and warm
-(`WARM_UPDATE`, the run of the next head of the branch of ADR-2775; docs/ci-runner-budget.md,
-"Warm pull request update")."""
+`begin` only the pushes to develop, staging and main keep estimates, for the jobs whose push runs since ADR-2775 this
+file has not taken in yet; the part `web` of a push is measured (`PUSH_WEB_RUNS`). The pull request update is measured
+cold (`COLD_UPDATE`) and warm (`WARM_UPDATE`, the run of the next head of the branch of ADR-2775;
+docs/ci-runner-budget.md, "Warm pull request update")."""
 SKIPPED = "skipped"
 """A run whose job its condition skips (or a canceller, whose job takes no runner): 0 s."""
 INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
@@ -191,7 +230,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "develop": {
         (CHECK, BEGIN): (BEGIN_ESTIMATE, ESTIMATE),
         (CHECK, "platform"): (platform_estimate("develop"), ESTIMATE),
-        (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
+        (CHECK, "web"): push_web("develop"),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
         (OPEN, "create-release-pr"): (10, "51635180184"),
@@ -205,7 +244,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "staging": {
         (CHECK, BEGIN): (BEGIN_ESTIMATE, ESTIMATE),
         (CHECK, "platform"): (platform_estimate("staging"), ESTIMATE),
-        (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
+        (CHECK, "web"): push_web("staging"),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
         (OPEN, "create-release-pr"): (10, "51635180184"),
@@ -217,7 +256,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
     "main": {
         (CHECK, BEGIN): (BEGIN_ESTIMATE, ESTIMATE),
         (CHECK, "platform"): (platform_estimate("main"), ESTIMATE),
-        (CHECK, "web"): (PUSH_ESTIMATE, ESTIMATE),
+        (CHECK, "web"): push_web("main"),
         (CHECK, "check"): (4, "51629369440"),
         (STATIC, "static"): (STATIC_ESTIMATE, ESTIMATE),
     },
@@ -238,10 +277,9 @@ def repeated_seconds(event: str) -> int:
     return INVENTORY[event][REPEATED[event]][0] if event in REPEATED else 0
 
 
-SUMS = {"pull_request": 530, "develop": 536, "staging": 455, "main": 277}
+SUMS = {"pull_request": 530, "develop": 527, "staging": 446, "main": 268}
 """The sum of each event, as docs/ci-runner-budget.md names it, with the job of `REPEATED`, each of a cold run: measured
-for a pull request update but its job `begin`, estimates for a push since ADR-2775 until the first push runs measure
-them."""
+for a pull request update but its job `begin`, partly estimated for a push since ADR-2775."""
 PUSHES = ("develop", "staging", "main")
 DISPATCHED = (CHECK, STATIC)
 """The workflows the gate `ci-after-review-1.yml` dispatches after the Review 1 comment of a head (ADR-1921)."""
@@ -438,6 +476,19 @@ def test_the_part_web_is_measured_and_its_former_estimate_erred_long() -> None:
     assert INVENTORY["pull_request"][(CHECK, "web")] == WEB_UPDATE
 
 
+@pytest.mark.parametrize("event", PUSHES)
+def test_the_part_web_of_a_push_is_its_longest_measured_run(event: str) -> None:
+    """The part `web` of a push carries the longest of the measured push runs of its branch, each a run of its own, and
+    no estimate any more; every one of them stayed below the former estimate of 15 s."""
+    runs = PUSH_WEB_RUNS[event]
+    assert len({run for _seconds, run in runs}) == len(runs)
+    assert all(run.isdigit() and 0 < seconds < 15 for seconds, run in runs)
+    assert INVENTORY[event][(CHECK, "web")] == push_web(event)
+    assert push_web(event)[0] == max(seconds for seconds, _run in runs)
+    assert (event, (CHECK, "web")) not in ESTIMATES
+    assert set(PUSH_WEB_RUNS) == set(PUSHES)
+
+
 def test_the_cold_update_is_measured_with_the_longest_run_of_each_job() -> None:
     """ADR-2775: the cold dispatches of its branch measured the jobs it changed; each figure is the longest of them,
     with its run, and the part `platform` with the static checks stays under `COLD_LIMIT` and its warning of 7
@@ -574,11 +625,6 @@ def documented() -> list[tuple[str, tuple[str, ...], Rows]]:
             "## Basis of the estimates",
             ("Term of an estimate", "Seconds", "Basis"),
             [
-                (
-                    f"{job_cell('web')} on a push",
-                    str(PUSH_ESTIMATE),
-                    "The job starts, decides that a push does not need its work and ends.",
-                ),
                 (
                     f"{job_cell('static')} on a push",
                     str(STATIC_ESTIMATE),

@@ -20,6 +20,9 @@ item or mailbox is held there anew and only that subject's confirming user sees 
   changes nothing), one that ran out neither (`expired`); a send held for another user, or no such send, is
   `404 not_found`. Audited as `vault.decision` (a vault item) or `mail.confirm` (a mailbox), never content.
 
+A held send is no work: from the beginning of the hold to its decision or its end the task shows the wait for that user
+(`agent_hub.sessions.work.CONFIRMATION`, ADR-4759), stored in the transaction that holds or decides (`waits_changed`).
+
 The message itself - chat and text, or recipients, subject and body - stays in the operation's sealed parameters, which
 the user opens as a member of the workgroup (the agent tool shows them, `vault held`).
 """
@@ -37,6 +40,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 VAULT_ITEM = "vault_item"
@@ -156,8 +160,24 @@ def subject_of(connection: Connection, subject_id: UUID, operation_id: UUID) -> 
     return None if row is None else str(row[0])
 
 
+def waits_changed(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> None:
+    """A hold of the task began or was decided: its state and its record follow in this transaction (ADR-4759), which
+    holds the audit lock since it recorded that step. The end of a hold nobody decided has no writer;
+    `agent_hub.operations.jobs.settle_lagging` brings it along."""
+    from agent_hub.sessions import taskstate  # noqa: PLC0415 - the sessions area reads the holds
+
+    taskstate.settle(connection, task_id, now, taskstate.HUB, effects)
+
+
 def confirm(
-    connection: Connection, subject_id: UUID, operation_id: UUID, *, user: UUID, allow: bool, now: datetime
+    connection: Connection,
+    subject_id: UUID,
+    operation_id: UUID,
+    *,
+    user: UUID,
+    allow: bool,
+    now: datetime,
+    effects: Effects,
 ) -> dict[str, Any]:
     """The confirming user's decision on one held send (module docstring)."""
     row = connection.execute(
@@ -195,4 +215,5 @@ def confirm(
             detail={"operation_id": str(operation_id), "allow": allow},
         ),
     )
+    waits_changed(connection, row[2], now, effects)
     return _confirmation((*row[:8], allow, now, row[10]))

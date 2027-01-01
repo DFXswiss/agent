@@ -1,5 +1,5 @@
 // The filter card of the Tasks page in the DFX Work design (the prototype's `PROTO.filterCard`, README "Kit"): one card
-// with the title search, the workgroup and the state of the task (the five words of the design, each select with "All"
+// with the title search, the workgroup and the state of the task (the seven words of the design, each select with "All"
 // as its empty choice), "Only my tasks" and "Reset". Every field applies on change - there is no "Apply" -, and
 // "Reset" is shown only while a filter is set. From `md` the row wraps inside the card: the search grows twice as fast
 // (from 320 px), every select takes 180 px to 280 px (never below 160 px), the checkbox and "Reset" keep their width on
