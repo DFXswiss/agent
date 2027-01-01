@@ -7,9 +7,9 @@ was longer than the runner's 30 s, every operation stood in the queue several ti
 registration was answered in time (production, 2027-01-01: 800 requests in flight, the oldest for 165 s).
 
 `joined` lets the repeat wait for the registration of the same device and operation with the same body, and both get its
-answer or its failure. The repeat takes no turn, no thread and no connection, and the operation keeps its place in the
-queue. A body that differs, a repeat after the end and one that reaches another process of the hub are registered as
-before: the database decides them (`agent_hub.operations.register`).
+answer or its failure. The repeat takes no turn and waits without a thread and a connection, and the operation keeps its
+place in the queue. A body that differs, a repeat after the end and one that reaches another process of the hub are
+registered as before: the database decides them (`agent_hub.operations.register`).
 """
 
 from __future__ import annotations
