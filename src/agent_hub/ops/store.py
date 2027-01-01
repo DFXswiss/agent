@@ -98,8 +98,8 @@ class Item:
     outside: bool = False
     """Found outside the writer's turn: a newer stored measurement that still holds stays."""
     connected_at: datetime | None = None
-    """Of a device: since when its connection runs that no event has ended yet, whatever its heartbeats say; None without
-    one. It is not stored and only tells what the clock alone did (`Written.clocked`)."""
+    """Of a device: since when its connection runs that no event has ended yet, whatever its heartbeats say; None
+    without one. It is not stored and only tells what the clock alone did (`Written.clocked`)."""
 
     def __post_init__(self) -> None:
         if self.colour not in COLOURS:
