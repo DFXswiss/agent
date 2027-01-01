@@ -185,23 +185,6 @@ KEPT: tuple[Kept, ...] = (
         CONFIRM,
         UNCONFIRMED,
     ),
-    # B: the approval of production
-    Kept("B1", "release_approve", ("POST /v1/workgroups/{wg}/release-approvals",), GATE, FORBIDDEN),
-    Kept(
-        "B2",
-        "approval_passkey",
-        (
-            "POST /v1/me/approval-passkeys/register/begin",
-            "POST /v1/me/approval-passkeys/register/finish",
-            "DELETE /v1/me/approval-passkeys/{credential_id}",
-        ),
-        CONFIRM,
-        UNCONFIRMED,
-        at=("POST /v1/me/approval-passkeys/register/begin",),  # without the options there is no key to add or remove
-    ),
-    Kept("B3", "deploy_target", ("POST /v1/workgroups/{wg}/deploy-targets",), CONFIRM, UNCONFIRMED),
-    Kept("B4", "deploy_sign", ("POST /v1/deploy-targets/{id}/signatures",), CONFIRM, UNCONFIRMED),
-    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", FORBIDDEN, whole=()),
     # C: acts on GitHub with the person's own account
     Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM, UNCONFIRMED),
     # D: screens, bridges, secrets and what acts between two agents
@@ -274,6 +257,9 @@ RECOVERY = Kept(
 as the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
 
 ELSEWHERE: Mapping[str, str] = {
+    "B1": "the tool alone; the hub's route is open (ADR-5312): the case `release_approve`",
+    "B4": "the tool alone; the hub's route is open (ADR-5312): the case `deploy_sign`",
+    "B5": "the tool alone; the hub's route is open (ADR-5312): the case `release_approve`",
     "B6": "repaired with this guard: the case `release_review`",
     "B7": "a limit of a text alone, which ADR-4749 lifts",
     "C2": "commands the tool does not offer; the hub's route is C1",
@@ -299,6 +285,7 @@ NOT_FOR_SESSIONS = frozenset(
         "DELETE /v1/passkeys/{credential_id}",
         "POST /v1/agent-pairings/{pairing_id}/orchestrator-handover",
         "POST /v1/deploy-targets/{id}/signatures",
+        "POST /v1/deploy-targets/{id}/take-over",
         "POST /v1/me/agents",
         "POST /v1/me/approval-passkeys/register/begin",
         "POST /v1/me/approval-passkeys/register/finish",
@@ -381,7 +368,7 @@ CASES: Mapping[str, tuple[str, ...]] = {
     ),
     "credentials_rotate": ("POST /v1/me/credentials/rotate",),
     "deploy_sign": ("POST /v1/deploy-targets/{id}/signatures",),
-    "deploy_target": ("POST /v1/workgroups/{wg}/deploy-targets",),
+    "deploy_target": ("POST /v1/workgroups/{wg}/deploy-targets", "POST /v1/deploy-targets/{id}/take-over"),
     "laptop_bridge": ("PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/host/answer"),
     "led_task": ("PUT /v1/tasks/{task}/fields", "POST /v1/tasks/{task}/prompts", "POST /v1/tasks/{task}/close"),
     "message_confirm": ("PUT /v1/vault/items/{id}/confirmations/{operation}",),

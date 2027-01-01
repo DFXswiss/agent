@@ -90,6 +90,10 @@ they name the agent beside or in place of its person, as they should."""
 AUTHOR_COLUMNS: Mapping[str, frozenset[str]] = {
     "community_epoch": frozenset({"created_by"}),
     "community_message": frozenset({"deleted_by"}),
+    "deploy_entry": frozenset({"by_agent", "by_gen"}),
+    "deploy_target": frozenset({"made_by_agent", "made_by_gen"}),
+    "release_approval": frozenset({"agent_id", "agent_gen", "proof_id"}),
+    "release_approval_again": frozenset({"agent_id", "agent_gen", "proof_id"}),
     "rules_release": frozenset({"session_id"}),
     "task": frozenset({"opener_id"}),
     "vault_item": frozenset({"created_by", "policy_set_by", "revoked_by", "updated_by"}),
@@ -107,11 +111,27 @@ the person's orchestrators acted (`holder`, `agent_hub.orchestration.routes`; th
 VOLATILE = frozenset({"count_xid", "nonce", "rank", "rank_last", "xact"})
 """Fields that differ between two runs of one caller: random values, transaction IDs, places derived from an ID."""
 OWN_TABLES = frozenset(
-    {"agent", "audit_count", "audit_count_closed", "audit_prefix_count", "browser_session", "passkey", "request_nonce"}
+    {
+        "agent",
+        "agent_proof",
+        "audit_count",
+        "audit_count_closed",
+        "audit_prefix_count",
+        "browser_session",
+        "passkey",
+        "request_nonce",
+    }
 )
-"""Tables about the sign-in itself (when a key was used last, its nonces) and counts of audit rows by who acted."""
+"""Tables about the sign-in itself (when a key was used last, its nonces, the challenges an agent signs) and counts of
+audit rows by who acted."""
 TOLD = "agent.account_change"
 """The notice that tells a person of a change their agent made (spec 11): only an agent's act has one."""
+PROOF = "agent.proof"
+"""The audit row of the proof an agent gives with its own key (ADR-4880): only an agent's act has one. The numbers of
+the audit rows are not compared for it: each such row moves the later ones on by one."""
+PIPELINE = "request.write"
+"""The row the hub writes for a successful write that left no row (ADR-063 section 1). The proof of an agent is a row,
+so it stands for the person's request alone."""
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
@@ -278,7 +298,9 @@ class Stage:
         about = str(row["table_name"]) if table_name == "row_history" else table_name
         if about in OWN_TABLES or (about == "notification" and row.get("kind") == TOLD):
             return None
-        authors = AUTHOR_COLUMNS.get(about, frozenset())
+        if about == "audit" and row.get("action") in (PROOF, PIPELINE):
+            return None
+        authors = AUTHOR_COLUMNS.get(about, frozenset()) | ({"seq"} if about == "audit" else set())
         names = {**self.names, self.agent.id: "<person>"} if about in own else self.names
         kept = {key: value for key, value in row.items() if key not in authors}
         if about != table_name and isinstance(row.get("old_values"), dict):

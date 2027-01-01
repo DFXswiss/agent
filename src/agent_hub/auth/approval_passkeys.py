@@ -293,12 +293,10 @@ def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dic
     savepoint is rolled back and the consumption alone is committed.
 
     An agent with full access has no authenticator and gives no assertion: it gets the challenge of its own proof
-    (`approval_agent.begin`, ADR-5312)."""
+    (`approval_agent.begin`, ADR-5312). A request with an assertion is judged by the assertion, whoever sends it."""
     user_id = _user(principal)
     now = context.clock()
-    if principal.kind == "agent":
-        if body.assertion is not None:
-            raise HubError("request_invalid", detail={"pointers": ["/assertion"]})
+    if principal.kind == "agent" and body.assertion is None:
         with transaction(context.pool) as connection:
             return approval_agent.begin(connection, principal, now)
     if body.assertion is None:
@@ -351,9 +349,9 @@ def finish(context: HubContext, principal: Principal, body: ApprovalFinish) -> d
     person is told after the commit."""
     user_id = _user(principal)
     now = context.clock()
-    if (principal.kind == "agent") != (body.proof_id is not None):
-        raise HubError("request_invalid", detail={"pointers": ["/proof_id"]})
     if body.proof_id is not None and body.signature is not None:
+        if principal.kind != "agent":  # a proof is the agent's own signature: a browser session has none
+            raise HubError("request_invalid", detail={"pointers": ["/proof_id"]})
         with transaction(context.pool) as connection:
             answer, notices = approval_agent.finish(
                 connection, principal, uuid.UUID(body.proof_id), body.signature, now

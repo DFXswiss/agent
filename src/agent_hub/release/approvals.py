@@ -817,13 +817,12 @@ def approve(
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
-    own = _own(connection, principal, user, body)
     release = parse(body.text)
     org = cast(UUID, rights.wg_org(connection, wg))
     grant = grants.covering(connection, wg, person=user, repo=REPO, base=BRANCH, now=now)
     if grant is None and body.act is None:
         raise HubError("forbidden", detail={"reason": "no_grant"})
-    ask = _ask(org, release)
+    own, ask = _own(connection, principal, user, body), _ask(org, release)
     if principal is not None and own is not None and body.proof is None:
         return Approved({"proof": proof.issue(connection, principal, ask, now)})  # the challenge of the agent's proof
     if own is not None:

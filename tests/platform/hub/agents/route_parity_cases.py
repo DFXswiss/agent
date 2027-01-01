@@ -58,6 +58,7 @@ class Case:
     own: frozenset[str]
     session_refused: bool
     like: Side
+    challenge: frozenset[str] = frozenset()
 
 
 CASES: dict[str, Case] = {}
@@ -70,15 +71,18 @@ def case(
     own: frozenset[str] = frozenset(),
     session_refused: bool = False,
     like: Side = "person",
+    challenge: frozenset[str] = frozenset(),
 ) -> Callable[[Callable[[Stage], None]], None]:
     """Register the steps under the name of the function, for the person `by`. `apart` names tables the sides fill
     differently by design, `own` tables whose rows stand for the caller itself, so the agent's ID is read there as its
     person's and the rest of the row is compared (say why at the case). `session_refused`: no request of the steps
     passes for the agent of an ordinary session (rule E-72). `like` is `local` only where no browser is served
-    (`route_parity_table.LAPTOP`)."""
+    (`route_parity_table.LAPTOP`). `challenge` names routes whose answer is the fresh challenge of the one who acts -
+    the options of a passkey for the person, the statement the agent signs with its own key (ADR-5312): of such an
+    answer the status is compared, the challenge itself is each side's own."""
 
     def register(play: Callable[[Stage], None]) -> None:
-        CASES[play.__name__] = Case(play, by, apart, own, session_refused, like)
+        CASES[play.__name__] = Case(play, by, apart, own, session_refused, like, challenge)
 
     return register
 

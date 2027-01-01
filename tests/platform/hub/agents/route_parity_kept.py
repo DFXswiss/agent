@@ -16,12 +16,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
-import pytest
-
 from agent_core.signing import b64url_encode
 from agent_hub.crypto.bundle import passkey_slot, seal_bundle
 from agent_hub.crypto.ids import uuid7
-from agent_hub.release import gate, text
 from tests.platform.hub.agents import own
 from tests.platform.hub.agents import test_orchestrator as orchestrator_suite
 from tests.platform.hub.agents.route_parity_cases import case, lead
@@ -37,14 +34,10 @@ from tests.platform.hub.agents.support import (
 )
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials import test_rotate as rotate_suite
-from tests.platform.hub.deploy.support import Bench
 from tests.platform.hub.hostbridge import test_hostbridge as hostbridge_suite
 from tests.platform.hub.mailboxes import test_writing as mailbox_suite
-from tests.platform.hub.merging.support import VERSION, grant
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.personacts.support import Acts
-from tests.platform.hub.release import support as release_suite
-from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.stepconfirm.test_step_confirmation import Appointment, Person, required, victim
 from tests.platform.hub.stream import test_vnc_tunnel as screen_suite
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
@@ -78,11 +71,6 @@ class OwnSignature:
             "client_data_json": b64url_encode(b'{"type":"webauthn.get"}'),
             "signature": b64url_encode(secrets.token_bytes(70)),
         }
-
-    def approval(self, release: str, key: release_suite.Authenticator) -> str:
-        """The signature over the text of a release: the person's with the approval passkey `key`."""
-        signer = release_suite.Authenticator(key.rp, key.origin) if self.stage.as_agent else key
-        return signer.approve(release)
 
     def signed_in(self, pairing: UUID) -> SignedClient:
         """The client that confirms the pairing: the person's fresh sign-in for exactly it, or the agent's own key."""
@@ -257,70 +245,6 @@ def confirmation_settings(stage: Stage) -> None:
     vault_suite._vm(stage.actor, ssh.token, ssh.task, minutes=60)
     telegram_suite._send(stage.actor, telegram.item, True)
     mailbox_suite._write(stage.actor, mailbox)
-
-
-# --- group B: the approval of production ------------------------------------------------------------------------------
-
-
-@case("writer", session_refused=True)
-def release_approve(stage: Stage) -> None:
-    """The approval of a release (as `Release.approved` prepares it), then its canary task, which needs it. Two keys
-    have to approve and the admin's did already, so the hub knows the release on every side, and the canary waits for
-    nothing but the approval of the one who acts."""
-    suite, checkpoints, person, admin = release_suite, stage.checkpoints, stage.person, stage.scene.admin
-    suite.scene_release(checkpoints)
-    stage.desk.fleet.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE kind = 'org'")
-    for approver in (admin, person):
-        assert grant(checkpoints, approver.id, base="main", release=True)[0] == 200
-    _mailbox, device = suite.configure_mailbox(checkpoints)
-    release = suite.release_text(stage.hub.clock())
-    seq, proposal = device.propose(release)
-    first, key = (suite.enroll(checkpoints, approver.id) for approver in (admin, person))
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(gate, "REQUIRED", 2)
-        status, kept = suite.approve(checkpoints, admin, device, first, release, seq=seq, proposal_sig=proposal)
-        assert (status, kept["state"]) == (200, "open"), kept
-        device.deliver(release, suite.fingerprint_of(key), person.id)
-        suite.approve(
-            checkpoints,
-            stage.actor,
-            device,
-            key,
-            release,
-            seq=seq,
-            proposal_sig=proposal,
-            signature=OwnSignature(stage).approval(release, key),
-            deliver=False,
-        )
-    stage.desk.fleet.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)
-    canary = Release(checkpoints, text.request_id(release))
-    stage.actor.browser.post("/v1/tasks", json=canary.body(stage.actor))
-
-
-@case("writer", session_refused=True)
-def approval_passkey(stage: Stage) -> None:
-    """An approval key added and removed."""
-    client, signature, base = stage.actor.browser, OwnSignature(stage), "/v1/me/approval-passkeys"
-    begun = client.post(f"{base}/register/begin", json={"assertion": signature.assertion()}).json()
-    made = signature.key.authenticator.create(begun["options"])
-    client.post(f"{base}/register/finish", json={"ceremony_id": begun["ceremony_id"], "credential": made})
-    client.delete(f"{base}/{made['id']}")
-
-
-@case("writer", session_refused=True)
-def deploy_target(stage: Stage) -> None:
-    Bench(stage.desk).create(stage.actor)
-
-
-@case("writer", session_refused=True)
-def deploy_sign(stage: Stage) -> None:
-    """The signature of a proposed deploy, sealed for the device."""
-    bench = Bench(stage.desk)
-    target, device = bench.created(stage.person)
-    proposal, asked = bench.proposal(target, device)
-    assert bench.post_entry("proposal", device, target, proposal).status_code < 300
-    signed = bench.signature(target, device, asked)
-    stage.actor.browser.post(f"/v1/deploy-targets/{target}/signatures", json=signed)
 
 
 # --- group C: acts on GitHub with the person's own account ------------------------------------------------------------
