@@ -1027,6 +1027,8 @@ class LockOrder:
                 self.spans[(name, target.id)] = (statement.lineno, statement.end_lineno or statement.lineno)
         names, aliases = self.names.setdefault(name, {}), self.aliases.setdefault(name, {})
         for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):  # names, no use of them, also over several lines
+                self.prose[name].update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
             if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("agent_hub"):
                 for alias in node.names:
                     names[alias.asname or alias.name] = (node.module, alias.name)
@@ -1063,7 +1065,7 @@ class LockOrder:
                 self.uses.setdefault((name, line), []).append((match.start(), key, called))
 
     def code(self, name: str, line: int) -> str:
-        """The code of a line: no docstring, no comment."""
+        """The code of a line: no docstring, no import, no comment."""
         if line in self.prose[name]:
             return ""
         text = self.files[name][line - 1].split("  # ")[0]
@@ -1269,7 +1271,19 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
         '    c.execute(f"SELECT 1 FROM hub.credential c JOIN hub.task t ON true FOR NO KEY UPDATE OF {kind}")\n'
         '    c.execute("SELECT 1 FROM hub.credential c JOIN hub.task t ON true FOR NO KEY UPDATE OF c, t")\n'
         '    c.execute("SELECT 1 FROM hub.org o JOIN ({_KNOWN}) t ON true FOR NO KEY UPDATE".format(_KNOWN=kind))\n'
-        '_KNOWN = "SELECT id FROM hub.credential"\n',
+        '_KNOWN = "SELECT id FROM hub.credential"\n'
+        "def touched(c, task):\n"
+        '    c.execute("UPDATE hub.task SET state = 1 WHERE id = %s", (task,))\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "starts.py").write_text(  # an import over several lines is no use of `touched`
+        "from agent_hub.locks import lock_task\n"
+        "from agent_hub.writes import (\n"
+        "    touched,\n"
+        ")\n"
+        "def start(c, task):\n"
+        "    lock_task(c, task)\n"
+        "    touched(c, task)\n",
         encoding="utf-8",
     )
     graph = LockOrder(tmp_path)
@@ -1279,7 +1293,7 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
     # inside a parenthesis, a derived table of a local text, one after a comment and one an `OF` names a line later;
     # `scoped` locks a task whose alias an outer derived table has too, and a derived table that is shown in part;
     # `tripled` locks in a text in triple quotes, by a long alias, in tables filled at run time, by an `OF` name given
-    # at run time and by the second name of an `OF` list
+    # at run time and by the second name of an `OF` list; `touched` is called after the lock alone
     lines = (3, 5, 26, 30, 35, 40, 41, 43, 44, 51, 56, 58, 65, 68, 69, 70, 74, 75, 76)
     writes = [f"writes.py:{line}" for line in lines]
     assert graph.unordered(()) == ["locks.py:5", *writes]

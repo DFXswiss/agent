@@ -981,29 +981,48 @@ def off_at(alias: str, repo: str, number: str, *, watched: bool = True) -> str:
     request is final and holds nothing any more, while a link's `closed` may be stale - a pull request closed and
     reopened keeps it until the device reads it again, or for ever without a device (Review 1 of #2085 at e06df2f9) - so
     it still holds. A row keeps its pull request when newer involvement rows without a task link push the task link out
-    of `NEWEST_ROWS`: the `off` holds on. `alias` prefixes the aliases; without `watched` only the rows that keep the
-    pull request count, one probe of `pr_link_auto_merge_off`."""
+    of `NEWEST_ROWS`: the `off` holds on. A link the hub's records tie to no pull request and that is named as this one
+    holds it too (`_NAMED_OFF`, one range of `pr_link_pull_number`); a watch row of a pull request the link's task never
+    worked on is the device's word alone and no tie (`held.TIE`). `alias` prefixes the aliases; without `watched` only
+    the rows that keep the pull request count, one probe of `pr_link_auto_merge_off`."""
     a = alias
     rows = settings_of(repo, number) if watched else "hub.pr_link_auto_merge"
     kept = "" if watched else f"{a}s.repo_id = {repo} AND {a}s.number = {number} AND "
-    return (
+    tied = (
         f"EXISTS (SELECT 1 FROM {rows} {a}s JOIN hub.pr_link {a}l ON {a}l.wg_id = {a}s.wg_id"
         f" AND {a}l.epoch = {a}s.epoch AND {a}l.tag = {a}s.tag AND {a}l.outcome IS DISTINCT FROM 'merged'"
         f" WHERE {kept}{a}s.setting = 'off')"
+    )
+    if not watched:
+        return tied
+    return (
+        f"({tied} OR EXISTS (SELECT 1 FROM (SELECT {a}c.org_id, {a}c.full_name AS repo, {number} AS number"
+        f" FROM hub.core_repo {a}c WHERE {a}c.id = {repo}) p WHERE {_NAMED_OFF}))"
     )
 
 
 def tie_allows(setting: str, pull: str) -> str:
     """Whether the link of the setting row aliased `setting` may be the pull request its name says (`pull`, an alias
-    with `org_id`, `repo` and `number`): the row keeps no core pull request (`hub.pr_link_auto_merge.repo_id`), or
-    exactly this one, as after the organization took the repository off its list. The tie comes from what the link's
-    task did there, while a name may be given by hand, so a link tied to another pull request is that one's whatever
-    its name says (`off_at` finds it there). One probe of the primary key of `hub.core_repo`, and only for a tied
-    link."""
+    with `org_id`, `repo` and `number`): the hub's records tie it to no core pull request, or to exactly this one, as
+    after the organization took the repository off its list. The tie is that of `held.TIE`: the pull request the row
+    keeps (`hub.pr_link_auto_merge.repo_id`), else the one its watch row names and its task worked on. It comes from
+    what the link's task did there, while a name may be given by hand, so a link tied to another pull request is that
+    one's whatever its name says (`off_at` finds it there). Only unique keys and, for a link with a watch row of a core
+    pull request, one probe of `core_pull_task_pull`."""
+    s = setting
+
+    def this(row: str) -> str:
+        return (
+            f"({row}.number = {pull}.number AND EXISTS (SELECT 1 FROM hub.core_repo {s}r WHERE {s}r.id = {row}.repo_id"
+            f" AND {s}r.org_id = {pull}.org_id AND {s}r.full_name = {pull}.repo))"
+        )
+
     return (
-        f"({setting}.repo_id IS NULL OR ({setting}.number = {pull}.number AND EXISTS (SELECT 1 FROM hub.core_repo"
-        f" {setting}r WHERE {setting}r.id = {setting}.repo_id AND {setting}r.org_id = {pull}.org_id"
-        f" AND {setting}r.full_name = {pull}.repo)))"
+        f"CASE WHEN {s}.repo_id IS NOT NULL THEN {this(s)} ELSE NOT EXISTS (SELECT 1 FROM hub.pr_link_watch {s}w"
+        f" JOIN hub.pr_link {s}l ON {s}l.wg_id = {s}w.wg_id AND {s}l.epoch = {s}w.epoch AND {s}l.tag = {s}w.tag"
+        f" WHERE {s}w.wg_id = {s}.wg_id AND {s}w.epoch = {s}.epoch AND {s}w.tag = {s}.tag AND NOT {this(f'{s}w')}"
+        f" AND EXISTS (SELECT 1 FROM hub.core_pull_task {s}e WHERE {s}e.repo_id = {s}w.repo_id"
+        f" AND {s}e.number = {s}w.number AND {s}e.task_id = {s}l.task_id)) END"
     )
 
 
@@ -1011,12 +1030,16 @@ _OFF_LINK = (
     " JOIN hub.pr_link_auto_merge fs ON fs.wg_id = {key}.wg_id AND fs.epoch = {key}.epoch AND fs.tag = {key}.tag"
     " AND fs.setting = 'off'"
 )
-_UNNAMED_OFF = (
-    _OFF_LINK.format(key="fl")
-    + " AND fs.repo_id IS NULL WHERE fl.outcome IS DISTINCT FROM 'merged' AND NOT EXISTS (SELECT 1"
-    " FROM hub.pr_link_pull fx WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag)"
+_NO_NAME = (
+    "NOT EXISTS (SELECT 1 FROM hub.pr_link_pull fx WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch"
+    " AND fx.tag = fl.tag)"
 )
+_UNKEPT_OFF = _OFF_LINK.format(key="fl") + " AND fs.repo_id IS NULL WHERE fl.outcome IS DISTINCT FROM 'merged' AND "
+_UNNAMED_OFF = _UNKEPT_OFF + _NO_NAME
 """The link `fl` is set `off`, not `merged`, and nothing says which pull request it is: no name and no task link."""
+_TIED_OR_UNNAMED_OFF = f"{_UNKEPT_OFF}((fl.epoch, fl.tag) = (fm.epoch, fm.tag) OR {_NO_NAME})"
+"""`_UNNAMED_OFF` beside the tied link `fm`, which counts itself whatever its name says: the tie goes before the name
+(`tie_allows`)."""
 _NAMED = (
     "hub.pr_link_pull fn JOIN hub.pr_link fm ON fm.wg_id = fn.wg_id AND fm.epoch = fn.epoch AND fm.tag = fn.tag"
     " AND fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id"
@@ -1050,9 +1073,10 @@ TIED_LINKS = held.TIED_LINKS.replace("{{newest}}", _TIE_OF)
 _SAME = f" JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND ({_ROOT.format(a='fl')}) = ({_ROOT.format(a='fm')})"
 _MARKED_OFF = (
     f"(EXISTS (SELECT 1 FROM {_NAMED}{_SAME}{_UNNAMED_OFF})"
-    f" OR EXISTS (SELECT 1 FROM {TIED_LINKS.format(pull='p')} fm{_SAME}{_UNNAMED_OFF}))"
+    f" OR EXISTS (SELECT 1 FROM {TIED_LINKS.format(pull='p')} fm{_SAME}{_TIED_OR_UNNAMED_OFF}))"
 )
-"""An unnamed link marked same as one named as the pull request `p`, or as one tied to it, is set `off`."""
+"""An unnamed link marked same as one named as the pull request `p`, or as one tied to it, or the tied one itself by its
+watch row alone, whatever its name says, is set `off`."""
 LINKS_OFF = f"({_NAMED_OFF} OR ({outside_records.UNLISTED_PULL} AND ({_TIED_OFF} OR {_MARKED_OFF})))"
 """The part of `OUTSIDE_OFF` that rests on names, ties and marks alone: what every link of the pull request `p`
 (`org_id`, `repo`, `number`) shows as its setting (`agent_hub.automerge.store.PULL_OFF`)."""
@@ -1083,14 +1107,14 @@ OUTSIDE_OFF = _outside_off(
 and not `merged`: of every session, task and workgroup, under every key epoch. The setting row of such a link keeps no
 pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link), so the links are found by their names
 (`hub.pr_link_pull`, `agent_hub.pulls.linked`), unless a link is tied to another core pull request (`tie_allows`); one
-tied to this very pull request, from when the organization listed the repository, is found by its tie (`_TIED_OFF`). A
-link without a name may be this pull request's as well - one made before its device named pull requests, or under an
-older key epoch -, so an `off` of it holds too while it is marked same as a named or a tied link (`pr_link_root`,
-`held.TIED_LINKS`) or belongs to a task the hub knows worked on the pull request (`pr_link_task`): the row's, a named
-link's, one in a working role under a named link (`OWNING_ROLES`, `pr_involvement_pull`) or one that gave a record of it
-(`pull_record_outside_by_pull`). In doubt the hub does not merge, a person still can. A name (`agent-platform pr name`)
-ends that doubt. Once the organization lists the repository only the named links count here: the row is a leftover then,
-and the core pull request has its own (`off_at`)."""
+tied to this very pull request, from when the organization listed the repository, is found by its tie, whatever its name
+says (`_TIED_OFF`, by its watch row alone `_MARKED_OFF`). A link without a name may be this pull request's as well - one
+made before its device named pull requests, or under an older key epoch -, so an `off` of it holds too while it is
+marked same as a named or a tied link (`pr_link_root`, `held.TIED_LINKS`) or belongs to a task the hub knows worked on
+the pull request (`pr_link_task`): the row's, a named link's, one in a working role under a named link (`OWNING_ROLES`,
+`pr_involvement_pull`) or one that gave a record of it (`pull_record_outside_by_pull`). In doubt the hub does not merge,
+a person still can. A name (`agent-platform pr name`) ends that doubt. Once the organization lists the repository only
+the named links count here: the row is a leftover then, and the core pull request has its own (`off_at`)."""
 _OWN_NAME = (
     "SELECT n.org_id, n.repo, n.number FROM hub.pr_link_pull n"
     " WHERE n.wg_id = {link}.wg_id AND n.epoch = {link}.epoch AND n.tag = {link}.tag"
@@ -1119,6 +1143,12 @@ LINK_PULL = f"(SELECT * FROM {NAMED_PULL} np UNION ALL {_TIED_PULL})"
 """`NAMED_PULL`, or, while no link of the group has a name, the pull request of a repository the organization took off
 its list that the hub's own records tie them to (`held.TIED_PULL`). So a setting of one link never reaches a pull
 request the link may not be."""
+OWN_TIE = (
+    "(SELECT u.org_id, u.full_name, mp.number FROM (SELECT {link}.wg_id, {link}.epoch, {link}.tag, {link}.task_id) g"
+    " CROSS JOIN LATERAL (" + TIE + ") mp(repo_id, number) JOIN hub.core_repo u ON u.id = mp.repo_id)"
+)
+"""The pull request the hub's own records tie the link `{link}` itself to (`TIE`), listed or not. Where `LINK_PULL` says
+one as well it is the same: it says none that a tie of the group contradicts."""
 GROUP_TIE = (
     f"({_TIED_PULL} AND EXISTS (SELECT 1 FROM "
     + held.MEMBERS.format(**_LINK_GROUP)
@@ -1126,9 +1156,16 @@ GROUP_TIE = (
 )
 """The pull request of a link without a name or a tie of its own by the ties of the links marked same with it: nothing,
 and no tie read, for a link marked same with no other one."""
-_AMONG = f" WHERE (fm.wg_id, {_ROOT.format(a='fm')}) IN (SELECT o.wg_id, o.root_epoch, o.root_tag FROM offs o))"
+_AMONG = f"(fm.wg_id, {_ROOT.format(a='fm')}) IN (SELECT o.wg_id, o.root_epoch, o.root_tag FROM offs o)"
+_ITSELF_OFF = (
+    "(fm.outcome IS DISTINCT FROM 'merged' AND EXISTS (SELECT 1 FROM hub.pr_link_auto_merge fs"
+    " WHERE fs.wg_id = fm.wg_id AND fs.epoch = fm.epoch AND fs.tag = fm.tag AND fs.setting = 'off'"
+    " AND fs.repo_id IS NULL))"
+)
+"""The link `fm` itself is set `off`, by the primary key: `offs` leaves the named ones out."""
 OFF_AMONG: LiteralString = _outside_off(
-    f"(EXISTS (SELECT 1 FROM {_NAMED}{_AMONG} OR EXISTS (SELECT 1 FROM {TIED_LINKS.format(pull='p')} fm{_AMONG})",
+    f"(EXISTS (SELECT 1 FROM {_NAMED} WHERE {_AMONG})"
+    f" OR EXISTS (SELECT 1 FROM {TIED_LINKS.format(pull='p')} fm WHERE {_AMONG} OR {_ITSELF_OFF}))",
     # every task is one lookup here, so none is worth the sort that leaves the double ones out
     f"EXISTS (SELECT 1 FROM {_WORKED.replace(' UNION ', ' UNION ALL ')}"
     " WHERE ft.task_id IN (SELECT o.task_id FROM offs o))",

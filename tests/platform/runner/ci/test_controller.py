@@ -2669,6 +2669,11 @@ def test_a_check_waits_visibly_for_its_archive_or_its_owner(tmp_path: Path) -> N
     assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: waiting for GitHub (quota) since {SINCE}")
     run = head.runs[0]
     Controller._unwait(run)
+    head.archive_error = "spool_unwritable"  # Review 2 of #5085: the device's own disk, said as what it is
+    assert control._not_ready(head, run)
+    assert run.waiting == ("github", f"waiting for the device's disk to take the code since {SINCE}")
+    head.archive_error = "rate_limited"
+    Controller._unwait(run)
     head.attribution = None
     assert asyncio.run(control._start(head, run, {})) is None  # holds no room: no later head waits behind it
     assert run.waiting == ("owner", f"owner of the pull request not known yet since {SINCE}")
@@ -2678,6 +2683,7 @@ def test_a_check_waits_visibly_for_its_archive_or_its_owner(tmp_path: Path) -> N
 def test_the_texts_of_a_waiting_check() -> None:
     assert github_text("rate_limited") == "waiting for GitHub (quota)"
     assert github_text("server_error") == "waiting for GitHub (server_error)"
+    assert github_text("spool_unwritable") == "waiting for the device's disk to take the code"  # no failure of GitHub's
     assert github_text(None) == "waiting for GitHub (archive)"
     assert room_text(4, "slot") == "no room for a 4-core CI VM on this device (slot)"
     assert room_text(4, "made up") == "no room for a 4-core CI VM on this device"  # off the closed list: not shown

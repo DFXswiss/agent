@@ -157,16 +157,17 @@ class Tunnels:
         prefix: str = "vnc",
         key: str | None = None,
         valid: Valid | None = None,
+        accept: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Hold `end` as the `side` of the request's tunnel for at most `seconds` (module docstring); `texts` are the
         pairing messages this end names for the sides (default `PAIRED`), `connect` its part of the connect audit row,
         `prefix` the area of the audit actions (`<prefix>.connect`, `<prefix>.close`), `key` the key the client end
-        ends with, `valid` the lookup of that key."""
+        ends with, `valid` the lookup of that key, `accept` how this end is accepted (default `end.accept`)."""
         known = self.pairs.get(request_id)
         if known is not None and side in known.ends:
             await end.close(POLICY_VIOLATION)
             return
-        await end.accept()
+        await (accept or end.accept)()
         pair = self.pairs.setdefault(request_id, Pair(request_id))  # `known` may be over by now
         if side in pair.ends:
             await end.close(POLICY_VIOLATION)
