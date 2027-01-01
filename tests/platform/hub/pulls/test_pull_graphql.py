@@ -1025,6 +1025,28 @@ def test_no_answers_in_turn_order_reads_without_end(length: int) -> None:
     assert played == 16**length
 
 
+def test_a_settled_run_a_stored_row_brings_back_is_a_try() -> None:
+    """Two answers in turn: each settles what was awaited, and the rows of the next listing bring the run back, so every
+    second reconciliation read for ever although no answer left a run out."""
+    found = reader.Reader(None)
+    answers: list[list[Listed]] = [
+        [(run_of(25, "", None), True), (run_of(27, "", "success", ended=3), False)],
+        [(run_of(25, "CI", "failure", ended=2), False)],
+    ]
+    try:
+        model = Model(answers[0])
+        model.remember(found)
+        ordered = []
+        for turn in range(40):
+            model.answer(answers[turn % 2])
+            ruled = model.miscounted()
+            ordered.append(model.reconcile(found) and not ruled)
+        assert any(ordered)
+        assert not any(ordered[20:])
+    finally:
+        found.loop.close()
+
+
 @pytest.mark.parametrize("between", ["unfinished", "missing"])
 def test_a_known_result_lasts_across_an_answer_without_it(between: str) -> None:
     """Review 1 of #5296: 22 failed, the next answer listed it as unfinished or not at all, and the one after named its

@@ -202,9 +202,10 @@ class Answer:
     """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
     give (none and None before the first one). `awaited` are the stored runs a read was ordered for, until one answer
     settles all of them (`_awaiting`, `_left`), `missed` the answers since one came that was never awaited before that
-    left one out or gave another CI than the stored one, `at` when the read of the answer began, `ended` every check
-    run of the head with its latest known result (`_known`), `unordered` whether a run of the head was seen with two
-    results whose ends have no order (`_unordered`), `expected` all that was ever awaited on the head (`_expected`)."""
+    left one out or gave another CI than the stored one, and the times a stored row brought a settled one back, `at`
+    when the read of the answer began, `ended` every check run of the head with its latest known result (`_known`),
+    `unordered` whether a run of the head was seen with two results whose ends have no order (`_unordered`), `expected`
+    all that was ever awaited on the head (`_expected`)."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
@@ -895,7 +896,9 @@ class Reader:
         awaited = _awaiting(last.awaited, [row for row in shown if _said(row) not in last.checks])
         if awaited != last.awaited:
             expected = last.expected | _expected(awaited)
-            missed = 0 if expected != last.expected else last.missed
+            # a run an answer had settled and a row brings back is a try: else two answers in turn end no count
+            again = bool(_expected(awaited) - _expected(last.awaited))
+            missed = 0 if expected != last.expected else last.missed + again
             last = self.answers[key] = replace(last, awaited=awaited, missed=missed, expected=expected)
         open_run = bool(awaited) or (bool(runs) and last.ci != stored.ci)
         old = last.at is not None and now - last.at >= timedelta(seconds=AGAIN_SECONDS)
