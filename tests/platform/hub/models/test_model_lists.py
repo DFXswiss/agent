@@ -17,7 +17,6 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from psycopg import Rollback
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
@@ -815,13 +814,13 @@ def test_a_write_of_a_further_subscription_names_every_row_through_its_effects(k
     owner, now = UUID(keys.bill.scene.writer.id), keys.hub.clock()
     kind = "claude_subscription"
     effects, other = Effects(), Effects()
-    with keys.hub.pool.connection() as connection, connection.transaction() as kept:
+    with keys.hub.pool.connection() as connection:
         pending.credential(connection, effects, owner, kind, now)
         assert (listnames.SIGNAL, {}) not in effects.signals
         pending.credential(connection, effects, owner, kind, now, record=UUID(new_id()))
         pending.credential(connection, effects, owner, kind, now, record=UUID(new_id()), removed=True)
         pending.credential(connection, other, owner, "github", now, record=UUID(new_id()))  # no model access
-        raise Rollback(kept)  # the rows are not the subject here
+        connection.rollback()  # the rows are not the subject here
     assert other.signals == []
     assert effects.signals.count((listnames.SIGNAL, {})) == 1
     assert listnames.ASKED.take_everyone() is False  # nothing before the signal is sent

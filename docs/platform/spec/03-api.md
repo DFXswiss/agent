@@ -727,9 +727,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Built from the catalog and the readings of `GET /v1/orgs/{org}/quotas`; read log `read.org.models`.
     The request computes none of it (KONZEPT E-101, ADR-5092): the jobs `models.lists_named` and `models.lists` compute the list of every organization for each of its active human members and store it in `hub.org_model_list`, and the request reads that row after the check of the right.
     `computed_at` is the time of that computation.
-    A row is computed again when a write that changes it is committed (KONZEPT E-105): a change of the caller's settings or records of model access, an entry of the organization's log, a reading or a limit of an access the row read, a device of the organization that goes online or offline or changes its state, a DFX key issued or revoked.
-    A record or its use and an entry of the platform log compute every row.
-    It is computed again at the earliest `until` it names, for which the job's loop waits.
+    A row is computed again when a write that changes it is committed (KONZEPT E-105): a change of the caller's settings or records of model access, an entry of the organization's log, a reading or a limit of an access the row read, a device of the organization that goes online or offline, connects anew or changes its state, a DFX key issued or revoked.
+    A record or its use, a new epoch of an owner's key, an entry of the platform log, a central certificate and a change of a platform device compute every row.
+    It is computed again at the earliest time it names, an `until` or the day a model is retired, for which the job's loop waits.
+    ADR-5092 (decision 13) holds the table of every input with its event.
     Every 60 s the rows older than that are computed as a safety net, which logs a change no event named.
     A row older than five minutes is not answered: the answer then holds the caller's stored `default`, no model, no withheld model and `computed_at` null, as for a caller the job has not computed yet.
     A row that is the caller's first, says something else than the one before or follows one too old to be answered goes out as the frame `org_models` to the caller's open pages (§5, [KONZEPT E-105](../KONZEPT.md#e-105)), which read the list again.
