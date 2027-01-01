@@ -221,7 +221,6 @@ NEVER: dict[str, str] = {
     "light_late": "the row of a late start of a pull request the hub leads (addendum of 2026-12-26)",
     **dict.fromkeys(machine.REPEATS, "the row of what repeats on a pull request the hub leads (ADR-4718)"),
     "step_failed": "the row of a decision that fails (addendum of 2026-12-31)",
-    **dict.fromkeys(machine.JOB_REASONS, "the row of a job no session got yet (ADR-4700)"),
     "undelivered": "the reason of a job's own audit row",
     "session_ended": "the reason of a job's own audit row",
     **dict.fromkeys(machine.JOB_REASONS, "the reason of a job's own audit row (ADR-4700)"),
