@@ -1229,6 +1229,7 @@ commands and options as `agent-platform <group> --help` lists them):
     or the task's `urgency_hold` naming the session,
     which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -,
     and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26);
+    a task whose turn the model provider refused is `task_continues` with the `retry_at` of the next try, or `task_needs_person` when nothing continues it, each with the `cause` (the reason of the stop, null when unknown; `model_access_unavailable` while a subagent waits for an access that does not exist) and never healthy (ADR-4686);
     then the task's attention record decides, each finding with the record's `since`:
     `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, the last two not healthy (ADR-4685),
     and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10);

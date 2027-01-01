@@ -304,6 +304,8 @@ Size limits from `04-crypto.md` E8.
     Since #3392 only an earlier hub reads it; it stays for a rollback.
   - Partial index `task_access_failed` (`owner_id`, `state_at`, `id`) WHERE `state` = `failed` AND `state_reason` IN (`model_access_unavailable`, `combination_unavailable`) (ADR-2431, hub migration `20261227164633_task_access_failed`, built concurrently): an owner's tasks of either agent program that failed for want of an access, oldest failure first.
     It serves the credential write, which reads at most three of them (`agent_hub.sessions.model_retry.FAILED_SQL`), and the scheduler's worker and the job `scheduler.reschedule`, which read at most 21 of a marked owner's after the mark's cursor (`DUE_SQL`, table `model_retry_due`); both name the state and the reasons as constants.
+  - Partial index `task_model_stopped` (`id`) WHERE `state` = `idle` AND `state_reason` IN (`model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`) (ADR-4686, hub migration `20261231081600_task_model_stopped`, built concurrently): the tasks the model provider stopped.
+    The jobs `models.refusal_wake` and `models.refused_logins` read at most 100 of them per statement (`agent_hub.sessions.model_wake.STOPPED_SQL`).
   - Partial index `task_placement_vm` (`placement_vm_id`) WHERE `placement_vm_id` IS NOT NULL (hub migration `20261224164543_task_placement_vm_index`, built concurrently, ADR-1191): the tasks that chose a VM, which a switch of the device hands to the VM's successor under the global audit lock (`agent_hub.vmswitch.service.apply_report`), one probe instead of a read of every task.
   - Columns: `id` PK, `org_id`, `wg_id`, `owner_id`, `github_identity` NULL (KOR-47), `state` CHECK in (`scheduling`,`starting`,`working`,`idle`,`failed`,`closed`), `state_reason` NULL, `created_at`, `state_at`, `last_activity_at`, `closed_at` NULL, `placement_device_id` NULL, `placement_vm_id` NULL (the chosen device and VM, ADR-075 §6), `number` bigint (KOR-52:
     1, 2, 3 … per organization, set by the trigger `task_number` from `task_counter`; UNIQUE (`org_id`,`number`)), `handling` text NOT NULL default `session` CHECK in (`todo`,`session`,`orchestrator`) (ADR-1012 §1, hub migration `20261212092241_task_handling`: how the task is handled;
@@ -700,7 +702,7 @@ Size limits from `04-crypto.md` E8.
     `crossed` bool, default false (the session was placed on `key` before the one walk of both programs and keeps exactly that subscription while it stays eligible, ADR-818 §2, hub migrations `20261227164741_session_access_crossed` and `20261228100237_session_access_crossed_held`);
     index `session_access_placed` (`key`, COALESCE(`placed_at`, `decided_at`)) WHERE `key` IS NOT NULL AND `applied` (rule E-87, hub migration `20261224094832_session_access_placed`, built concurrently; it replaced the index (`key`) of hub migration 20261210100509_access_decisions):
     the limits find the sessions of an access by it; the choice of a subscription ([KONZEPT E-73](../KONZEPT.md#e-73)) counts from the live sessions of `session_live` alone (`agent_hub.models.assigned.COUNT`), never from the orders of every session ever placed
-  - Notes: the current model access order of a session, decided by the hub (ADR-818 §1, §5; `agent_hub.models.access`): `seq` grows with every new order, `kind` NULL means no access (`cause.reason` says why), `key` is the record ID of a further subscription (`shared`), `wait` is `{until, dfx_choice}`;
+  - Notes: the current model access order of a session, decided by the hub (ADR-818 §1, §5; `agent_hub.models.access`): `seq` grows with every new order, `kind` NULL means no access (`cause.reason` says why, and `cause.since` since when a subagent waits so, kept over the renewals of the order, ADR-4686), `key` is the record ID of a further subscription (`shared`), `wait` is `{until, dfx_choice}`;
     the source `file` with the key `operator:<label>` is only in orders from before 2026-12-27, and the hub decides again for a live session that still has one (ADR-538 §5a);
     `applied` once a runner carries the order out - only then it is a placement that later choices count (ADR-818 §4, §7); replaced by the newest order, never deleted (the grants hold no DELETE, E-66); every replaced order is kept in `row_history` by the trigger `session_access_history`, selected by its session (§2.10, hub migration `20261210163000_session_access_history`); exported with the org
   - Partial index `session_access_unserved` (`session_id`) WHERE `kind` IS NULL (rule E-87, hub migration `20261217172331_quota_push_indexes`): the orders without an access, which `agent_hub.models.limits._UNSERVED` reads on a quota push, not every order ever kept.
@@ -858,7 +860,9 @@ the device time of that report (item `session_wait` with `cause: github_quota`);
 FIX-02 amendment 2026-12-11 (hub migration `20261210235036_retry_wait`):
 `session.retry_wait_until` and `session.retry_wait_at` timestamptz NULL - the time the runner continues by itself the
 turn of the session that a model error ended and the device time of that report (item `session_wait` with
-`cause: model_retry`); a live session's time that has not passed gives the task `working/model_retry` with that time.
+`cause: model_retry`); a live session's time that has not passed gives a task in which nothing works `blocked/model_retry` with that time (ADR-4686).
+The hub writes the time of its own continuation there as well (`model_wake`), and a transition to `working` clears it (ADR-4686).
+A time that passed at most 60 seconds ago still counts, because the turn starts at that moment; the report `null` of a refused session that rests keeps the time of its hand-over, and the end of an access wait writes the time it ended (ADR-4686).
 
 Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `0039_process_analysis`):
 `task.analysis` jsonb NULL (`{scope: org|wg, since, until}` of an analysis task, plaintext metadata of the request);
@@ -984,13 +988,14 @@ main session failed and no retry is pending; `closed` only by user action.
 A task works also while something of it runs whose end wakes it (ADR-4581, `agent_hub.sessions.derive.works_sql`): a subagent that starts or resumes, or an operation in `accepted` or `executing` of a session that has not ended (a test run, a review, a wait for checks).
 A session whose device failed (`interrupted_at`) counts in neither, so its task shows the failure as before, also while an operation of it stays `executing`.
 An operation counts neither while the device of its session is offline or retired nor while a live main session of the task is interrupted.
+An instruction to a subagent (`subagent.instruct`) does not count while it waits behind a subagent whose refused turn still waits, or that is suspended and has no model access (ADR-4686).
 The hub derives the state at a write of a session or an operation of the task; a device that goes away, returns or is retired writes neither, so the subscriber of its signals (`device.presence`, `device.retired`; `agent_hub.sessions.signals`) derives the tasks with a running operation of a session on it at once.
 A heartbeat emits no `device.presence`, also not one that clears an offline time left on the row of a device whose connection lives; only a connect through a hub process of an older release leaves such a time, and the comparison of the job follows the tasks of such a device.
 The job `operations.expire` compares beside that path every 30 seconds: it derives again at most ten tasks with a running operation whose stored state disagrees per pass and logs each one it corrected, once (`agent_hub.operations.jobs.settle_lagging`); more than ten take several passes.
 Its log line names both causes of a correction: a task the event path lost, or one whose device's offline time a heartbeat cleared, for which there is no event by decision.
 So `idle` without a reason means that no session of the task works and nothing pending on a device that is online wakes it.
-The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner at a known time, which the attention record `working/model_retry` names with `wait_until`.
-`GET /v1/tasks/{task}` names that time as `retry_at` whichever record wins, since a quota wait or a blocking operation outranks `working/model_retry`.
+The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the platform at a known time, which the attention record `blocked/model_retry` names with `wait_until` and `since`; once nothing continues it, the record is `needs_decision/model_refused` (ADR-4686).
+`GET /v1/tasks/{task}` names that time as `retry_at` whichever record wins, since a quota wait or a blocking operation outranks `blocked/model_retry`.
 A session row keeps the stop as its `state_reason` while the session is `idle`, `suspended` or `resuming` without a reason of that state; its next `working` or its end ends it, and a pause or a resume with a reason of its own names that reason while it lasts.
 Whether the last turn of a task's main session was refused is therefore no column: `GET /v1/tasks/{task}` reads it from the session's transitions over its whole history and serves it as `main_stop` (`agent_hub.sessions.derive.main_stop_sql`).
 The supervision of unfinished pull requests (ADR-1490) takes such an `idle` for a turn end as it takes one without a reason.
@@ -3018,6 +3023,7 @@ The backup exports none of them: a restored hub projects its audit again.
     So the last facts of a pull request the hub cannot work out again are shown as present ones no longer than that.
     `counted_at` is when a pass last worked out every open pull request of the repositories with a current read and checked the figures against the rows.
     The first save of a setting writes the row, and the migration did for the settings before it; the job `coordinator.next_steps` keeps it.
+    After every change of the setting the job `coordinator.saved_settings` writes it at once by the last pass that ended (CONTRIBUTING E-105): a repository counts when that pass worked out every open pull request of it and each still has the row `core_pull_shown` of its present facts, and `worked_at` and `counted_at` stay at that pass's end.
 - Table: `core_pull_figure` **(new, ADR-1516 section 13)**
   - Columns: `id` PK, `org_id`, `wg_id` NULL, `person_id` NULL (only with `wg_id`), `age` (`all`, `24h`, `3d`, `7d`), `kind` (`all`, `feature`, `release`), `name` (`open`, `state`, `next`, `repo`, `no_task`), `key`, `value`, `stored_at`; writer grants SELECT, INSERT, UPDATE
   - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `wg_id`, `person_id`, `age`, `kind`, `name`, `key`) (`core_pull_figure_once`)
@@ -3199,6 +3205,11 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the cases of the early-stop check (hub migration `20261223084500_early_stop_event`, `agent_hub.earlystop`, contracts/changes/EARLY-STOP.md): a main session's guest found an early stop in the final text of a turn (`session.stopped_early`), the hub's decision and the delivery of its continuation; never the text; append-only (`hub.refuse_change()`, E-66).
   - Notes: `turn` bigint NULL CHECK >= 1 and NULL for every event but `found` (hub migration `20261223165531_early_stop_turn`, #2310, contracts/changes/EARLY-STOP-TURN.md): the runner's turn number of the reported turn end (`runner.session_turn`), which the notice lists and the runner compares under its delivery lock; NULL for a report of an older runner.
     A report whose device time matches two `idle` transitions of the session is recorded as no case (fail closed).
+- Table: `model_wake` [AO] **(new, ADR-4686)**
+  - Columns: `id` PK, `wake_id` (`id` of the `planned` row, for `exhausted` its own), `org_id`, `wg_id`, `task_id`, `session_id`, `stop_seq` (the `seq` of the session's `idle` transition the provider's refusal ended), `event` (`planned`, `delivered`, `exhausted`), `reason` (the reason of that transition),
+    `attempt` and `first_at` NULL (exactly for `delivered`: the place in the chain of refusals and its start), `due_at` NULL (all but `planned`), `device_id` NULL (all but `delivered`), `at`
+  - Keys: UNIQUE (`session_id`, `stop_seq`) WHERE `event` IN (`planned`, `exhausted`), UNIQUE (`wake_id`) WHERE `event` = `delivered`, index (`due_at`) WHERE `event` = `planned`
+  - Notes: the hub's own continuations of a main session the model provider refused and no runner continues (hub migration `20261231081500_model_wake`, `agent_hub.sessions.model_wake`); append-only (`hub.refuse_change()`, E-66).
 - Table: `task_supervision` [AO] **(new, ADR-1490)**
   - Columns: `id` PK, `org_id`, `task_id`, `session_id`, `event` (`woken`, `delivered`, `escalated`, `cleared`, `resolved`; `resolved` hub migration `20261217214854_core_repo_reconciled`), `key` (SHA-256 of the unfinished heads), `person_at` NULL (the newest input of a person the case is under),
     `heads` jsonb array (per core pull request its `core_pull.id`, head commit and review results; in a row about open to-dos (ADR-4681) per to-do `{todo}`, its ID, and `key` is then the SHA-256 of the open to-dos and the number of ended pull requests), `wake_id` NULL (exactly for `delivered`), `reason` NULL (`no_progress`, `undelivered`, `limit`; exactly for `escalated`), `at`
@@ -4665,6 +4676,7 @@ limit ended and their continuation (`not_before`, migration `20261210235037_retr
 `Retry-After` after the refusal, before which the continuation is never due while the session stays on that access;
 `not_before_seq` the access order the refusal came under, or the first one seen after it when that was not known; only a newer order releases it;
 migration `20261231100500_turn_retry_login`: also the turn of a subagent a refused login ended, `stop_error` `authentication_failed`;
+migration `20261231162100_turn_retry_class`: `attempts_before` integer DEFAULT 0, how many of `attempts` came before the newest refusals of the class `stop_error`, ADR-4686;
 migration `20261231193500_turn_retry_login_attempts`: `login_attempts`, the continuations after a refused login, apart from `attempts`,
 and `undecided`, a refused login read before the first device state, which names the hub's schedule), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the

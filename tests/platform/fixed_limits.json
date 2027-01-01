@@ -1396,6 +1396,9 @@
   "src/agent_hub/models/pending.py": {
    "RETRY_MAX_SECONDS": "time"
   },
+  "src/agent_hub/models/refused_login.py": {
+   "OPEN_LIMIT": "page"
+  },
   "src/agent_hub/monitor/routes.py": {
    "FIELDS_JSON_MAX": "size",
    "HIT_JSON_MAX": "size",
@@ -1934,6 +1937,10 @@
   "src/agent_hub/sessions/model_retry.py": {
    "MAX_RETRIES": "retry",
    "RAISED_MAX": "page"
+  },
+  "src/agent_hub/sessions/model_wake.py": {
+   "HISTORY_LIMIT": "page",
+   "PAGE_LIMIT": "page"
   },
   "src/agent_hub/sessions/of_task.py": {
    "CHILDREN_MAX": "page",
@@ -4460,6 +4467,7 @@
    "/oneOf/1/properties/measuring/maxItems": "answer",
    "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/items/maximum": "time",
    "/oneOf/1/properties/model_fallback/properties/child_login/properties/backoff_s/maxItems": "retry",
+   "/oneOf/1/properties/model_fallback/properties/retry/properties/waits/maxItems": "answer",
    "/oneOf/1/properties/monitor/properties/runs/items/properties/timeout_s/maximum": "time",
    "/oneOf/1/properties/monitor/properties/runs/maxItems": "answer",
    "/oneOf/1/properties/monitor/properties/turns/maxItems": "page",
@@ -6615,6 +6623,9 @@
   },
   "contracts/audit/session.early_stop.json": {
    "/properties/answers/anyOf/0/maximum": "integer"
+  },
+  "contracts/audit/session.model_wake.json": {
+   "/properties/attempt/anyOf/0/maximum": "integer"
   },
   "contracts/audit/session.moved_target.json": {
    "/properties/answers/anyOf/0/maximum": "integer"

@@ -1366,6 +1366,13 @@ class Estate:
                 (org, wg, new_id(), new_id(), now, new_id(), now, new_id()),
             ),
             (
+                # a planned continuation after a refusal of the model provider (ADR-4686), its own wake
+                "INSERT INTO hub.model_wake (id, wake_id, org_id, wg_id, task_id, session_id, stop_seq, event, reason,"
+                " attempt, first_at, due_at, at) SELECT w, w, %s, %s, %s, %s, 4, 'planned', 'model_rate_limit', 1, %s,"
+                " %s, %s FROM (SELECT %s::uuid AS w) k",
+                (org, wg, new_id(), new_id(), now, now, now, new_id()),
+            ),
+            (
                 # the merge freeze of the organization (ADR-1660 section 6)
                 "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (org, writer.id, now),

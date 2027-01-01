@@ -927,6 +927,14 @@ RECORDS = {
     ),
     ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
+    ("blocked", "model_retry"): (
+        "The model provider refused the session's last request; the session waits, and the platform continues its turn"
+        " by itself."
+    ),
+    ("needs_decision", "model_refused"): (
+        "The model provider refused the session's last request and the platform does not continue it by itself: a"
+        " person signs in to the model access again, or a new prompt starts the next turn."
+    ),
     ("blocked", "urgency_hold"): (
         "The session is paused by its task's urgency while its organization's free subscription quota is low; it"
         " goes on by itself once the quota is at the threshold of its urgency or above and the pause has lasted at"

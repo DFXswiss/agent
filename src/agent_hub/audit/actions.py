@@ -318,6 +318,7 @@ AUDIT_ACTIONS = frozenset(
         "session.model_switched",
         "session.moved_target",
         "session.early_stop",
+        "session.model_wake",
         "session.continued",
         "session.skills",
         "session.interrupted",

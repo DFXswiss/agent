@@ -556,6 +556,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the early-stop check, every step append-only (#2194, 20261223084500_early_stop_event)
     TableRule("early_stop_event", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the hub's continuations after a refusal of the model provider (ADR-4686, 20261231081500_model_wake)
+    TableRule("model_wake", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
