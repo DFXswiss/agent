@@ -19,6 +19,7 @@ from tests.platform.hub.merging.support import (
     Engine,
     Writer,
     ask,
+    base_unmoved,
     freeze_path,
     grants_path,
     managers_path,
@@ -192,6 +193,8 @@ def test_neither_a_session_nor_the_hubs_own_paths_need_a_merge_manager(checkpoin
                 **extra,
             )
     for _ in made:
+        for number in (74, 75, 76):  # read again after each merge into the base
+            base_unmoved(checkpoints, number)
         run(checkpoints, engine, writer)
     assert {origin: state(checkpoints, body["id"])[0] for origin, body in made.items()} == {
         "auto_merge": "merged",

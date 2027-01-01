@@ -1199,7 +1199,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib. From 3 (the VM packages, 13-work-vm.md section 2) the hub takes a runtime item without size: a runner of the packages leaves the size name out towards such a hub and sends it to an older one. From 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes names_booking and booking_id on a runtime item of a dedicated Mac: the runner marks every Mac item it meters towards such a hub (names_booking) and names the booking of the Mac it holds for a workgroup, never towards an older one"
+              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib. From 3 (the VM packages, 13-work-vm.md section 2) the hub takes a runtime item without size: a runner of the packages leaves the size name out towards such a hub and sends it to an older one. From 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes names_booking and booking_id on a runtime item of a dedicated Mac: the runner marks every Mac item it meters towards such a hub (names_booking) and names the booking of the Mac it holds for a workgroup, never towards an older one. From 5 (ADR-062 section 3, contracts/changes/ADR-062-ticks-of-a-runtime-item.md) the hub takes ticks on a runtime item: only towards such a hub the runner combines its measurements, and towards an older one it sends an item per measurement"
             },
             "active": {
               "type": "boolean",
@@ -1292,6 +1292,26 @@
               "type": "integer",
               "minimum": 1,
               "description": "model fallback interface version; KOR-50 sends 1, HOT-26 sends 2 (the hub also accepts the cause renewed of session.model_switched), HOT-52 sends 3 (the hub also accepts cause github_quota in the item session_wait), the FIX-02 amendment of 2026-12-11 sends 4 (the hub also accepts cause model_retry in the item session_wait and retry_after of a 429 in the item access_observation), the amendment of 2026-12-14 of ADR-818 section 6 sends 5 (the hub also accepts record_version of a 401, 403 or 402 in the item access_observation)"
+            },
+            "child_login": {
+              "type": "object",
+              "description": "contracts/changes/CHILD-LOGIN-RETRY.md: the hub's schedule of the continuations of a subagent's turn that a refused login (authentication_failed) ended (KONZEPT E-76, ADR-820 section 4). The runner continues such a turn after backoff_s[n-1] seconds for the n-th time, as many times as there are values, counted until the instruction's turn ends, and then ends it. Absent (an older hub): the runner continues no such turn",
+              "properties": {
+                "backoff_s": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600
+                  },
+                  "minItems": 1,
+                  "maxItems": 9
+                }
+              },
+              "required": [
+                "backoff_s"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

@@ -99,6 +99,14 @@ def test_a_delivery_of_a_repository_of_the_setting_is_stored_and_handed_on_withi
         for n in range(WARM, WARM + DELIVERIES):
             delivered(event, n)
         snapshot = found.snapshot()
+        # the case is judged only with its requests and the statements of both owners measured: none counts as 0 ms
+        requests = sum(route.count for route in snapshot.routes if (route.method, route.route) == ROUTE)
+        assert requests == DELIVERIES, (event, snapshot.routes)
+        sampled = dict.fromkeys((f"{ROUTE[0]} {ROUTE[1]}", RELAY), 0)
+        for statement in snapshot.statements:
+            if statement.owner in sampled:
+                sampled[statement.owner] += statement.count
+        assert all(sampled.values()), (event, sampled)
         for route in snapshot.routes:
             if (route.method, route.route) == ROUTE:
                 assert route.count == DELIVERIES, route
