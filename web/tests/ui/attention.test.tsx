@@ -1834,7 +1834,7 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
 
   it('reads the first page again when opened by title over a part of the list an earlier visit left', async () => {
     const t = await taskWorld();
-    const all = ids(61);
+    const all = ids(60);
     putEvents(
       t.store,
       t.wg,
@@ -1851,7 +1851,7 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     paged(t, all, 50);
     const earlier = t.client.of(`GET /v1/orgs/${t.org}/attention`).length;
     mount(t, `/o/${t.org}/situation?show=answer&sort=title`);
-    await waitFor(() => expect(group()).toHaveAttribute('data-total', '61'));
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
     const asked = t.client.of(`GET /v1/orgs/${t.org}/attention`).slice(earlier);
     expect(asked.map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'))).toEqual([null, '50']);
     await waitFor(() => expect(shown()).toEqual(all.slice(0, 50)));
