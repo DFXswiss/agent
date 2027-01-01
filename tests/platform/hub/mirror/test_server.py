@@ -318,6 +318,54 @@ def test_only_the_process_that_works_writes_the_textfile_while_two_overlap(
             second.stop()
 
 
+def test_a_process_that_lost_the_duty_replaces_nothing_of_the_next_holder(
+    hub_config: HubConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The duty passes while the old holder writes, and the old holder still remembers it. The new holder begins no
+    write before that one ended, so its own file is the later one; afterwards the old holder writes nothing, since the
+    database is asked and not its memory."""
+    first, second = (Mirror(hub_config, jobs=[]) for _ in range(2))
+    names = {id(first.context): "first", id(second.context): "second"}
+    file = tmp_path / server.FILE_NAME
+    writing, go_on = threading.Event(), threading.Event()
+    key = (duty.LOCK_CLASS, duty.key_of(server.FILE_DUTY))
+
+    def write(context: Any) -> bool:
+        if names[id(context)] == "first" and not go_on.is_set():
+            writing.set()
+            assert go_on.wait(30)
+        file.write_text(names[id(context)], encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(server, "write_textfile", write)
+    kwargs = {**hub_config.database.connect_kwargs(), "autocommit": True}
+    wrote: list[bool] = []
+    try:
+        with psycopg.connect(**kwargs) as old, psycopg.connect(**kwargs) as new:
+            for mirror, session in ((first, old), (second, new)):  # both remember the duty, of their own session
+                mirror.duty.held, mirror.duty.pid = ALL, session.info.backend_pid
+            assert old.execute(duty.TRY, key).fetchone() == (True,)
+            assert not second.textfile(second.context)  # remembered, and not held at the database
+            assert not file.exists()
+            slow = threading.Thread(target=lambda: wrote.append(first.textfile(first.context)), daemon=True)
+            slow.start()
+            assert writing.wait(30)
+            old.execute(duty.UNLOCK, key)
+            assert new.execute(duty.TRY, key).fetchone() == (True,)
+            assert not second.textfile(second.context)  # the old holder has not ended its write
+            assert not file.exists()
+            go_on.set()
+            slow.join(30)
+            assert wrote == [True]
+            assert second.textfile(second.context)
+            assert not first.textfile(first.context)  # it remembers the duty still
+            assert file.read_text(encoding="utf-8") == "second"
+    finally:
+        go_on.set()
+        first.pool.close()
+        second.pool.close()
+
+
 def test_the_app_is_verified_only_after_the_others_named_the_quota(
     hub_config: HubConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

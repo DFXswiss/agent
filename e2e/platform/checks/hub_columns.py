@@ -250,6 +250,7 @@ context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uu
 credential: credentials | id:uuid owner_id:uuid kind:code version:number epoch:number header_text:json
   ct:bytes@ciphertext sig:bytes updated_at:time owner_kind:code created_at:time is_primary:flag
   address:code@ciphertext address_epoch:number address_legacy:flag record_digest:bytes ended_version:number
+  login_at:time login_kept_version:number
 credential_notice: credentials | device_id:uuid owner_id:uuid kind:code changed_at:time
 central_credential: credentials | id:uuid owner_id:uuid kind:code version:number header_text:json
   ct:bytes@ciphertext sig:bytes recipients:codes created_at:time updated_at:time removed_at:time
@@ -272,6 +273,7 @@ device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
   inbox_drained:uuids disconnected_at:time
   runner_reported:flag reported_states:json@tasks worked_at:json@tasks
+  operations_waiting:json@operations
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
   created_at:time expires_at:time org_id:uuid slot:uuid
   credential_id:uuid
@@ -516,7 +518,7 @@ task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uu
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time asked_since:time need:code
-  count_xid:number
+  count_xid:number hub_next:code stands_since:time cause_since:time standstill_since:time
 task_counter: mainagents | org_id:uuid last:number
   rank_last:number rank_offset:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
@@ -682,7 +684,8 @@ core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:t
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
   green_at:time unsure:codes green_kinds:codes
 core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:clear told:uuids state:code
-  attempts:number tried_at:time
+  attempts:number tried_at:time place:number
+core_branch_place: corepulls | repo_id:uuid name:clear org_id:uuid present:flag at:time pushed_at:time
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
   green_sha:code
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
@@ -722,6 +725,7 @@ core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clea
   merge_ready:flag release:flag read_at:time written_by:code delivery_seq:number claimed:flag changed_at:time
   review2_model:word node_id:code responsible_task:uuid changed_files:number changed_files_head:code
   open_blockers:number todos_left:number contained_open_todos:number record_agreed:number record_differed:number
+  decision_hold:json merge_hold:json shown_merge_ready:flag shown_class:code
 core_pull_build_hour: corepulls | hour:time job:code trigger:code mirror:code reason:code missing:code outcome:code
   builds:number requests:number counted:number not_modified:number
 core_pull_change: corepulls | id:uuid org_id:uuid repo_id:uuid number:number at:time kind:code from_value:clear
@@ -759,7 +763,7 @@ core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos
   complete:flag unattributed:number older_24h:number older_3d:number older_7d:number
 core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code task_id:uuid kind:code
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
-  refused:codes next_step:code silent_since:time
+  refused:codes next_step:code silent_since:time retired_at:time
 core_pull_wait: corepulls | pull_id:uuid org_id:uuid head_sha:code awaited:code since:time outdated_since:time
 core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
@@ -966,7 +970,7 @@ mailbox_write: credentials | credential_id:uuid owner_id:uuid business:flag conf
 measuring_job: measuring | id:uuid org_id:uuid run_id:uuid kind:code state:code attempts:number cores:number
   left_devices:uuids left_placements:numbers left_starts:times lost_started_at:time
   seconds:number device_id:uuid reason:code placed_at:time ended_at:time losses:number refused:uuids refused_at:time
-  claim:uuid started_at:time session_id:uuid waits_since:time
+  refused_why:code claim:uuid started_at:time session_id:uuid waits_since:time
 measuring_night: measuring | id:uuid org_id:uuid repo_id:uuid night:time waits:code reason:code closed_at:time
   left_at:time
 measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:uuid report:clear verdict:code at:time
@@ -974,7 +978,7 @@ measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
   beside_heads:codes follows_sha:code text_base:code text_sha:code open_text:clear text_again_at:time
-  stands_since:time stands_at:time stands_why:code
+  stands_since:time stands_at:time stands_why:code stands_failed:code stands_failed_at:time
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
   device_cores:number total_vms:number total_cores:number renew_hours:number given_up:clear given_up_at:time
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear

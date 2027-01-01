@@ -1580,6 +1580,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_published",
                         "no_task",
                         "no_device",
+                        "no_order",
                         "not_started",
                         "not_placed",
                         "vm_silent",
@@ -3839,7 +3840,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "step": [
                 {
                     "type": "string",
-                    "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task", "limit", "unheard"],
+                    "enum": [
+                        "notice",
+                        "start",
+                        "gave_up",
+                        "delivered",
+                        "waits",
+                        "no_task",
+                        "limit",
+                        "unheard",
+                        "retired",
+                    ],
                 }
             ],
             "next_step": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
@@ -5614,6 +5625,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "light_late",
                         "session_asked",
                         "review_waits_device",
+                        "review_refused",
                         "parked",
                         "turn_hung",
                         "session_busy",
@@ -5794,6 +5806,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "shifted": [{"type": "integer", "minimum": 0}],
         },
         "required": ["cause"],
+    },
+    "task.standstill": {
+        "properties": {
+            "reason": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
+            "named": [{"type": "boolean"}],
+            "open": [{"type": "string", "enum": ["pull", "todo", "merge", "prompt"]}],
+            "stood_s": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "named", "open", "stood_s"],
     },
     "task.supervision": {
         "properties": {

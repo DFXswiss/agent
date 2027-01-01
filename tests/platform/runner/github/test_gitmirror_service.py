@@ -272,6 +272,12 @@ def test_the_checkout_follows_a_forced_update_and_a_deleted_branch(
             assert found is not None
             found.refs["refs/heads/main"] = feature  # not a descendant of `left`
             del found.refs["refs/heads/topic"]
+        # before the mirror follows: it still holds the old refs, and the checkout is GitHub's all the same
+        stale = bench.refs(REPO)
+        assert (stale["refs/heads/main"], stale["refs/heads/topic"]) == (left, topic)
+        assert await checkout(r, sid, github, feature, "main") == ("mirror", None)
+        early = await r.run(sid, "github.checkout", {"repo": REPO, "ref": "topic"})
+        assert (early.state, early.error_code) == ("failed", "not_found")
         changed(github, bench)
         refs = bench.refs(REPO)
         assert (refs["refs/heads/main"], "refs/heads/topic" in refs) == (feature, False)

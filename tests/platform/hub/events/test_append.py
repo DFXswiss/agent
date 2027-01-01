@@ -353,13 +353,10 @@ def test_task_prompt_times_take_only_prompts_of_the_task_workgroup(scene: Scene)
     def reads() -> tuple[object, ...]:
         now = scene.world.hub.clock()
         with scene.world.hub.pool.connection() as connection, connection.transaction():
-            inputs = connection.execute(
-                attention_store._INPUTS.format(person=attention_store.person_input("t.id")),
-                {"task": task, "now": now},
-            ).fetchone()
+            inputs = connection.execute(*attention_store._inputs_query([uuid.UUID(task)], now)).fetchone()
             assert inputs is not None
             return (
-                inputs[11] is not None,
+                inputs[12] is not None,  # after the task's ID
                 completion._reported(connection, uuid.UUID(task)) is not None,
                 uuid.UUID(task) in completion.pending_reports(connection),
                 len(waiting_rule(connection, [prompt["header"]["id"]], now)),

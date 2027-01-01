@@ -26,7 +26,7 @@ decided the access on this device. The hub decides it now and sends the result a
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 CONTINUATIONS_API = 6
@@ -53,6 +53,9 @@ class Continuations:
     """How long one continuation on an access is waited for before the next one on the same access starts."""
     refused: float
     """How long a refusal on an access holds the continuations of the other sessions on it."""
+    within: Mapping[str, float] = field(default_factory=dict)
+    """The error class -> how many seconds after the first of its refusals the platform goes on; the largest one bounds
+    the refusals of all classes together. Empty from a hub that bounds them by their number alone."""
 
 
 def _seconds(value: object) -> float:
@@ -72,9 +75,10 @@ def continuations(desired: Mapping[str, Any] | None) -> Continuations | None:
         attempts = {str(name): int(_seconds(count)) for name, count in found["attempts"].items()}
         worked = _seconds(found["worked_s"])
         answer, refused = _seconds(found["pace"]["answer_s"]), _seconds(found["pace"]["refused_s"])
+        within = {str(name): _seconds(bound) for name, bound in found.get("within_s", {}).items()}
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
-    return Continuations(waits, attempts, worked, answer, refused) if waits else None
+    return Continuations(waits, attempts, worked, answer, refused, within) if waits else None
 
 
 CHILD_LOGIN_WAITS = 9

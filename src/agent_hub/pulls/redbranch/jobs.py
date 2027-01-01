@@ -96,7 +96,7 @@ class Passes:
             frames.send(sorted(changed, key=str))
             redrepair.announce()
         if sweep or changed:
-            notices.deliver(context.pool, context.clock())
+            notices.deliver(context.pool, context.clock(), since=now)
         return len(found)
 
     def _report(self, announced: set[UUID], now: datetime) -> None:

@@ -1,0 +1,7 @@
+{
+  "summary": "The descriptions of a test run's result files name their bounds and the one of the repeated checks names only light checks, merged in #4599 without a change file.",
+  "parts": [],
+  "covers": [
+    "aff49d7755b3034ebe8974411a0ba7fc498a06db"
+  ]
+}

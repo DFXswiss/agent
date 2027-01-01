@@ -938,7 +938,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
         "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
-        # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once
+        # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once, and
+        # before that retired at most once (20270101090000_core_pull_order_retired)
         "core_pull_order": (Kept(ORG, ("id",)),),
         # the intents of the shadow of the hub's pull request orchestration (ADR-1661, 20261218175158_pr_flow_intent):
         # the writer only inserts; a change of the owner is kept
@@ -974,6 +975,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # whether a branch is in the repository (HOT-33, 20270101060000_core_branch_place): a push to a branch that is
+        # there moves only the times
+        "core_branch_place": (Kept(ORG, ("repo_id", "name"), bumped=("at", "pushed_at")),),
         # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
@@ -997,12 +1001,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
         # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
-        # 20261222190503_core_pull_responsible_task): a change of them alone keeps no version
+        # 20261222190503_core_pull_responsible_task), the last four from the row and the stored merge decision
+        # (20261231145500_core_pull_merge_state): a change of them alone keeps no version
         "core_pull": (
             Kept(
                 ORG,
                 ("id",),
-                bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+                bumped=(
+                    *("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+                    *("decision_hold", "merge_hold", "shown_merge_ready", "shown_class"),
+                ),
             ),
         ),
         # the covered repositories and their pull requests (ADR-4518, 20261230120622_covered_pulls): a read, its lane

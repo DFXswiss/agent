@@ -100,7 +100,7 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
     follows the merge of each (`mergereleases.store`); one that is no longer open is not worked out. `records` is the
     switch `records_decide` (`review_source.params`). The caller holds the lock of their organizations and gives one
     snapshot (`_written`)."""
-    facts = shown.facts(connection, pulls, records=records, now=now)
+    facts = shown.facts(connection, pulls, records=records)
     found = nextstep.read(connection, facts, now)
     steps = {
         ident: shown.Step(
@@ -109,7 +109,7 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
                 ready=item.ready,
                 release=item.release,
                 task=item.task is not None,
-                held=item.hold is not None,
+                held=None if item.hold is None else item.hold["found"]["code"],
             ),
             work=found[ident].work,
             outside=found[ident].outside,

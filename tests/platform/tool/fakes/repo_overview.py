@@ -90,13 +90,13 @@ class Repos:
     """The merge rules as `GET /v1/orgs/{org}/merge-rules` answers them."""
     refused: list[str] = field(default_factory=list)
     """The pointer of every merge rule refused with `400`, in order: the tool prints the refusal without it."""
-    owners: list[Json] = field(default_factory=list)
-    """The stored rows of the merge owners, each `{person_id, merges, counts, set_by, set_at}`; the answer of
+    owners: dict[str, list[Json]] = field(default_factory=dict)
+    """org -> the stored rows of its merge owners, each `{person_id, merges, counts, set_by, set_at}`; the answer of
     `GET /v1/orgs/{org}/merge-owners` orders them and asks `counts` anew (`_install_merge_owners`)."""
     saves: list[str] = field(default_factory=list)
     """The person of every save that changed a row, in order: each later save has a later `set_at`."""
-    admins: list[str] = field(default_factory=list)
-    """The persons the fake takes as admins of the organization for a merge owner."""
+    admins: dict[str, list[str]] = field(default_factory=dict)
+    """org -> the persons the fake takes as its admins for a merge owner."""
     repair_owners: list[Json] = field(default_factory=list)
     """Each answer of `PUT /v1/orgs/{org}/repair-owner`, in order."""
     releasable: dict[str, str | None] = field(default_factory=dict)
@@ -258,35 +258,36 @@ def _install_release_branches(hub: HubFake, role: Callable[[Request, str], str |
 
 def _install_merge_owners(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
     """The routes of the merge owners (module docstring), answered as the hub's statement `owners._LIST` and its save
-    `owners.put` answer them: the current persons first, then the newest save, then the person's ID; a row counts while
-    it is current and its person an admin (`repos(hub).admins`), asked at every answer, not at the save; a new row past
-    `OWNERS_MAX` is `400 params_invalid` at the empty pointer."""
+    `owners.put` answer them, each organization with its own rows, admins and bound: the current persons first, then the
+    newest save, then the person's ID; a row counts while it is current and its person an admin (`repos(hub).admins`),
+    asked at every answer, not at the save; a new row past `OWNERS_MAX` is `400 params_invalid` at the empty pointer."""
 
-    def answer() -> Json:
-        rows = repos(hub).owners
+    def answer(org: str) -> Json:
+        rows = repos(hub).owners.get(org, [])
         if not (isinstance(rows, list) and all(isinstance(item, dict) for item in rows)):
             return {"owners": rows, "total": len(rows)}  # an answer outside the contract, as a test stores it
         ordered = sorted(rows, key=lambda item: str(item["person_id"]))
         ordered = sorted(ordered, key=lambda item: str(item["set_at"]), reverse=True)
         ordered = sorted(ordered, key=lambda item: not item["merges"])
-        admins = repos(hub).admins
+        admins = repos(hub).admins.get(org, [])
         shown = [{**item, "counts": bool(item["merges"]) and item["person_id"] in admins} for item in ordered]
         return {"owners": shown[:OWNERS_MAX], "total": len(rows)}
 
     def owners(request: Request, body: Any, org: str) -> tuple[int, Any]:
-        return (404, {"error": "not_found"}) if role(request, org) is None else (200, answer())
+        return (404, {"error": "not_found"}) if role(request, org) is None else (200, answer(org))
 
     def put(request: Request, body: Any, org: str) -> tuple[int, Any]:
         if role(request, org) != "admin":
             return 403, {"error": "forbidden"}
         person, merges = body["person_id"], body["merges"]
-        if merges and person not in repos(hub).admins:
+        if merges and person not in repos(hub).admins.get(org, []):
             return 400, {"error": "params_invalid", "detail": {"pointers": ["/person_id"]}}
-        stored = next((item for item in repos(hub).owners if item["person_id"] == person), None)
-        if stored is None and merges and len(repos(hub).owners) >= OWNERS_MAX:
+        rows = repos(hub).owners.get(org, [])
+        stored = next((item for item in rows if item["person_id"] == person), None)
+        if stored is None and merges and len(rows) >= OWNERS_MAX:
             return 400, {"error": "params_invalid", "detail": {"pointers": [""]}}
         if (stored is None and merges) or (stored is not None and stored["merges"] != merges):
-            others = [item for item in repos(hub).owners if item is not stored]
+            others = [item for item in rows if item is not stored]
             saved = {
                 "person_id": person,
                 "merges": merges,
@@ -295,8 +296,8 @@ def _install_merge_owners(hub: HubFake, role: Callable[[Request, str], str | Non
                 "set_at": f"2026-12-28T12:{len(repos(hub).saves) // 60:02d}:{len(repos(hub).saves) % 60:02d}.000Z",
             }
             repos(hub).saves.append(person)
-            repos(hub).owners = [*others, saved]
-        return 200, answer()
+            repos(hub).owners[org] = [*others, saved]
+        return 200, answer(org)
 
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/merge-owners", owners)
     hub.add_route("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/merge-owners", put)
