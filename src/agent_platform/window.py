@@ -895,6 +895,8 @@ PULL_LACKS = {
     "pull_late_carry_pending": "the hub is late with the review of its pull request: earlier reviews are not judged",
     "pull_late_light_missing": "the hub is late with the light checks of its pull request",
     "pull_late_review2_unread": "the hub is late with the evaluation of Review 2 of its pull request",
+    "pull_many_rounds": "its pull request had many rounds of defects and repairs and does not converge",
+    "pull_job_again": "the same job of its pull request came again and again without a result",
     "pull_draft": "its pull request is still a draft",
     "pull_conflict": "its pull request has a merge conflict",
     "pull_checks_red": "checks of its pull request failed",

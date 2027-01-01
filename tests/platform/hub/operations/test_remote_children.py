@@ -36,7 +36,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.operations import placement, remote
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL, DEVICE_WAITING_REFUSAL, TASK_LIVE_REFUSAL
-from agent_hub.outbox import parts
+from agent_hub.outbox import parts, process
 from agent_hub.scheduler import delivery, diskroom, jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
@@ -1243,6 +1243,64 @@ def test_the_answers_of_instructions_share_a_part_with_events(ops: Ops, monkeypa
     assert ops.desk.rows("SELECT accepted_at IS NOT NULL FROM hub.child_prompt WHERE operation_id = %s", request) == [
         (True,)
     ]
+
+
+@pytest.mark.parametrize("kind", ["subagent.instruct", "subagent.stop"])
+def test_a_routed_instruction_shares_a_part_with_events(
+    ops: Ops, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The step `routed` takes the child's task and session behind the audit lock of the part and has the effects it has
+    alone: an instruction is recorded and announced to the child's device, a stop ends the child."""
+    counts = parts.Pushes()
+    monkeypatch.setattr(parts, "PUSHES", counts)
+    _task, parent, _request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    operation = ops.decide(parent, kind)[0]
+    session = ops.outbox.session()[1]
+    first = ops.outbox.position() + 1
+    body = {"operation_id": operation, "session_id": child, "step": "routed", "at": ops.outbox.now(-0.01)}
+    before = counts.snapshot()[0]
+    published.clear()
+    items = [
+        ops.outbox.output(first, session),
+        item(first + 1, "child_prompt", body),
+        ops.outbox.output(first + 2, session),
+    ]
+    assert ops.outbox.statuses(*items) == [(first + at, "ok", None) for at in range(3)]
+    after = counts.snapshot()[0]
+    assert {number: after[number] - before[number] for number in after if after[number] > before[number]} == {1: 1}
+    [(accepted,)] = ops.desk.rows(
+        "SELECT accepted_at IS NOT NULL FROM hub.child_prompt WHERE operation_id = %s", operation
+    )
+    stopped = kind == "subagent.stop"
+    assert (accepted, ops.desk.session(child)["state"] == "stopping") == (stopped, stopped)
+    assert (other.id in reconciled(published)) is not stopped
+    assert hints(published, other, "session.control") == (
+        [{"type": "session.control", "session_id": child, "action": "stop"}] if stopped else []
+    )
+
+
+def test_the_instructions_of_a_part_with_events_count_as_its_reports(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`REPORTS_MOST` bounds them together with the other reports: the audit row over it begins the next part."""
+    counts = parts.Pushes()
+    monkeypatch.setattr(parts, "PUSHES", counts)
+    _task, _parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    session = ops.outbox.session(other)[1]
+    body = {"operation_id": request, "session_id": child, "step": "accepted", "at": ops.outbox.now(-0.01)}
+    most = process.REPORTS_MOST
+    full = [ops.outbox.output(1, session, other), *(item(seq, "child_prompt", body) for seq in range(2, most + 2))]
+    assert ops.outbox.ok(*full, device=other)["acked_through"] == most + 1
+    assert {number: count for number, count in counts.snapshot()[0].items() if count} == {1: 1}
+    over = [
+        ops.outbox.output(most + 2, session, other),
+        *(item(seq, "child_prompt", body) for seq in range(most + 3, 2 * most + 3)),
+        ops.outbox.audit(
+            2 * most + 3, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device"
+        ),
+    ]
+    assert ops.outbox.ok(*over, device=other)["acked_through"] == 2 * most + 3
+    assert {number: count for number, count in counts.snapshot()[0].items() if count} == {1: 1, 2: 1}
 
 
 def test_an_answer_beside_an_event_waits_for_the_audit_lock_without_the_instructions_row(ops: Ops) -> None:

@@ -202,6 +202,14 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
     `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`;
     value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`, for `stuck` also `,granted_s=<s>` - the seconds since the queue last granted a request its VM, `none` before the first, a fact the runner release's preflight judges (ADR-953);
     the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9)
+  - Also the stopped VMs a cause keeps from the switch to the newest golden (`stopped_vms`, `doctor/storage.py`; §3.6): ok `none`, ok `held` while no cause is older than the hub's `decisions.vm_held_warn_s`, warn `held_too_long` otherwise.
+    Its value names the VMs, their bytes, the hub's figure, per cause the VMs and the oldest `since`, and the goldens only these VMs keep with their bytes.
+    It warns `after_unknown` while VMs are held and the hub sent no figure, because the device has none of its own (rule E-76), and `unknown` while the store cannot be read.
+    It deletes nothing: a VM with unsaved work (`workspace_incomplete`) stays until the work is pushed or its session ends.
+  - Also the room of the device's disk (`disk_room`): ok `room` while the measured free space less the reserve takes the larger of one more VM start and the build of a golden, warn `low` when it does not, warn `unreadable` when the volume cannot be measured; value `free_mib=<n>,room_mib=<n>,needed_mib=<n>,build_mib=<n>`.
+    The need above `room_mib` is the one that is not met.
+    `needed_mib` is the figure of the last check before a start (`vm/diskfit.py`, §3.4), which also refuses the VM that replaces one of an older golden.
+    `build_mib` is the whole disk `agent-runner image build` gives its VM (`vm/golden.py`, `BUILD_DISK_GIB`): the row of one core of the size table, so the check has no figure of its own.
 - Command: `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION`
   - Purpose: §3.1
 - Command: `agent-runner pool status`
@@ -1435,6 +1443,9 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   start or resume, §3.3) goes on with the next candidate or a fresh VM; the sessions continue from their checkpoints
   (§6.6).
   A VM made for one task (§3.10) is only deleted.
+  The health probe reads running VMs only, so task `vm-pool` looks for the `stopped` ones after every refill (`missing_pass`, ADR-093 addendum PR-4761).
+  It compares them with one `limactl list` per pass (none without a stopped workgroup VM), looks a missing one up again by its name under a claim that waits for nobody, and then treats it the same way.
+  A listing deletes nothing when it failed (`vm.listing_failed`) or names no instance of any VM or golden the store knows (`vm.listing_implausible`).
 - Replace by hand (HOT-38): `agent-runner vm replace VM_ID` (§1.2) – the steps of §3.6 also for a VM on the newest
   golden; no `upgrade` status is reported for it.
   The VM is closed for new sessions while the request waits.
@@ -1469,8 +1480,9 @@ child on the VM that has not ended: it has its own workspace and no checkpoint; 
 `subagent.stop`, its parent's end, the task's close or the runtime setting - and since ADR-075 addendum 9 no new
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
 VM drains.
-A *resting* child - `suspended`, its parent `suspended`, ending or ended, or `idle` on this VM - holds only
-until the switch ends it, see below; ADR-093 addendum PR-540), `checkpoint_due`, `checkpoint_missing`,
+A *resting* child - `suspended`, its parent `suspended`, ending or ended, or `idle` on this VM, or without a row on
+this device and resting by the hub's word - holds only
+until the switch ends it, see below; ADR-093 addenda PR-540 and PR-4761), `checkpoint_due`, `checkpoint_missing`,
 `workspace_incomplete` (`git_unsaved`: work git does not hold - changed, deleted, outside or unread entries -, which
 ends when a later checkpoint is complete (the session commits and pushes) or the session ends; or a workspace that
 could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
@@ -1502,6 +1514,17 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    error that is still due, `runner.turn_retry`), or an ancestor above its parent does not rest the same way (every
    ancestor must be known, not kept for these reasons and `suspended`, ending or ended: a working grandparent may
    instruct the parent, which may instruct the child).
+   A parent or an ancestor without a row on this device runs on another device, or its row is gone.
+   Whether it rests is the hub's decision (ADR-093 addendum PR-4761): the device state names the child with `parent_rests` (`03-api.md` §6.1).
+   The hub names a `suspended` child while its parent and every ancestor are `suspended`, ending, ended or unknown to the hub, and none of these reasons keeps a `suspended` one:
+   - a prompt waits for it, or an instruction routed to it is open;
+   - its turn is continued later: after a model error (`retry_wait_until`), after a credit or model pause that cut it, or after its device failed;
+   - an instruction it gave (`subagent.instruct`) is `accepted` or `executing`.
+
+   The hub does not name a child to which an open instruction is routed, nor one whose own turn is continued later for the same reasons.
+   The device likewise keeps a child with an open prompt or a continuation of its own, whatever its parent does.
+   The device still keeps a named child while an instruction is listed for it or being handed over, and for every reason above that it sees itself.
+   Without the field - an older hub, no device state yet - such a child holds the VM as before.
    A resting child does not keep the VM
    through steps 1 to 3.
    As the last step, once the VM is stopped and nothing else keeps it, the switch ends the
@@ -1520,6 +1543,9 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    **Bound:** the subagent holds of a resting task end in the pass (≤ 60 s)
    after its sessions rest, nested children included: a child rests the hub's decision `idle.session_s` (ADR-820) after its
    last turn and its parent the same time after its own (or at once when the parent is idle on this VM).
+   For a parent on another device the bound is the next device state after the hub's decision (≤ 30 s, §2.1) plus one pass (≤ 60 s).
+   The release reads the newest device state again, so a parent that resumed or an instruction listed since then keeps the child.
+   An instruction that arrives after the child's end is refused `not_found`, never lost silently.
    The VM then
    moves in that pass unless one of the other holds and steps of this section keeps it (checkpoints, `capacity`,
    `switch_failed`, with their own bounds and backoff); when making the new VM fails after the end, the children
@@ -5741,7 +5767,7 @@ Pipeline for every `request_operation`:
    go to the identity's fork (found by its parent, also under another name, or created at execution when the
    repository allows forks; the result names it as `fork`), `github.create_pull_request` comes from that fork, and
    without a usable fork the pre-check fails `repo_read_only` at once with the account, its rights and the next step.
-   Before it looks for a fork, the pre-check takes another identity of the task that writes the repository itself (`github.branch_home`, HOT-33 addendum of 2026-12-31), except for a branch the task already has in its fork.
+   Before it looks for a fork, the pre-check asks the hub which company account writes the repository itself and acts with that one (`github.branch_home`, `GET /v1/device/core-writer/{owner}/{name}`, HOT-33 addendum of 2026-12-31); the hub names none for a branch that stays in a fork.
    The hold is for what a person can change and the runner then sees by itself (a connection, an installation, an
    approval, an authorisation); a missing right to push is not such a state.
    While the task owner's credential is
@@ -6927,6 +6953,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   start on it is a child like any other there.
   It ends with its parent: the hub lists it `stopping` when the parent
   ends.
+  It also ends before its outdated VM moves, once the hub lists it with `parent_rests` (§3.6 step 0).
   All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.

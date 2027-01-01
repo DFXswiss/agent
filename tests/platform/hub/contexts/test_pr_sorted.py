@@ -183,8 +183,8 @@ def test_what_the_parameters_refuse(checkpoints: Checkpoints) -> None:
         assert error(found) == refused, (name, value[:60])
     owed = {"state": "obligation"}
     for query in ({}, owed, {"state": "open", "task": plain}, {"task": plain}, {**owed, "task": plain}):
-        # the open obligations and the unknown links take the orders by time only
-        sort = "need" if query == owed else "newest"
+        # the open obligations, the unknown links and every link of a task take the orders by time only
+        sort = "need" if query in (owed, {"task": plain}) else "newest"
         for name, value in (("sort", sort), ("kept", "clean"), ("auto", "waiting"), ("people", "10")):
             found = reader.get(path(checkpoints), params={**query, name: value}, extensions=NOT_CONTRACT)
             refused = (400, {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}})

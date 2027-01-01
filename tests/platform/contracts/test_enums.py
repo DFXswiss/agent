@@ -467,6 +467,7 @@ SPEC_ATTENTION = {
         # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
         " pull_late_silent pull_late_change_unread pull_late_merge_unknown pull_late_carry_pending"
         " pull_late_light_missing pull_late_review2_unread"
+        " pull_many_rounds pull_job_again"  # ADR-4718
         " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing"
         " pull_checks_missing pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
     ),
@@ -746,6 +747,8 @@ for the central builds' head read (ADR-1778 section 9)."""
 ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 """A member creates, re-staffs or retires a deploy target, the hub stores an entry of its sealed mailbox, and refuses a
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
+ADR4679_AUDIT = "branch.red"
+"""The hub opened, changed or closed the red phase of a listed branch (ADR-4679, contracts/changes/ADR-4679.md)."""
 ADR1914_AUDIT = "github.quota_wait"
 """Something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (ADR-1914,
 contracts/changes/ADR-1914.md)."""

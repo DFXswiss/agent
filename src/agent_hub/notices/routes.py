@@ -24,6 +24,7 @@ from pydantic import Field
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.errors import busy
 from agent_hub.features import COORDINATOR_CHECK_TRIAGE, FINDING_CLASSES, RECORDS_DECIDE, WORK_THROUGH, Switches
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
@@ -118,9 +119,12 @@ async def post_notice(context: Context, principal: ActiveDevice, id: str, body: 
     """The device's outcome of the notice `id` of the kind `body.kind` (module docstring)."""
     device, key, now = device_id(principal), path_id(id), context.clock()
     covers = [UUID(item) for item in body.covers]
-    return await _in_transaction(
+    answer = await _in_transaction(
         context,
         lambda connection: OUTCOMES_OF[body.kind](
             connection, device, key, body.outcome, session=UUID(body.session_id), covers=covers, now=now
         ),
     )
+    if answer.get("state") == coordinator.AGAIN:
+        raise busy()  # after the commit: what could be kept of the report stays kept
+    return answer

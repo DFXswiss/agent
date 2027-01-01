@@ -105,6 +105,8 @@ BY_RECORD = {
     "done/pull_late_carry_pending": "pull",
     "done/pull_late_light_missing": "pull",
     "done/pull_late_review2_unread": "pull",
+    "done/pull_many_rounds": "pull",
+    "done/pull_job_again": "pull",
     "done/pull_draft": "pull",
     "done/pull_conflict": "pull",
     "done/pull_checks_red": "pull",

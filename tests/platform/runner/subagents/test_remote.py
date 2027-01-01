@@ -446,6 +446,52 @@ def test_a_stop_of_a_remote_child_goes_through_the_hub(rig: Rig) -> None:
     run(rig, body)
 
 
+@pytest.mark.parametrize("asked", [False, True])
+def test_the_end_of_a_resting_remote_child_is_told_without_waking_its_parent(rig: Rig, asked: bool) -> None:
+    """ADR-093 addendum PR-4761: the child's device ended the `suspended` child for a VM move. The parent gets a ping of
+    its own for that end, which never wakes it, and reads the last result; an end its own `subagent.stop` asked for is
+    told as before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "suspended")])
+        await found.controller.remote.reconcile(desired.desired)
+        task = None
+        if asked:
+            op_id, task = await _instruct(found, parent, child, "subagent.stop")
+
+            async def stop_routed() -> bool:
+                return any(item["operation_id"] == op_id for item in await routed(found))
+
+            await until(stop_routed, "the routed stop")
+        for step in ("stopping", "stopped"):
+            state(found, remote_children=[listed(child, parent, step)])
+            await found.controller.remote.reconcile(desired.desired)
+        if task is not None:
+            await task
+        await settle_remote(found)
+
+        turn, end = found.pinged
+        assert (turn.ping_id, turn.wake) == (turns.ping_id(child, request), True)
+        if asked:
+            assert (end.ping_id, end.wake) == (turns.ping_id(child, request), True)
+        else:
+            assert (end.ping_id, end.wake) == (turns.released_ping_id(child, request), False)
+        answer = await found.read(parent, {"session_id": child})
+        assert (answer["result"]["state"], answer["result"]["final_text"]) == ("stopped", "The change looks good.")
+
+    run(rig, body)
+
+
 def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -504,8 +550,12 @@ def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig)
         await sql(env, "UPDATE runner.remote_child SET state = 'failed'")
         failed = await view()
         assert (failed["state"], "final_text" in failed) == ("failed", False)
-        # the turn's ping, then the end's, once, with the ID of the newest instruction (as a local child's end)
-        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)] * 2
+        # the turn's ping, then the end's, once: the child was `suspended` and its parent did not ask for the end, so
+        # that has an ID of its own (ADR-093 addendum PR-4761) - the turn's, repeated, would not tell the parent of it
+        assert [p.ping_id for p in found.pinged] == [
+            turns.ping_id(child, request),
+            turns.released_ping_id(child, request),
+        ]
         await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
         assert len(found.pinged) == 2
 
