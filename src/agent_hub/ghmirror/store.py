@@ -390,9 +390,11 @@ def note_reason(
 
 @dataclass
 class Applied:
-    """What `apply` did: the tables in which it opened a tie's reason (counted `tie` by table)."""
+    """What `apply` did: the tables in which it opened a tie's reason (counted `tie` by table), and the pull requests it
+    wrote a first row of (GitHub's ID of the repository and the number), whose author the hub knows from now on."""
 
     ties: list[str] = field(default_factory=list)
+    pulls: list[tuple[int, int]] = field(default_factory=list)
 
 
 def _row(connection: Any, statement: str, key: int, owner: str) -> Found | None:
@@ -617,6 +619,8 @@ def _pull(step: _Step, pull: PullFact) -> None:
                 step.delivery.received_at,
             ),
         )
+    if decision == INSERT:
+        step.applied.pulls.append((pull.repository_id, pull.number))
     step.settle(subject, decision)
 
 

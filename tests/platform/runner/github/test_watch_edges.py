@@ -79,9 +79,10 @@ def sealed_notice(link: watch.Link, *, conflict: str = KEY, text: str = "Fix it.
 def test_a_notice_waits_while_the_session_cannot_take_it(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A session that is starting, whose deliverer lock is taken, whose guest refuses or without a running VM: a
-    notice waits for a later round; a relayed notice for another session, task, state or conflict is never handed over,
-    nor one that does not open or names another conflict inside."""
+    """A session that is starting, whose refused turn the platform still continues, whose deliverer lock is taken,
+    whose guest refuses or without a running VM: a notice waits for a later round; a relayed notice for another
+    session, task, state or conflict is never handed over, nor one that does not open or names another conflict
+    inside."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -96,6 +97,15 @@ def test_a_notice_waits_while_the_session_cannot_take_it(
         await state(r, sid, "requested")
         assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False  # not up yet
         await state(r, sid, "idle")
+        async with r.ok.env.pool.connection() as conn:  # the platform still continues its refused turn (`model.retry`)
+            await conn.execute(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+                " VALUES (%s, 'rate_limit', now(), now())",
+                (sid,),
+            )
+        assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.turn_retry")
         lock = deliverer.lock(sid)
         await lock.acquire()
         assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False  # the deliverer hands over now

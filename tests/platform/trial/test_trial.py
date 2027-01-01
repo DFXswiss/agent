@@ -228,6 +228,35 @@ def test_a_refused_merge_is_doubled_only_when_it_is_asked_again_or_was_done() ->
     assert len(figures.doubled(github)) == 2
 
 
+def test_the_base_is_merged_into_exactly_the_expected_head_and_never_over_a_conflict() -> None:
+    """`PUT /pulls/{n}/update-branch` (ADR-1660 section 4), as the hub's executor calls it."""
+    _clock, github, repo = _world()
+    head = _branch(repo, "one", {"a.py": "1\n"})
+    pull = github.open_pull(repo, "one", "One", "", "dev-one")
+    told: list[tuple[int, str]] = []
+    github.on_change = lambda _repo, number, reason: told.append((number, reason))
+    path = f"/repos/{REPO}/pulls/{pull.number}/update-branch"
+    answer = _ask(github, "PUT", path, json={"expected_head_sha": head})
+    assert (answer.status_code, answer.json()["message"]) == (422, "There are no new commits on the base branch.")
+    tip = repo.push(DEFAULT, {"b.py": "1\n"}, "Base.", "dev-two")
+    answer = _ask(github, "PUT", path, json={"expected_head_sha": "f" * 40})
+    assert (answer.status_code, answer.json()["message"]) == (422, "expected head sha didn't match current head ref.")
+    assert (repo.head_of(pull), told) == (head, [])
+    assert _ask(github, "PUT", path, json={"expected_head_sha": head}).status_code == 202
+    merged = repo.head_of(pull)
+    assert repo.commits[merged].parents == (head, tip)
+    assert [file["filename"] for file in repo.files_of(pull)] == ["a.py"]
+    assert told == [(pull.number, "pull_request")]
+    repo.push(DEFAULT, {"a.py": "2\n"}, "The same file.", "dev-two")
+    assert _ask(github, "PUT", path, json={"expected_head_sha": merged}).status_code == 422
+    assert repo.head_of(pull) == merged
+    github.close(repo, pull)
+    assert _ask(github, "PUT", path, json={"expected_head_sha": merged}).status_code == 422
+    assert [write.kind for write in github.writes if write.effect] == ["base"]
+    assert figures.doubled(github) == []
+    assert _ask(github, "PUT", f"/repos/{REPO}/pulls/9/update-branch", json={}).status_code == 404
+
+
 def test_a_moved_base_leaves_the_base_sha_of_an_open_pull_request() -> None:
     """As at GitHub: a hub that takes `base.sha` for the tip of the base must fail in a trial."""
     _clock, github, repo = _world()

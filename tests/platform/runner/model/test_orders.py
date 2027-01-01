@@ -27,6 +27,7 @@ from agent_runner.model import (
     orders,
     pauses,
     provision,
+    retry,
     revocation,
 )
 from agent_runner.model.operator import Entry, Use
@@ -160,6 +161,14 @@ def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
     assert (orders.parse(on_entry("a")).label, orders.parse(on_entry("a")).entry) == ("operator", ENTRY_A)
     assert (orders.parse(on_file("a")).label, orders.parse(on_file("a")).entry) == ("operator", "a")
     assert (nothing.label, nothing.entry, orders.parse(order()).entry) == (None, None, None)
+    # a subagent that waits without an access: since when, and whether one exists at all (ADR-4686)
+    wait = {"wait": waiting(AT)}
+    begun = {"trigger": "timer", "reason": "model_access_unavailable", "since": time_text(T0)}
+    missing = orders.parse({**order(7, None, None), **wait, "cause": begun})
+    assert (missing.since, missing.unserved, missing.missing) == (T0, True, True)
+    used_up = orders.parse({**order(8, None, None, reason="model_quota_exhausted"), **wait})
+    assert (used_up.since, used_up.unserved, used_up.missing) == (None, True, False)
+    assert [(item.unserved, item.missing) for item in (nothing, held)] == [(False, False)] * 2
     # what the session ran on before the order, why it leaves it and until when that is used up (ADR-818 section 6)
     first = orders.parse(order())
     assert (first.former, first.why, first.former_until) == (None, None, None)
@@ -186,6 +195,8 @@ def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
         {**order(), "cause": None},
         {**order(), "cause": {"trigger": "start", "reason": 5}},
         {**order(), "cause": {"trigger": "start", "reason": "No Reason"}},
+        {**order(), "cause": {**begun, "since": "soon"}},
+        {**order(), "cause": {**begun, "since": 5}},
         {**order(), "wait": {"until": "soon", "dfx_choice": False}},
         {**order(), "wait": {"until": time_text(AT)}},
         {**order(), "wait": []},
@@ -2228,6 +2239,134 @@ def test_the_gateway_of_a_subagent_follows_its_order_without_a_pause(store_dsn: 
         assert f"{cause} paused=true" not in found.log()
         assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(moved)
         assert await found.pause_row(moved) is None
+
+    case(store_dsn, tmp_path, body)
+
+
+async def refused_turn(found: FKit, sid: str) -> None:
+    """The session is idle after a turn its provider refused, and the platform's continuation of it is due."""
+    at = datetime.fromtimestamp(found.kit.session_env.wall(), UTC)
+    async with found.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at)"
+            " VALUES (%s, 'overloaded', %s, 0, %s)",
+            (sid, at, at),
+        )
+    await found.state(sid, "idle")
+
+
+async def deleted(found: FKit) -> None:
+    """The owner deletes the own subscription: this device's cache drops it."""
+    del found.env.hub.records[(ALICE, "claude_subscription")]
+    assert await cache.fetch(found.context, ALICE, "claude_subscription") is None
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_subagent_on_a_refused_turn_outlives_its_deleted_credential(
+    store_dsn: str, tmp_path: Path, restarted: bool
+) -> None:
+    """ADR-4686: the deleted token leaves the gateway at once, but the subagent is neither ended nor continued on the
+    empty gateway. The access of a later order is delivered in place, then its turn goes on."""
+
+    async def body(found: FKit) -> None:
+        parent = await started(found, 1, on_entry("a"))
+        sid = await started(found, 2, order(1), depth=1, parent_session_id=parent)
+        await refused_turn(found, sid)
+
+        def ordered_now(given: dict[str, Any]) -> None:
+            found.set_desired(obeying(listed(2, given, depth=1, parent_session_id=parent)))
+
+        def holds() -> list[str]:
+            return [secret(credential) for session, credential in found.credentials() if session == sid]
+
+        await deleted(found)
+        await renew(found, sid)
+        assert holds() == [TOKEN, "withdrawn"]
+        assert (await found.stored(sid)).state == "idle"
+        assert await held_holder(found, sid) == access.HELD_NONE
+        cause = f"access_withdrawn session_id={sid} access=subscription cause={gateways.DELETED}"
+        assert f"{cause} waits=true" in found.log()
+        if restarted:
+            restart(found)
+            kept = access.provisions(found.context)
+            kept.withdrawn.clear()
+            kept.resting.clear()
+        # the hub knows of no other access: its order waits
+        ordered_now(
+            {**order(2, None, None, reason="model_access_unavailable"), "wait": waiting(found.kit.session_env.wall())}
+        )
+        for _ in range(2):
+            await renew(found, sid)
+            await retry.run_once(found.deliverer)
+        assert (holds(), found.guest.texts()) == ([TOKEN, "withdrawn"], [])
+        # the login is stored again, and the hub orders it
+        store_record(found.env, "claude_subscription", {"token": token(9), "email": None, "kind": "setup_token"})
+        await cache.refresh_owner(found.context, ALICE)
+        ordered_now(order(3))
+        await renew(found, sid)
+        assert holds() == [TOKEN, "withdrawn", token(9)]
+        assert sid not in access.provisions(found.context).resting
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+        assert "failed" not in {name for name, _reason in await found.kit.transitions(sid)}
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_subagent_is_not_continued_before_its_new_credential_is_confirmed(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delivery after the wait got no answer: the gateway may still be empty, so the turn stays due and the next
+    renewal delivers again."""
+
+    async def body(found: FKit) -> None:
+        parent = await started(found, 1, on_entry("a"))
+        sid = await started(found, 2, order(1), depth=1, parent_session_id=parent)
+        await refused_turn(found, sid)
+        await deleted(found)
+        await renew(found, sid)
+        store_record(found.env, "claude_subscription", {"token": token(9), "email": None, "kind": "setup_token"})
+        await cache.refresh_owner(found.context, ALICE)
+        found.set_desired(obeying(listed(2, order(2), depth=1, parent_session_id=parent)))
+        delivers = gateways.put
+
+        async def unanswered(*_args: Any) -> bool:
+            return False
+
+        monkeypatch.setattr(gateways, "put", unanswered)
+        await renew(found, sid)
+        await retry.run_once(found.deliverer)
+        assert (found.guest.texts(), (await found.stored(sid)).state) == ([], "idle")
+        monkeypatch.setattr(gateways, "put", delivers)
+        await renew(found, sid)
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("rests", [False, True])
+def test_a_subagent_ends_with_its_deleted_credential_unless_it_waits(
+    store_dsn: str, tmp_path: Path, rests: bool
+) -> None:
+    """One that works ends at once, as before. One that rests ends once the hub's order names neither an access nor a
+    wait."""
+
+    async def body(found: FKit) -> None:
+        parent = await started(found, 1, on_entry("a"))
+        sid = await started(found, 2, order(1), depth=1, parent_session_id=parent)
+        if rests:
+            await refused_turn(found, sid)
+        await deleted(found)
+        await renew(found, sid)
+        failed = ("failed", access.UNAVAILABLE)
+        assert (failed in await found.kit.transitions(sid)) is not rests
+        if rests:
+            nothing = order(2, None, None, reason="model_access_unavailable")
+            found.set_desired(obeying(listed(2, nothing, depth=1, parent_session_id=parent)))
+            await renew(found, sid)
+            assert failed in await found.kit.transitions(sid)
+            assert sid not in access.provisions(found.context).resting
 
     case(store_dsn, tmp_path, body)
 

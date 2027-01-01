@@ -423,6 +423,7 @@ TABLES = {
         "continued_at",
         "not_before",
         "not_before_seq",
+        "attempts_before",
         "undecided",
         "login_attempts",
     ],

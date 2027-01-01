@@ -100,6 +100,9 @@ class Job:
     """Called each time a lane takes the job, before its next pass (`agent_hub.mirror.lane.Lane.begin`), on another
     thread than the passes, one of which may still run: it only notes that, and neither waits nor fails. This runner
     never calls it."""
+    on_halt: Callable[[], object] | None = None
+    """What a lane does once no further pass of the job begins there (`agent_hub.mirror.lane`), on the thread of the
+    passes: give back what the job keeps between them. This runner never calls it."""
 
     def __post_init__(self) -> None:
         if _NAME_RE.fullmatch(self.name) is None:
