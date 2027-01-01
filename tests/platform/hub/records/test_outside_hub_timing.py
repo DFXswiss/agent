@@ -643,7 +643,22 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
                 found, ms = _timed(partial(connection.execute, statement, values))
                 assert found.fetchall() == []  # the one `off` holds them all
                 took.setdefault(f"one unnamed: {case}", []).append(ms)
+        plan = _keyed_plan(connection, requests.RELEASE_LINK, key)
     _within(took)
+    # Review 2 of #4791: the held rows of the link's task by their index, never by a walk of the table
+    assert "Seq Scan on pull_record_pull" not in plan, plan
+    lines = plan.splitlines()
+    entered = [lines[at + 1].strip() for at, line in enumerate(lines[:-1]) if "pull_record_pull_opt_out" in line]
+    assert any(line.startswith("Index Cond: ") and "task_id" in line for line in entered), plan
+
+
+def _keyed_plan(connection: psycopg.Connection[Any], statement: str, params: dict[str, Any]) -> str:
+    """The plan of `statement` where rows are found one by one: a scan that needs no index would show as one."""
+    with connection.transaction():
+        for kind in ("seqscan", "hashjoin", "mergejoin"):
+            connection.execute(f"SET LOCAL enable_{kind} = off")
+        found = connection.execute("EXPLAIN " + statement, params).fetchall()
+    return "\n".join(str(row[0]) for row in found)
 
 
 FAN = 200

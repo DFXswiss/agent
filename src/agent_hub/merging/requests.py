@@ -1070,7 +1070,8 @@ RELEASE_LINK = _release(
     " FROM hub.pr_link_pull rn WHERE rn.wg_id = rl.wg_id AND rn.epoch = rl.epoch AND rn.tag = rl.tag))"
 )
 """`RELEASE_DUE` for the pull requests of one link, in the transaction of the setting that ends their last `off`: the
-one it says it is (`LINK_PULL`), and for a link without a name those of its task. What it cannot tell or another
+one it says it is (`LINK_PULL`, by `pull_record_pull_key`), and for a link without a name the held ones of its task (one
+range of `pull_record_pull_opt_out`, which holds the rows held for an `off` alone). What it cannot tell or another
 transaction holds, `RELEASE_DUE` ends within a pass of `records.outside_merge`."""
 PULL_OFF = (
     "(EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
