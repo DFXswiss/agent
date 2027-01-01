@@ -105,13 +105,14 @@ _RUN: LiteralString = (
 """The newest measuring run that covers the rows and still goes on. A run that is `listing` does not name its rows yet;
 when it then names others, the next pass orders the repair."""
 _DONE: LiteralString = (
-    "SELECT m.id, m.ended_at FROM hub.measuring_run m WHERE m.repo_id = %(repo)s AND m.state = 'done'"
+    "SELECT DISTINCT ON (w.list, w.entry) m.created_at, m.id, m.ended_at, w.verdict FROM hub.measuring_run m"
+    " JOIN hub.measuring_row w ON w.run_id = m.id AND w.was IS NOT NULL"
+    " JOIN unnest(%(lists)s::text[], %(entries)s::text[]) AS n(list, entry) ON n.list = w.list AND n.entry = w.entry"
+    " WHERE m.repo_id = %(repo)s AND m.state = 'done' AND m.ended_at > %(since)s"
     " AND (cardinality(%(pulls)s::bigint[]) = 0 OR m.number = ANY(%(pulls)s::bigint[]))"
-    " AND EXISTS (SELECT 1 FROM hub.measuring_row w JOIN unnest(%(lists)s::text[], %(entries)s::text[])"
-    " AS n(list, entry) ON n.list = w.list AND n.entry = w.entry WHERE w.run_id = m.id)"
-    " ORDER BY m.created_at DESC LIMIT 1"
+    " ORDER BY w.list, w.entry, m.created_at DESC, m.id DESC"
 )
-"""The newest ended run that measured one of the rows, of these pull requests where some are named."""
+"""The newest ended run of each row that entered a result of it, of these pull requests where some are named."""
 _WRITE: LiteralString = (
     "INSERT INTO hub.core_branch_repair (id, org_id, repo_id, cause_id, state, reason, attempt, shares_id, run_id,"
     " head_sha, since, next_at, ended_at, held_since) VALUES (%(id)s, %(org)s, %(repo)s, %(cause)s, %(state)s,"
@@ -346,20 +347,21 @@ def _measured(turn: _Turn) -> tuple[str, UUID] | None:
 
 def _entered(turn: _Turn, named: dict[str, Any]) -> tuple[str, UUID] | None:
     """The run whose pull request has a sound result of every row that is not too old as well, by the rule of the
-    renewals (`publish.carried`). An open one counts for `MERGE_WITHIN` from the begin of the cause, or from the end of
-    a later run."""
+    renewals (`publish.carried`), and none that failed: its merge would leave the branch red. An open one counts for
+    `MERGE_WITHIN` from the begin of the cause, or from the end of a later run."""
     case, rows = turn.case, list(zip(named["lists"], named["entries"], strict=True))
     since, merged = turn.now - owner.MAX_AGE, turn.now - SETTLE
     held = publish.carried(turn.connection, case.org_id, case.repo_id, rows, since=since, merged=merged)
     if len(held) < len(set(rows)):
         return None
     pulls = [number for number in held.values() if number is not None]
-    row = turn.connection.execute(_DONE, {**named, "pulls": pulls}).fetchone()
-    if row is None:
+    done = turn.connection.execute(_DONE, {**named, "pulls": pulls, "since": since}).fetchall()
+    if not done or any(verdict == "fail" for *_run, verdict in done):
         return None
+    _created, run, ended, _verdict = max(done)
     if not pulls:
-        return RUN_COVERS, row[0]
-    return (WAITS_FOR_MERGE, row[0]) if max(case.since, row[1]) > turn.now - MERGE_WITHIN else None
+        return RUN_COVERS, run
+    return (WAITS_FOR_MERGE, run) if max(case.since, ended) > turn.now - MERGE_WITHIN else None
 
 
 def _order(turn: _Turn) -> Step:

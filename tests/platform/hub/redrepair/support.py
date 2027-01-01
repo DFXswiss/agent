@@ -286,7 +286,9 @@ class Red(World):
             )
         return str(run)
 
-    def published(self, run: str, result: str | None = "pass", *, number: int = 77, age: timedelta = timedelta()) -> None:
+    def published(
+        self, run: str, result: str | None = "pass", *, number: int = 77, age: timedelta = timedelta()
+    ) -> None:
         """The run ended `age` ago, and the open pull request `number` holds `result` for each of its rows; None: its VM
         gave them none."""
         at = self.clock() - age
