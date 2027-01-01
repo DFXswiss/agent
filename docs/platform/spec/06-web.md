@@ -2035,7 +2035,11 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   the hub says that it chooses the program (`agent_program_choice`), the models of both programs, of which a chosen one
   decides the program; when no family is known - an older hub, an agent setup not read yet, the feature `multi_agent` off - only
   the first program's families `claude` and `openrouter`; the model picker of the task details
-  filters the same way by the task's pinned family) with its label, its retirement day ("retires 2027-02-15") and, when no
+  filters the same way by the task's pinned family).
+  Where the access kind of the combination is known - the agent chosen here, the workgroup default being set, the pin of a task - the picker offers of that family only the models that access kind runs (`familyModels` of `core/tasks/combination.ts`, ADR-1027, amendment of 2026-12-31).
+  These are for DFX access the models the hub lists an access `platform` for, without the withheld ones, and for a Claude access never a model of DFX access only, because the hub refuses every other one.
+  A task without a pinned combination walks its owner's settings, so its picker shows a model of DFX access only with the result the hub names for such a task (`unpinned` of the model: `state`, `until` and `selectable`; `unpinnedModels`), and the reason beside the chosen model of a closed task is read from the same list.
+  Each model is shown with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
   counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
   “Model access”" (only an access the person's access preference does not use would offer it), "not with
