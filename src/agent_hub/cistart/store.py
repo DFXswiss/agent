@@ -705,7 +705,9 @@ def create(
     if found.head_sha != head_sha:
         raise refuse("not_the_head")
     held = found.review1_held and found.review1_result == "no_defect" and found.review1_head_sha == head_sha
-    missing = not (held or found.release or found.rows_only or rerun)
+    # a head of result rows alone is owed no Review 1; one given all the same that names a defect still holds
+    defect = found.review1_result == "defects" and found.review1_head_sha == head_sha
+    missing = not (held or found.release or (found.rows_only and not defect) or rerun)
     if missing and not past_review:
         raise refuse("review1_missing")
     contexts = {f"{leftovers.PREFIX}{check}" for check in names}
