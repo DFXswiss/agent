@@ -135,10 +135,12 @@ while the record had free quota):
 A confirmed block ("Bounded flapping" below) ends by neither.
 
 The block holds only while its `identity` is the record's version (`_ACTIVE`), so the end concerns that version
-alone. **Bounded flapping**: the usage endpoint may accept a token whose model requests the provider refuses. Then a
-reading would end each block and the sessions placed there would be refused again, at the cost of a session each
-time. Two rules bound that, both read from stored rows only (`ended_by`, `identity`, `at`, `ended_at`, the `success`
-rows of `hub.access_observation`, the placements of `hub.session_access`): the hub answers from its database.
+alone; a write that kept the login leaves its block to be ended by the same fact (`_SAME_LOGIN`), which then shows
+that this login works, while the block itself holds no more. **Bounded flapping**: the usage endpoint may
+accept a token whose model requests the provider refuses. Then a reading would end each block and the sessions
+placed there would be refused again, at the cost of a session each time. Two rules bound that,
+both read from stored rows only (`ended_by`, `identity`, `at`, `ended_at`, the `success` rows of
+`hub.access_observation`, the placements of `hub.session_access`): the hub answers from its database.
 
 - **Probation** (`probation`): after a reading or an answered request ended the newest block of the record's current
   version, the record is unproven until an answered request on it made after that end (`worked` keeps it as a row
@@ -1113,13 +1115,18 @@ def success(connection: Connection, session: UUID, now: datetime) -> bool:
     return True
 
 
+_SAME_LOGIN = "c.login_kept_version = c.version AND l.at >= c.login_at"
+"""SQL over a limit `l` and a record `c` whose last write kept its login (`agent_hub.credentials.records.SAME_LOGIN`):
+the limit is about the login the record holds now, whichever version it was made for."""
 _WORKS = (
     "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
     " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
-    " AND c.id = %(record)s AND l.identity = c.version::text AND c.updated_at < %(at)s"
+    " AND c.id = %(record)s AND (l.identity = c.version::text OR (" + _SAME_LOGIN + ")) AND c.updated_at < %(at)s"
 )
 """End the blocks of a record whose current version worked at `at` (module docstring, "A record that works again"):
-made before `at`, of that version, which was written before `at`."""
+made before `at`, of that version, which was written before `at`, or of an earlier version with the same login
+(`_SAME_LOGIN`). Such a block holds no more, but its end is the fact that shows the login works
+(`agent_hub.models.refused_login`)."""
 _UNCONFIRMED = (
     " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
     " AND p.identity = l.identity AND p.ended_by IS NOT NULL AND p.ended_at <= l.at"
@@ -1196,7 +1203,8 @@ def read(
 
 _OWN_WORKS = (
     "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
-    " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
+    " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.at < %(at)s"
+    " AND (l.ended_at IS NULL OR (l.ended_by IS NULL AND l.ended_at < %(at)s AND " + _SAME_LOGIN + "))"
     " AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
     " AND p.ended_by IS NOT NULL AND p.ended_at <= l.at AND p.ended_at > l.at - %(within)s"
@@ -1208,6 +1216,11 @@ _OWN_WORKS = (
 reading of it, `read`): made before `at`, while that version was written before `at`. The usage endpoint accepted the
 token of the current version, so a block made of one wrong `401`/`403` keeps no session of the owner away beyond the
 next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session.
+
+A write that kept the login ended the block without showing that the login works (`renewed`, `ended_by` NULL). The
+reading shows it, so it takes that end over, with its time and its cause: what stands still for the refused login goes
+on then (`agent_hub.models.refused_login`). An end by a new login stays: its blocks are older than the login
+(`_SAME_LOGIN`).
 
 Only a block that is not confirmed, by the rule of a record of the organization (`_UNCONFIRMED`, "Bounded flapping"
 of the module docstring): a block made within `CONFIRMED_WITHIN` after a reading ended an earlier block of the same

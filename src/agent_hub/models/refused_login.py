@@ -9,8 +9,9 @@ it: it goes on once the session has an access that works.
   a `blocked` limit of the access ended after it, because a reading or an answered request showed that it works. A
   login written up to `limits.REACH` before the stop counts too: the refused request may still have carried the former
   token. A write that keeps the login - a new name, a new key, a transfer - is no renewal
-  (`agent_hub.credentials.records.LOGIN_AT`), nor is a new order for the same record. All kinds of access are read
-  alike - an own subscription, one of the organization, an own API key.
+  (`agent_hub.credentials.records.LOGIN_AT`), nor is a new order for the same record. An own access names no record, so
+  the refused one is the one its owner had marked at the stop (`_MARKED_AT`): another one that took its place since is
+  another login. All kinds of access are read alike - an own subscription, one of the organization, an own API key.
 - `tell(connection, stop, now, waited=...)`: one account-level notification `subscription.attention` (cause
   `provider_refused`) to the person who can renew the login - the owner of the record, for an organization's one its
   admins (`agent_hub.subscriptions.need.recipients`) -, however many tasks wait for it: none while one was written since
@@ -119,16 +120,37 @@ def stop_of(connection: Connection, task_id: UUID) -> Stop | None:
     return None if found is None else Stop(*found)
 
 
-def record_of(connection: Connection, order: Order) -> Record | None:
-    """The stored login of the access of `order`; None for one no record of a person or an organization serves."""
+_MARKED_AT = (
+    "WITH kept AS MATERIALIZED (SELECT (h.row_key ->> 'id')::uuid AS id, h.old_values AS was, h.changed_at"
+    " FROM hub.row_history h WHERE h.sel_id = %(owner)s AND h.table_name = 'credential'"
+    " AND (h.op = 'delete' OR h.old_values ->> 'owner_id' IS NOT NULL OR h.old_values ->> 'is_primary' = 'true')"
+    " AND h.changed_at > %(at)s) SELECT k.id FROM kept k LEFT JOIN hub.credential c ON c.id = k.id"
+    " WHERE COALESCE(k.was ->> 'kind', c.kind) = %(kind)s"
+    " AND COALESCE(k.was ->> 'is_primary', c.is_primary::text) = 'true' ORDER BY k.changed_at LIMIT 1"
+)
+"""The owner's marked record of a kind at a time, when it was removed, moved to another owner or lost its mark since:
+the first such change after it. An update keeps only what it changed, so the record as it is now says the rest. The
+third line is the condition of the index `row_history_credential_former`, word for word, which holds no row of a
+renewal; the rows are found before they are ordered (`agent_hub.subscriptions.outcomes.KEPT_COPY`)."""
+
+
+def record_of(connection: Connection, order: Order, at: datetime | None = None) -> Record | None:
+    """The stored login of the access of `order`; None for one no record of a person or an organization serves. An own
+    access names no record but the one its owner marked: the present one, or with `at` the one marked then
+    (`_MARKED_AT`) - None once that one is removed, never another record of the owner."""
     if order.key is not None and limits.RECORD_RE.fullmatch(order.key):
         row = connection.execute(_RECORD + "c.id = %s::uuid", (order.key,)).fetchone()
     elif order.source == access.OWN and order.family in BY_FAMILY:
         entry = BY_FAMILY[order.family]
-        row = connection.execute(
-            _RECORD + "c.owner_id = %s AND c.kind = %s ORDER BY c.is_primary DESC, c.updated_at DESC LIMIT 1",
-            (order.owner, entry.kind if order.kind == "subscription" else entry.api_key_kind),
-        ).fetchone()
+        kind = entry.kind if order.kind == "subscription" else entry.api_key_kind
+        names = {"owner": order.owner, "kind": kind, "at": at}
+        former = None if at is None else connection.execute(_MARKED_AT, names).fetchone()
+        if former is not None:
+            row = connection.execute(_RECORD + "c.id = %s", former).fetchone()
+        else:
+            row = connection.execute(
+                _RECORD + "c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary", names
+            ).fetchone()
     else:
         return None
     return None if row is None else Record(*row)
@@ -152,12 +174,14 @@ def renewed(connection: Connection, session: UUID, stopped_at: datetime, now: da
     if order is None or order.kind is None or order.waits or _blocked(connection, order, now):
         return False
     record = record_of(connection, order)
-    if order.decided_at > stopped_at:
-        former = _order_at(connection, session, stopped_at)
-        refused = None if former is None else record_of(connection, former)
-        if record is None or refused is None or record.id != refused.id:
-            return True
-    if record is None or not record.logged_in:
+    again = order.decided_at > stopped_at
+    if record is None:
+        return again
+    former = _order_at(connection, session, stopped_at) if again else order
+    refused = None if former is None else record_of(connection, former, stopped_at)
+    if refused is None or record.id != refused.id:  # the refused one may be removed or moved since
+        return again or record.logged_in
+    if not record.logged_in:
         return False
     return (
         record.login_at > stopped_at - limits.REACH
@@ -205,7 +229,7 @@ def tell(connection: Connection, stop: Stop, now: datetime, *, waited: bool) -> 
     """The notifications written for the refused login of `stop`, each after the ones it replaced, which are read now
     (module docstring)."""
     order = _order_at(connection, stop.session, stop.at)
-    record = None if order is None else record_of(connection, order)
+    record = None if order is None else record_of(connection, order, stop.at)
     if order is None or record is None or record.kind not in SUBSCRIPTION_KINDS:
         return None
     since = _works_since(connection, _keys(connection, record), record)

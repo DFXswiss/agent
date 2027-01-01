@@ -83,6 +83,9 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   The record keeps the time its login was written beside the time of its last write (`login_at`, `login_kept_version` of `hub.credential`, `agent_hub.credentials.records.LOGIN_AT`).
   A new order for the record the provider refused is no renewal either.
   A renewal a device stores without naming it as one counts as a write that keeps the login; then a reading or an answered request shows that the login works.
+  It shows that also when the `blocked` limit was made for an earlier version with the same login, or when such a write ended the limit of an own subscription (`agent_hub.models.limits._SAME_LOGIN`).
+  The refused login is the one of the record the session ran on at the stop.
+  For an own subscription or API key that is the record its owner had marked then, also when it was removed or moved since (`agent_hub.models.refused_login.record_of`).
 - The rules that choose an access stay those of `agent_hub.models.access`.
 - The notification worker looks at the waiting tasks after the changes of accesses, so a renewed login continues them without waiting for a job.
   It looks once for all changes until then, and only after the last of their decisions, because a look before it would read the former orders.
