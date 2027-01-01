@@ -49,6 +49,7 @@ from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN, SERVES, SERVING
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
 from agent_hub.measuring import night, rules, store, text, writer
+from agent_hub.measuring.rows import Ignored
 from agent_hub.pulls import lists
 
 LOG = logging.getLogger("agent_hub.measuring")
@@ -100,11 +101,14 @@ _DEVELOP = (
 )
 """The row of develop's list with its entries (ADR-3245), as the hub read it last (`_develop`)."""
 _CHANGES = (
-    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, {_HELD}"
+    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, c.blob_sha, {_HELD}"
     f" FROM hub.measuring_row r JOIN hub.measuring_run m ON m.id = r.run_id{_DEVELOP}"
+    " LEFT JOIN hub.core_list c ON c.repo_id = l.repo_id AND c.branch = l.branch AND c.list = l.list"
     " WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
 )
+"""The changed lines of some runs with the rows of develop's lists and the mark of the files these are from. The reader
+writes both in one transaction (`lists.write`), so what one statement sees of them belongs together."""
 _ROWS = (
     "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
     " CASE WHEN r.report IS NULL THEN (SELECT m.reason FROM hub.measuring_job m WHERE m.id = r.job_id)"
@@ -241,7 +245,8 @@ def sound(
     the maximum it had (`_as_set`) and the ignore that follows from it and from `develop`, the row of develop's list:
     another VM enters the lines, and the pull request takes no line that says anything else but a value of production
     the row takes back (`returned`, for the run that began at `begun`). An endpoint without a reported duration is
-    compared by its verdict."""
+    compared by its verdict. The writer holds the line it enters against the same ignore of develop once more
+    (`rows.carry`), because `was` is what the VM says of the line there."""
     before, after = lists.row_of(change.list, change.was), lists.row_of(change.list, change.becomes)
     if before is None or after is None or after.state != lists.RUN or {before.entry, after.entry} != {change.entry}:
         return False
@@ -318,24 +323,35 @@ def facts(
     )
 
 
-def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[str, list[store.Change]], set[Entry]]:
-    """The changed lines of the pull request `number` with this run (module docstring) by the path of their file, and
-    the rows of those an earlier run brought."""
+def changes(
+    connection: Connection, run: Run, number: int | None
+) -> tuple[dict[str, list[store.Change]], set[Entry], dict[str, Ignored]]:
+    """The changed lines of the pull request `number` with this run (module docstring) by the path of their file, the
+    rows of those an earlier run brought, and by its list the ignores `sound` judged the lines by: the writer holds the
+    line it enters against the same ones (`rows.carry`)."""
     of_pull = connection.execute(_OF_PULL, (run.org_id, run.repo_id, number, run.id, RUNS - 1)).fetchall()
     rows = connection.execute(_CHANGES, (run.repo_id, BASE, [run.id, *(row[0] for row in of_pull)])).fetchall()
     paths = {spec.list: spec.path for spec in lists.specs(run.full_name, (BASE,))}
     found: dict[str, list[store.Change]] = {}
     taken: set[Entry] = set()
     earlier: set[Entry] = set()
-    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, *held in rows:  # of each row the newest first
+    marks: dict[str, str | None] = {}
+    until: dict[str, dict[str, datetime]] = {}
+    # of each row the newest first
+    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, mark, *held in rows:
         change = store.Change(name, entry, was, becomes)
         row = (change.list, change.entry)
-        if row not in taken and sound(change, verdict, milliseconds, _develop(entry, held), begun):
+        develop = _develop(entry, held)
+        if develop is not None:
+            marks[name] = mark
+            if develop.ignored_until is not None:
+                until.setdefault(name, {})[entry] = develop.ignored_until
+        if row not in taken and sound(change, verdict, milliseconds, develop, begun):
             taken.add(row)
             found.setdefault(paths[change.list], []).append(change)
             if run_id != run.id:
                 earlier.add(row)
-    return found, earlier
+    return found, earlier, {name: Ignored(mark, until.get(name, {})) for name, mark in marks.items()}
 
 
 def _repository(run: Run) -> writer.Repository:
@@ -361,7 +377,7 @@ def _write(
     """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` and `refreshes` as in
     `writer.Proposal`."""
     with transaction(context.pool) as connection:
-        changed, earlier = changes(connection, run, standing.number)
+        changed, earlier, ignored = changes(connection, run, standing.number)
         rows = connection.execute(_ROWS, (run.repo_id, BASE, run.id)).fetchall()
     if not changed:
         raise writer.NotWritten(writer.NOTHING_CHANGED)
@@ -378,7 +394,7 @@ def _write(
         said = facts(run, rows, len(earlier.difference(out)), out)
         return _title(run), text.body(said, [entry for entries in newer.values() for entry in entries])
 
-    proposal = writer.Proposal(text.message(run.head), words, run.commit, keep, refreshes)
+    proposal = writer.Proposal(text.message(run.head), words, run.commit, keep, refreshes, ignored)
     return repository.write(standing, changed, proposal)
 
 

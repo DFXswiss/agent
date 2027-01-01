@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from agent_hub.measuring.rows import carry
@@ -224,8 +226,10 @@ def test_below_a_header_that_is_none_of_the_list_nothing_is_entered(
     held = Change("response-times", "GET /a", f"GET /a,9,x,{fixed}", f"GET /a,7,y,{fixed}")
     later = Change("response-times", "GET /c", f"GET /c,8,w,{fixed}", f"GET /c,7,y,{fixed}")
     carried = carry(text, [new, whole, held, later], entries=True)
-    assert (carried.text, carried.newer, carried.refused) == (text, ("GET /c",), ())
-    assert carried.unreadable == (new, whole, held)
+    assert (carried.text, carried.newer, carried.refused) == (text, (), ())
+    assert carried.unreadable == (new, whole, held, later)  # nothing can be compared there, so no row is newer
+    carried = carry(text, [new], entries=False)
+    assert (carried.unreadable, carried.gone) == ((new,), ())  # nor has one left the list
 
 
 OLD, AT = "2026-12-20T01:00:00Z", "2026-12-27T01:00:00Z"
@@ -274,13 +278,17 @@ def test_only_another_run_makes_a_test_run_newer_on_develop(end: str, run: str) 
     assert (carried.text, carried.newer) == (text, ("a",))
 
 
+def ends(until: str) -> dict[str, datetime]:
+    """The ignore the row `a` has on develop with the entries of its list."""
+    return {"a": datetime.fromisoformat(until)} if until else {}
+
+
 @ENDS
 @pytest.mark.parametrize(
     ("was", "held", "becomes", "kept"),
     [
         ("", "", "fail,", "fail,"),
         (SOON, SOON, f"fail,{SOON}", f"fail,{SOON}"),
-        (SOON, SOON, "fail,", "fail,"),  # an entry took it back, so the new line has none
         ("", SOON, "fail,", f"fail,{SOON}"),  # somebody set, extended or took back the one in the line
         (SOON, LATER, f"fail,{SOON}", f"fail,{LATER}"),
         (SOON, "", f"fail,{SOON}", "fail,"),
@@ -288,21 +296,52 @@ def test_only_another_run_makes_a_test_run_newer_on_develop(end: str, run: str) 
         (SOON, LATER, "pass,", "pass,"),
     ],
 )
-def test_the_ignore_of_such_a_line_is_the_one_develop_has_now(
+def test_the_ignore_of_such_a_line_without_entries_is_the_one_develop_has_now(
     end: str, was: str, held: str, becomes: str, kept: str
 ) -> None:
     """The name is written in another way, so the line is never the one from before. `becomes` and `kept` are the result
     with the ignore."""
     renewed = change("a", f"a,{OLD},1.5,2,pass,{was}", f"a,{AT},1.7,4,{becomes}")
-    carried = carry(f'{HEAD.strip()}{end}"a",{OLD},1.5,2,pass,{held}{end}', [renewed], entries=True)
+    carried = carry(f'{HEAD.strip()}{end}"a",{OLD},1.5,2,pass,{held}{end}', [renewed], entries=False)
     assert carried.text == f'{HEAD.strip()}{end}"a",{AT},1.7,4,{kept}{end}'
     assert (carried.newer, carried.refused, carried.unreadable) == ((), (), ())
+
+
+@pytest.mark.parametrize("name", ["a", '"a"'], ids=["as it was", "changed"])
+@pytest.mark.parametrize("held", ["", SOON, LATER])
+@pytest.mark.parametrize(
+    ("has", "becomes", "taken"),
+    [
+        ("", "fail,", True),  # whatever the line says, an entry may have taken it back
+        ("", f"fail,{SOON}", False),
+        (SOON, f"fail,{SOON}", True),
+        (SOON, f"fail,{LATER}", False),
+        (LATER, f"fail,{SOON}", True),  # it lengthens none
+        (SOON, "fail,", True),
+        (SOON, "fail,soon", False),
+        (LATER, "pass,", True),
+        (None, "fail,", True),  # the hub does not know what the row has now
+        (None, f"fail,{SOON}", False),
+    ],
+)
+def test_beside_entries_no_line_enters_with_an_ignore_the_row_does_not_have(
+    name: str, held: str, has: str | None, becomes: str, taken: bool
+) -> None:
+    """Neither one that stands as it was nor one that changed around its run."""
+    renewed = change("a", f"a,{OLD},1.5,2,fail,{held}", f"a,{AT},1.7,4,{becomes}")
+    for end in ("\n", "\r\n"):
+        text = end.join([HEAD.strip(), f"{name},{OLD},1.5,2,fail,{held}", ""])
+        carried = carry(text, [renewed], entries=True, ignored=None if has is None else ends(has))
+        entered = end.join([HEAD.strip(), f"{name},{AT},1.7,4,{becomes}", ""])
+        assert carried.text == (entered if taken else text)
+        assert (carried.newer, carried.refused, carried.unreadable) == ((), () if taken else (renewed,), ())
 
 
 @pytest.mark.parametrize(("until", "kept"), [("", ""), (SOON, f",{SOON}")])
 def test_a_line_from_before_the_ignore_keeps_its_columns_without_one(until: str, kept: str) -> None:
     renewed = Change("response-times", "GET /a", f"GET /a,10.0,{OLD},", f"GET /a,130.0,{AT},{until}")
-    carried = carry(f"{TIME_HEAD}GET /a,10.0,{OLD}\n", [renewed], entries=True)
+    ignored = {"GET /a": datetime.fromisoformat(SOON)}
+    carried = carry(f"{TIME_HEAD}GET /a,10.0,{OLD}\n", [renewed], entries=True, ignored=ignored)
     assert carried.text == f"{TIME_HEAD}GET /a,130.0,{AT}{kept}\n"
 
 

@@ -78,7 +78,7 @@ Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a 
    Such a first line without a maximum stays out, because the repositories' checks of the lists are red for it; below a header without the maxima none is needed.
    A line of develop the hub cannot read counts as the line of every row whose name stands in it, so no row gets a second line.
    A row without a readable line there stays out, is named as not finished with the reason that the line needs repair, and is not counted as entered: nobody renewed it, so it is not named as newer on develop.
-   Below a header that is none the hub knows for the list, by its columns and their order, no line is entered, and the rows are named in the same way.
+   Below a header that is none the hub knows for the list, by its columns and their order, nothing can be compared: no line is entered, and every row of the run there is named in the same way, none as newer on develop or as gone.
    A row that left the list on develop while the run went on does not come back; it is named as not finished with this reason, not as newer on develop.
    The end of a line, LF or CRLF, is no part of it and makes neither a line nor a header unreadable; a list keeps the line ends it has.
    A line that says more, or has more columns than the header on develop, stays out, and its row is named as not finished and not counted as entered.
@@ -88,7 +88,9 @@ Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a 
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
    A row counts as renewed there only when a column of the run differs from the line as it was: `duration_ms` and `measured_at` of a response time, `last_run`, `duration_seconds`, `cpu_cores` and `result` of a test run.
    When anything else of the line changed on develop, such as new columns of the list, the new values of the run enter develop's line, which keeps its name, its maximum with the reason and its number of columns.
-   An ignore somebody changed in that line meanwhile ends with a good result and otherwise stays as develop has it.
+   A good result ends the ignore of that line; with any other one a list without entries keeps the ignore of develop's line, and a list with them takes that of the new line, because an entry may have taken back what develop's line still says.
+   The hub judges the line as it enters it: one with an ignore the row does not have on develop, or with a later end, stays out, and the row is named as not finished.
+   Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
    No other environment gets a real credential for it: there a run ends with its results and the reason `github_not_configured`, at once, and only tests write against the stand-in for GitHub.

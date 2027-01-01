@@ -33,6 +33,7 @@ NEWER = "2026-12-27T09:00:00Z"
 SOON, LATER = "2026-12-30T00:00:00Z", "2027-01-10T00:00:00Z"
 RUNS = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
 ENDPOINTS = "endpoint,duration_ms,measured_at,ignored_until\n"
+ENTRY = f"{TESTS.removesuffix('.csv')}/20261230T093856Z-e6d06af0.csv"
 
 
 def ran(name: str, at: str, result: str) -> str:
@@ -73,7 +74,23 @@ class Scene:
             (ORG, self.repo, TIME, NOW),
         )
 
-    def develop(self, entry: str, answer: str, until: str) -> None:
+    def reads(self) -> None:
+        """The hub reads the files of both lists as develop has them now, so its rows are of them."""
+        place = TESTS.rpartition("/")[0]
+        found = self.github.request(
+            "GET", f"/repos/{CORE}/contents/{place}", params={"ref": self.github.refs["develop"]}
+        )
+        named = {one["path"]: one["sha"] for one in found.data}
+        for path in (TESTS, TIMES):
+            production = named.get(f"{place}/production-values.csv") if path == TIMES else None
+            read = lists.identity(named[path], named.get(path.removesuffix(".csv")), production)
+            assert read is not None
+            self.connection.execute(
+                "UPDATE hub.core_list SET seen_sha = %s, blob_sha = %s WHERE repo_id = %s AND path = %s",
+                (read, lists.mark(read), self.repo, path),
+            )
+
+    def develop(self, entry: str, answer: str, until: str, at: str = OLD) -> None:
         """What develop's list of test runs says of a row with its entries."""
         self.connection.execute(
             "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
@@ -83,7 +100,7 @@ class Scene:
         self.connection.execute(
             "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, result, ignored_until)"
             " VALUES (%s, %s, 'develop', %s, %s, 'run', %s, %s, %s)",
-            (ORG, self.repo, TEST, entry, OLD, answer, until or None),
+            (ORG, self.repo, TEST, entry, at, answer, until or None),
         )
 
     def run(self, *results: tuple[store.Report, str | None, str | None], open_rows: Sequence[str] = ()) -> UUID:
@@ -1366,7 +1383,8 @@ def test_a_red_result_of_a_row_whose_ignore_only_an_entry_changed_is_entered(sce
     scene.develop("green", "pass", "")
     set_, back = ran("red", AT, "fail") + SOON, ran("green", AT, "fail")
     lines = ran("red", OLD, "fail"), ran("green", OLD, "fail") + SOON
-    scene.github.develop({**files(), TESTS: RUNS + "\n".join([*lines, ""])})
+    scene.github.develop({**files(), TESTS: RUNS + "\n".join([*lines, ""]), ENTRY: f"a mark,{SOON}"})
+    scene.reads()
     scene.run(
         (store.Report(TEST, "red", "a line", "fail"), lines[0], set_),
         (store.Report(TEST, "green", "a line", "fail"), lines[1], back),
@@ -1376,6 +1394,59 @@ def test_a_red_result_of_a_row_whose_ignore_only_an_entry_changed_is_entered(sce
     body = scene.body()
     assert {"- Test runs: 0 green, 2 red", "**From good to bad: 1**", "| `green` |"} <= set(body)
     assert not any("Not finished: 1" in line for line in body)
+
+
+TOOK_BACK = "2026-12-23T08:40:42Z"
+
+
+@pytest.mark.parametrize("held", ["red", '"red"'], ids=["as it was", "changed"])
+@pytest.mark.parametrize("was", ["", LATER], ids=["hidden", "told"])
+@pytest.mark.parametrize("brings", ["", LATER], ids=["none", "its own"])
+def test_an_ignore_an_entry_took_back_never_comes_back_with_a_new_failure(
+    scene: Scene, held: str, was: str, brings: str
+) -> None:
+    """The line of the file still says it, and the VM that enters the results names it or not, as it was and as it is.
+    The whole list decides, as its readers merge it: the failure enters and counts, or it stays out."""
+    passed = f"e6d06af0,{TOOK_BACK},293.799,4,pass,,red\n"
+    line, other = f"{held},{OLD},1.5,2,fail,{LATER}", ran("green", OLD, "fail")
+    lists_now = {**files(), TESTS: f"{RUNS}{line}\n{other}\n", ENTRY: passed}
+    scene.github.develop(lists_now)
+
+    def red(text: str) -> tuple[str | None, datetime | None]:
+        """The result and the ignore of the row in this file with the entry."""
+        merged = lists.texts(TEST, text, {ENTRY.rpartition("/")[2]: passed})
+        [row] = [row for row in lists.parse(TEST, merged) if row.entry == "red"]
+        return row.result, row.ignored_until
+
+    assert red(lists_now[TESTS]) == ("pass", None)
+    scene.develop("red", "pass", "", TOOK_BACK)
+    scene.reads()
+    before, after = ran("red", OLD, "fail") + was, ran("red", AT, "fail") + brings
+    scene.run((store.Report(TEST, "red", "a line", "fail"), before, after), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    written = scene.github.branch().files[TESTS]
+    assert red(written) == ("pass" if brings else "fail", None)
+    assert (line in written) == bool(brings)
+    assert ("**Not finished: 1**" in scene.body()) == bool(brings)
+
+
+@pytest.mark.parametrize("current", [True, False], ids=["current", "moved"])
+def test_a_line_keeps_an_ignore_only_while_the_hub_knows_the_list_it_writes_to(scene: Scene, current: bool) -> None:
+    """An entry the hub has not read yet may have taken the ignore back."""
+    lines = ran("red", OLD, "fail") + SOON, ran("green", OLD, "fail") + SOON
+    lists_now = {**files(), TESTS: RUNS + "\n".join([*lines, ""]), ENTRY: f"a mark,{SOON}"}
+    scene.github.develop(lists_now)
+    scene.develop("red", "fail", SOON)
+    scene.develop("green", "fail", SOON)
+    scene.reads()
+    if not current:
+        scene.github.develop({**lists_now, ENTRY.replace("e6d06af0", "00000000"): "another mark"})
+    failed = ran("red", AT, "fail") + SOON
+    scene.run((store.Report(TEST, "red", "a line", "fail"), lines[0], failed), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    entered = [failed if current else lines[0], ran("green", AT, "pass")]
+    assert scene.github.branch().files[TESTS] == RUNS + "\n".join([*entered, ""])
+    assert ("**Not finished: 1**" in scene.body()) != current
 
 
 def test_a_red_result_stays_when_somebody_ignored_its_row_during_the_run(scene: Scene) -> None:

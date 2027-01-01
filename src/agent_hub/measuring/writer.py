@@ -20,15 +20,16 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from agent_hub.coordinator.writes import Coordination
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE, BRANCH
-from agent_hub.measuring.rows import carry
+from agent_hub.measuring.rows import Ignored, carry
 from agent_hub.measuring.store import Change
+from agent_hub.pulls import lists
 
 ROLE, OPERATION = "coordinator", "measuring.results"
 NOTHING_CHANGED = "nothing_changed"
@@ -87,13 +88,15 @@ class Proposal:
     commit and the text of its pull request before the branch moves to it, so that a later pass knows it as the hub's
     own, whoever else could write one that looks the same, and can say what it holds. `refreshes` is the open pull
     request of a run that has ended: its new commit is then in the hub's record of pending refreshes, and is brought
-    there as one that broke off is (`Repository.finish`), so the record is asked again before both writes."""
+    there as one that broke off is (`Repository.finish`), so the record is asked again before both writes. `ignored`
+    says by the name of a list what its rows are ignored until on develop, as the hub read it last."""
 
     message: str
     text: Text
     commit: str | None
     keep: Callable[[str, str], None]
     refreshes: int | None = None
+    ignored: Mapping[str, Ignored] = field(default_factory=dict)
 
 
 def _verified(commit: Mapping[str, Any]) -> bool:
@@ -124,10 +127,11 @@ class Repository:
         found = self._ask("commit", "GET", f"git/commits/{commit}")
         return bool(found["tree"]["sha"] == tree and [parent["sha"] for parent in found["parents"]][-1:] == [base])
 
-    def _list(self, path: str, ref: str) -> tuple[str, bool]:
-        """The text of the list and whether it has the folder of its entries (ADR-3245): the directory both are in
-        names them in one request."""
-        beside = self._ask("list", "GET", f"contents/{path.rpartition('/')[0]}", params={"ref": ref})
+    def _list(self, name: str, path: str, ref: str) -> tuple[str, bool, str]:
+        """The text of the list `name`, whether it has the folder of its entries (ADR-3245), and the mark the hub keeps
+        once it read exactly these files (`lists.mark`): the directory they are all in names them in one request."""
+        place = path.rpartition("/")[0]
+        beside = self._ask("list", "GET", f"contents/{place}", params={"ref": ref})
         if not isinstance(beside, list):  # a file in place of the directory, which GitHub answers as itself
             raise NotWritten("list_missing")
         kinds = {(one["path"], one["type"]): one["sha"] for one in beside}
@@ -138,7 +142,10 @@ class Repository:
             text = base64.b64decode(found["content"]).decode()
         except (binascii.Error, UnicodeDecodeError) as error:
             raise NotWritten("list_unreadable") from error
-        return text, (path.removesuffix(".csv"), "dir") in kinds
+        folder = kinds.get((path.removesuffix(".csv"), "dir"))
+        production = kinds.get((f"{place}/{lists.FORMS[name].production}", "file"))
+        read = lists.identity(kinds[path, "file"], folder, production)
+        return text, folder is not None, lists.mark(str(read))
 
     def standing(self) -> Standing:
         base = self._head(BASE)
@@ -150,7 +157,7 @@ class Repository:
 
     def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], proposal: Proposal) -> Written:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
-        texts, newer, refused, unreadable, gone = self._carried(standing.base, changes)
+        texts, newer, refused, unreadable, gone = self._carried(standing.base, changes, proposal.ignored)
         out = sum(map(len, newer.values())) + len(refused) + len(unreadable) + len(gone)
         if out == sum(map(len, changes.values())):
             raise NotWritten(NOTHING_CHANGED)
@@ -178,17 +185,22 @@ class Repository:
         self._ask("pull", "PATCH", f"pulls/{number}", json={"title": title, "body": body})
 
     def _carried(
-        self, base: str, changes: Mapping[str, Sequence[Change]]
+        self, base: str, changes: Mapping[str, Sequence[Change]], ignored: Mapping[str, Ignored]
     ) -> tuple[dict[str, str], dict[str, tuple[str, ...]], list[Change], list[Change], list[Change]]:
         """The text of each file with its changed lines on this head of develop, the rows that are newer there, the
-        changes a file does not take, those a line nobody can read holds back, and those of a row that left the file."""
+        changes a file does not take, those a line nobody can read holds back, and those of a row that left the file.
+        What the hub knows of the ignores (`ignored`) counts only while it is of exactly these files: an entry may have
+        taken one back since."""
         texts, newer = {}, {}
         refused: list[Change] = []
         unreadable: list[Change] = []
         gone: list[Change] = []
         for path, lines in changes.items():
-            held, entries = self._list(path, base)
-            carried = carry(held, lines, entries=entries)
+            name = lines[0].list
+            held, entries, mark = self._list(name, path, base)
+            known = ignored.get(name)
+            until = known.until if known is not None and known.mark == mark else None
+            carried = carry(held, lines, entries=entries, ignored=until)
             texts[path], newer[path] = carried.text, carried.newer
             refused += carried.refused
             unreadable += carried.unreadable
