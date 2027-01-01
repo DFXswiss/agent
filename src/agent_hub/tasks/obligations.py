@@ -865,12 +865,12 @@ reviews of the merged head as clean (ADR-4681 section 1; the times as `_CORE_PUL
 The pull request is the one the watch names, only while the hub's own records tie it to the link's task
 (`hub.core_pull_task`, as `agent_hub.contexts.watch.PULL_STATE`). A merged pull request of result rows alone
 (`ROWS_ONLY`) owes no review, so it waits for none either unless the newest review of a run names a defect. A merge
-blocker recorded at that head holds whoever reviewed. Anything else - no such row, a missing, stale or unparsed review, a defect, a task a person put into the
-working mode `coordinator`, whose behaviour stays as it is - says nothing here, and the link waits for the facts its
-device reports as before. So it does while something of the task still waits or its device is silent
-(`agent_hub.tasks.pending`, KONZEPT E-106): these facts of the hub never close a task that has not ended. No row of
-`hub.merge_review` is written for it: rows with words are a device's alone (`agent_hub.records.todos.OUTSIDE_PULL`), and
-a later report still opens an obligation."""
+blocker recorded at that head holds whoever reviewed. Anything else - no such row, a missing, stale or unparsed
+review, a defect, a task a person put into the working mode `coordinator`, whose behaviour stays as it is - says
+nothing here, and the link waits for the facts its device reports as before. So it does while something of the task
+still waits or its device is silent (`agent_hub.tasks.pending`, KONZEPT E-106): these facts of the hub never close a
+task that has not ended. No row of `hub.merge_review` is written for it: rows with words are a device's alone
+(`agent_hub.records.todos.OUTSIDE_PULL`), and a later report still opens an obligation."""
 _PENDING = f"{_UNREAD} AND NOT {_HUB_CLEAN}"
 """A merged link that keeps its task open until its review facts arrive (`waits_for_facts`). `_FIX` reads `_UNREAD`
 alone: whether the link's time may be the hub's own has nothing to do with its reviews."""
@@ -1016,6 +1016,8 @@ def _hub_facts(connection: Connection, pull: Pull, row: Sequence[Any]) -> Facts:
     (`carried`), read as `unowed` for a pull request of result rows alone (module docstring, "Result rows")."""
     facts = carried(connection, pull, core_facts(row[4:10]))
     return unowed(facts) if row[11] else facts
+
+
 _RESPONSIBLE = (
     "SELECT t.org_id, t.wg_id, t.id FROM hub.core_pull_task l JOIN hub.task t ON t.id = l.task_id"
     " WHERE l.repo_id = %s AND l.number = %s"

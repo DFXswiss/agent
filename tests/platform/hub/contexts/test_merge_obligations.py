@@ -1267,29 +1267,30 @@ def test_a_devices_report_of_a_merged_pull_request_of_result_rows_alone_opens_no
     assert reviews_kept(checkpoints) == [(TAG, 1, *facts)]
 
 
-def test_a_devices_report_of_rows_together_with_any_other_file_still_opens_the_obligation(
-    checkpoints: Checkpoints,
+@pytest.mark.parametrize(
+    "case",
+    [
+        (MIXED, ("missing", "missing"), "review", ("missing", "missing")),  # rows together with another file
+        (ROWS, ("missing", "defects"), "fix", ("ok", "defects")),  # a Review 2 given all the same names a defect
+    ],
+)
+def test_a_devices_report_still_opens_the_obligation_of_rows_with_another_file_or_with_a_defect(
+    checkpoints: Checkpoints, case: tuple[tuple[dict[str, Any], ...], tuple[str, str], str, tuple[str, str]]
 ) -> None:
-    """Also a Review 2 with a defect of a pull request of result rows alone, and rows alone of a pull request the
-    report does not name: the hub then knows nothing of its files."""
+    """`case`: the changed files, the facts the device read, the state of the obligation and the facts it is opened
+    with. Rows together with any other file owe both reviews as before; a defect holds whatever the files are."""
+    files, facts, state, opened = case
     task, session = checkpoints.outbox.session()
     repo = core_repo(checkpoints, task)
     assert link(checkpoints, session)[0] == 200
-    assert link(checkpoints, session, tag=OTHER)[0] == 200
     idle(checkpoints, task, session)
     core_pull(checkpoints, repo, 7, review1=NONE, review2=NONE)
-    core_pull(checkpoints, repo, 8, review1=NONE, review2=NONE)
-    kept_facts(checkpoints, repo, 7, MIXED, HEAD)
-    kept_facts(checkpoints, repo, 8, ROWS, HEAD)
-    status, body = report(
-        checkpoints,
-        merged(session, "missing", "missing", pull={"repo": REPO, "number": 7}),
-        merged(session, "ok", "defects", tag=OTHER, pull={"repo": REPO, "number": 8}),
-    )
+    kept_facts(checkpoints, repo, 7, files, HEAD)
+    status, body = report(checkpoints, merged(session, *facts, pull={"repo": REPO, "number": 7}))
     assert status == 200
-    assert [entry["obligation"]["state"] for entry in body["items"]] == ["review", "fix"]
-    found = sorted(row[1:4] for row in steps(checkpoints))
-    assert found == [("facts", "missing", "missing"), ("facts", "ok", "defects")]
+    assert (obligation(body)["state"], obligation(body)["instruct"]) == (state, True)
+    assert [row[1:4] for row in steps(checkpoints)] == [("facts", *opened)]
+    assert reviews_kept(checkpoints) == [(TAG, 1, *facts)]
 
 
 def test_the_hub_names_the_bases_the_approval_policy_asks_reviews_for(repo_root: Any) -> None:
