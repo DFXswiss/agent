@@ -125,6 +125,7 @@ On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and 
 On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/operations/review_pull.py`, `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1076 module lines, of which 556 name no item.
 On 2026-12-30 #4550 added the module line of `src/agent_runner/ci/check_runs.py` (ADR-4550), which names no item: 605 items, 1077 module lines, of which 557 name no item.
 On 2026-12-31 #4629 added the module line of `src/agent_runner/ci/reports.py` (ADR-4550), which names no item: 605 items, 1078 module lines, of which 558 name no item.
+On 2026-12-31 #4670 moved to the hub when the controller may repeat a creation of a check run (`agent_hub.ghmirror.cireports`; ADR-4550, amendment 2), and when a report goes out as a commit status in its place (amendment 3), which no item had named; no line is added or removed.
 On 2026-12-31 #4674 added the module line of `src/agent_runner/runplace/relay.py` (ADR-4674), which names WV-51: 605 items, 1079 module lines, of which 558 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
@@ -5387,7 +5388,7 @@ covers that.
 - Module: `src/agent_runner/ci/reconcile.py`
   - Items: none - registers the reconcile step of the checks the hub placed on this device (ML-20)
 - Module: `src/agent_runner/ci/reports.py`
-  - Items: none - asks the hub for the check runs and statuses the App reported on a commit (ADR-4550, transport); `OFF_S`, the rest after an answer of an older hub, is transport
+  - Items: none - asks the hub for the check runs and statuses the App reported on a commit and what becomes of a creation without an answer or a report GitHub refused, which the hub decides (ADR-4550, transport); `OFF_S`, the rest after an answer of an older hub, is transport
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`

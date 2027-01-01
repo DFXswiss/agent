@@ -65,6 +65,28 @@ CALLS: dict[str, Call] = {
     "GET /v1/device/github-mirror/{owner}/{name}/ci-reports": Call(
         "device", "mirrored_checks", query={"head_sha": "{head}"}, answer={"kept": True, "current": True}
     ),
+    "POST /v1/device/github-mirror/{owner}/{name}/ci-reports": Call(
+        "device",
+        "mirrored_checks",
+        body={
+            "head_sha": "{head}",
+            "age": 0,
+            "creations": [
+                {
+                    "id": "01a2c799-91c2-7f6d-a505-a03c691cf5f3",
+                    "name": "agent/unit",
+                    "age": 5,
+                    "attempts": 1,
+                    "known": 0,
+                    "given_up": False,
+                    "sent": "queued",
+                    "report": "queued",
+                }
+            ],
+            "refused": None,
+        },
+        answer={"kept": True, "creations": ...},
+    ),
     "GET /v1/device/github-mirror/{owner}/{name}/actions/runs": Call(
         "device",
         "mirrored_checks",

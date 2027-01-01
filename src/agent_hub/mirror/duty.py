@@ -20,6 +20,7 @@ A pass that runs at that moment ends by itself, possibly beside the first pass o
 allows that (its own locks and leases, ADR-4716 section 3).
 `idle_session_timeout` ends the session of a process that no longer looks at it (a stopped or frozen one), which frees
 its duties after `IDLE_SECONDS`.
+Every look therefore executes a statement, also when there is nothing to take: it asks which locks the session holds.
 
 The same connection listens to `CHANNEL`; `on_message` gets each message, `on_connected` runs after each connect and
 `on_tick` after each look. These two get the connection, so what they send waits for no connection of a pool the lanes
@@ -62,6 +63,11 @@ HELD = (
     " WHERE d.datname = pg_catalog.current_database()))"
 )
 """Whether a session of this database holds the lock of a class and a key."""
+OWN = (
+    "SELECT l.objid FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.classid = %s AND l.objsubid = 2"
+    " AND l.granted AND l.pid = pg_catalog.pg_backend_pid()"
+)
+"""The keys of a class this session holds (`Duty._prove`)."""
 
 
 def key_of(name: str) -> int:
@@ -164,7 +170,9 @@ class Duty:
         self.held, self.present, self.pid = frozenset(), False, None
 
     def _look(self, connection: Any) -> None:
-        """One look at the duties: take the free ones this process may take, give back those it may not keep."""
+        """One look at the duties: prove those it holds, take the free ones this process may take, give back those it
+        may not keep."""
+        self._prove(connection)
         takes = self._takes(connection)
         for lane in self.lanes:
             if takes:
@@ -173,6 +181,15 @@ class Duty:
                 self._leave(connection, lane)
         self.looked_at = time.monotonic()
         self._told(self._on_tick, connection)
+
+    def _prove(self, connection: Any) -> None:
+        """Ask the database on every look which locks this session holds. The statement keeps a session that holds
+        everything, and so has nothing else to ask, from being idle for `IDLE_SECONDS`; a lock it should hold and does
+        not is a lost duty, which the caller answers with a new connection."""
+        own = {int(row[0]) for row in connection.execute(OWN, (LOCK_CLASS,)).fetchall()}
+        expected = {key_of(name) for name in self.held} | ({PRESENT} if self.present else set())
+        if not expected <= own:
+            raise RuntimeError(f"the session no longer holds the locks {sorted(expected - own)}")
 
     def _takes(self, connection: Any) -> bool:
         """Whether this process may run lane jobs now; a mirror process says so to the others with `PRESENT`."""
