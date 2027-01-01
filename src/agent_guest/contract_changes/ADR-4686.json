@@ -1,0 +1,6 @@
+{
+  "summary": "A running answer of get_subagent_result knows the state unknown, and the waiting of a pending operation answer the reason subagent_waits without a time.",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

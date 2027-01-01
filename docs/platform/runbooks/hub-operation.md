@@ -38,6 +38,13 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   rotate it, set a new hash and a new token together.
   Without the settings the route answers `404`, without the
   token every request `401`.
+- **Keep the hub's clock right by slewing, and do not pause its host.**
+  The hub says how old an admin's start past the review rule is, and the CI controller tells by it whether the pull request closed after the start (ADR-4463).
+  A wall clock set back alone makes no start younger, nor does a suspended Linux host.
+  Two cases are not covered: a hypervisor that stops every clock of the guest while the wall clock afterwards is behind by less than the start's true age, and clocks of hub and device that run apart by more than 0.2 %.
+  On a system without `CLOCK_BOOTTIME` a suspended host counts like the first one.
+  Then a start given before a closure may run its check without the Review 1.
+  After such a pause restart the hub: every start no controller has read yet is then over (`pull_request_left`), and the admin gives it again.
 - `TEST`-variables (`AGENT_HUB_TEST_*`) are for the test suites only.
 - **Update the hub before the runners.**
   A release may relax a limit the runners rely on; the hub of a release

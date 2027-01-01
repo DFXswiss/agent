@@ -1603,7 +1603,7 @@
         },
         {
           "type": "object",
-          "description": "still running; instruction_id names the newest instruction, whose turn waits or runs (ADR-088)",
+          "description": "still running; instruction_id names the newest instruction, whose turn waits or runs (ADR-088). unknown (ADR-4686): the child runs on another device, rests at the hub and nothing says why its instruction does not run, so it is not known whether it works",
           "properties": {
             "session_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -1621,7 +1621,8 @@
                 "idle",
                 "suspended",
                 "resuming",
-                "stopping"
+                "stopping",
+                "unknown"
               ]
             },
             "instruction_id": {
@@ -1716,7 +1717,7 @@
     },
     "operation_waiting": {
       "type": "object",
-      "description": "HOT-52: why a pending operation waits and when the platform goes on with it by itself - github_quota: the GitHub account's request quota is low or used up; checked again at until, when the operation goes on by itself or is held again (ADR-1051 addendum of 2026-12-21); github_unavailable: GitHub did not answer properly, checked again at until; vm_room (VM-ROOM-WAITING): the start of the operation's VM waits for room, message names the hub's reason with its figures, or for a test run the hub places itself what the run needs; the platform asks again by itself and ends the wait at until at the latest when no room came free, a time a rollout moves; subagent_start (SUBAGENT-START-WAITING): the subagent a subagent.request asked for does not run yet, message says why, and until is the platform's next look, which moves with every answer. message is the platform's own sentence, never text of a session",
+      "description": "HOT-52: why a pending operation waits and when the platform goes on with it by itself - github_quota: the GitHub account's request quota is low or used up; checked again at until, when the operation goes on by itself or is held again (ADR-1051 addendum of 2026-12-21); github_unavailable: GitHub did not answer properly, checked again at until; vm_room (VM-ROOM-WAITING): the start of the operation's VM waits for room, message names the hub's reason with its figures, or for a test run the hub places itself what the run needs; the platform asks again by itself and ends the wait at until at the latest when no room came free, a time a rollout moves; subagent_start (SUBAGENT-START-WAITING): the subagent a subagent.request asked for does not run yet, message says why, and until is the platform's next look, which moves with every answer; subagent_waits (ADR-4686): the subagent of a subagent.instruct stands still, message names what it waits for and since when, and there is no until, as the platform hands the instruction over once the subagent goes on. Every other reason carries until. message is the platform's own sentence, never text of a session",
       "properties": {
         "reason": {
           "type": "string",
@@ -1724,7 +1725,8 @@
             "github_quota",
             "github_unavailable",
             "vm_room",
-            "subagent_start"
+            "subagent_start",
+            "subagent_waits"
           ]
         },
         "until": {
@@ -1738,7 +1740,6 @@
       },
       "required": [
         "reason",
-        "until",
         "message"
       ],
       "additionalProperties": false

@@ -598,6 +598,10 @@
       "group": "session"
     },
     {
+      "action": "session.model_wake",
+      "group": "session"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },

@@ -614,6 +614,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'session.interrupted',
   'session.interruption_ended',
   'session.model_switched',
+  'session.model_wake',
   'session.moved_target',
   'session.orchestrator',
   'session.pr_linked',
