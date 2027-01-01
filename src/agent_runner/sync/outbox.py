@@ -460,7 +460,7 @@ async def pushed_origin_seq(conn: AsyncConnection[Any]) -> int | None:
 async def asked(conn: AsyncConnection[Any], pushed: int) -> tuple[int, bool] | None:
     """The number of the item an earlier process asked for (`agent_runner.sync.push`) and whether it met a conflict,
     None when that is settled: it holds only while the item is the first one after `pushed`, which moves past it with
-    every answer that settles it. An earlier state of the program stored the question of a conflict behind the number."""
+    every answer that settles it. An earlier state of the program stored a conflict's question behind the number."""
     value = await get_state(conn, ASKED)
     if value is None:
         return None
