@@ -509,6 +509,7 @@ What existed before this decision:
   A request that waits for the end of a freeze is no wait for the base, and no pass asks the database for one because of it.
 - **Nobody waits for one that waits**: after a request that only waits here the same pass takes the next one of the base, six at most.
 - **It goes on at once**: the end of an operation or of a conflict order, new facts of a head and a place that becomes free begin the executor's next pass while a request waits, for the base or for the hub's facts of a merge (`merging.basewait`, in memory).
+  Since the follow-up of #5291 a request with an attempt (`executor.TRIED`) counts as waiting for the hub's facts here too, since the proof ends it also without a writer, and a pass says that a request waits before it reads the facts of one.
   Without a waiting request nothing begins: each pass asks the database whether one still waits, and stops asking when none does.
   The first pass after a restart asks as well, and for ten minutes one pass a minute asks again, since during a deploy the process before may still put a request back.
 - **No model turn**: the new head ends the old request `stale_head`, which tells nobody, and the guard of open pull requests leaves the pull request alone meanwhile ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 11).

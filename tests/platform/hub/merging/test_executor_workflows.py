@@ -610,6 +610,99 @@ def test_a_proof_right_after_the_first_look_at_the_facts_begins_a_pass(
     assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
 
 
+def test_a_proof_during_the_first_look_of_a_new_process_begins_a_pass(
+    checkpoints: Checkpoints, woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5291: a new process looks at a request the one before it left waiting, and the proof commits right
+    after that read. Its event begins the next pass, which ends the request. Red before: the process learned only later
+    in the pass that a request waits, so the event began none."""
+    engine, off = Engine(), Counted(on=False)
+    ident, _answered = waiting(checkpoints, 167, engine)
+    later(checkpoints, DUE_AGAIN)
+    basewait.forget()
+    known, begun = executor._merge_known, list[list[str]]()
+
+    def late(connection: Any, row: tuple[Any, ...]) -> tuple[bool | None, str | None]:
+        found = known(connection, row)
+        if not begun:
+            merged_in_facts(checkpoints, 167, commit="e" * 40)
+            woken.clear()
+            told.announce(())
+            begun.append(list(woken))
+        return found
+
+    monkeypatch.setattr(executor, "_merge_known", late)
+    assert run(checkpoints, engine, off) == 0
+    assert begun == [[basewait.EXECUTE_JOB]]
+    later(checkpoints, 0.001)
+    assert run(checkpoints, engine, off) == 1
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+
+
+@pytest.mark.parametrize("tried", ["lease_expired", "unclear"])
+def test_the_proof_of_a_tried_request_begins_a_pass(checkpoints: Checkpoints, woken: list[str], tried: str) -> None:
+    """Review 2 of #5291: the only open request has an attempt - its worker stopped, or its write got no clear answer -
+    and no writer is available. A pass finds no proof; the merge known later begins the next pass, which ends the
+    request. Red before: the pass forgot that a request waits for the proof, and an unclear answer never said so."""
+    basewait.clear()
+    engine, off = Engine(), Counted(on=False)
+    ident = queued(checkpoints, 168, engine)
+    if tried == "unclear":
+        run(checkpoints, engine, Counted(written=Written("unclear", code="timeout")))
+        woken.clear()
+        told.announce(())
+        assert woken == [basewait.EXECUTE_JOB]
+    else:
+        checkpoints.outbox.desk.execute(
+            "UPDATE hub.merge_request SET attempts = 1, reason = %s WHERE id = %s", tried, ident
+        )
+    assert run(checkpoints, engine, off) == 0
+    assert state(checkpoints, ident) == ("queued", tried, 1)
+    woken.clear()
+    merged_in_facts(checkpoints, 168, commit="e" * 40)
+    told.announce(())
+    assert woken == [basewait.EXECUTE_JOB]
+    later(checkpoints, 0.001)
+    assert run(checkpoints, engine, off) == 1
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 1), "e" * 40)
+    assert run(checkpoints, engine, off) == 0
+    woken.clear()
+    told.announce(())
+    assert woken == []  # no request waits any more
+
+
+def test_a_proof_during_the_failed_read_of_the_last_attempt_ends_merged(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5291: the read of GitHub fails at the last attempt, and the proof of the merge commits right before
+    the request is locked for its end. It ends `merged`. Red before: the facts were read before that lock, and the
+    request ended `failed` with `read_failed`, where no later proof reaches it."""
+
+    class Failing(Counted):
+        def merged_at(self, request: Pinned) -> str | None:
+            self.reads.append(request.id)
+            raise WriterError("http_502")
+
+    engine, writer = Engine(), Failing()
+    ident = queued(checkpoints, 169, engine)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.merge_request SET attempts = %s, reason = 'read_failed' WHERE id = %s", executor.MAX_ATTEMPTS, ident
+    )
+    fresh, proven = executor._fresh, list[str]()
+
+    def late(connection: Any, row: tuple[Any, ...]) -> tuple[Any, ...] | None:
+        if not proven:
+            merged_in_facts(checkpoints, 169, commit="e" * 40)
+            proven.append(str(row[executor.ID]))
+        return fresh(connection, row)
+
+    monkeypatch.setattr(executor, "_fresh", late)
+    assert run(checkpoints, engine, writer) == 1
+    assert (proven, writer.reads, writer.calls) == ([ident], [ident], [])
+    assert state(checkpoints, ident) == ("merged", None, executor.MAX_ATTEMPTS)
+    assert merge_sha(checkpoints, ident) == "e" * 40
+
+
 def test_a_pass_that_stops_at_its_bound_begins_the_next_one(
     checkpoints: Checkpoints, woken: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

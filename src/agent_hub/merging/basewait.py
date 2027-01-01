@@ -1,9 +1,10 @@
 """Whether a merge request waits for something another part of the hub ends (ADR-1660 section 4): for the base ("The
 base is taken in": a push or a conflict order on its branch, the place of another base merge, a new head or a read of
-the base), or for the hub's facts of a merge it may hide (`executor.WAITING`).
+the base), or for the hub's facts of a merge it may hide (`executor.WAITING`, and `executor.TRIED`: one with an attempt,
+which the proof ends also without a writer).
 
-The executor says so when it puts such a request back (`waits`), and so does a cancel that stops one, after its commit
-(`routes`).
+The executor says so when it puts such a request back and before it reads the facts of one (`waits`), and so does a
+cancel that stops one, after its commit (`routes`).
 Whatever may end the wait says `moved` after its commit: the end of an operation or of a conflict order
 (`agent_hub.merging.signals`), an event of a pull request (`agent_hub.pulls.told`), new facts of a head
 (`agent_hub.automerge.hubfacts`), the merge commit the mirror stored (`agent_hub.automerge.mergestore`) and the executor

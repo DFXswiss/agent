@@ -426,6 +426,19 @@ def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
         ({"data": {}}, "invalid_answer"),
         (NO_ID, "invalid_answer"),
         (NOT_AN_OBJECT, "invalid_answer"),
+        # `NOT_FOUND` without a repository named null (Review 2 of #5291; red before: taken for out of the queue)
+        *(
+            ({**data, "errors": GONE["errors"]}, "invalid_answer")
+            for data in (
+                {},
+                {"data": None},
+                {"data": []},
+                {"data": {}},
+                {"data": {"repository": "x"}},
+                {"data": {"repository": []}},
+                {"data": {"repository": {}}},
+            )
+        ),
     ],
 )
 def test_an_answer_that_tells_nothing_is_never_out_of_the_queue(answer: dict[str, Any], code: str) -> None:
