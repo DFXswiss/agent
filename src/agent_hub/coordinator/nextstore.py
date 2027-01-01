@@ -317,26 +317,20 @@ def _note_worked(
     context: Any, rows: Sequence[Sequence[Any]], worked: Mapping[UUID, Collection[UUID]], listed_at: datetime
 ) -> None:
     """Note each core repository of which this pass worked out every open pull request it listed at `listed_at` (`rows`
-    of `OPEN`), for the settlement after a save on any hub (`shown.worked_out`, `settle_saved`). It holds the
-    organizations (`shown.held`, as every writer of their rows), so no row is stored between its read of what was stored
-    since the listing and its note (Review 2 of #5163). Where another writer holds them through every attempt, or the
-    note fails other than by a lost connection, which raises, nothing is noted: those settlements then wait for the next
-    pass, as before it; a failure is logged."""
+    of `OPEN`), with that time, for the settlement after a save on any hub (`shown.worked_out`, `settle_saved`). One
+    statement in a transaction of its own, without the lock of the organizations: a row stored after the listing of a
+    pull request the pass did not list has facts newer than `listed_at`, and the settlement judges it (`shown.PROVEN`,
+    Review 1 of #5337). A failure other than a lost connection, which raises, is logged: those settlements then wait for
+    the next pass, as before it."""
     listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
     for pull, _org, repo, _number in rows:
         listed[repo].append(pull)
-    orgs = {row[1] for row in rows}
-    if not orgs:
+    if not listed:
         return
     done = {pull for pulls in worked.values() for pull in pulls}
-
-    def work(connection: Connection) -> int:
-        return shown.worked_out(connection, listed, done, context.clock(), listed_at=listed_at)
-
     try:
-        _written(context, orgs, work)
-    except shown.Contended:
-        return  # another writer holds them: the next pass notes
+        with transaction(context.pool) as connection:
+            shown.worked_out(connection, listed, done, listed_at)
     except Exception as error:
         if _lost(error):
             raise

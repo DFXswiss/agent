@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -160,7 +160,7 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
         for pull, repo in owner.execute(REPOS_OF, (org,)).fetchall():
             listed.setdefault(repo, []).append(pull)
         # the pass's note for a settlement after a save (`shown.PROVEN`)
-        shown.worked_out(owner, listed, pulls, now, listed_at=now)
+        shown.worked_out(owner, listed, pulls, now)
         shown.settle(owner, ident, now, worked=pulls)
     quiet(database, *FACTS, "hub.core_repo_worked")
     return pulls
@@ -214,6 +214,35 @@ def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) ->
             owner.execute(statement, {"org": desk.scene.org, "now": desk.hub.clock(), **tasks})
     quiet(database, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return tasks
+
+
+NOTES = 20
+"""The notes of a pass `noted` measures, each with a later listing, so each moves every row of
+`hub.core_repo_worked`."""
+
+
+def noted(pool: Any, now: datetime, orgs: int) -> list[float]:
+    """The note at the end of a pass of `coordinator.next_steps` over every open pull request of the `orgs`
+    organizations at the volume, all worked out (`nextstore._note_worked`: its transaction and its one statement
+    `shown.WORKED`, without a lock since Review 1 of #5337), `NOTES` times with a listing one second later each. The
+    seconds of each, whole; every repository is noted with the last listing."""
+    context: Any = SimpleNamespace(pool=pool, clock=lambda: now)
+    with pool.connection() as connection:
+        rows = connection.execute(nextstore.OPEN).fetchall()
+    worked: dict[UUID, set[UUID]] = {}
+    for pull, org, _repo, _number in rows:
+        worked.setdefault(org, set()).add(pull)
+    found: list[float] = []
+    for step in range(1, NOTES + 1):
+        listed_at = now + timedelta(seconds=step)
+        began = time.perf_counter()
+        nextstore._note_worked(context, rows, worked, listed_at)
+        found.append(time.perf_counter() - began)
+    with pool.connection() as connection:
+        last = connection.execute("SELECT count(*), min(worked_at) FROM hub.core_repo_worked").fetchall()
+    assert last == [(REPOS * orgs, now + timedelta(seconds=NOTES))], last
+    print("the note of a pass, whole, in ms:", [round(seconds * 1000, 1) for seconds in found])
+    return found
 
 
 def first_save(
@@ -312,6 +341,8 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     # every repository counted, and the saved order stored by the job: the first organization saved a new order twice
     wanted = [(ident, 0, now, SETTING[2]), *((other, 0, now, SETTING[1]) for other in others)]
     assert sorted(found.fetchall()) == sorted(wanted)
+    notes = noted(pool, now, SAVED_AT_ONCE)
+    measured("coordinator.next_steps_note", max(notes), "the longest note of a pass, whole, at the volume")
     maxima = {name: round(seconds * 1000, 1) for name, seconds in took.items()}
     print("the longest statement of a settlement in ms:", maxima)
     saving = max(seconds for name, seconds in took.items() if name.startswith("after"))
