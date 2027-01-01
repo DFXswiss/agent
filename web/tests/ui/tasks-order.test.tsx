@@ -2,6 +2,7 @@
 // goes down the list and back, by scrolling or by the Tab key, sees every one of them and comes back to the first. The
 // frame of the table is laid out here: rows of 40 px in a view of 120 px, whose ends the browser would report.
 import { act, fireEvent, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskCardList } from '../../src/ui/screens/tasks/TaskCardTable';
 import type { TaskItemData } from '../../src/ui/screens/tasks/TaskItem';
@@ -87,6 +88,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** A click on the head of the titles: the first orders by them, each further one turns the order round. */
+async function turn(): Promise<void> {
+  const head = screen.getAllByTestId('tasks.card-table.sort').find((one) => one.dataset.column === 'title')!;
+  await act(async () => void fireEvent.click(head));
+  await settle();
+}
+
 /** The list of thirty tasks the hub sends in an order of its own, ordered by their title. */
 async function ordered(direction: 'ascending' | 'descending'): Promise<readonly string[]> {
   const t = await taskWorld();
@@ -106,10 +114,8 @@ async function ordered(direction: 'ascending' | 'descending'): Promise<readonly 
   const list = <TaskCardList listId="tasks.overview" items={items} page={10} maxRows={MOST} paging={paging} />;
   mount(t, [{ path: '/', element: list }], '/');
   await settle();
-  const head = () => screen.getAllByTestId('tasks.card-table.sort').find((one) => one.dataset.column === 'title')!;
-  await act(async () => void fireEvent.click(head()));
-  if (direction === 'descending') await act(async () => void fireEvent.click(head()));
-  await settle();
+  await turn();
+  if (direction === 'descending') await turn();
   const all = Array.from({ length: TASKS }, (_, at) => name(at));
   return direction === 'descending' ? all.reverse() : all;
 }
@@ -147,11 +153,7 @@ describe.each(['ascending', 'descending'] as const)('the task list ordered by a 
 
   it('brings the focus to every task with the Tab key, and back to the first one', async () => {
     const all = await ordered(direction);
-    const stops = () => [
-      ...document.querySelectorAll<HTMLElement>(
-        '[data-testid="tasks.row.open"], [data-testid="tasks.list.older"][tabindex="0"]',
-      ),
-    ];
+    const user = userEvent.setup();
     const focused = () => (document.activeElement as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.task;
     /** The browser scrolls the focused row into view. */
     const follow = async () => {
@@ -159,20 +161,30 @@ describe.each(['ascending', 'descending'] as const)('the task list ordered by a 
       if (top >= 0) scrollTo(Math.min(top, Math.max(frame().scrollTop, top + ROW - VIEW)));
       await settle();
     };
-    const go = async (by: 1 | -1) => {
-      const seen: (string | undefined)[] = [focused()];
-      for (let step = 0; step < 200; step += 1) {
-        const next = stops()[stops().indexOf(document.activeElement as HTMLElement) + by];
-        if (next === undefined) break;
-        await act(async () => next.focus());
+    const go = async (shift: boolean) => {
+      const seen: string[] = [];
+      for (let step = 0; step < 300; step += 1) {
+        await user.tab({ shift });
         await follow();
-        seen.push(focused());
+        const task = focused();
+        if (task === undefined && seen.length > 0) break;
+        if (task !== undefined && task !== seen.at(-1)) seen.push(task);
       }
       return seen;
     };
-    await act(async () => stops()[0]!.focus());
-    await follow();
-    expect(await go(1)).toEqual(all);
-    expect(await go(-1)).toEqual([...all].reverse());
+    expect(await go(false)).toEqual(all);
+    expect(await go(true)).toEqual([...all].reverse());
+  });
+
+  it('shows the first task of the other order to a reader who turns it round while scrolled', async () => {
+    const all = await ordered(direction);
+    scrollTo(deepest());
+    await settle();
+    scrollTo(deepest());
+    await settle();
+    expect(inView()).not.toContain(all[0]);
+    await turn();
+    expect(frame().scrollTop).toBe(0);
+    expect(inView()[0]).toBe(all.at(-1));
   });
 });
