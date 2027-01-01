@@ -1030,8 +1030,8 @@ class Crew:
     def _outdated(self, work: Work, order: machine.Order) -> str | None:
         """Why the hub should not have ordered the job: its pull request had ended, or its head was replaced, and the
         hub had `KNOWN` seconds to read that in which GitHub did not refuse it; None for a right one. A session takes
-        such a job without doing anything, so nothing else tells of it. A hand-back is about no head. Of both the earlier
-        one counts: an end of just now hides no head that was replaced long before."""
+        such a job without doing anything, so nothing else tells of it. A hand-back is about no head. Of both the
+        earlier one counts: an end of just now hides no head that was replaced long before."""
         if order.kind == machine.HAND_BACK:
             return None
         gone = [] if work.ended is None else [(work.ended, "its end")]
