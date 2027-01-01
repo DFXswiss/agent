@@ -12,6 +12,8 @@ The channel is PostgreSQL's `NOTIFY` on `duty.CHANNEL`, one JSON object per mess
   organizations told in any case); the hub stores the answers anew at once (`agent_hub.automerge.asked.ask`).
 - `read`: a repository the hub's reader is to read once more as a whole, since GitHub has one of its deliveries no more
   (`agent_hub.pulls.queue.read_repository`).
+- `rows`: what may have changed the rows of develop that need a person (`e`, the events of `agent_hub.measuring.told`);
+  the hub derives them at once (`agent_hub.measuring.waits`).
 - `guard`: the GitHub quota the sender knows (`agent_hub.mirror.quota`), sent when it changed, at most once per look of
   the duty, and again at each look until it could be sent. A word longer than one notification goes in parts (`n`, the
   number of the part, and `more` while another follows), each of which stands alone (`quota.parts`).
@@ -46,6 +48,7 @@ from agent_hub.automerge import asked, heads, hubdecide
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppProvider
+from agent_hub.measuring import told as measuring
 from agent_hub.mirror import duty, quota
 from agent_hub.pulls import queue, told
 from agent_hub.pulls.redbranch import told as red_told
@@ -56,6 +59,8 @@ from agent_hub.stream.service import EVENT_FRAMES
 LOG = logging.getLogger("agent_hub.mirror")
 KEYS_PER_MESSAGE = 100
 """The pull requests of one message: 100 of them stay below the 8000 bytes of a notification."""
+ROWS_PER_MESSAGE = 60
+"""The events of `rows` in one message, each of less than 110 bytes."""
 WORD_BYTES = bus.NOTIFY_LIMIT - 200
 """The longest word of a `guard` message: the sender, the kind and the part around it take less than 200 bytes."""
 ANSWER_SECONDS = 2.0
@@ -150,6 +155,12 @@ class Link:
         """The place of `queue.read_repository` in the mirror process: the hub reads; whether the message went out."""
         return self.send("read", repo=str(repo))
 
+    def rows(self, events: Collection[measuring.Event]) -> None:
+        """The place of `measuring.announce` in the mirror process: the hub derives the rows."""
+        found = [[str(one.org_id), one.repo_id and str(one.repo_id), one.number, one.unread] for one in events]
+        for start in range(0, len(found), ROWS_PER_MESSAGE):
+            self.send("rows", e=found[start : start + ROWS_PER_MESSAGE])
+
     def publish(self, item: Published) -> None:
         """A frame published in the mirror process, for the hub's streams and sockets (`stream.publish.Publisher`)."""
         if item.audience.kind != "device" and item.frame in EVENT_FRAMES:
@@ -189,6 +200,7 @@ class Link:
                 told.announce([])
                 hubdecide.again(every=True)
                 asked.every()
+                measuring.announce([measuring.Event(None)])
 
     def _learn(self, connection: Any) -> None:
         """Ask the others for their quota and wait for each answer, at most `ANSWER_SECONDS` (module docstring)."""
@@ -244,6 +256,7 @@ class Link:
             "again": self._take_again,
             "asked": self._take_asked,
             "read": self._take_read,
+            "rows": self._take_rows,
             "guard": self._take_guard,
             "hello": self._take_hello,
         }.get(body["k"])
@@ -270,6 +283,15 @@ class Link:
         if self.role == duty.HUB:
             queue.read_repository(UUID(body["repo"]))
 
+    def _take_rows(self, body: dict[str, Any]) -> None:
+        if self.role == duty.HUB:
+            measuring.announce(
+                [
+                    measuring.Event(UUID(org), None if repo is None else UUID(repo), number, unread)
+                    for org, repo, number, unread in body["e"]
+                ]
+            )
+
     def _take_guard(self, body: dict[str, Any]) -> None:
         sender = str(body["i"])
         before = self._heard.get(sender, ()) if body.get("n", 0) else ()
@@ -294,10 +316,12 @@ class Link:
         heads.relay(self.again)
         asked.relay(self.ask)
         queue.relay(self.read)
+        measuring.relay(self.rows)
         LIVE.attach(self)
 
     def detach(self) -> None:
         LIVE.detach(self)
+        measuring.relay(None)
         asked.relay(None)
         queue.relay(None)
         heads.relay(None)

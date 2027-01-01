@@ -560,6 +560,21 @@ describe('the page of the measuring runs', () => {
     ]);
   });
 
+  it.each([true, false])('says of a hub from before the renewal nothing it does not do (setting %s)', async (set) => {
+    const before = { ...SETTING, renew_hours: undefined };
+    const { t } = await open(runPage([], { setting: set ? before : null, given_up: undefined }));
+    t.client.on(`PUT /v1/orgs/${t.org}/measuring-setting`, () => before);
+    expect(await screen.findByTestId(set ? 'measuring.setting.bounds' : 'measuring.setting.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('measuring.setting.renew')).toBeNull();
+    fireEvent.click(screen.getByTestId('measuring.setting.edit'));
+    expect(screen.getByTestId('measuring.setting.dialog.total_cores')).toBeInTheDocument();
+    expect(screen.queryByTestId('measuring.setting.dialog.renew_hours')).toBeNull();
+    fireEvent.change(screen.getByTestId('measuring.setting.dialog.task'), { target: { value: TASK } });
+    fireEvent.click(screen.getByTestId('measuring.setting.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('measuring.setting.dialog')).toBeNull());
+    expect(writes(t)).toEqual([['PUT', `/v1/orgs/${t.org}/measuring-setting`, { task_id: TASK }]]);
+  });
+
   it('sends no number of a dialog nobody changed, also one that was changed back', async () => {
     const { t } = await open(runPage([]));
     t.client.on(`PUT /v1/orgs/${t.org}/measuring-setting`, () => SETTING);

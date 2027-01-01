@@ -58,7 +58,7 @@ from agent_hub.ciplace.store import FEATURE as CI_CHECKS
 from agent_hub.ciplace.store import SAMPLED_SQL, offline_since
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import RUN_PLACED
-from agent_hub.measuring import precedence, renewal, rules, settings, store
+from agent_hub.measuring import precedence, rules, settings, store, told
 from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
@@ -375,7 +375,7 @@ def place_waiting(context: Any) -> int:
         settled = store.settle(connection, now)
         store.give_up(connection, now)  # also a job `settle` made for a run past its last limit
         for org_id in store.ended(connection, now) if settled else ():
-            renewal.keep(connection, org_id, now, effects=effects)
+            told.run(effects, org_id)
         jobs = store.waiting(connection, PER_PASS, now - timedelta(seconds=refusal_hold()))
     effects.flush()
     for run in settled:

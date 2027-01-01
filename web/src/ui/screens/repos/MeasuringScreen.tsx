@@ -81,7 +81,11 @@ function SettingLine({ org, setting }: { readonly org: string; readonly setting:
         {t('measuring.setting.none')}
       </p>
     );
-  const bounds = Object.fromEntries(BOUND_NAMES.map((name) => [name, formatNumber(setting.bounds[name], locale)]));
+  const named = BOUND_NAMES.flatMap((name) => {
+    const value = setting.bounds[name];
+    return value === null ? [] : [[name, formatNumber(value, locale)] as const];
+  });
+  const bounds = Object.fromEntries(named);
   return (
     <div className="flex flex-wrap items-center gap-x-4 text-sm text-gray-700" data-testid="measuring.setting">
       <Link className="text-blue-800 underline" to={taskPath(org, setting.taskId)}>
@@ -92,7 +96,9 @@ function SettingLine({ org, setting }: { readonly org: string; readonly setting:
       <Info topic={t('measuring.setting.bounds.topic')} testId="measuring.setting.bounds.info">
         {t('measuring.setting.bounds.info')}
       </Info>
-      <span data-testid="measuring.setting.renew">{t('measuring.setting.renew', bounds)}</span>
+      {setting.bounds.renew_hours !== null && (
+        <span data-testid="measuring.setting.renew">{t('measuring.setting.renew', bounds)}</span>
+      )}
     </div>
   );
 }
@@ -187,25 +193,28 @@ function numbersOf(setting: Setting | null): Numbers {
 
 interface SettingDialogProps extends Omit<DialogProps, 'onDone'> {
   readonly setting: Setting | null;
+  /** Whether the hub takes the lead time of the renewal (`RunPage.renews`). */
+  readonly renews: boolean;
   /** Takes the setting as the hub has it after the change. */
   readonly onDone: (setting: Setting) => void;
 }
 
-function SettingDialog({ org, setting, onClose, onDone }: SettingDialogProps) {
+function SettingDialog({ org, setting, renews, onClose, onDone }: SettingDialogProps) {
   const { t, error } = useI18n();
   const { app } = useAppEnv();
   // the numbers of the moment the dialog opened: the page reads the setting again below it, and a number the person did
   // not touch is no change of theirs
   const [opened] = useState(() => numbersOf(setting));
+  const [names] = useState(() => BOUND_NAMES.filter((name) => renews || name !== 'renew_hours'));
   const [task, setTask] = useState(setting?.taskId ?? '');
   const [free, setFree] = useState(String(opened.free_percent));
   const [typed, setTyped] = useState(
-    () => Object.fromEntries(BOUND_NAMES.map((name) => [name, String(opened[name])])) as Record<Bound, string>,
+    () => Object.fromEntries(names.map((name) => [name, String(opened[name])])) as Record<Bound, string>,
   );
   const taskId = taskIn(task);
   const numbers = [
     ['free_percent', within(free, 0, FREE_PERCENT_MAX)] as const,
-    ...BOUND_NAMES.map((name) => [name, within(typed[name], BOUNDS[name].min, BOUNDS[name].max)] as const),
+    ...names.map((name) => [name, within(typed[name], BOUNDS[name].min, BOUNDS[name].max)] as const),
   ];
   const changed = Object.fromEntries(numbers.filter(([name, value]) => value !== opened[name])) as Partial<Numbers>;
   return (
@@ -242,7 +251,7 @@ function SettingDialog({ org, setting, onClose, onDone }: SettingDialogProps) {
           data-testid="measuring.setting.dialog.free"
         />
       </label>
-      {BOUND_NAMES.map((name) => (
+      {names.map((name) => (
         <label key={name} className={LABEL}>
           {t(`measuring.setting.field.${name}`, { min: BOUNDS[name].min, max: BOUNDS[name].max })}
           <input
@@ -263,14 +272,16 @@ function Asking(
   props: DialogProps & {
     asked: Asked;
     setting: Setting | null;
+    renews: boolean;
     onStarted: (starts: readonly Start[]) => void;
     onSet: (setting: Setting) => void;
   },
 ) {
-  const { org, asked, setting, onStarted, onSet, onDone, onClose } = props;
+  const { org, asked, setting, renews, onStarted, onSet, onDone, onClose } = props;
   const { t } = useI18n();
   const { app } = useAppEnv();
-  if (asked.kind === 'setting') return <SettingDialog org={org} setting={setting} onDone={onSet} onClose={onClose} />;
+  if (asked.kind === 'setting')
+    return <SettingDialog org={org} setting={setting} renews={renews} onDone={onSet} onClose={onClose} />;
   const { repo } = asked;
   return (
     <ActionDialog
@@ -381,6 +392,7 @@ function Measuring({ org }: { readonly org: string }) {
           org={org}
           asked={asked}
           setting={page?.setting ?? null}
+          renews={page?.renews ?? false}
           onStarted={setStarts}
           onSet={(setting) => {
             runs.showSetting(setting);

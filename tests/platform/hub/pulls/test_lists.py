@@ -19,7 +19,8 @@ import pytest
 
 from agent_hub.db import migrate
 from agent_hub.http import maximum
-from agent_hub.measuring import plan, renewal, repositories, store
+from agent_hub.measuring import plan, repositories, store
+from agent_hub.measuring import told as measuring
 from agent_hub.pulls import graphql, list_entries, lists
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
@@ -560,9 +561,9 @@ def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> Non
 def test_the_rows_that_wait_for_lists_hear_of_every_reconciliation(
     held: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With whether an ID changed (ADR-2852, `agent_hub.measuring.renewal.seen`)."""
+    """With whether an ID changed (ADR-2852, `agent_hub.measuring.told.heads`)."""
     told: list[bool] = []
-    monkeypatch.setattr(renewal, "seen", lambda *_given, changed, effects: told.append(changed))
+    monkeypatch.setattr(measuring, "heads", lambda *_given, changed: told.append(changed))
     held.run()
     assert told == [True]
     told.clear()

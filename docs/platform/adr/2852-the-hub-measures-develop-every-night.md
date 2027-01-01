@@ -293,11 +293,19 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
   Every row is stored: each is a row of a list of develop, of which the hub takes at most 5,000 per list, and one takes about 0.2 KB (calculated).
   The history of the setting (`hub.row_history`) leaves them out, because they follow from the lists, the runs and the pull requests, which keep a history of their own, and every change would copy all of them.
   The page of the runs shows the first three and leads to the list page of every one with the hub's number.
-- They are stored in the transaction of the event that changes them ([E-105](../KONZEPT.md#e-105)): the end or the stop of a run, its pull request opened, merged, closed, opened again or moved to another base, a list of develop read, refused or changed by a push, a repository that joins or leaves the list of the organization, and another lead time.
-  The job keeps only what the passing of time changes, as when a row enters the lead time, and logs every other row it has to correct as a defect of the event path.
-  It tells them apart by what the same data gave when the hub last looked (`given_up_at`), so an outage of hours logs no defect.
-- A change sends the browsers of the organization one frame `pulls` with `measuring` after the commit, and the open pages read the rows again; an unchanged answer and a rollback send none.
-- The rows are only shown, so they are stored in a savepoint: an error in it is logged, leaves the work of the event as it is, and the next pass of the job stores the rows.
+- The job `measuring.waits` derives and stores them right after the commit of an event that may change them ([E-105](../KONZEPT.md#e-105)).
+  Of a run these are its start, its end and its stop, and of the pull request of a run or of a repair that it is opened, merged, closed, opened again or moved to another base.
+  The others are a repair assigned to a pull request, a list of develop read, refused or changed by a push, a repository that joins or leaves the list of the organization, and another setting.
+  The event only names its organization (`agent_hub.measuring.told`), from the mirror process over the link of both ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md)).
+  It neither derives nor locks anything for these rows, so no request and no write of a pull request waits for them or fails with them, and a chain of locks over the row of the setting cannot arise (amendment of 2027-01-01, [#5056](https://github.com/DFXswiss/agent/pull/5056)).
+- Every five minutes the same job derives the rows of every organization for what the passing of time changes, as when a row enters the lead time.
+  It logs every other row it has to correct as a defect of the event path, unless the event comes within ten seconds.
+  It tells them apart by what the same data gave when the hub process last looked, so an outage of hours logs no defect.
+- One pass holds a lock of its own per organization and writes the row of the setting last.
+  An error is logged, and the next pass stores the rows.
+- A change of the rows sends the browsers of the organization one frame `pulls` with `measuring` after the commit, and so does every start, end and stop of a run and another setting, also when no row changes; the open pages then read the runs, the setting and the rows again.
+  An unchanged answer and a rollback send none.
+- The derivation reads only runs that ended within the maximum age of a row (index `measuring_run_done`) or began since the lead time of the first due row (index `measuring_run_renewal`), so it does not grow with the runs the hub keeps.
 - One transaction per repository takes the lock of its starts first and then reads, starts and plans, and writes the audit row `measuring_run.start` with the reason `renewal`.
   So two hubs at once start one run, and a hub that ends in between leaves a planned run with its audit row or nothing.
 - The pull request of the branch `measuring/results` still holds the newest results of its last five whole runs, and the renewals since then beside them: a run of a few rows pushes no row of a night out.

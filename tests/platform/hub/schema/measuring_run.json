@@ -30,7 +30,8 @@
     "(repo_id, night) WHERE (night IS NOT NULL)",
     "(org_id, created_at DESC, id DESC)",
     "(repo_id, number) WHERE (number IS NOT NULL)",
-    "(org_id, repo_id, created_at) WHERE ((night IS NULL) AND (started_by IS NULL))"
+    "(org_id, repo_id, created_at) WHERE ((night IS NULL) AND (started_by IS NULL))",
+    "(repo_id, ended_at) WHERE (state = 'done'::text)"
   ],
   "closed": [
     ["state", ["listing", "measuring", "entering", "publishing", "done", "failed", "stopped"]],

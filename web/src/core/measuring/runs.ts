@@ -39,6 +39,8 @@ export const BOUNDS = {
 } as const;
 export type Bound = keyof typeof BOUNDS;
 export const BOUND_NAMES = Object.keys(BOUNDS) as readonly Bound[];
+type Capacity = Exclude<Bound, 'renew_hours'>;
+const CAPACITY = BOUND_NAMES.filter((name): name is Capacity => name !== 'renew_hours');
 
 /** A repository by its name, or by its alias while the hub knows no more; one of both is there. */
 export interface Measured {
@@ -92,7 +94,8 @@ export interface NightPage {
 export interface Setting {
   readonly taskId: string;
   readonly freePercent: number;
-  readonly bounds: Readonly<Record<Bound, number>>;
+  /** `renew_hours` is null of a hub from before the renewal: it renews nothing between the nights. */
+  readonly bounds: Readonly<Record<Capacity, number>> & { readonly renew_hours: number | null };
 }
 
 export const LISTS = ['test-results', 'response-times'] as const;
@@ -133,6 +136,8 @@ export interface RunPage {
   /** Whether the hub has more of them. */
   readonly moreNights: boolean;
   readonly givenUp: GivenUp;
+  /** Whether the hub renews rows before they are too old; one from before that names no rows that need a person. */
+  readonly renews: boolean;
 }
 
 /** What a start gave for one repository: the run that began, the one under way (`joined`), or why there is none. */
@@ -202,10 +207,10 @@ function run(value: unknown): Run {
   };
 }
 
-/** A hub from before the renewal names no hours; the ones it will begin with stand for them. */
 function setting(value: unknown): Setting {
-  const found = { renew_hours: BOUNDS.renew_hours.first, ...record(value) } as Json;
-  return { taskId: uuid(found.task_id), freePercent: count(found.free_percent), bounds: counts(found, BOUND_NAMES) };
+  const found = record(value);
+  const bounds = { ...counts(found, CAPACITY), renew_hours: orNull(found.renew_hours ?? null, count) };
+  return { taskId: uuid(found.task_id), freePercent: count(found.free_percent), bounds };
 }
 
 /** The rows that need a person of an answer; a hub from before the renewal names none. */
@@ -256,6 +261,7 @@ export async function loadRuns(context: TasksContext, org: string, before?: stri
     nights,
     moreNights: next !== null,
     givenUp: givenUp(body.given_up),
+    renews: body.given_up !== undefined,
   };
 }
 

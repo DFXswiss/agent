@@ -34,7 +34,8 @@ from zoneinfo import ZoneInfo
 from agent_hub import signals
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import nights, observed, plan, rules, settings, store
+from agent_hub.measuring import nights, observed, plan, rules, settings, store, told
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.measuring")
@@ -133,6 +134,10 @@ def _starts(
                 for run in freed:  # last: it takes the lock of the audit log
                     append_audit(connection, _took_over(org_id, run, now))
             count += begun
+            if begun:
+                effects = Effects()
+                told.run(effects, org_id)
+                effects.flush()
             for run, devices in freed.items():
                 for device in devices:
                     hint(device, "reconcile")

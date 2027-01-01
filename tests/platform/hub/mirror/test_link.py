@@ -23,6 +23,7 @@ from agent_hub.automerge import heads, hubdecide
 from agent_hub.config import HubConfig
 from agent_hub.dfx_app import shared
 from agent_hub.jobs import Job, JobRunner
+from agent_hub.measuring import told as measuring
 from agent_hub.mirror import LANE_JOBS, duty, link, quota
 from agent_hub.mirror.duty import HUB, MIRROR, Duty
 from agent_hub.mirror.lane import Lane
@@ -50,7 +51,9 @@ def clean() -> Iterator[None]:
     """What the tests set in the memory of this process is gone after each."""
     told.TOLD.clear()
     merge_asked.ASKED.clear()
+    measuring.TOLD.take()
     yield
+    measuring.relay(None)
     told.relay(None)
     red_told.relay(None)
     heads.relay(None)
@@ -112,6 +115,32 @@ def test_a_pull_request_the_mirror_process_changed_is_announced_in_the_hub(
         hub.take(text)
     assert list(told.TOLD.known()) == keys
     assert woken.count(told.JOB) == 4
+
+
+def test_the_hub_derives_the_rows_that_wait_after_an_event_of_the_mirror_process(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every kind of event, more than one message holds; after a connection that was lost the hub looks at all."""
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    woken: list[str] = []
+    monkeypatch.setattr(measuring, "wake", woken.append)
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    events = {measuring.Event(ORG), measuring.Event(ORG, unread=True)}
+    events |= {measuring.Event(ORG, REPO, number) for number in range(1, link.ROWS_PER_MESSAGE)}
+    mirror.attach()
+    measuring.announce(events)
+    mirror.detach()
+    texts = heard(writer, 2)
+    assert (measuring.TOLD.take(), woken) == (set(), [])
+    assert max(len(text) for text in texts) < bus.NOTIFY_LIMIT
+    for text in texts:
+        Link(context, MIRROR).take(text)
+    assert measuring.TOLD.take() == set()
+    for text in texts:
+        hub.take(text)
+    assert (measuring.TOLD.take(), woken) == (events, [measuring.JOB] * 2)
+    hub.connected(writer)
+    assert measuring.TOLD.take() == {measuring.Event(None)}
 
 
 def test_the_hub_judges_the_branches_the_mirror_process_found_changed(

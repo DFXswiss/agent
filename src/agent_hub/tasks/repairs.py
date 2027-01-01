@@ -55,6 +55,7 @@ from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
+from agent_hub.measuring import told
 from agent_hub.orgs import rights
 from agent_hub.records.todos import listed_repo
 from agent_hub.sessions.effects import Effects
@@ -241,6 +242,8 @@ def assign(
         ASSIGN,
         (task.org_id, entry.repo, request.list, request.entry, target, request.number, task.id, operation, now),
     )
+    if request.number is not None:  # no measuring run renews a row an open pull request repairs
+        told.rows(effects, task.org_id)
     made = Assignment(request.list, request.entry, target, request.number, operation, now, task.wg_id, open=True)
     return {"target": made.target(request.repo.lower(), {task.wg_id})}
 

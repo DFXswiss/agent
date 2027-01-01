@@ -23,8 +23,8 @@
       "starts no further run for them, or it does not hold their lists), and `given_up_at`, when it last looked"
     ],
     "writer": [
-      "an administrator overwrites the setting; the events that change the rows that need a person and the job",
-      "`measuring.renew` overwrite `given_up` and `given_up_at`; the row is never deleted (E-66)"
+      "an administrator overwrites the setting; the job `measuring.waits` overwrites `given_up` and `given_up_at`;",
+      "the row is never deleted (E-66)"
     ]
   }
 }

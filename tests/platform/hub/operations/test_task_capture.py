@@ -10,12 +10,14 @@ from __future__ import annotations
 import threading
 import time
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.boards import rank
+from agent_hub.measuring import told
 from agent_hub.tasks import repairs, requests
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.events.support import Json
@@ -160,8 +162,11 @@ def test_an_existing_task_or_pull_request_is_assigned(ops: Ops, repo: str) -> No
     _ours(ops, repo, asking)
     named = ops.scene.new_task()
     tasks = ops.desk.rows("SELECT count(*) FROM hub.task")
+    told.TOLD.take()
     assert _capture(ops, session, "a", task_id=named)[2] == _accepted(_task(named))
+    assert told.TOLD.take() == set()
     assert _capture(ops, session, "b", number=NUMBER)[2] == _accepted(PULL)
+    assert told.TOLD.take() == {told.Event(UUID(ops.desk.org))}  # no measuring run renews this row now
     assert _rows(ops) == [("test-results", "a", named, None, asking), ("test-results", "b", None, NUMBER, asking)]
     assert ops.desk.rows("SELECT count(*) FROM hub.task") == tasks
 

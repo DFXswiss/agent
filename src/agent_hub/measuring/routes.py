@@ -20,6 +20,8 @@ Once the VM is there it repeats the start with `sources` until it gets the downl
 `refused` (no VM ever existed). `taken` false says that the report does not fit the job any more; either way the device
 is done with it. Both write only the job and its rows, which are their own record with every change in `hub.row_history`
 (`agent_hub.audit.generic_routes`), and neither waits for the audit lock (`agent_hub.audit.readwait.MEASURING_ROUTES`).
+A start, a stop and another setting tell the open pages after the commit and have the job `measuring.waits` derive the
+rows that need a person (`agent_hub.measuring.told.run`): no request derives them or waits for it.
 What moved a run, or ended it, is sent as the signal `measuring.moved` after the commit (`agent_hub.measuring.signals`).
 """
 
@@ -43,7 +45,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.measuring import orders, plan, read, renewal, settings, sources, store
+from agent_hub.measuring import orders, plan, read, renewal, settings, sources, store, told
 from agent_hub.measuring.rules import MAX_ROWS, MOVED
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
@@ -215,9 +217,14 @@ async def start_run(body: StartRequest, context: Context, principal: CurrentPrin
             _audit(connection, user=user, action="measuring_run.start", org=org_id, run=run, now=now)
         if not begun:
             recorder.unchanged()  # every run was under way already, or none could begin
+        else:
+            told.run(effects, org_id)
         return {"runs": [outcome.described for outcome in outcomes]}
 
-    return await _run(context, work)
+    effects = Effects()
+    answer = await _run(context, work)
+    effects.flush()
+    return answer
 
 
 @router.post("/v1/orgs/{org}/measuring-runs/{id}/stop", auth="browser", right="org:admin")
@@ -234,16 +241,16 @@ async def stop_run(
             raise HubError("conflict") from error
         if devices is None:
             raise HubError("not_found")
-        renewal.keep(connection, org_id, now, effects=effects)
         _audit(connection, user=user, action="measuring_run.stop", org=org_id, run=run, now=now)
-        told.extend(devices)
+        told.run(effects, org_id)
+        ending.extend(devices)
         return {"id": str(run), "stopped": True}
 
-    told: list[UUID] = []
+    ending: list[UUID] = []
     effects = Effects()
     answer = await _run(context, work)
     effects.flush()
-    for device in told:
+    for device in ending:
         hint(device, "reconcile")
     signals.emit(MOVED, run_id=run)
     return answer
@@ -264,7 +271,6 @@ async def put_setting(body: SettingRequest, context: Context, principal: Current
         if not changed:
             recorder.unchanged()
             return setting.described
-        renewal.keep(connection, org_id, now, effects=effects)  # another lead time names other rows
         append_audit(
             connection,
             AuditRow(
@@ -278,6 +284,7 @@ async def put_setting(body: SettingRequest, context: Context, principal: Current
                 detail=setting.shares,
             ),
         )
+        told.run(effects, org_id)  # another lead time names other rows
         return setting.described
 
     effects = Effects()

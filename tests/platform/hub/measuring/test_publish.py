@@ -1131,7 +1131,8 @@ def test_the_end_of_a_run_that_stands_still_reaches_the_page(
         assert scene.publish() == 1
     assert scene.state(run)[0] == state
     sent = [(str(item.audience.id), item.data) for item in published.items() if item.frame == "pulls"]
-    assert sent == [(str(ORG), {"org_id": str(ORG), "measuring": True})]
+    # the end of the run at once, and that of its standstill once it is over
+    assert sent == [(str(ORG), {"org_id": str(ORG), "measuring": True})] * 2
 
 
 def test_a_repository_the_hub_knows_by_its_alias_alone_is_named(scene: Scene) -> None:
