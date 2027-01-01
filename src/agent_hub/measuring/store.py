@@ -27,6 +27,9 @@ import psycopg
 from agent_hub.crypto.ids import uuid7
 from agent_hub.measuring import rules
 from agent_hub.pulls.derive import storable
+from agent_hub.pulls.frames import FRAME
+from agent_hub.stream.bus import tell
+from agent_hub.stream.publish import Audience, Published
 
 Connection = psycopg.Connection[Any]
 LOCK = 2852
@@ -42,6 +45,8 @@ _LEFT = (
 """What an update sets when the hub gives up a VM its device started and may still run: it stays counted until the
 device has ended it (`agent_hub.measuring.place`). It joins those the job gave up before, the newest first: the first
 may still run when the hub gives up the repetition. A job without a started VM keeps what it had."""
+_STOOD = "RETURNING org_id, ended_at IS NOT NULL AND num_nonnulls(stands_since, stands_failed) > 0"
+"""The organization of a run an update wrote, and whether the run ended by it with a standstill on its page."""
 _LATE = "(r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(measured)s END)"
 """Whether the run `r` of the job `j` is past its last limit (`_limits`): such a job is ended and never placed."""
 NONE_URGENT: tuple[str, Mapping[str, Any]] = (
@@ -204,10 +209,11 @@ def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, o
     if run[2] == rules.PUBLISHING:
         raise Publishing
     devices = _end_jobs(connection, run_id, rules.STOPPED, now)
-    connection.execute(
-        "UPDATE hub.measuring_run SET state = %s, stopped_by = %s, ended_at = %s WHERE id = %s",
+    done = connection.execute(
+        f"UPDATE hub.measuring_run SET state = %s, stopped_by = %s, ended_at = %s WHERE id = %s {_STOOD}",
         (rules.STOPPED, person, now, run_id),
     )
+    _ended_still(connection, done)
     return devices
 
 
@@ -239,9 +245,12 @@ def _end_jobs(connection: Connection, run_id: UUID, reason: str, now: datetime) 
 
 
 def ended(connection: Connection, at: datetime) -> list[UUID]:
-    """The organizations with a run that ended at exactly this time, as after a `settle` of it."""
+    """The organizations with a run that ended at exactly this time, or a VM of a run under way that did, as after a
+    `settle` and a `give_up` of it."""
     rows = connection.execute(
-        "SELECT DISTINCT org_id FROM hub.measuring_run WHERE ended_at = %s ORDER BY org_id", (at,)
+        "SELECT org_id FROM hub.measuring_run WHERE ended_at = %(at)s UNION SELECT j.org_id FROM hub.measuring_run r"
+        " JOIN hub.measuring_job j ON j.run_id = r.id WHERE r.ended_at IS NULL AND j.ended_at = %(at)s ORDER BY 1",
+        {"at": at},
     ).fetchall()
     return [row[0] for row in rows]
 
@@ -315,10 +324,12 @@ def results(connection: Connection, job_id: UUID) -> list[tuple[str, str]]:
     return [(row[0], row[1]) for row in rows]
 
 
-def claim(connection: Connection, placement: Placement, ident: UUID, now: datetime) -> Literal["first", "again"] | None:
+def claim(
+    connection: Connection, placement: Placement, ident: UUID, now: datetime
+) -> Literal["first", "again", "lost"] | None:
     """The device starts the VM of a job placed on it; only then may it obtain the VM. The same `ident` again is the
-    same start, sent again (`again`). Another one is a runner that restarted: the VM of the first start is lost, and
-    nothing starts here. None when nothing may start."""
+    same start, sent again (`again`). Another one is a runner that restarted: the VM of the first start is `lost`, and
+    nothing starts here. None, and nothing changed, when the job is not placed there as `placement` says."""
     held = _held(connection, placement)
     if held is None:
         return None
@@ -330,7 +341,7 @@ def claim(connection: Connection, placement: Placement, ident: UUID, now: dateti
     if held.claim == ident:
         return "again"
     _lose(connection, placement, held.losses, "runner_restarted", now)
-    return None
+    return "lost"
 
 
 def started(connection: Connection, placement: Placement, ident: UUID) -> bool:
@@ -383,14 +394,16 @@ def refused(
     connection: Connection, placement: Placement, reason: str, now: datetime, *, unstarted: bool = False
 ) -> bool:
     """The device gives the job back without a VM: nothing ran, so nothing is lost, and the job waits for another
-    device. False for a report that does not fit, and with `unstarted` for a job its device has started."""
+    device. False for a report that does not fit, and with `unstarted` for a job its device has started. The `reason`
+    stays beside the time of the refusal (`refused_why`) when the job is placed again."""
     held = _held(connection, placement)
     if held is None or (unstarted and held.claim is not None):
         return False
     connection.execute(
         "UPDATE hub.measuring_job SET state = %s, device_id = NULL, placed_at = NULL, claim = NULL, started_at = NULL,"
-        " reason = %s, refused = array_append(array_remove(refused, %s), %s), refused_at = %s WHERE id = %s",
-        (rules.WAITING, reason, placement.device_id, placement.device_id, now, placement.job_id),
+        " reason = %s, refused = array_append(array_remove(refused, %s), %s), refused_at = %s, refused_why = %s"
+        " WHERE id = %s",
+        (rules.WAITING, reason, placement.device_id, placement.device_id, now, reason, placement.job_id),
     )
     return True
 
@@ -459,9 +472,10 @@ def published(
     of the pull request is kept to be sent once more from `again` on (`told`)."""
     done = connection.execute(
         "UPDATE hub.measuring_run SET state = %s, commit_sha = %s, number = %s, ended_at = %s, text_sha = %s,"
-        " open_text = %s, text_again_at = %s WHERE id = %s AND state = 'publishing'",
+        f" open_text = %s, text_again_at = %s WHERE id = %s AND state = 'publishing' {_STOOD}",
         (rules.DONE, commit_sha, number, now, commit_sha, text, again, run_id),
     )
+    _ended_still(connection, done)
     return done.rowcount == 1
 
 
@@ -499,9 +513,11 @@ def unpublished(connection: Connection, run_id: UUID, reason: str, now: datetime
     """The hub gave up writing the pull request of the run, which fails and so holds no later start; its results stay.
     False when the run does not wait for it."""
     failed = connection.execute(
-        "UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s AND state = 'publishing'",
+        "UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s AND state = 'publishing'"
+        f" {_STOOD}",
         (rules.FAILED, reason, now, run_id),
     )
+    _ended_still(connection, failed)
     return failed.rowcount == 1
 
 
@@ -611,10 +627,24 @@ def _end(connection: Connection, job_id: UUID, state: str, reason: str | None, n
 
 def _set(connection: Connection, run_id: UUID, state: str, reason: str | None, now: datetime) -> None:
     """Move a run to its next state; `failed` ends it."""
-    connection.execute(
-        "UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s",
+    done = connection.execute(
+        f"UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s {_STOOD}",
         (state, reason, now if state == rules.FAILED else None, run_id),
     )
+    _ended_still(connection, done)
+
+
+def page_changed(connection: Connection, org_id: UUID) -> None:
+    """The organization's browsers read the page of the runs again once this transaction is committed, at every hub
+    process (`agent_hub.stream.bus.tell`); for the few changes of a standstill alone."""
+    tell(connection, Published(Audience("org", org_id), FRAME, {"org_id": str(org_id), "measuring": True}))
+
+
+def _ended_still(connection: Connection, done: psycopg.Cursor[Any]) -> None:
+    """Tell the page of a run that ended while it stood still (`_STOOD`): its standstill ended with it."""
+    found = done.fetchone()
+    if found is not None and found[1]:
+        page_changed(connection, found[0])
 
 
 def _insert_jobs(connection: Connection, org_id: UUID, run_id: UUID, jobs: Sequence[Planned], now: datetime) -> None:

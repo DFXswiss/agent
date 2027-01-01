@@ -82,6 +82,28 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
     }
   });
 
+  it('says beside the failure of an agent that the reminders of the platform are used up, and only then', () => {
+    const failed = items.filter((item) => item.attention.agent_state === 'failed').map((item) => item.attention);
+    expect(failed.some((attention) => attention.pulls_unfinished === true)).toBe(true);
+    expect(failed.some((attention) => attention.pulls_unfinished === undefined)).toBe(true);
+    for (const attention of failed) {
+      render(
+        <I18nProvider value={EN}>
+          <AgentStateLine attention={attention} now={NOW} testId="card" />
+        </I18nProvider>,
+      );
+      expect(screen.getByTestId('card.reason')).toHaveTextContent(
+        EN.t(`attention.reason.${attention.reason}` as never),
+      );
+      const pulls = screen.queryByTestId('card.pulls');
+      if (attention.pulls_unfinished === true)
+        expect(pulls).toHaveTextContent(EN.t('attention.reason.pulls_unfinished'));
+      else expect(pulls).toBeNull();
+      cleanup();
+    }
+    expect(isAttentionRow({ ...failed[0], pulls_unfinished: false })).toBe(false);
+  });
+
   it('puts every record into the lists of the overview and the situation the hub names, and "mine" by its person', () => {
     const store = createStore();
     for (const { attention } of items) {

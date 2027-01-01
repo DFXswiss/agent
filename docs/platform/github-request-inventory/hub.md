@@ -151,7 +151,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Before it leaves the run out it asks for the jobs of the run, once per run and attempt while the answer proves them.
   A build that left such a run out asks for the tip once more at its end; H-124 answers that read of the tip where the build makes it already.
   It also asks for the workflow runs (H-24) of a head with a skipped check run where the lifecycle names no workflow, which such a build did not ask before.
-  In such a repository `warm` then also asks for them ahead for the next head built there and its merge commit, whether or not that one has a skipped check run.
+  `warm` asks none of these reads ahead for the next head built there: what is asked only for a skipped check run is not learned (`hubfacts._only_here`), so a head without one asks neither for the workflow runs nor for a tip.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.

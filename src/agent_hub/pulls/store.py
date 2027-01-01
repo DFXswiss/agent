@@ -346,16 +346,17 @@ def _write_checks(
     the App's ID alone, so `parse_checks` cannot tell.
 
     The CI is that of `checks` (`_ci`), and beside them count the rows of four kinds of runs the answer leaves out
-    (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
-    this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
-    of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
-    one that has another name since. The last two supersede none that GitHub names, but for the first of them where
-    its row was written after GitHub was asked and is of the same workflow (`later`). A row of an earlier read that the
-    answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check left does not
-    count (`_heavy`)."""
+    (`rollup`): one that stands apart; such a newer run, which supersedes older ones of the answer (`_outrun`); one
+    whose end this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds
+    one run of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands
+    apart, or one that has another name since. The last two supersede none that GitHub names. What decides stands in the
+    rows, so another read of the same moment decides alike, and an earlier one that is written last follows what the
+    later one counted. A row of an earlier read that the answer leaves out for no such reason counts no more. For the
+    pull request `number` what a heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
-    ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
+    names = {check.github_id: check.name for check in answered}
+    ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished, answered=names.keys())
     ends = ended_runs(connection, repo.id, head_sha, unfinished, now)
     rows = connection.execute(
         "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at, started_at, completed_at,"
@@ -365,12 +366,11 @@ def _write_checks(
     stored = {(row[1], row[2], row[3]): (row[4], row[5]) for row in rows}
     ran = [row for row in rows if row[1] == "check_run"]
     apart = {row[6] for row in ran if row[2].startswith(derive.APART)}
-    rowless = {check.github_id for check in answered} - {row[6] for row in ran}
+    rowless = names.keys() - {row[6] for row in ran}
     opened = rowless.intersection(unfinished)
     displays = {run for run in opened if run in ends and ends[run].shown}
     displays |= own_displays(connection, repo.id, head_sha, opened)
     aside = apart | displays
-    names = {check.github_id: check.name for check in answered}
     times: dict[int, tuple[datetime | None, datetime]] = {}
     found: list[Check] = []
     for check in checks:
@@ -402,22 +402,8 @@ def _write_checks(
             if check.github_id not in aside
         )
     ]
-    # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
-    # row gets one beside it, which nothing would end once the later run loses its proof. One whose end this read took
-    # from the mirror is one of them only where its workflow is known (its suite's row) and is that of each run of the
-    # answer in whose place it may stand
-    later = {
-        row[6]
-        for row, places in unnamed
-        if row[10] > now and (not ended.get(row[6]) or (row[2] and all(check.workflow == row[2] for check in places)))
-    }
-    past = {
-        check.github_id
-        for row, places in unnamed
-        if row[6] in later
-        for check in places
-        if check.github_id < row[6] and check.github_id in rowless
-    }
+    # such a run without a row gets none beside the later one, which nothing would end once that loses its proof
+    outrun = _outrun([row for row, _ in unnamed if row[10] > now], ran, keys)
     # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone. What
     # a delivery wrote after GitHub was asked may have another name than the run had in GitHub's list
     skipped = [(row[6], row[3], row[10] > now) for row in ran if row[6] in apart and row[6] not in keys]
@@ -425,6 +411,7 @@ def _write_checks(
         row[6]
         for row, places in unnamed
         if ended.get(row[6])
+        or row[10] > now
         or any(run > row[6] and (renamed or name == row[3]) for run, name, renamed in skipped)
         or any(
             check.github_id > row[6] and (check.github_id in aside or names[check.github_id] != check.name)
@@ -432,13 +419,13 @@ def _write_checks(
         )
     }
     _take_out(connection, gone)
-    # nor does an older run of the answer take the row of a displaced one that did not pass
+    # no older run of the answer takes the row of a later one or of a displaced one that did not pass
     changed, taken = (
         bool(ended or gone),
         {
             (row[2], row[3])
             for row, _ in unnamed
-            if row[6] in later or (row[6] in displaced and row[5] not in derive.SUCCESS)
+            if row[10] > now or (row[6] in displaced and row[5] not in derive.SUCCESS)
         },
     )
     written = [
@@ -446,7 +433,7 @@ def _write_checks(
         for check in checks
         if check.kind != "check_run"
         or not (
-            check.github_id in past
+            check.github_id in outrun & rowless
             or (check.workflow, check.name) in taken
             or check.github_id < newest_of[check.workflow, check.name]
         )
@@ -456,13 +443,17 @@ def _write_checks(
     )
     _put_in(connection, repo, head_sha, written, times=times, now=now)
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
-    beside, left = (apart | later) - keys.keys(), displaced - later
-    if not beside and not left:
+    beside = apart - keys.keys()
+    if not beside and not displaced:
         return changed, *_ci(checks, heavy)
     runs = [row for row in head_rows(connection, repo.id, head_sha) if row.kind == "check_run"]
-    named = [derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion) for item in checks]
-    # the displaced runs count like checks of the answer, so they supersede none that GitHub names
-    named += derive.newest(row for row in runs if row.github_id in left)
+    named = [
+        derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion)
+        for item in checks
+        if item.kind != "check_run" or item.github_id not in outrun
+    ]
+    # these runs count like checks of the answer, so they supersede none that is left of it
+    named += derive.newest(row for row in runs if row.github_id in displaced)
     return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named)
 
 
@@ -497,6 +488,23 @@ def _put_in(
     if rows:
         columns = [list(column) for column in zip(*rows.values(), strict=True)]
         connection.execute(WRITE_CHECKS, (repo.org_id, repo.id, head_sha, *columns))
+
+
+def _outrun(written: Sequence[Any], ran: Sequence[Any], keys: dict[int, tuple[str, str]]) -> set[int]:
+    """Which checks of the answer - `keys`: the workflow and the present name of each run - a newer run of the name
+    supersedes whose row was `written` after GitHub was asked. Each pair of the two is decided for itself: the newer one
+    is of the same workflow or of none that is known, and no read that asked later wrote the rows of both (`ran`, with
+    one `read_at`), since that read counted both."""
+    at_once = {(row[6], row[10]) for row in ran}
+    return {
+        run
+        for run, (workflow, name) in keys.items()
+        if not workflow.startswith(derive.APART)
+        and any(
+            run < row[6] and name == row[3] and row[2] in ("", workflow) and (run, row[10]) not in at_once
+            for row in written
+        )
+    }
 
 
 def _take_out(connection: Any, gone: Sequence[tuple[UUID, int]]) -> None:

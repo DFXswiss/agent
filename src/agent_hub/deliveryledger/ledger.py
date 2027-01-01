@@ -44,6 +44,9 @@ show, as in S1a.
    refuses for its owner keeps no gap open (amendment of 2026-12-31). Where the mirror holds the repository of such a
    delivery, or GitHub's list named none, the hub reads it or may read it, so the refusal settles nothing: that gap
    closes `expired` with the reason it had and stays a loss for every reader (`store.OURS`, amendment of 2027-01-01).
+   The same holds for a delivery GitHub lists as refused for its owner the first time a walk sees it: its gap is
+   closed at once, `expired` with the reason `failed`, unless it is of an event the mirror keeps nothing of
+   (`store.UNREAD`, `store.LOST`; second amendment of 2027-01-01).
 3. **The closing.** A gap closes `stored` when its delivery arrives (`store.close_stored`, reading the stored deliveries
    after the hook's cursor in the order they arrived): GitHub does not deliver a failed delivery again by itself, so
    the redelivery of step 5 (or a person's from GitHub's list) brings it, after the last of them the read of its
@@ -542,14 +545,16 @@ def _stop(run: _Pass, claimed: store.Claimed, walk: _Walk, code: str, *, compare
 
 
 def _tell(run: _Pass, found: list[str], beyond: list[str]) -> None:
-    """Count the gaps a page opened, `found` with those of `beyond` among them, and ask for the heads they concern."""
+    """Count the gaps a page opened, `found` with those of `beyond` among them, and ask for the heads they concern. One
+    closed at once as a loss (`store.LOST`) counts as opened `failed`, the reason it keeps, and closed `expired`."""
     if found:
         asked.every()  # a lost delivery is a sign against the proofs of a head (`agent_hub.automerge.heads`)
     for reason in found:
-        STATS.add("opened", run.hook, reason)
+        STATS.add("opened", run.hook, "failed" if reason == store.LOST else reason)
     for reason in beyond:
-        STATS.add("beyond", run.hook, reason)
+        STATS.add("beyond", run.hook, "failed" if reason == store.LOST else reason)
     STATS.add("closed", run.hook, "settled", sum(reason in store.SETTLED.values() for reason in found))
+    STATS.add("closed", run.hook, "expired", found.count(store.LOST))
 
 
 def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
