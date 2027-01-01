@@ -22,7 +22,7 @@ import pytest
 from agent_hub.automerge import check_details, holds, hubfacts, mergereleases, mergerules, review_columns, selfmerge
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time
-from agent_hub.evaluation import decide
+from agent_hub.evaluation import decide, hold
 from agent_hub.evaluation.jobs import JOBS
 from agent_hub.features import (
     E93_AGENT_DB_AUTHORITY,
@@ -199,8 +199,11 @@ def context(pool: Any, *features: str) -> Any:
 
 def test_the_job_is_discovered_and_runs_every_minute_and_at_once_when_woken() -> None:
     found = [job for area, jobs in discover(JOB_POINT) if area == "evaluation" for job in jobs]
-    assert [(job.name, job.interval_seconds, job.wakeable) for job in found] == [("evaluation.decide", 60.0, True)]
-    assert JOBS[0].run is decide.run
+    assert [(job.name, job.interval_seconds, job.wakeable) for job in found] == [
+        ("evaluation.decide", 60.0, True),
+        ("evaluation.hold", 5.0, True),
+    ]
+    assert [job.run for job in JOBS] == [decide.run, hold.run_job]
 
 
 def frames_of(monkeypatch: pytest.MonkeyPatch) -> list[set[UUID]]:
@@ -355,6 +358,8 @@ def test_a_pass_tells_the_pages_only_what_changed_and_never_later_than_its_bound
     at = [1000.0]
     monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
     sent = frames_of(monkeypatch)
+    woken: list[str] = []
+    monkeypatch.setattr(decide, "wake", woken.append)
     told = {42: True, 43: True, 44: None, 45: False}
 
     def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, *, told: Any) -> str:
@@ -368,6 +373,7 @@ def test_a_pass_tells_the_pages_only_what_changed_and_never_later_than_its_bound
     pool = FakePool([(REPO_ID, number) for number in told], {})
     decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
     assert sent == [{ORG_ID}] * 2, "42 and 43 in one frame, 45 in the next"
+    assert woken == [hold.JOB] * 2, "what holds the merges is stored again after each of them, not after the pass"
     assert caplog.text.count("changed without an event that named it") == 2
     caplog.clear()
     decide.again(REPO_ID, 42)
@@ -983,6 +989,16 @@ def test_the_decision_keeps_the_condition_that_holds_the_head() -> None:
     gated = decide.decision_of(row(facts), APP.name, "develop", NOW, (engine.CRITERIA,))
     assert gated.rules is not None
     assert gated.rules[tree.HOLD]["found"]["code"] == "criteria_missing"
+
+
+def test_a_rule_the_facts_did_not_answer_is_stored_as_unread() -> None:
+    """Red before: the decision gave the time of its facts to nobody, so the stored hold said `never_read` of a head
+    the hub did read."""
+    facts = stored(feature_facts(APP, change_class="tests", wording=None))
+    found = decide.decision_of(row(facts), APP.name, "develop", NOW)
+    assert found.blockers == ("pr_text",)
+    assert found.rules is not None
+    assert found.rules[tree.HOLD] == {"kind": "text", "found": {"code": "unread", "values": {}}}
 
 
 @pytest.mark.parametrize("count", [2, 0])

@@ -72,7 +72,7 @@ def context(world: World, pool: Any) -> Any:
 def shown(world: World) -> dict[str, Any] | None:
     """`light` of the branch as `GET /v1/orgs/{org}/pulls/summary` answers it."""
     with world.writer.transaction():
-        answer = read.summary(world.writer, world.org, UUID(int=1), now=world.clock())
+        answer = read.summary(world.writer, world.org, UUID(int=1))
     (found,) = [branch for branch in answer["repos"][0]["branches"] if branch["name"] == world.branch]
     light: dict[str, Any] | None = found["light"]
     return light

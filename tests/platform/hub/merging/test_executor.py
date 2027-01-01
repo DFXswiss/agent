@@ -982,6 +982,61 @@ def test_a_first_enqueue_the_queue_merged_waits_for_the_hubs_facts(checkpoints: 
     assert len(writer.calls) == 1  # the enqueue alone
 
 
+@pytest.mark.parametrize("stopped", ["grant_revoked", "policy_changed", "cancelled"])
+def test_an_entry_gone_from_the_queue_waits_for_the_hubs_facts_whatever_stopped_it(
+    checkpoints: Checkpoints, stopped: str
+) -> None:
+    """Review of #5035, to-do 248: GitHub's merge queue merged the first enqueue while GitHub's read lags behind, and
+    a check fails that says nothing of it - the authority went, the policy moved, or the person cancels. The writer no
+    longer finds the entry (`policy.GONE`), so the sent enqueue counts an attempt and the request waits for the hub's
+    facts, which end it `merged`. Red before: it ended `refused` or `cancelled` at once and for good."""
+    engine, writer = Engine(), Writer(gone=True)
+    ident = enqueued(checkpoints, 96, engine, writer)
+    if stopped == "grant_revoked":
+        [(grant_id,)] = checkpoints.outbox.desk.rows(
+            "SELECT grant_id::text FROM hub.merge_request WHERE id = %s", ident
+        )
+        path = f"{grants_path(checkpoints)}/{grant_id}/revoke"
+        assert error(checkpoints.scene.admin.browser.post(path, json={}))[0] == 200
+    elif stopped == "policy_changed":
+        engine.version_now = "policy-v2"
+    else:
+        path = f"{requests_path(checkpoints)}/{ident}/cancel"
+        assert error(checkpoints.scene.writer.browser.post(path, json={}))[0] == 200
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1, None)
+    assert writer.dequeued == [ident]
+    merged_in_facts(checkpoints, 96)
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)
+    assert len(writer.calls) == 1  # the enqueue alone
+
+
+def test_a_request_a_freeze_put_back_after_its_entry_was_gone_reads_github_first(checkpoints: Checkpoints) -> None:
+    """Review of #5035, to-do 248: the look of a frozen organization finds the entry gone. The request goes back to
+    `queued` with the attempt of its sent enqueue, and after the freeze its claim first reads whether GitHub merged it
+    (`_retried`), also where the hub's row of the pull request is no longer open. Red before: it kept no attempt, and
+    the next claim ended it `refused` with `not_open`."""
+    engine, writer = Engine(), Writer(gone=True)
+    ident = enqueued(checkpoints, 97, engine, writer)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", "frozen", 1, None)
+    desk.execute("UPDATE hub.merge_freeze SET frozen = false WHERE org_id = %s", desk.org)
+    set_pull(checkpoints, 97, state="merged")  # the reader saw the queue's merge; GitHub's read shows it now as well
+    writer.done = "c" * 40
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)
+    assert len(writer.calls) == 1  # the enqueue alone
+
+
 def test_a_request_github_dropped_from_the_queue_is_assessed_and_written_again(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
     ident = enqueued(checkpoints, 88, engine, writer)

@@ -556,9 +556,9 @@ class Link:
 
 
 PULL_OFF = (
-    "EXISTS (SELECT 1 FROM (SELECT 1) one LEFT JOIN ("
-    + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
-    + ") mp ON true WHERE "
+    "EXISTS (SELECT 1 FROM (SELECT {link}.wg_id, {link}.epoch, {link}.tag, {link}.task_id) g LEFT JOIN LATERAL ("
+    + merge_requests.TIE
+    + ") mp(repo_id, number) ON true WHERE "
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
     # one question of every pull request the link may be: `OFFSET 0` keeps it from being planned for each of the three
     + " OR EXISTS (SELECT 1 FROM (SELECT u.org_id, u.full_name, mp.number FROM hub.core_repo u"
@@ -571,11 +571,12 @@ PULL_OFF = (
     + "))"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
-the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
-`merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
-keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
-`merging.requests.PULL_OFF`), or, for that pull request once the organization took its repository off the list, for the
-one the links marked same with a link without a tie are tied to then (`merging.requests.GROUP_TIE`), or for the one the
+the link's pull request (that of its newest involvement row with a task link among its `NEWEST_ROWS` newest, else the
+one its watch row names and its task worked on, `merging.requests.TIE`), probed for a link not `merged` set `off` of any
+session, task and workgroup the hub keeps for the same core pull request, under every key epoch
+(`merging.requests.off_at`, the pull request's side of `merging.requests.PULL_OFF`), or, for that pull request once the
+organization took its repository off the list, for the one the links marked same with a link without a
+tie are tied to then (`merging.requests.GROUP_TIE`), or for the one the
 link or the links marked same with it name (`merging.requests.NAMED_PULL`), a link named as it or tied to it or an
 unnamed one marked same with such a link (`merging.requests.LINKS_OFF`), which is how the links of a repository outside
 the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that
@@ -2758,9 +2759,10 @@ def restarts(state: State | None) -> bool:
 
 _TAKE_BACK = (
     "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM hub.pr_link ol, ("
-    + merge_requests.NEWEST_ROW.format(alias="m", wg="%(wg)s", epoch="%(epoch)s", tag="%(tag)s")
-    + ") mp WHERE ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
+    " FROM hub.pr_link ol, hub.pr_link g CROSS JOIN LATERAL ("
+    + merge_requests.TIE
+    + ") mp(repo_id, number) WHERE g.wg_id = %(wg)s AND g.epoch = %(epoch)s AND g.tag = %(tag)s"
+    " AND ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
     " AND os.repo_id = mp.repo_id AND os.number = mp.number AND os.setting = 'off' AND os.wg_id = %(wg)s"
     " AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
     " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
@@ -2769,8 +2771,9 @@ _TAKE_BACK = (
 workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's newer word for it holds for it as well, and
 the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
 held. An `off` of a link of another workgroup stays, also for an admin, who may set that one as well: the setting names
-one workgroup. The other links are found by the pull request their setting row keeps (`merging.requests.off_at`), one
-probe of the partial index `pr_link_auto_merge_off`."""
+one workgroup. The pull request of the set link is the one it is tied to (`merging.requests.TIE`), also by its watch
+row alone, as the link shows the `off` it takes back. The other links are found by the pull request their setting row
+keeps (`merging.requests.off_at`), one probe of the partial index `pr_link_auto_merge_off`."""
 _TAKE_BACK_NAMED = (
     "WITH me AS MATERIALIZED (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
     # `pull`: the one pull request the link is, none where names or ties contradict each other

@@ -891,6 +891,7 @@ Fresh facts of the head, read by its key, a listed repository and the filter abo
 For each it asks first whether a link auto-merge would take is open, which ends the question for the usual pull request; each question is one probe by the keys of the pull request, and it runs without JIT compilation and with a plan of its own values on every call.
 So no read grows with the number of finished pull requests, and the first call of a new connection with every cache empty stays within 100 ms.
 The cursor moves past a window once the pass has gone through it, but never past a pull request of this path the pass did not decide (`hubdecide._UNLINKED_AFTER`).
+A pass decides the newest builds first, but before them the one the cursor stopped at in the pass before (`hubdecide._UNLINKED_FIRST`), so newer builds that keep coming never hold it back (follow-up of Review 2 of #5035).
 A short window ends the round, and the next round begins at the start, so no pull request of the owner is hidden behind those of others.
 A facts build that names the pull request decides it at once in any case.
 The selections are written out on their own, apart from the link path's, so a change of either path's parameters leaves the other alone.
