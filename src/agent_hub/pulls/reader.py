@@ -496,13 +496,14 @@ class Reader:
         before this process lost the job (`before`). One that is due at once, while a read of it that the last holder
         left is still under way (`_left_under_way`), counts from that read instead: it is remembered like the one a
         dropped reconciliation waits for (`_judge_dropped`), so it is repeated at once when that read is given up, and
-        read a period after that read began at the latest."""
+        read a period after that read began at the latest. The marks are read after the locks were asked for: a read
+        that completed meanwhile has given its lock back, and its mark then says when the repository is due."""
         new = [repo.id for repo in repos if repo.id not in self.due]
         if not new:
             return
         with transaction(context.pool) as connection:
-            last = store.last_reconciled(connection, new)
             left = self._left_under_way(connection, new)
+            last = store.last_reconciled(connection, new)
         for index, repo in enumerate(repos):
             if repo.id in self.due:
                 continue
@@ -519,11 +520,17 @@ class Reader:
 
     def _left_under_way(self, connection: Any, repos: list[UUID]) -> dict[UUID, datetime]:
         """The reads of these repositories another reader still has under way, by their begin: the row holds the first
-        page and says no end (`store.unfinished`), and the lock of the read is held (`underway.abandoned`)."""
+        page and says no end (`store.unfinished`), and the lock of the read is held (`underway.abandoned`). A row whose
+        read gave its lock back is looked at again: a still later read may have written its first page between the look
+        and the question, and is then asked for (as in `_ended`)."""
+        left: dict[UUID, datetime] = {}
         found = store.unfinished(connection, repos)
-        return {
-            repo_id: began for repo_id, began in found.items() if not underway.abandoned(connection, repo_id, began)
-        }
+        while found:
+            free = [repo_id for repo_id, began in found.items() if underway.abandoned(connection, repo_id, began)]
+            left.update((repo_id, began) for repo_id, began in found.items() if repo_id not in free)
+            again = store.unfinished(connection, free) if free else {}
+            found = {repo_id: began for repo_id, began in again.items() if began != found[repo_id]}
+        return left
 
     async def _guarded(
         self, context: Any, work: Callable[[datetime], Awaitable[bool]], repo: store.Repo, changed: set[UUID]
@@ -830,17 +837,22 @@ class Reader:
         """Whether the reconciliation that overtook `one` has ended, and whether it read the repository whole. Where the
         row says neither, its lock does from `COVERED_SECONDS` on (`underway.abandoned`): the lock of exactly the read
         whose first page the row holds (`store.covering`), since a lock of an older read says nothing of it. Where a
-        still later one wrote the row meanwhile, that one covers `one` as well and is asked for. The row is then read
-        again, since the later one may have marked it and given its lock back between the two looks. The lock of this
-        reader is on another session, so the question sees it as well; of a dropped reconciliation it holds none
-        (`_say_under_way`)."""
+        still later one wrote the row meanwhile, that one covers `one` as well and is asked for: also one that wrote its
+        first page between the look at the row and the question for the lock, so the row is looked at again after every
+        free lock until it still names the read that was asked for. The row is then read again, since the later one may
+        have marked it and given its lock back between the two looks. The lock of this reader is on another session, so
+        the question sees it as well; of a dropped reconciliation it holds none (`_say_under_way`)."""
         covered = store.covered(connection, repo_id, one.began)
         if covered is None:
             if one.at is not None and now - one.at < timedelta(seconds=COVERED_SECONDS):
                 return False, False
             later = store.covering(connection, repo_id, one.began)
-            if later is not None and not underway.abandoned(connection, repo_id, later):
-                return False, False
+            while later is not None:
+                if not underway.abandoned(connection, repo_id, later):
+                    return False, False
+                asked, later = later, store.covering(connection, repo_id, one.began)
+                if later == asked:
+                    break
             covered = store.covered(connection, repo_id, one.began)
         return True, bool(covered)
 

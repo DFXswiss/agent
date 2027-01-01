@@ -886,6 +886,82 @@ def test_a_mark_written_between_the_two_looks_is_seen(two: Two, monkeypatch: pyt
     assert (job.dropped, job.repeated, job.due[repo.id]) == ({}, set(), due)
 
 
+def test_a_later_read_that_begins_between_the_look_and_the_question_is_asked_for(
+    two: Two, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read the row names is given up, and a still later one writes its first page after the look at the row and
+    before the question for the lock. Red before: the free lock of the first decided, and GitHub was asked beside the
+    second, which is alive and holds its lock. It is asked for as well and waited for; given up too, the dropped one is
+    repeated."""
+    scene, job, repo, held = two.scene, two.job, two.scene.repo(), underway.UnderWay()
+    two.both()
+    now = scene.clock()
+    job.dropped[repo.id] = reader.Dropped(now, now - timedelta(seconds=reader.COVERED_SECONDS))
+    with scene.writer.transaction():  # the first page of the later one, which nobody works on any more
+        scene.writer.execute("UPDATE hub.core_repo SET read_at = %s WHERE id = %s", (now + BEAT, repo.id))
+    abandoned = underway.abandoned
+    asked: list[datetime] = []
+
+    def begins(connection: Any, repo_id: UUID, began: datetime) -> bool:
+        if not asked:  # the still later one: its lock first, then its first page
+            held.keep(scene.context.pool, {(repo.id, now + 2 * BEAT)})
+            with scene.writer.transaction():
+                scene.writer.execute("UPDATE hub.core_repo SET read_at = %s WHERE id = %s", (now + 2 * BEAT, repo.id))
+        asked.append(began)
+        return abandoned(connection, repo_id, began)
+
+    monkeypatch.setattr(underway, "abandoned", begins)
+    due = job.due[repo.id]
+    try:
+        job._judge_dropped(scene.context, now.timestamp())
+        assert asked == [now + BEAT, now + 2 * BEAT]
+        assert (set(job.dropped), job.repeated, job.due[repo.id]) == ({repo.id}, set(), due)
+        held.release()
+        job._judge_dropped(scene.context, now.timestamp())
+        assert (job.dropped, job.repeated, job.due[repo.id]) == ({}, {repo.id}, now.timestamp())
+    finally:
+        held.release()
+
+
+def test_a_read_that_completes_while_a_new_holder_asks_for_its_lock_is_not_repeated(
+    two: Two, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process takes the job over while a read of the last holder is under way, and that read completes between the
+    look at the row and the question for its lock. Red before: the mark was read first, so the repository still looked
+    overdue, its lock was free, and GitHub was asked again at once. The mark is read after the question, and the
+    repository is due a period after the read that completed began."""
+    scene, repo, held = two.scene, two.scene.repo(), underway.UnderWay()
+    for _ in range(4):
+        two.both()
+    scene.clock.advance(60)
+    began = scene.clock() - timedelta(seconds=1)
+    held.keep(scene.context.pool, {(repo.id, began)})
+    with scene.writer.transaction():  # its first page
+        scene.writer.execute("UPDATE hub.core_repo SET read_at = %s WHERE id = %s", (began, repo.id))
+    abandoned = underway.abandoned
+    asked: list[datetime] = []
+
+    def completes(connection: Any, repo_id: UUID, read: datetime) -> bool:
+        if repo_id == repo.id:
+            asked.append(read)
+            with scene.writer.transaction():
+                store.write_reconciled(scene.writer, repo, read)
+            held.release()
+        return abandoned(connection, repo_id, read)
+
+    monkeypatch.setattr(underway, "abandoned", completes)
+    count = len(scene.github.queries)
+    try:
+        two.taken_over()
+        reconciler.reconcile(scene.context)
+        assert asked == [began]
+        assert lists(scene, count) == 0
+        assert two.job.dropped == {}
+        assert two.job.due[repo.id] == (began + timedelta(seconds=60)).timestamp()
+    finally:
+        held.release()
+
+
 BEAT = timedelta(microseconds=1)
 """The least by which two reads differ in the database."""
 
