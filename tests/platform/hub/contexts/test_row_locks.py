@@ -965,7 +965,6 @@ be needed: `test_every_task_or_session_write_comes_after_the_audit_lock` fails f
 _WRITE = re.compile(r"\b(?:UPDATE|DELETE FROM) hub\.(?:task|session)\b(?!_)")
 _ROW_CLAUSE = re.compile(r"\bFOR (?:NO KEY )?UPDATE\b|\{(?:taskstate\.)?(?:ROW_LOCK|KEY_ROWS|KEY_LOCK)\}|\bFOR \{\w+\}")
 _USE = re.compile(r"(?<![\w.])(?:([A-Za-z_]\w*)\.)?([A-Za-z_]\w*)\b")
-_IMPORT = re.compile(r"^\s*(?:from\s+\S+\s+)?import\b")
 _Key = tuple[str, str]
 """A function or a module constant: `(file, name)`."""
 
@@ -981,6 +980,8 @@ class LockOrder:
     def __init__(self, root: Path) -> None:
         self.files: dict[str, list[str]] = {}
         self.prose: dict[str, set[int]] = {}
+        self.imports: dict[str, set[int]] = {}
+        """Per file: every line of its import statements, also of one over several lines: an import is no use."""
         self.sql: dict[str, dict[str, str]] = {}
         self.functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
         self.spans: dict[_Key, tuple[int, int]] = {}
@@ -1030,7 +1031,10 @@ class LockOrder:
             if isinstance(target, ast.Name):
                 self.spans[(name, target.id)] = (statement.lineno, statement.end_lineno or statement.lineno)
         names, aliases = self.names.setdefault(name, {}), self.aliases.setdefault(name, {})
+        imports = self.imports.setdefault(name, set())
         for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                imports.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
             if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("agent_hub"):
                 for alias in node.names:
                     names[alias.asname or alias.name] = (node.module, alias.name)
@@ -1054,7 +1058,7 @@ class LockOrder:
     def _use(self, name: str, line: int) -> None:
         """The uses and the audit words of one line (`uses`, `words`)."""
         code = self.code(name, line)
-        if not code or _IMPORT.match(code) or re.match(r"\s*(?:async\s+)?def\s", code):
+        if not code or line in self.imports[name] or re.match(r"\s*(?:async\s+)?def\s", code):
             return
         if AUDIT_WORDS & set(re.findall(r"\b\w+\b", code)):
             self.words.add((name, line))
@@ -1288,6 +1292,26 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
     writes = [f"writes.py:{line}" for line in lines]
     assert graph.unordered(()) == ["locks.py:5", *writes]
     assert graph.unordered([("writes.py", "late")]) == writes
+
+
+@pytest.mark.parametrize(("used", "found"), [("touched(c, task)", []), ("handed(touched)", ["touches.py:2"])])
+def test_an_import_over_several_lines_is_no_use_by_reference(tmp_path: Path, used: str, found: list[str]) -> None:
+    """The form of `agent_hub.redrepair.orders`, whose import of `openpulls.store.start_main` stood on a line of its
+    own and counted as a use without a call; a use by reference below the import still counts."""
+    (tmp_path / "touches.py").write_text(
+        'def touched(c, task):\n    c.execute("UPDATE hub.task SET last_activity_at = now() WHERE id = %s", (task,))\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "jobs.py").write_text(
+        "from agent_hub.touches import (\n"
+        "    touched,\n"
+        ")\n"
+        "def job(c, task):\n"
+        "    c.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))\n"
+        f"    {used}\n",
+        encoding="utf-8",
+    )
+    assert LockOrder(tmp_path).unordered(()) == found
 
 
 def test_an_insert_that_names_a_held_task_never_waits(ops: Ops) -> None:
