@@ -77,8 +77,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the platform continues a turn a refusal of the model provider ended at a time (FIX-02): nothing works until then
     // (KONZEPT E-106), so it is no "In progress"
     'model_retry',
-    // the early-stop check found that the last turn ended with a question, an announced step or open work, and nothing
-    // continued it (ADR-4681): the hub does not close the task
+    // the early-stop check found that a turn ended with a question, an announced step or open work, and no turn
+    // finished that work since (ADR-4681): the hub does not close the task
     'ended_early',
     // the hub cannot prove that the work is finished or that closing the task loses nothing, so the task stays open and
     // its state word is `unknown` (ADR-4681): the end of its last turn was not checked, or one of the causes after it

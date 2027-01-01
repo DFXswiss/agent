@@ -111,13 +111,12 @@ that an open question (rule 3a) comes before the record of every other rule but 
    else `done/pull_*` (`PULL_LACKS`: nobody is asked, the task's agent, the hub or another person has the next step);
    neither has a ref, the entry names its pull requests itself; a task that never had a main session (a captured task
    nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task that rested
-   15 minutes since a turn the early-stop check found to have stopped early (`Inputs.ended_early`, ADR-4681 section 7)
-   → `blocked/ended_early` (ref: the main session); one that rested as long and whose end the hub cannot prove
-   (`UNPROVEN`, ref: the main session): nobody checked the end of its turn (`Inputs.end_unchecked`) →
-   `blocked/end_unchecked`, that turn left an operation or a subagent at work (`Inputs.result_unread`) →
-   `blocked/result_unread`, a close would maybe cost files or a text (`Inputs.unsaved`, ADR-4681 section 8) →
-   `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` or `blocked/files_unknown`; otherwise
-   `done/idle`.
+   15 minutes and whose end the hub cannot prove (`UNPROVEN`, ref: the main session): nobody checked the end of its
+   turn (`Inputs.end_unchecked`) → `blocked/end_unchecked`; one with an early stop nothing settled since
+   (`Inputs.ended_early`, ADR-4681 section 7) → `blocked/ended_early` (ref: the main session); its last turn left an
+   operation or a subagent at work (`Inputs.result_unread`) → `blocked/result_unread`, a close
+   would maybe cost files or a text (`Inputs.unsaved`, ADR-4681 section 8) → `blocked/pull_missing`,
+   `blocked/terminal_open`, `blocked/files_unsaved` or `blocked/files_unknown`; otherwise `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
@@ -388,8 +387,9 @@ still."""
 ACCESS_MISSING: Outcome = (BLOCKED, "model_access_missing")
 """Rules 2 and 3d: the main session failed, or a subagent stands still, because no model access exists for it."""
 ENDED_EARLY: Outcome = (BLOCKED, "ended_early")
-"""Rule 6 (ADR-4681 section 7): the early-stop check found that the last turn of an idle task ended with a plain-text
-question, an announced step or open work, and no turn followed: the hub does not close it, and somebody must push it."""
+"""Rule 6 (ADR-4681 section 7): the early-stop check found that a turn of an idle task ended with a plain-text question,
+an announced step or open work, and no turn finished that work since, for example because the next one only answered a
+question: the hub does not close it, and somebody must push it."""
 END_UNCHECKED: Outcome = (BLOCKED, "end_unchecked")
 """Rule 6 (ADR-4681 section 7): the guest reported neither an early stop of the task's last turn nor that it checked
 the end of that turn, so whether the work is finished is unknown, and the hub does not call its result delivered."""
@@ -807,7 +807,8 @@ class Inputs:
     """Since when the main session's device takes no notice of the guard of open pull requests while an agent has the
     next step of one of the task's (`agent_hub.openpulls.wakes.silent`, `NO_AGENT_STEP`), else None (rule 6)."""
     ended_early: bool = False
-    """The idle task rested `agent_hub.tasks.pending.REST` since a turn that stopped early (rule 6, ADR-4681)."""
+    """The idle task rested `agent_hub.tasks.pending.REST`, and nothing settled the newest early stop of its turns
+    (rule 6, ADR-4681)."""
     end_unchecked: bool = False
     """The idle task rested as long since a turn whose end nobody checked (rule 6, ADR-4681)."""
     result_unread: bool = False
@@ -1006,11 +1007,11 @@ def _instruction_waits(inputs: Inputs) -> Attention | None:
 def _open_end(inputs: Inputs) -> Outcome | None:
     """Rule 6 (ADR-4681): why the end of the last turn of a rested task is none, or what a close of it may lose; None
     when nothing speaks against the end."""
-    if inputs.ended_early:
-        return ENDED_EARLY
     # an ended session's turn is no longer the question: nobody waits for what it would do next
     if inputs.end_unchecked and live(inputs.main_state):
-        return END_UNCHECKED
+        return END_UNCHECKED  # before an earlier early stop: nobody knows whether this turn finished its work
+    if inputs.ended_early:
+        return ENDED_EARLY
     if inputs.result_unread and live(inputs.main_state):
         return RESULT_UNREAD
     # its files stay on the device after it ended as well

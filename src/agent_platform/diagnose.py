@@ -68,6 +68,11 @@ A task whose agent the hub is waking for the end of a step, or could not wake fo
 attention record names that (`WAKE_RECORDS`, ADR-4685). A finding of this and the paragraph above carries the record's
 beginning as `since`.
 
+Nor is a resting task whose end the hub cannot prove (ADR-4681 section 9): a turn of it stopped early and nothing
+settled that since (`ended_early`), nobody checked the end of its last turn (`end_unchecked`), or closing the task may
+lose something (`result_unread`, `pull_missing`, `terminal_open`, `files_unsaved`, `files_unknown`). Each is the finding
+of its own name (`STANDING`), so diagnose and the page name the same cause.
+
 A task none of this is found of is `task_running` only while the hub's attention record says that an agent works on it
 (`hub_next` `works`, ADR-4783); one that stands still is named by what the hub does next with it (`STANDS`), as the task
 page and `task show` say it, and is not healthy: `task_continues`, `task_needs_person`, `task_merges`,
@@ -297,7 +302,50 @@ REASONS |= {
         " for this state. `agent-platform task show --task <task_id>` shows the pull request and what it lacks; write"
         ' to the task what to do next (`agent-platform task prompt --task <task_id> --text "…"`).'
     ),
+    "ended_early": (
+        "The task's agent stopped before its work was finished, and no later turn finished it, so the platform does not"
+        " close the task. Write to the task: a prompt continues the work. If nothing is left to do, close the task."
+    ),
+    "end_unchecked": (
+        "Unknown whether the work is finished: nobody checked whether the last turn stopped early, so the platform does"
+        " not close the task. Read the last answer; write to the task if work is left, or close the task."
+    ),
+    "result_unread": (
+        "Unknown whether the work is finished: the last turn left an operation or a subagent at work, and its agent has"
+        " not read that result yet. The platform may still wake the agent for it, at the latest 75 minutes after that"
+        " end; a prompt continues the task at once."
+    ),
+    "pull_missing": (
+        "Unknown whether the work is finished: the task changed a repository, and no pull request holds the changes."
+        " Closing the task would lose them. Write to the task to open a pull request, or close the task if the changes"
+        " are not needed."
+    ),
+    "terminal_open": (
+        "The platform does not close the task, because a terminal is attached to its session. Detach the terminal when"
+        " you no longer need it."
+    ),
+    "files_unsaved": (
+        "Unknown whether the work is finished: the task's session holds files git does not, and closing the task would"
+        " lose them. Write to the task to commit and push them, or close the task if they are not needed."
+    ),
+    "files_unknown": (
+        "Unknown whether git holds every file of the task's session: its computer has not said so, or a subagent is"
+        " still open. Check that the computer is on and online (`agent-platform device list`); a prompt starts the next"
+        " turn, after which it reports again."
+    ),
 }
+UNPROVEN = frozenset(
+    {
+        "ended_early",
+        "end_unchecked",
+        "result_unread",
+        "pull_missing",
+        "terminal_open",
+        "files_unsaved",
+        "files_unknown",
+    }
+)
+"""The reasons for which the hub does not close a resting task, because it cannot prove its end (ADR-4681 section 9)."""
 # The next step of a `task_needs_person` whose turn the model provider refused, by the reason of the stop; any other
 # reason gets the step of `REASONS`.
 REFUSED: dict[str, str] = {
@@ -315,7 +363,7 @@ REFUSED: dict[str, str] = {
         " itself."
     ),
 }
-STANDING = frozenset({"pulls_unheard", "pulls_unfinished"})
+STANDING = frozenset({"pulls_unheard", "pulls_unfinished"}) | UNPROVEN
 """The reasons of the task's attention record that are a finding of the same name (module docstring)."""
 REASONS |= {
     "task_merges": "The hub merges the pull request of the task by itself.",
@@ -667,9 +715,10 @@ def hub_next(answer: dict[str, Any]) -> object:
 
 def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, Any]:
     """The finding of a task that neither waits for a place nor ended: a start that does not finish, a prompt that does
-    not arrive, a resume that does not finish, a turn the model provider refused, a pull request nobody moves on
-    (`STANDING`) or an agent the hub is waking or could not wake (`WAKE_RECORDS`), both with the record's `since`, else
-    what the hub's record says of a task that stands still (`STANDS`), else running."""
+    not arrive, a resume that does not finish, a turn the model provider refused, a pull request nobody moves on or an
+    end the hub cannot prove (`STANDING`), or an agent the hub is waking or could not wake (`WAKE_RECORDS`), the last
+    two with the record's `since`, else what the hub's record says of a task that stands still (`STANDS`), else
+    running."""
     now = datetime.now(UTC)
     if start_stuck(answer, now):
         return finding("task", "session_start_stuck")

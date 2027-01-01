@@ -932,8 +932,10 @@ keep every report.
 
 The end of a turn that was checked (ADR-4681 section 7, hub migration `20261231220800_session_turn_checked`):
 `session.checked_turn_seq` integer NULL is the `seq` of the newest `idle` transition of a main session whose final text
-its guest checked for an early stop without a finding (outbox audit `session.turn_checked {rule}`).
+its guest checked for an early stop without a finding (outbox audit `session.turn_checked {rule, scope?}`).
 A turn without that proof and without a case of the check counts as unchecked (`agent_hub.tasks.pending`).
+`session.worked_turn_seq` integer NULL (hub migration `20261231235000_session_turn_worked`) is the newest of these turn ends whose last instruction of a person asked for work (`scope` `work` of that audit).
+Only such a turn end settles an early stop of an earlier turn.
 
 What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231220900_session_rest`, outbox audit `session.rest {workspace, terminal}`):
 `session.rest_seq` integer NULL is the transition the newest report is bound to, `rest_workspace` text NULL (`git`, `git_unsaved`, `unknown`) says whether git holds every file of the session, `rest_terminal` boolean NULL whether a terminal is attached, and `rest_at` timestamptz NULL when the hub received it.
@@ -3789,9 +3791,10 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `alert_state`
   - Columns: (`rule`, `labels` jsonb) PK, `state` in `ok`, `pending`, `firing`, `no_data`, `rank` 0-4, `listed` bool, `since`, `value` null, `reason` null, `evaluated_at`, `stale_at`
   - Notes: the platform's alert rules as the hub evaluated them last (ADR-4754): one row per rule with the labels `{}` and one per series of a rule that was ever not in order; `listed` marks the rows `GET /v1/platform/alerts` shows and `rank` their place.
-    The job `alerts.evaluate` alone writes it, every 60 s; from `stale_at` on a row counts as unknown.
+    The job `alerts.evaluate` writes it every 60 s, and `alerts.connections` the rows of the rule `agent-runner-hub-disconnected` with each change of a connection; from `stale_at` on a row counts as unknown.
     A label `device` holds the ID of a device, never its name.
-    Derived, no history, in no export.
+    Derived, in no export.
+  - History trigger `alert_state_history` (hub migration `20270101001040_alert_state_history`, E-66): when a row that fired changes its state, its old `state` and `since` are kept in `row_history` with its rule and labels: the period in which it fired, from `since` until the time of that row; selected by nobody (`none`), so no export carries it.
 - Table: `alert_input`
   - Columns: (`metric`, `at`, `labels` jsonb) PK, `value` double precision
   - Notes: the measured values the rules of `alert_state` compare over time (ADR-4754), one per series and evaluation; the same job removes those older than the longest window of their metric (ten minutes to a day).

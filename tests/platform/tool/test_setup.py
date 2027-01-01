@@ -15,7 +15,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import account as account_module
-from agent_platform import claude, diagnose, orgs, subscriptions
+from agent_platform import claude, diagnose, orgs, subscriptions, window
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
 from agent_platform.diagnose import decisions_late
@@ -1523,6 +1523,43 @@ def test_diagnose_a_task_whose_agent_is_woken_for_a_step(
     assert (found in diagnose.GOES_ON) is (record == "wake_pending")
     if record != "wake_pending":
         assert document["healthy"] is False
+
+
+@pytest.mark.usefixtures("account")
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("ended_early", "stopped before its work was finished"),
+        ("end_unchecked", "nobody checked whether the last turn stopped early"),
+        ("result_unread", "has not read that result yet"),
+        ("pull_missing", "no pull request holds the changes"),
+        ("terminal_open", "a terminal is attached to its session"),
+        ("files_unsaved", "holds files git does not"),
+        ("files_unknown", "Unknown whether git holds every file"),
+    ],
+)
+def test_diagnose_names_why_the_hub_cannot_prove_the_end_of_a_task(
+    tool: Tool, hub: HubFake, case: tuple[str, str]
+) -> None:
+    """ADR-4681 section 9: the page shows such a task as unknown or stopped early, and diagnose said `task_running`,
+    nothing to do. The finding has the record's reason and beginning, and the task is not healthy."""
+    record, says = case
+    task_id, since = "01a1ee56-5e00-7242-9e24-f87629ad2977", "2026-12-31T10:00:00.000Z"
+    sessions = [{"session": {"session_id": _IDLE, "state": "idle", "state_reason": None}}]
+    attention = {"task_id": task_id, "reason": record, "ref_kind": "session", "ref_id": _IDLE, "since": since}
+    hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": sessions, "transitions": [], "attention": attention}
+    answer = {"task_id": task_id, "withdrawals": [], "prompts": []}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    document = tool.run("diagnose", "--task", task_id)[1]
+    finding = document["findings"][-1]
+    assert (finding["reason"], finding["since"]) == (record, since)
+    assert says in finding["next"]
+    assert document["healthy"] is False
+
+
+def test_diagnose_knows_every_reason_the_window_says_for_an_unproven_end() -> None:
+    """Both read the same attention record, so a reason one of them names and the other does not is a gap."""
+    assert {("blocked", reason) for reason in diagnose.UNPROVEN} <= set(window.RECORDS)
 
 
 @pytest.mark.parametrize(

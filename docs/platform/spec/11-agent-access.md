@@ -1194,7 +1194,9 @@ commands and options as `agent-platform <group> --help` lists them):
     a task whose turn the model provider refused is `task_continues` with the `retry_at` of the next try, or `task_needs_person` when nothing continues it, each with the `cause` (the reason of the stop, null when unknown; `model_access_unavailable` while a subagent waits for an access that does not exist) and never healthy (ADR-4686);
     then the task's attention record decides, each finding with the record's `since`:
     `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, the last two not healthy (ADR-4685),
-    and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10);
+    and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10),
+    and likewise its own name for every reason why the hub cannot prove the end of a resting task, none healthy (ADR-4681 section 9):
+    `ended_early`, `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`;
     else it is `task_running` while that record says that an agent works (`hub_next` `works`, or none from an older hub),
     and otherwise what the hub does next with the task that stands still (ADR-4783), never healthy: `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull`, `task_rests` or `task_unknown`;
     the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19);
