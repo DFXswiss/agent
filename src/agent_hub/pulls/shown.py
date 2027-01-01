@@ -769,6 +769,10 @@ KEPT_OUTSIDE: LiteralString = (
     " WHERE k.org_id = %(org)s"
 )
 """The one row `outside` reads, by its primary key."""
+OUTSIDE_TURN: LiteralString = (
+    "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('covered_outside:' || %s::uuid, 0))"
+)
+"""One writer of an organization's row at a time, from before it reads until its commit (`keep_outside`)."""
 COUNTED_ORGS: LiteralString = "SELECT c.org_id FROM hub.core_pull_counted c ORDER BY c.org_id"
 """The organizations with a pull requests page: one row each."""
 
@@ -777,9 +781,21 @@ def keep_outside(connection: Connection, org_id: UUID) -> None:
     """Work out which repositories are in none of the figures and store it for `outside`: how many the hub cannot read
     and how many covered ones it has not read completely yet (`covered.repos.totals`), and the first of each by name
     with its reason, as many as the contracts allow. The job `pulls.covered_repos` calls it every pass, so no
-    request counts or lists repositories."""
+    request counts or lists repositories.
+
+    Three writers store this row: that job, the reader of the covered repositories and the relay with a `repository`
+    delivery. Each first takes the organization's turn (`OUTSIDE_TURN`), a lock of its transaction, as the last lock it
+    takes. So a writer never stores what it read before another one committed: it waits for that commit, and every
+    statement after the wait reads what is committed then (the callers' transactions read committed). Without it a
+    reader that counted before the relay's commit would store its older answer after it, and the page's frame would
+    read a repository as it was before the delivery until a timed pass (rule E-105).
+
+    The wait is that of the statements of this function in the other writer's transaction and of its commit: the
+    job and the reader call it in a transaction of its own, and the relay as the last write of a delivery's step. No
+    request takes the turn, and unlike `held` no transaction of one snapshot does, so none holds it for long."""
     from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
 
+    connection.execute(OUTSIDE_TURN, (org_id,))
     refused = connection.execute(REFUSED_TOTAL, {"org": org_id}).fetchone() or (0,)
     unread, waiting = covered_repos.totals(connection, org_id)
     named = {"unreadable": unreadable(connection, org_id), "pending": covered_repos.pending(connection, org_id)}

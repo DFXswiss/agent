@@ -423,16 +423,47 @@ review of the head before one carried over to it (`records.lists.DECIDING`, each
 
 def review_rows(
     connection: Connection, head: tuple[UUID, int, str], built: Mapping[str, Any] | None, records: bool
-) -> list[tuple[Any, ...]]:
-    """The review rows of `head` (its repository, number and SHA, `_REVIEWS`) and, while the records decide, for a run
-    without one those the visual baseline carry of ADR-1525 keeps for it (`review_columns.CARRIED_REVIEWS`), read only
-    where the newest facts `built` name such a carry."""
+) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """The review rows of `head` (its repository, number and SHA, `_REVIEWS`) and, while the records decide, those the
+    visual baseline carry of ADR-1525 keeps for it (`review_columns.CARRIED_REVIEWS`), read only where the newest facts
+    `built` name such a carry; `counted_reviews` says which of the two counts."""
     rows = connection.execute(_REVIEWS[records], head).fetchall()
     if not records or not (built or {}).get(visual_carry.KEY):
-        return rows
+        return rows, []
+    return rows, connection.execute(review_columns.CARRIED_REVIEWS, head).fetchall()
+
+
+def counted_reviews(
+    rows: list[tuple[Any, ...]], carried: list[tuple[Any, ...]], model: str | None, fallback: str | None
+) -> tuple[dict[int, machine.Review], bool]:
+    """The reviews the head counts (`reviews_of`) of its own review `rows` and the `carried` ones (`review_rows`), and
+    whether the model of its Review 2 is unread (`review2_unread`). A review of the head itself counts instead of a
+    carried one, but for one case: a clean Review 2 whose model was read and does not count says nothing against the
+    carried one, which then counts by its own model, as the review columns and so the merge read it. One with defects,
+    or whose model nobody read yet, leaves the head without the carried one."""
+    found = reviews_of(rows, model, fallback)
     own = {row[0] for row in rows}
-    carried = connection.execute(review_columns.CARRIED_REVIEWS, head).fetchall()
-    return [*rows, *(row for row in carried if row[0] not in own)]
+    second = next((row for row in rows if row[0] == 2), None)
+    if second is not None and 2 not in found and second[1] == machine.NO_DEFECT and second[5]:
+        own.remove(2)
+    kept = [row for row in carried if row[0] not in own]
+    return {**reviews_of(kept, model, fallback), **found}, review2_unread(rows if 2 in own else kept, model)
+
+
+def _reviews(
+    connection: Connection, pull: Any, built: Mapping[str, Any] | None, records: bool
+) -> tuple[dict[int, machine.Review], bool]:
+    """`counted_reviews` of a pull request (a row of `_PULLS`); `built` its newest facts."""
+    repo, number, base, repo_id = str(pull[1]), int(pull[2]), str(pull[23]), pull[10]
+    rows, carried = review_rows(connection, (repo_id, number, str(pull[4])), built, records)
+    seconds = [row for row in (*rows, *carried) if row[0] == 2]
+    # the policy is read only for a head with a Review 2: most decisions have none yet
+    model = texts.review2_model(repo, base) if seconds else None
+    # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
+    # only while a Review 2 row names another model than the decided one
+    named = model is not None and any(row[4] != model for row in seconds)
+    fallback = review2_fallback_of(connection, repo, base, repo_id, number) if named else None
+    return counted_reviews(rows, carried, model, fallback)
 
 
 def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
@@ -511,9 +542,11 @@ def review2_unread(rows: list[tuple[Any, ...]], model: str | None) -> bool:
 
 @dataclass
 class Count:
-    """How many pull requests' facts the steps of a pass read (`agent_hub.coordinator.passes`)."""
+    """How many pull requests' facts the steps of a pass read, and how many tasks they decided: those whose row a step
+    took, without one that failed (`jobs._step` takes it back) (`agent_hub.coordinator.passes`)."""
 
     pulls: int = 0
+    tasks: int = 0
 
 
 class Once:
@@ -1311,18 +1344,7 @@ def _facts_of(
     # jobs ask for records, the hub writes no label `ci` and no review comment, and the candidates and the head's own
     # reviews are records (`review_source.row`); after the way back only the comments count
     records = switches is not None and switches.enabled(RECORDS_DECIDE)
-    rows = review_rows(connection, (repo_id, number, head), built, records)
-    # the policy is read only for a head with a Review 2 comment: most decisions have none yet
-    model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
-    # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
-    # only while a Review 2 row names another model than the decided one
-    fallback = (
-        review2_fallback_of(connection, repo, str(pull[23]), repo_id, number)
-        if model is not None and any(row[0] == 2 and row[4] != model for row in rows)
-        else None
-    )
-    reviews = reviews_of(rows, model, fallback)
-    unread = review2_unread(rows, model)
+    reviews, unread = _reviews(connection, pull, built, records)
     # while the records decide only a carry the merge counts too is one: the record `review_carry` writes and the visual
     # baseline carry (`review_rows`), where a judgement of `coordinator.carry` counted for the machine alone
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY) and not records
@@ -2142,7 +2164,8 @@ def _left(
     newest pull request (`newest`) beside its own holds nothing. Each other one is decided by `close` (`_closed`) from
     its state in the hub, asked in one statement (`_states_of`), also one whose kept state is given up (`failing`). One
     long closed is not asked about (`_long_closed`): only its marker stays (`_marker`), or its whole state when the hub
-    carried its reviews over, which count for its merged head (`carry.covered`)."""
+    carried its reviews over, which count for its merged head (`carry.covered`). One reopened meanwhile that keeps an
+    undelivered job (`_closed`) holds a hand-back too."""
     states = failures.read(kept)
     holds = failures.each(
         {key: partial(running, state) for key, state in states.items() if key != newest and _delivered(state)}
@@ -2159,7 +2182,9 @@ def _left(
         found.append(Decision(key, {"number": int(key.rpartition("#")[2])}, state, after))
     known = states_of(asked)
     ends = {key: partial(close, key, states.get(key), kept[key], known.get(key)) for key in asked}
-    found += failures.each(ends).values()
+    ended = failures.each(ends)
+    busy |= {key for key, item in ended.items() if item is not None and item.after.waiting}
+    found += ended.values()
     return [item for item in found if item is not None], busy
 
 
@@ -2273,7 +2298,8 @@ def step(
     With `online_seconds` and `effects` a job no session can take starts a main session (`wake`). Whether the hub leads
     the pull requests of the task's workgroup is read once, with the mode's row (`STEP_ROW`), and holds for every pull
     request of the decision; so is everything else the decisions of its pull requests share (`Once`). The open pull
-    requests `left_alone` (`key_of`) keep their state as it is, and `counted` counts those whose facts were read."""
+    requests `left_alone` (`key_of`) keep their state as it is, and `counted` counts the task and those whose facts were
+    read."""
     row = connection.execute(STEP_ROW, (task_id, MODE)).fetchone()
     if row is None:
         return None
@@ -2283,6 +2309,7 @@ def step(
     failures = failing.Failures.of(connection, task_id, stored.pop(FAILED, None), now)
     stored_others, kept, handed = _others_of(stored)
     task, leads, once = TaskRow(*row[1:7]), bool(row[7]), Once(counted)
+    once.count.tasks += 1
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     newest = None if pull is None else key_of(str(pull[1]), int(pull[2]))
     main = once(newest_main, connection, task_id)
@@ -2324,7 +2351,14 @@ def step(
         running=running,
         states_of=partial(_states_of, connection, task_id),
         close=partial(
-            _closed, connection=connection, task_id=task_id, switches=switches, now=now, leads=leads, once=once
+            _closed,
+            connection=connection,
+            task_id=task_id,
+            switches=switches,
+            now=now,
+            newest=newest,
+            leads=leads,
+            once=once,
         ),
     )
     holds = busy | {item.key for item in held} | _holding(failures, base, name, raw, running)
@@ -2751,6 +2785,7 @@ def _closed(
     task_id: UUID,
     switches: Switches | None,
     now: datetime,
+    newest: str | None,
     once: Once,
     leads: bool = False,
 ) -> Decision | None:
@@ -2759,20 +2794,22 @@ def _closed(
     machine's `closed`, its rows naming its number, once no job of it may still run (`step` keeps it as it was
     meanwhile) - and its state stays kept for `CLOSED_KEPT`, so its carried runs count for its merged head
     (`carry.covered`); a kept `closed` one is not read again. One the hub no longer keeps as the task's (its link or its
-    repository gone) is no pull request of the task any more, and one still open is the task's newest (a kept state of
-    it beside the newest one's own): both drop without a decision (None). `was` is None for a kept state `value` that
+    repository gone) is no pull request of the task any more, and an open one that is the task's `newest` has its state
+    of its own: both drop without a decision (None). Any other open one was reopened after the step read the open ones,
+    before `state` was read or after it: it keeps its earlier state, and the next pass decides it as every open one, so
+    it gets no closing job here, which `_closing_records` would not see. `was` is None for a kept state `value` that
     cannot be read and is given up (`failing`): it becomes `closed` from what `machine.rebuilt` takes over."""
     repo, _, number = key.rpartition("#")
-    if state is None or state == "open":
+    if state is None or (state == "open" and key == newest):
         return None
-    if was is not None and was.step == machine.CLOSED:
+    if state != "open" and was is not None and was.step == machine.CLOSED:
         return Decision(key, {"number": int(number)}, was, was)
     pull = connection.execute(_ONE, (task_id, repo, int(number))).fetchone()
     if pull is None:
         return None
     found = _facts_of(connection, task_id, pull, switches, now, own=False, leads=leads, once=once)[0]
     before = machine.rebuilt(value, found, now) if was is None else was
-    after = machine.decide(found, before, now, lambda: UUID(uuid7()))
+    after = before if found.open else machine.decide(found, before, now, lambda: UUID(uuid7()))
     return Decision(key, {"number": int(number)}, was or machine.State(), after, anew=was is None)
 
 

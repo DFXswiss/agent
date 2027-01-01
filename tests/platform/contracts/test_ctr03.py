@@ -46,6 +46,7 @@ SPEC_SSE_FRAMES = (
     " direct_message"  # ADR-1050 C6: a new direct message of a conversation
     " ci_waits"  # contracts/changes/CI-WAITS.md: the checks of a task that wait for a device changed
     " org"  # ADR-2813: the unique name of an organization changed
+    " platform_alerts"  # ADR-4754: the hub evaluated the platform's alert rules
     " platform_ops_sources"  # ADR-4755: the operations sources or the news of their results changed
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).

@@ -58,8 +58,10 @@ Own = Callable[[OnMain], contextlib.AbstractAsyncContextManager[Mapping[str, Cal
 
 LATE_KEEP_S = 30.0
 """How long an answer nobody heard waits for its question to be asked again (three ticks of the controller)."""
-STARTS_KEEP_S = 120.0
-"""The same for `starts`, which only a poll asks: two polls of 60 s."""
+STARTS_KEEP_S = 900.0
+"""The same for `starts`, which only a poll asks: a poll that waits for the runner at many pull requests takes minutes.
+A list that old does no harm: its ages count on (`Found.later`), the hub itself decides every end the controller asks,
+and what is newer comes with the next read, since a kept list is given once."""
 LATE = {"review": LATE_KEEP_S, "pull": LATE_KEEP_S, "starts": STARTS_KEEP_S}
 """The questions that change nothing and may wait for the hub, each with how long a late answer is kept."""
 
