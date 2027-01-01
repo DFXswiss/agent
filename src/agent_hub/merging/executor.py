@@ -46,6 +46,12 @@
   in the merge queue asks it as well. An ended merge owner, a person who is no admin any more or a head written by
   somebody else puts the request back to `queued` without an attempt with the reason `owner_changed` (taken out of the
   merge queue first), and its next claim assesses the head again under the rules of everybody else.
+- **A merge before its Review 2** (ADR-1153): an assessment that passed because Review 2 follows the merge
+  (`Assessment.follows`) binds the write to the word that says so - an admin's release of the pull request or of its
+  task, or the organization's setting - now. The second check, the check right before every send (`_proof`) and each
+  look in the merge queue (`review2_follows`) ask the one fact of all three again (`_follow_gone`, `mergerules.FACT`):
+  one taken back or set to `both` puts the request back to `queued` without an attempt with the reason
+  `review_rule_changed`, and its next claim assesses the head again.
 - **A link of an owner's pull request** (origin `requests.OWNER`): the checks also ask what `requests.owner_hold`
   judges - a link that auto-merge would take again (`link_opened`, the link decides), the default workgroup's merge
   account and the conditions of a link that survives its task (`link_conditions`).
@@ -126,10 +132,11 @@
   that row (`agent_hub.records.outside_merge`).
 
 What stays open between the second check and the write (a cancel, a revoke, a freeze or a merge blocker recorded in that
-moment) is not honoured, nor is a push of the base the hub has not heard of when the write is sent, nor one while the
-request waits in GitHub's merge queue; GitHub's expected head still refuses a moved head. Where the check right before
-the send stops the write, that send never goes out, and a cancel that came meanwhile ends the request, or after an
-attempt leaves it to the hub's facts (`_settle`). Nothing here runs inside a request; every statement is keyed by an
+moment) is not honoured but for what the write rests on, asked again right before every send (`_proof`), nor is a push
+of the base the hub has not heard of when the write is sent, nor one while the request waits in GitHub's merge queue;
+GitHub's expected head still refuses a moved head. Where the check right before the send stops the write, that send
+never goes out, and a cancel that came meanwhile ends the request, or after an attempt leaves it to the hub's facts
+(`_settle`). Nothing here runs inside a request; every statement is keyed by an
 index (`20261218170000_merge_requests`).
 """
 
@@ -146,7 +153,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.automerge import owners, release_hold, rulesrelease
+from agent_hub.automerge import asked, mergerules, owners, release_hold, rulesrelease, selfmerge
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import basetake, basewait, freeze, grants, policy, requests
@@ -602,10 +609,53 @@ OWNER_CHANGED = "owner_changed"
 holds the pull request (`_owner_gone`): back to `queued` without an attempt, so its next claim assesses the head again
 under the rules of everybody else; never written on the exemption."""
 _EXEMPT = "SELECT owner_exempt FROM hub.merge_request WHERE id = %s"
-_EXEMPT_SET = "owner_exempt = %s"
+REVIEW_CHANGED = "review_rule_changed"
+"""The reason of a request assessed to merge before its Review 2 while neither a release nor the organization's setting
+says so any more (`_follow_gone`): back to `queued` without an attempt, so its next claim assesses the head again."""
+RECHECKED = frozenset({OWNER_CHANGED, REVIEW_CHANGED})
+"""The reasons that end what an assessment rested on and never the request (`_settle`)."""
+_FOLLOWS = "SELECT review2_follows FROM hub.merge_request WHERE id = %s"
+_RESTS_SET = "owner_exempt = %s, review2_follows = %s"
+_FOLLOW_NOW: LiteralString = (
+    "SELECT "
+    + mergerules.FACT
+    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""The one fact every gate reads (`mergerules.FACT`), of the request's pull request by its keys as it is now."""
 
 
-def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None, now: datetime) -> bool:
+def _follow_gone(connection: Connection, row: tuple[Any, ...], follows: bool | None) -> bool:
+    """Whether the request was assessed to merge before its Review 2 - `follows` from the assessment in hand, else
+    (None) the request's `review2_follows` of its write - and no release and no setting says so now
+    (`selfmerge.review2_after`): taken back, set to `both` or retargeted since. One statement by keys, only for such a
+    request."""
+    if follows is None:
+        found = connection.execute(_FOLLOWS, (row[ID],)).fetchone()
+        follows = found is not None and found[0] is True
+    if not follows:
+        return False
+    keys = {"org": row[ORG], "repo": str(row[REPO]), "number": int(row[NUMBER])}
+    fact = connection.execute(_FOLLOW_NOW, keys).fetchone()
+    return fact is None or not selfmerge.review2_after({mergerules.KEY: fact[0]}, str(row[BASE]))
+
+
+def _rests_gone(
+    connection: Connection, row: tuple[Any, ...], assessment: Assessment | None, now: datetime, marked: list[UUID]
+) -> str | None:
+    """Why what the request's assessment rests on holds no more, None while it holds: a merge owner's exemption
+    (`_owner_gone`) and the word that lets Review 2 follow the merge (`_follow_gone`); without the assessment in hand as
+    the request keeps it of its write. `marked` as in `owners.holds`: the caller asks after its commit
+    (`asked.after_commit`)."""
+    owned, follows = (None, None) if assessment is None else (assessment.owned, assessment.follows)
+    if _owner_gone(connection, row, owned, now, marked):
+        return OWNER_CHANGED
+    return REVIEW_CHANGED if _follow_gone(connection, row, follows) else None
+
+
+def _owner_gone(
+    connection: Connection, row: tuple[Any, ...], owned: bool | None, now: datetime, marked: list[UUID]
+) -> bool:
     """Whether the request used a merge owner's exemption - `owned` from the assessment in hand, else (None) the
     request's `owner_exempt` of its write - and that person's authority no longer holds its pull request now
     (`owners.holds`: an ended merge owner, a person who is no admin any more, a head without the hub's record of the
@@ -619,7 +669,7 @@ def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None
         return False
     outside = row[ORIGIN] == requests.OUTSIDE
     keys = {"org": row[ORG], "repo": str(row[REPO]), "number": int(row[NUMBER])}
-    return not owners.holds(connection, **keys, now=now, outside=outside)
+    return not owners.holds(connection, **keys, now=now, marked=marked, outside=outside)
 
 
 def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
@@ -715,9 +765,9 @@ def _settle(
     if reason == REQUEUED:
         _requeue(connection, row, reason, now, attempt=False)
         return reason
-    if reason == OWNER_CHANGED:
-        # decided again from the start under the rules of everybody else, never refused for it (`_owner_gone`)
-        _update(connection, row, _EXEMPT_SET, (False,))
+    if reason in RECHECKED:
+        # decided again from the start under the rules that hold now, never refused for it (`_rests_gone`)
+        _update(connection, row, _RESTS_SET, (False, False))
         _requeue(connection, row, reason, now, attempt=False)
         return reason
     if reason == policy.FACTS_PENDING:
@@ -1175,18 +1225,27 @@ def _facts_gone(connection: Connection, row: tuple[Any, ...], now: datetime) -> 
 
 
 def _since_assessed(
-    connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime
+    connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime, marked: list[UUID]
 ) -> tuple[str | None, tuple[str, ...]]:
     """What stops the write of a request that passed its assessment (`_cleared`), None when nothing does, with the
     blockers it names: a merge blocker recorded meanwhile or a rules document without its release (`FAILED`,
-    `_head_held`), an exemption that is no longer the person's (`OWNER_CHANGED`: assessed again) and last the kept facts
-    it was assessed on (`policy.FACTS_PENDING`, `_facts_moved`)."""
+    `_head_held`), else what the write rests on (`_moved_since`)."""
     held = _head_held(connection, row, now)
     if held is not None:
         return FAILED, (held,)
-    if _owner_gone(connection, row, assessment.owned, now):
-        return OWNER_CHANGED, ()
-    return (policy.FACTS_PENDING if _facts_moved(connection, row, assessment.generation, now) else None), ()
+    return _moved_since(connection, row, assessment, now, marked), ()
+
+
+def _moved_since(
+    connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime, marked: list[UUID]
+) -> str | None:
+    """Which part of what the write rests on holds no more since its assessment, None while all of it holds: an
+    exemption that is no longer the person's or the word that let Review 2 follow the merge (`_rests_gone`: assessed
+    again) and last the kept facts it was assessed on (`policy.FACTS_PENDING`, `_facts_moved`)."""
+    gone = _rests_gone(connection, row, assessment, now, marked)
+    if gone is not None:
+        return gone
+    return policy.FACTS_PENDING if _facts_moved(connection, row, assessment.generation, now) else None
 
 
 def _cleared(
@@ -1227,7 +1286,7 @@ def _cleared_now(
     assessed: Assessment | None = None,
 ) -> str | None:
     """`_cleared` in its one transaction."""
-    with pool.connection() as connection, connection.transaction():
+    with asked.after_commit() as marked, pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
         if fresh is None or (assessment is not None and fresh[LEASE] <= now):
@@ -1258,14 +1317,15 @@ def _cleared_now(
             reason = held if named else _failed(assessment)
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
         elif reason is None and assessment is not None:
-            reason, reasons = _since_assessed(connection, fresh, assessment, now)
+            reason, reasons = _since_assessed(connection, fresh, assessment, now, marked)
         if reason is not None:
             return _settle(connection, fresh, reason, now, reasons)
         if assessment is not None:
-            # the write follows: whether it rests on a merge owner's exemption, checked again at every look in GitHub's
-            # merge queue (`_look`)
+            # the write follows: whether it rests on a merge owner's exemption or goes before its Review 2, checked
+            # again at every look in GitHub's merge queue (`_look`)
             until = now + timedelta(seconds=LEASE_SECONDS)
-            _update(connection, fresh, "lease_until = %s, " + _EXEMPT_SET, (until, assessment.owned))
+            rests = (until, assessment.owned, assessment.follows)
+            _update(connection, fresh, "lease_until = %s, " + _RESTS_SET, rests)
         return None
 
 
@@ -1336,7 +1396,7 @@ def _look(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asses
         return _unlooked(pool, clock, row, error)
     reason = held = None
     if sha is None:
-        with pool.connection() as connection, connection.transaction():
+        with asked.after_commit() as marked, pool.connection() as connection, connection.transaction():
             found = connection.execute(
                 f"SELECT {C} FROM hub.merge_request WHERE id = %s AND state = 'queued' FOR UPDATE", (row[ID],)
             ).fetchone()
@@ -1347,8 +1407,8 @@ def _look(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asses
             held = None if reason is not None else _head_held(connection, found, now)
             if held is not None:
                 reason = FAILED
-            elif reason is None and _owner_gone(connection, found, None, now):
-                reason = OWNER_CHANGED  # taken out of the merge queue and assessed again (`_out_of_queue`)
+            elif reason is None:  # one that ended: taken out of the merge queue and assessed again (`_out_of_queue`)
+                reason = _rests_gone(connection, found, None, now, marked)
         if reason is None and writer.queued(request):
             return ENQUEUED
     taken = _take(pool, clock, row)
@@ -1623,7 +1683,7 @@ def _take_lost(
     changed since that assessment (`_since_assessed`), and last the rule of the base merge itself
     (`basetake.stopped`)."""
     assessment = assessor.assess(pinned(row))
-    with pool.connection() as connection, connection.transaction():
+    with asked.after_commit() as marked, pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = basetake.waiting(connection, row[ID], call)
         if fresh is None:
@@ -1632,7 +1692,7 @@ def _take_lost(
         if reason is None and not _passes(assessment, pinned(fresh)):
             reason = policy.FACTS_PENDING if _unjudged(assessment) else _failed(assessment)
         if reason is None:
-            reason, _ = _since_assessed(connection, fresh, assessment, now)
+            reason, _ = _since_assessed(connection, fresh, assessment, now, marked)
         return basetake.stopped(connection, fresh, call, now) if reason is None else reason
 
 
@@ -1702,25 +1762,23 @@ def _proof(
     """The check of what a write rests on, which the writer calls right before every send of the merge write
     (`Pinned.check`, follow-up of #4526, point S4): the conditions on rules documents, of every write (`_rules`,
     ADR-4767), for a merge the hub asked for by itself that no link of the pull request is set `off` (`_opted_out`,
-    Review 2 of #4723: the setting may come while the writer fetches its token or renews it after a `401`), a merge
-    owner's exemption the assessment lifted (`_owner_gone`:
-    `owners.holds`, with the age of the newest kept read of the default branch, `heads.expire`) and the kept facts it
-    judged (`_facts_moved`, #4601: a push of the base may arrive while the writer fetches its token) in a transaction
-    of its own, committed before the send, so no lock and no transaction is held across the network call and GitHub is
-    not read (E-93); `ProofLost` with the reason when one of them holds no more."""
+    Review 2 of #4723: the setting may come while the writer fetches its token or renews it after a `401`), and, as
+    `_since_assessed` asks them (`_moved_since`), a merge owner's exemption the assessment lifted
+    (`owners.holds`, with the age of the newest kept read of the default branch, `heads.expire`), the word that lets
+    Review 2 follow the merge, so a release taken back or a setting of `both` before the send stops it, and the kept
+    facts it judged (`_facts_moved`, #4601: a push of the base may arrive while the writer fetches its token) in a
+    transaction of its own, committed before the send, so no lock and no transaction is held across the network call and
+    GitHub is not read (E-93); `ProofLost` with the reason when one of them holds no more. A change after the send
+    leaves the merge as it is."""
 
     def check() -> None:
-        with pool.connection() as connection, connection.transaction():
+        with asked.after_commit() as marked, pool.connection() as connection, connection.transaction():
             now = clock()
             lost = _rules(connection, row, now)
-            if lost is not None:
-                pass  # refused, whatever else moved (`_proof_lost`)
-            elif _opted_out(connection, row):
+            if lost is None and _opted_out(connection, row):
                 lost = OPT_OUT
-            elif assessment.owned and _owner_gone(connection, row, True, now):
-                lost = OWNER_CHANGED
-            elif _facts_moved(connection, row, assessment.generation, now):
-                lost = policy.FACTS_PENDING
+            if lost is None:  # else refused, whatever else moved (`_proof_lost`)
+                lost = _moved_since(connection, row, assessment, now, marked)
         if lost is not None:
             raise ProofLost(lost)
 
@@ -1729,7 +1787,7 @@ def _proof(
 
 def _proof_lost(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], reason: str) -> str:
     """Settle a request whose check right before the send failed (`_proof`), as `_cleared` does: back to `queued`
-    without an attempt, for `OWNER_CHANGED` also without the exemption (`_settle`), for facts that moved to wait for
+    without an attempt, for `RECHECKED` also without what it rested on (`_settle`), for facts that moved to wait for
     the next build of them (`_facts_gone`); refused for a link set `off` (`OPT_OUT`), and refused `FAILED` with the
     condition on rules documents that holds it (`rulesrelease.REASONS`)."""
     with pool.connection() as connection, connection.transaction():

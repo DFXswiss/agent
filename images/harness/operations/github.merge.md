@@ -1,6 +1,6 @@
 <!-- when: to ask the hub to merge a finished pull request of the task -->
-- `github.merge` – ask the hub to merge a finished pull request of your own task at exactly `head_sha`.
-  Its executor merges once every condition holds at that head, never your work VM or a device.
+- `github.merge` – ask the hub to merge a finished pull request of your task at exactly `head_sha`.
+  Its executor merges once every condition holds at that head, no work VM or device.
   The result names a request, no merge: `github.get_pull_request` shows the merge.
   Request none for a pull request stacked on another open one: topic `reviews`.
   A refusal names its reason: after `stale_head` ask again for the new head, and never try to grant what `no_grant`
@@ -12,6 +12,6 @@
 <!-- switch: hub_self_merge -->
   Whether the hub waits for Review 2 (waiting reason `review2`) says `docs/a38.md` of DFXswiss/agent, "Which reviews
   Ready and a merge need".
-  It reads a setting of the organization per repository and target branch, which only an admin changes and
-  `agent-platform repo merge-rule list` shows.
+  It reads a setting of the organization per repository and base: `agent-platform repo merge-rule list`.
+  Only an admin, no session, sets it or releases a pull request or task.
 <!-- switch end -->

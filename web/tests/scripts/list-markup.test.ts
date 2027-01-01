@@ -632,6 +632,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: "the columns of one row of a list page as its cells (the closed set of the card's table)",
   },
+  'src/ui/merges/MergeAfter.tsx': {
+    count: 1,
+    reason:
+      'the card "Merge after Review 1" per organisation the user belongs to that keeps the pull request (a handful, ' +
+      'ADR-1153)',
+  },
   'src/ui/merges/ConditionTree.tsx': {
     count: 2,
     reason:
