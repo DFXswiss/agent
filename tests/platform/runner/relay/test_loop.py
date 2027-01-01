@@ -250,9 +250,7 @@ def test_after_a_restart_of_the_executor_the_held_grants_serve_on(store_dsn: str
     asyncio.run(main())
 
 
-def test_no_token_is_judged_before_a_pass_has_loaded_the_book(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_no_token_is_judged_before_a_pass_has_loaded_the_book(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     rig = make(store_dsn)
 
     async def broken(*_args: Any) -> Any:
