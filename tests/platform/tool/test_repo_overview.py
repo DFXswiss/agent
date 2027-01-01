@@ -7,6 +7,7 @@ against the hub double. Answers outside the API shape are refused."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from agent_platform.account import Account
 from agent_runner.crypto import repos as crypto
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
+from tests.platform.contracts.harness import CONTRACTS
 
 from .conftest import Tool
 from .fakes.repo_overview import repos
@@ -250,6 +252,23 @@ def test_the_overview_reads_the_hubs_core_pull_requests_without_a_switch(
         "pulls",
     ]
     assert not [request for request in hub.requests[asked:] if request.path == "/v1/config"]
+
+
+def test_the_overview_prints_why_a_branch_is_red_as_the_hub_says_it(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-4679: the state of a branch, since when, its causes with the first red commit and the pull requests; the
+    tool has no second page, so it asks for every one of them."""
+    org, _wg, _keys = place(hub, account)
+    core(hub, org)
+    answer = json.loads((CONTRACTS / "fixtures/api/pulls-summary.response/valid/light.json").read_text("utf-8"))
+    repos(hub).summaries[org] = answer
+    code, shown = tool.run("repo", "overview", "--org", org, "--summary")
+    assert code == 0, shown
+    branches = shown["repos"][0]["branches"]
+    assert branches == answer["repos"][0]["branches"]
+    assert [None if one["light"] is None else one["light"]["state"] for one in branches] == ["red", "green", None]
+    assert [cause["pulls"] for cause in branches[0]["light"]["red"]["causes"]] == [[], [7, 8]]
+    (asked,) = [request for request in hub.requests if request.path.endswith("/pulls/summary")]
+    assert asked.query == {"evidence": "all"}
 
 
 def test_a_pull_request_the_hub_holds_names_the_condition_and_is_not_merge_ready(

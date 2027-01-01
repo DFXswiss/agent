@@ -20,6 +20,8 @@ export const COVERS = [
   'route:/o/:org/repos/:owner/:name',
   'route:/o/:org/repos/:owner/:name/pulls',
   'list:repos.pulls',
+  'route:/o/:org/repos/:owner/:name/branches',
+  'list:repos.branches',
   'route:/o/:org/repos/:former',
 ];
 
@@ -92,6 +94,17 @@ test('route:/o/:org/repos/:owner/:name/pulls', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('repos.pull').first(),
     primary: (page) => page.getByTestId('repos.repo.all.back'),
     also: ['list:repos.pulls'],
+  });
+});
+
+test('route:/o/:org/repos/:owner/:name/branches', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/repos/:owner/:name/branches',
+    path: orgPath(volume.data, `/repos/${REPO}/branches`),
+    // the seed writes no red branch: the list says that nothing stands behind one
+    ready: (page) => page.getByTestId('repos.evidence.empty').or(page.getByTestId('repos.evidence').first()),
+    primary: (page) => page.getByTestId('repos.evidence.all.back'),
+    also: ['list:repos.branches'],
   });
 });
 

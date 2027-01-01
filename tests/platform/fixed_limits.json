@@ -1674,6 +1674,9 @@
   "src/agent_hub/pulls/device_reviews.py": {
    "BASE_MAX": "size"
   },
+  "src/agent_hub/pulls/device_writer.py": {
+   "BRANCH_MAX": "external"
+  },
   "src/agent_hub/pulls/etag_figures.py": {
    "DROPPED_MAX": "resource"
   },
@@ -1755,6 +1758,13 @@
    "ROWS_MAX": "page",
    "TOTAL_MAX": "page",
    "limit": "page"
+  },
+  "src/agent_hub/pulls/redbranch/rules.py": {
+   "CHECKS_MAX": "answer"
+  },
+  "src/agent_hub/pulls/redbranch/store.py": {
+   "ENTRIES_MAX": "answer",
+   "SHOWN_MAX": "page"
   },
   "src/agent_hub/pulls/review_carry.py": {
    "MAX_FILES": "external",

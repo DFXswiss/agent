@@ -27,7 +27,8 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
    rollup cursor, the market prices of ADR-477, the start of the time matching of prompts and steps,
-   `prompt_steps_by_time`, and the platform and kind defaults of the device decisions, `device_decision`, ADR-820; the
+   `prompt_steps_by_time`, the platform and kind defaults of the device decisions, `device_decision`, ADR-820, and
+   what the check names of a repository mean for every org, `core_branch_rule`, ADR-4679; the
    versions of the lists of topic types, `topic_type_list`, which the trigger of `topic_type` seeds while the restore
    inserts the lists; and `tables.EXCLUDED_SEEDED`, seeded tables no export carries: the relay's position of ADR-1937)
    is empty; the seeded rows are replaced by the exported ones, those of `EXCLUDED_SEEDED` stay as seeded;
