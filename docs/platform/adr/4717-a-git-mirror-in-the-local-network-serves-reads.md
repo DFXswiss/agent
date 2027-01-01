@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-31)
 
-- [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67), [E-96](../KONZEPT.md#e-96), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
+- [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67), [E-96](../KONZEPT.md#e-96), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: `github.checkout`, `github.bundle` and `github.merge_base` read whole commits by their SHA from a read-only Git mirror beside the runner devices.
   The hub gives the ticket in the answer of the registration, the runner verifies every object, and every failure of the mirror leads to the read from GitHub.
@@ -158,17 +158,20 @@ The hub decides whether an operation reads from the mirror: it gives a ticket or
 The order of the operation is to read a commit of GitHub; the mirror is a nearer copy the hub offers for it, and the read from GitHub after a failed read from the mirror is that same order carried out, not a rule the device chose.
 The check of every object is the device's protection against a source it does not trust, which E-76 leaves on the device.
 The bounds of the mirror read (`agent_runner.github.gitmirror`), the bound of the bundle check (`gitwhole.SECONDS`) and the two checks at once (`gitwhole.CHECKS`) are fixed values in the runner's code, the same for every device; the time bounds are listed as values of the transport in `tests/platform/runner_decisions/not-decisions.json`. No device sets or tunes them.
-They are not sent by the hub today; that they stand in the runner's code and not in the hub's answer is the one point where this change leans on the transport exception of E-76 and not on a value of the hub.
+`gitwhole.CHECKS` is a bound that protects the device, not a value of the transport, and is not in that list.
+None of these values is sent by the hub today: they stand in the runner's code and not in the hub's answer.
 
 **E-78, a runner device is only a host of VMs.**
-The mirror runs in a VM of its own beside the hub's, never on a runner device.
+The mirror runs in a VM of its own beside the runner devices, never on one of them.
 A runner device gets no new software, service or state with this change; the read happens in the runner's process and leaves with the operation (E-96).
 
 **E-93, only the central synchronisation reads GitHub.**
-E-93 is about GitHub's data - pull requests, reviews, checks, states -, for which the agent database is the only source.
-The mirror reads no such data: it fetches Git objects and refs of the covered repositories over Git's protocol, which the hub's database never holds (E-67), and it answers no question about a pull request.
-Its reads are of the kind the runner makes today for the same operations ([ADR-370](370-github-quota.md)); they are moved to one place beside the devices, not added as a second source of GitHub data.
-The one request to GitHub's API is the installation token for a private repository.
+The mirror reads GitHub beside the central synchronisation, and point 1 of E-93 covers these reads by its wording.
+They are its fetches of the Git objects and refs of the covered repositories - at its start, after a signal of the hub, in its regular comparison and for a missing commit - and, when an App is configured, its requests for an installation token per covered repository.
+This is a gap of the built state against E-93, not an exception: this record claims none, and only the owner decides one (point 9).
+The gap stands in the row "E-93" of the open deviations of [KONZEPT](../KONZEPT.md#d-offen), beside the reads of whole commits the runners make today, which stay as the fallback.
+[ADR-2032](2032-webhook-deliveries-replace-github-reads.md) leaves the transfer of content where it is; it does not place it outside E-93.
+The mirror holds no data of pull requests, reviews or checks and answers no question about them, so it is no second source of what the agent database holds.
 
 ## Rights
 
