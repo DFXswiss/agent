@@ -16,7 +16,7 @@ This Git mirror has nothing to do with `agent_hub.ghmirror`, the state of pull r
 Each of the three operations fetches whole commits from GitHub over Git's smart HTTP protocol, without the git binary ([ADR-370](370-github-quota.md)).
 Nothing of a fetch may stay on a runner device (E-96), so the same commit is fetched again and again.
 
-Measured on 2026-12-31 over 24 hours on 12 runner devices:
+Measured on 2026-12-31 over 24 hours on the runner devices of the platform:
 
 - 5,877 succeeded checkouts of 237 tasks, and about 2,000 bundles.
 - A checkout took 6.6 s in the median and 27.9 s at the 90th percentile, 19.9 hours in total.
@@ -150,6 +150,25 @@ What a stolen key is worth:
 **E-96, nothing is kept on a runner device.**
 The runner writes the mirror's answer to the scratch directory of the operation, which goes with the operation.
 There is no cache and no other state on the device.
+
+## How this stands to E-76, E-78 and E-93
+
+**E-76, a device decides nothing.**
+The hub decides whether an operation reads from the mirror: it gives a ticket or none, and a runner without a ticket never asks the mirror.
+The order of the operation is to read a commit of GitHub; the mirror is a nearer copy the hub offers for it, and the read from GitHub after a failed read from the mirror is that same order carried out, not a rule the device chose.
+The check of every object is the device's protection against a source it does not trust, which E-76 leaves on the device.
+The bounds of the mirror read (`agent_runner.github.gitmirror`), the bound of the bundle check (`gitwhole.SECONDS`) and the two checks at once (`gitwhole.CHECKS`) are fixed values in the runner's code, the same for every device; the time bounds are listed as values of the transport in `tests/platform/runner_decisions/not-decisions.json`. No device sets or tunes them.
+They are not sent by the hub today; that they stand in the runner's code and not in the hub's answer is the one point where this change leans on the transport exception of E-76 and not on a value of the hub.
+
+**E-78, a runner device is only a host of VMs.**
+The mirror runs in a VM of its own beside the hub's, never on a runner device.
+A runner device gets no new software, service or state with this change; the read happens in the runner's process and leaves with the operation (E-96).
+
+**E-93, only the central synchronisation reads GitHub.**
+E-93 is about GitHub's data - pull requests, reviews, checks, states -, for which the agent database is the only source.
+The mirror reads no such data: it fetches Git objects and refs of the covered repositories over Git's protocol, which the hub's database never holds (E-67), and it answers no question about a pull request.
+Its reads are of the kind the runner makes today for the same operations ([ADR-370](370-github-quota.md)); they are moved to one place beside the devices, not added as a second source of GitHub data.
+The one request to GitHub's API is the installation token for a private repository.
 
 ## Rights
 
