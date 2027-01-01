@@ -4874,7 +4874,8 @@ def _grounds(context: Any, job: _Job, drafted: readied.Drafted, now: datetime) -
 
 def _renew(context: Any, state: _Pass, job: _Job) -> bool:
     """Keep the facts of a pull request whose build would read exactly what the last one read, without a request and
-    with the time they are proven for (`unchanged`); False when it must be built."""
+    with the time they are proven for (`unchanged`); False when it must be built, also once the rule of the base merge
+    reaches a pull request it did not reach at the last build (`basestate.owed`): only a build reads that state."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
 
@@ -4885,6 +4886,8 @@ def _renew(context: Any, state: _Pass, job: _Job) -> bool:
     if not seen.same(_inputs(context, job), job.held, job.tips, job.at):
         return False
     with transaction(context.pool) as connection:
+        if merge_inputs.enabled(context.config.features) and basestate.owed(connection, *key):
+            return False
         proven = unchanged.renew(
             connection, key, seen, job.at, pull.source_read_at, proven_at=job.held.proven_at, aged_s=REBUILD_S
         )

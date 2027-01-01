@@ -417,6 +417,7 @@ What existed before this decision:
   A directory GitHub says a commit does not have is an answer; a missing field, an entry out of form, a renamed file without its old path, a file with neither a status nor an old path and a part GitHub reported an error for are none, nor is a directory without a file the pull request changed there.
   A state that does not read is never taken for an answer: the request waits and shows it.
   A state older than the hub's newest merge into the base, or than the tip the reader saw, is read again first.
+  Facts from before this rule reached the pull request have no state, so they are built once more instead of renewed without a build (`basestate.owed`).
   So is one older than a merge into the base whose answer was lost, since GitHub may have made it and its push event may be late.
   Such a merge still counts when its retry went back without a writer, and when a person's request took the place of its request.
   The mark for the new read is set in a transaction of its own, so the row of a pull request is never locked before the audit lock.
