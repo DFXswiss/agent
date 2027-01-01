@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import frames, lives
+from agent_hub.pulls import course, frames, lives
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer
 from agent_hub.pulls.graphql import AnswerInvalid, lives_repository, parse_lives, with_older
@@ -280,6 +280,40 @@ def test_a_read_from_before_another_repository_took_the_name_delays_no_read(
     assert state(story, CORE) == (False, 0, "forbidden" if failed else None)
     assert story.read() == 1
     assert state(story, CORE) == (True, lives.AGAIN.total_seconds(), None)
+
+
+@pytest.mark.parametrize(
+    ("ends", "code", "wait"),
+    [
+        (covered_reader.Refused("forbidden"), "forbidden", lives.RETRY.total_seconds()),
+        (GitHubAppError("throttled"), None, 0.0),
+    ],
+    ids=["failure", "hold"],
+)
+def test_a_reopening_noted_during_a_read_that_does_not_succeed_is_found_by_the_next_try(
+    story: Story, monkeypatch: pytest.MonkeyPatch, ends: Exception, code: str | None, wait: float
+) -> None:
+    """The failure keeps its pause, and until the next try the hub's own row says since when it is open again."""
+    story.complete()
+    story.later(60)
+    story.due(CORE)
+    began = story.desk.hub.clock()
+    past = next(past for past in story.pasts if past.kept and not past.is_open and past.repo == CORE)
+    found: list[Past] = []
+
+    async def meanwhile(_other: lives.Reader) -> None:
+        found.append(story.change(past, opened=True))
+        course.run_job(story.context)
+        assert stored(story, found[0]) == (found[0].opened, found[0].closed)
+
+    overtaken(story, monkeypatch, meanwhile, ends)
+    assert story.read() == 0
+    passed = (story.desk.hub.clock() - began).total_seconds()
+    assert state(story, CORE) == (True, wait - passed, code)
+    story.later(max(wait - passed, 0.0))
+    assert story.read() == 1
+    assert state(story, CORE) == (True, lives.AGAIN.total_seconds(), None)
+    assert stored(story, found[0]) == (found[0].opened, found[0].closed)
 
 
 def test_an_answer_without_an_end_is_refused(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:

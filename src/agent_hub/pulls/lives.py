@@ -36,11 +36,12 @@ row either, which a hub of a release without this lock can hold during a deploym
 
 **The newest question counts.** Two hubs of a deployment can read one repository at once, and the one that asked first
 can finish last. So under the lock a read compares the time it asked with the stored ones. An answer older than the
-stored one (`read_at`) changes nothing and tells nobody. A read begins once its repository is due, and whatever happens
-to the repository moves that time (`due_at`): a later answer or failure to its next read, a reopening or another
-repository under the name to the moment it was noted. So a failure or a hold of a read that asked before `due_at`
-changes nothing either, and the repository is read when that time says. An older answer after a newer failure is kept,
-and so are that failure and its next try.
+stored one (`read_at`) changes nothing and tells nobody. A read begins once its repository is due (`due_at`), so a
+failure or a hold of a read that asked before that time changes nothing either: a later answer or a later failure has
+set the next read since, or the past it was to renew is not known any more (`NOTE`, `TAKEN`), and the repository is read
+when `due_at` says. An older answer after a newer failure is kept, and so are that failure and its next try. A
+reopening noted while a read is under way does not move `due_at` (`SOON`): where that read fails, the next try finds
+the reopening.
 
 **The responsible task**: where the hub keeps the pull request, that row's (`responsible_task`), as in every figure of
 the page. For one that ended before the hub kept its repository, the read stores the task the platform's records, a link
@@ -185,7 +186,8 @@ READ: LiteralString = (
     " due_at = CASE WHEN %(failing)s THEN due_at ELSE %(due)s END, failure = CASE WHEN %(failing)s THEN failure END,"
     " failed_at = CASE WHEN %(failing)s THEN failed_at END WHERE repo_id = %(repo)s"
 )
-"""The repository was read; `failing`: a try that asked later failed meanwhile, which stays said and due."""
+"""The repository was read; `failing`: its failure stays said and due, because a try that asked later failed meanwhile
+or the repository became due again meanwhile, and the next read ends it."""
 FAILED: LiteralString = (
     "UPDATE hub.pull_life_repo SET due_at = %(due)s, failure = %(code)s, failed_at = coalesce(failed_at, %(now)s),"
     " held_since = NULL WHERE repo_id = %(repo)s AND due_at <= %(asked)s RETURNING repo_id"
@@ -635,7 +637,7 @@ class Reader:
             read_of, over, read_at, failed, due_at = row
             if read_at is not None and read_at > asked:
                 return None
-            failing = failed and due_at > asked  # the try that failed asked later (`FAILED`)
+            failing = failed and due_at > asked  # the next read ends the failure (`READ`)
             named = connection.execute(NAMED_ID, {"repos": [repo]}).fetchone()
             if named is not None and not covered_store.same(named[0], github_id):
                 raise Refused(OTHER)

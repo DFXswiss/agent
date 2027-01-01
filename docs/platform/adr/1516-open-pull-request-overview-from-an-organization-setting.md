@@ -622,7 +622,7 @@ The job `pulls.lives` asks GitHub, as part of the central synchronizer ([KONZEPT
 - **The newest question counts.**
   During a deployment two hubs can read one repository at once, and the one that asked first can finish last.
   Its answer, failure or hold then changes nothing, because an answer to a later question is stored; an answer beside a later failure is stored, and that failure stays said and due; an earlier failure or hold does not replace it.
-  The same holds where a reopening or another repository under the name made the repository due after the question: an earlier failure or hold does not delay that read.
+  The same holds where the past that was known stopped being known after the question, for example because another repository took the name: an earlier failure or hold does not delay the read of the new past.
 - A read the budget holds stays due and goes on by itself.
   The hub keeps since when it is held; the answer names this time (`held_since`) in the same two cases, and the page names the cause with it.
 - **No statement waits for the other job.**
