@@ -97,6 +97,11 @@
 # judged (kind="placement"). On 2026-12-31 children waited 14 to 24 minutes
 # behind other work of the hub without an alert.
 #
+# agent-hub-start-unmeasured (warning, 0m). The job sessions.first_start, which
+# looks for such starts every 5 seconds, has not measured for more than 2
+# minutes (agent_hub_start_measured_age_seconds of agent_hub.prom). The alert
+# above then knows of no start that still waits, so its silence says nothing.
+#
 # agent-hub-access-queue-still (warning, 0m). Access decisions were due for more
 # than 3 minutes while no drain closed one
 # (agent_hub_access_pending_still_seconds of agent_hub.prom;
@@ -3319,8 +3324,9 @@ groups:
             last 4 minutes). kind="order": a child on a device has no access
             order yet; the hub's log lines first_start.recovered,
             first_start.held and first_start.failed name the session and the
-            path that lost it. kind="placement": the scheduler's worker has not
-            judged a new main session yet; the log lines reschedule.held and
+            path that lost it. kind="placement": the scheduler has not judged a
+            new main session, or an automatic attempt whose time has come, yet
+            or only so late; the log lines reschedule.held and
             reschedule.failed name what stopped it.
         data:
           - refId: A
@@ -3354,6 +3360,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [10] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
+      - uid: agent-hub-start-unmeasured
+        title: The hub no longer measures late starts of sessions
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub has not looked for starts without a decision for more than 2 minutes
+          description: >-
+            agent_hub_start_measured_age_seconds is above 120: the job
+            sessions.first_start, which runs every 5 seconds, has ended no
+            measurement since. A child whose start got lost is not started
+            again, and agent-hub-start-undecided names only the starts somebody
+            decided late. The hub's log names a pass that failed (job
+            sessions.first_start failed); without such a line a pass hangs or
+            the jobs of the hub stand still.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_start_measured_age_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [120] }
                   operator: { type: and }
                   query: { params: [C] }
 

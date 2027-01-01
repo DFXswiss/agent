@@ -678,6 +678,40 @@ LOSE = (
 OTHER = [{"name": "other", "kind": "light", "command": "make other", "cpus": 1}]
 
 
+def lost_failure(scene: Scene) -> Any:
+    """The failure of a check was a creation without an answer; its check run at GitHub, which no delivery named."""
+    orders = running(scene)
+    scene.report(orders["checks"], "ended", state="failed", exit_code=1)
+    scene.turn()
+    scene.desk.execute(LOSE, "agent/checks")
+    return scene.github.named("agent/checks")[-1]
+
+
+@pytest.mark.parametrize("theirs", ["success", "cancelled", None])
+def test_another_result_never_stands_for_the_one_that_was_lost(scene: Scene, theirs: str | None) -> None:
+    """The mirror names a younger check run of the App that no row knows, as one of a device's controller. Red on the
+    old state: it was taken for the lost failure by its name alone, and the green one stayed the newest for good."""
+    del scene.github.runs[lost_failure(scene).id]  # that one never reached GitHub
+    other = scene.left("agent/checks", ident=9000, conclusion=theirs)
+    scene.write(AGAIN_S)
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id = 9000")[0][0] == 0
+    scene.whole(SETTLED_S)
+    scene.write()
+    assert scene.github.named("agent/checks")[-1].id > other.id
+    assert scene.github.last("agent/checks") == ("failure", "failed in 1m01s: 3 passed")
+
+
+def test_the_lost_result_itself_is_found_and_not_made_again(scene: Scene) -> None:
+    made = lost_failure(scene)
+    scene.mirror(made)
+    before = set(scene.github.runs)
+    scene.write(AGAIN_S)
+    scene.whole(SETTLED_S)
+    scene.write()
+    assert set(scene.github.runs) == before
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id = %s", made.id)[0][0] == 1
+
+
 def test_a_lost_creation_holds_up_no_other_end_of_a_head_that_is_over(scene: Scene) -> None:
     """The new definition names neither check, and the creation of the first one is lost. Red on the old state: the
     second one stayed `queued` for as long as nothing was proven about the first."""
@@ -782,6 +816,23 @@ def test_the_check_runs_a_devices_controller_left_end_once_the_hub_leads(scene: 
     ]  # fmt: skip
     assert set(scene.github.unfinished()) == UNFINISHED
     assert scene.write(5) == 0  # and none is ended twice before its delivery comes
+
+
+def test_a_result_the_device_left_never_stands_for_a_lost_creation_of_the_hub(scene: Scene) -> None:
+    """The device's controller reports a success and is gone; the hub takes over, and the answer to its first check run
+    of that name is lost. Red on the old state: the success stood for the check run that says the check waits."""
+    device_leads(scene)
+    scene.wait(SILENT_S + 60)
+    scene.desk.online(scene.checkpoints.outbox.device)
+    assert jobs.leads(scene.context)
+    theirs = scene.left("agent/checks", ident=9000, conclusion="success", ago=30)
+    unanswered(scene)
+    assert scene.write(AGAIN_S) == 1  # the other check; nothing is known of this one
+    scene.whole(SETTLED_S)
+    assert scene.write() == 2
+    assert scene.github.named("agent/checks")[-1].id > theirs.id
+    assert scene.github.last("agent/checks") == ("pending", "waiting for a clean Review 1 record of this head")
+    assert theirs.conclusion == "success"
 
 
 def test_left_check_runs_of_a_head_that_is_over_end_as_well(scene: Scene) -> None:

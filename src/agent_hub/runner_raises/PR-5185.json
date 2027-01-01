@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner acts with a GitHub App the hub names without having verified its installation, instead of refusing the operation"}

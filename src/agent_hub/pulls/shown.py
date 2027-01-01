@@ -11,7 +11,7 @@ it settles each organization (`settle`) under the same lock. The reads of `agent
 
 - `hub.core_pull_shown`, one row per open pull request: `state`, the first of `STATES` that holds; `blockers`, every
   fact of `BLOCKERS` that keeps it from its merge; `merge_hold`, the condition of the hub's merge that holds a `waiting`
-  one whose reviews, checks and merge state are clean (`review_source.held_by`); `next`, who acts next (`NEXT`,
+  one whose reviews, checks and merge state are clean (`agent_hub.evaluation.hold`); `next`, who acts next (`NEXT`,
   `agent_hub.coordinator.nextstep.actor`), beside the full field `work`, the one for a caller who does not read each of
   the workgroups it names (`outside`) and these workgroups (`wgs`; `Step`); the age class
   (`agent_hub.pulls.age.bound`); its responsible task (`hub.core_pull.responsible_task`, ADR-1137 section 6) with the
@@ -260,7 +260,7 @@ class Facts:
     for a person (ADR-3398)."""
     hold: Mapping[str, Any] | None = None
     """The condition of the hub's merge that holds a `waiting` one whose own row is `merge_ready`
-    (`review_source.held_by`), None for every other."""
+    (`agent_hub.evaluation.hold`), None for every other."""
 
     @property
     def ready(self) -> bool:
@@ -299,10 +299,9 @@ def facts_of(row: Sequence[Any]) -> Facts:
     )
 
 
-def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool, now: datetime) -> dict[UUID, Facts]:
-    """The open ones among `pulls` by their ID as they stand at `now`. `records` is the switch `records_decide`
-    (`review_source.params`)."""
-    rows = connection.execute(FACTS, {"ids": list(pulls), **review_source.params(records, now)}).fetchall()
+def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool) -> dict[UUID, Facts]:
+    """The open ones among `pulls` by their ID. `records` is the switch `records_decide` (`review_source.params`)."""
+    rows = connection.execute(FACTS, {"ids": list(pulls), **review_source.params(records)}).fetchall()
     return {row[0]: facts_of(row) for row in rows}
 
 

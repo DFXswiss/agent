@@ -420,9 +420,10 @@ class Scene:
                 owner,
             )
 
-    def left(self, name: str, *, ident: int, status: str = "in_progress", sha: str = HEAD, ago: int = 0) -> CheckRun:
+    def left(self, name: str, *, ident: int, conclusion: str | None = None, sha: str = HEAD, ago: int = 0) -> CheckRun:
         """A check run a device's controller made, as GitHub and the mirror show it."""
-        run = CheckRun(ident, sha, name, status, None, f"{name}: running", "running", "0123456789ab")
+        status = "in_progress" if conclusion is None else "completed"
+        run = CheckRun(ident, sha, name, status, conclusion, f"{name}: running", "running", "0123456789ab")
         self.github.runs[ident] = run
         self.mirror(run, ago=ago)
         return run

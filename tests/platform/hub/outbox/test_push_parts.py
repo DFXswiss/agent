@@ -190,7 +190,8 @@ def test_a_later_part_sent_back_into_the_turn_runs_again_alone(
                 assert asked.wait(LIMIT), "the push never asked for a turn"
                 assert [receipt[0] for receipt in outbox.receipts()] == [1]
                 assert outbox.position() == 1
-                assert ran == [(0, False, False), (1, False, False)]
+                # the second part twice: without savepoints to the refused item, then with them to the held lock
+                assert ran == [(0, False, False), (1, False, False), (1, False, False)]
             finally:
                 free.set()
         answered = answer.result()
@@ -200,7 +201,7 @@ def test_a_later_part_sent_back_into_the_turn_runs_again_alone(
         (2, "ok"),
         (3, "rejected"),
     ]
-    assert ran == [(0, False, False), (1, False, False), (1, True, True)]
+    assert ran == [(0, False, False), (1, False, False), (1, False, False), (1, True, True)]
     assert [receipt[0] for receipt in outbox.receipts()] == [1, 2, 3]
     assert len(outbox.rejected_audit()) == 1
     assert [entry.frame for entry in published.items()].count("event") == 1

@@ -216,6 +216,8 @@ def table(found: dict[str, Any]) -> str:
         f"  routes not timed, no actor calls them: {', '.join(load['routes_not_timed'])}",
         f"  slowest jobs (ms): {dict(list(load['job_pass_ms'].items())[:6])}; at once: {load['passes_at_once']}",
         f"  longest statements (ms): {load['longest_statements_ms'][:4]}",
+        *(f"  {line}" for line in figures.whereabouts(load)),
+        *(f"  slow statement (ms): {line}" for line in load["slow_statements_each"][:10]),
         f"  audit lock held (ms): {load['audit_lock_held_ms']}, longest by {load['audit_lock_longest_ms']}",
         f"broken limits: {len(found['broken'])}",
         *(f"  {line[:300]}" for line in found["broken"][:40]),
@@ -249,6 +251,7 @@ def report(found: dict[str, Any]) -> str:
         lines += [f"  {line[:100]}" for line in broken[:2]]
     lines.append(f"disturbances: {'; '.join(effects) or 'none'}")
     lines.append(f"criteria: {'; '.join(one[:120] for one in found['criteria'])}")
+    lines += [line[:200] for line in figures.whereabouts(found["load"])]
     named = [name for line in (cause, *broken) for name in found["histories"] if f" {name} " in f" {line} "]
     size = REPORT_BYTES if len(effects) <= FEW else REPORT_BYTES_ALL
     if broken and named:

@@ -13,7 +13,10 @@ import { epochKey, WG } from '../../../src/core/log/state';
 import {
   checkBody,
   constraintsBody,
+  constraintsRef,
   DEFAULTS,
+  keptDiffers,
+  loadCompared,
   publishConstraints,
   publishNewest,
   mergeValues,
@@ -218,6 +221,32 @@ describe('saveSettings', () => {
         protected_branches: ['main'],
       },
     ]);
+  });
+
+  it('names the digest of the merge constraints in the signed header of the settings event', async () => {
+    // the same values as the hub's and the tool's tests: the three build one digest
+    const none = 'mc1:deb6065397e7c59616ac33c47ccc317306d2e42b2816c1fdaf3929745c52276b';
+    const strict = 'mc1:f7fc62578af52012121bbdb733faee5c2e9db03a6c40252aafb38b6a73a6b4cd';
+    expect(await constraintsRef(DEFAULTS)).toBe(none);
+    expect(await constraintsRef({ ...VALID, protected_branches: [], merge_criteria: {} })).toBe(none);
+    const settings = {
+      ...VALID,
+      protected_branches: ['main', 'release/*'],
+      merge_criteria: { passed_verdicts: 1, checks_green: true, github_approvals: 2 },
+      separate_duties: true,
+    };
+    expect(await constraintsRef(settings)).toBe(strict);
+    expect(await constraintsRef({ ...settings, protected_branches: ['release/*', 'main'] })).not.toBe(strict);
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', (body) => {
+      const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
+      return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 12, replayed: false }] };
+    });
+    t.client.on(`PUT /v1/workgroups/${t.wg}/merge-constraints`, () => ({}));
+    await saveSettings(t.context, { org: t.org, wg: t.wg, settings, base: '' });
+    const sent = (t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: { ref: string } } }[] })
+      .events[0]!.event;
+    expect(sent.header.ref).toBe(strict);
   });
 
   it('names a stored event whose constraints the hub refused, with its reason', async () => {
@@ -622,6 +651,101 @@ describe('publishNewest', () => {
       scopeSeq: null,
       publication: { published: false, reason: 'unavailable' },
     });
+  });
+});
+
+describe('loadCompared', () => {
+  const path = (t: TaskWorld) => `/v1/workgroups/${t.wg}/merge-constraints`;
+  const WRITTEN = { passed_verdicts: 0, verdict_profile: 'review', checks_green: false, github_approvals: 0 };
+  /** The hub keeps constraints for the settings event `seq`/`id`, every default written out unless `values` say
+   *  otherwise, and calls them current until a publication disputes them; `newest`: its newest settings event. */
+  const hub = (t: TaskWorld, seq: number, id: string | null, values: object = {}, newest = seq) => {
+    let state = 'current';
+    const kept = { scope_seq: seq, event_id: id, merge_criteria: WRITTEN, separate_duties: false, ...values };
+    t.client.on(`GET ${path(t)}`, () => ({
+      constraints: { protected_branches: [], ...kept, current: seq === newest, disputed: state === 'disputed' },
+      newest_seq: newest,
+      state,
+    }));
+    t.client.on(`PUT ${path(t)}`, () => {
+      state = 'disputed';
+      throw new HubError('conflict', 409, { reason: 'constraints_mismatch' });
+    });
+  };
+  const sent = (t: TaskWorld) => t.client.of(`PUT ${path(t)}`).map((call) => call.body);
+  const state = async (t: TaskWorld, writer = true) => (await loadCompared(t.context, t.wg, writer)).state;
+
+  it('takes settings that name no criterion and kept defaults as the same: nothing is published', async () => {
+    const t = await taskWorld();
+    hub(t, 5, 's5');
+    putEvents(t.store, t.wg, [entry(t, 5, DEFAULTS)]);
+    expect(DEFAULTS).not.toHaveProperty('merge_criteria');
+    expect(DEFAULTS).not.toHaveProperty('separate_duties');
+    await expect(loadCompared(t.context, t.wg, true)).resolves.toMatchObject({ state: 'current', newestSeq: 5 });
+    expect(keptDiffers(t.context, t.wg, { constraints: null, newest_seq: 5, state: 'stale' })).toBe(false);
+    expect(sent(t)).toEqual([]);
+    expect(t.client.of(`GET ${path(t)}`)).toHaveLength(1);
+  });
+
+  it('publishes the held settings over other kept constraints of their event and shows the dispute', async () => {
+    const t = await taskWorld();
+    const saved = { ...VALID, protected_branches: ['main', 'release/*'] };
+    hub(t, 5, 's5', { protected_branches: ['release/*', 'main'] }); // the same patterns in another order
+    putEvents(t.store, t.wg, [entry(t, 5, saved)]);
+    await expect(state(t)).resolves.toBe('disputed');
+    expect(sent(t)).toEqual([constraintsBody(saved, 5, 's5')]);
+    expect(t.client.of('POST /v1/events')).toEqual([]);
+  });
+
+  it('finds weaker kept criteria and a missing separation as well', async () => {
+    for (const settings of [
+      { ...VALID, merge_criteria: { checks_green: true } },
+      { ...VALID, merge_criteria: { github_approvals: 1 } },
+      { ...VALID, separate_duties: true },
+    ]) {
+      const t = await taskWorld();
+      hub(t, 5, 's5', { protected_branches: ['main'] });
+      putEvents(t.store, t.wg, [entry(t, 5, settings)]);
+      await expect(state(t)).resolves.toBe('disputed');
+      expect(sent(t)).toEqual([constraintsBody(settings, 5, 's5')]);
+    }
+  });
+
+  it('publishes nothing as a reader and never shows such constraints as current', async () => {
+    const t = await taskWorld();
+    hub(t, 5, 's5', { separate_duties: true });
+    putEvents(t.store, t.wg, [entry(t, 5, DEFAULTS)]);
+    await expect(state(t, false)).resolves.toBeNull();
+    expect(sent(t)).toEqual([]);
+  });
+
+  it('compares nothing for settings it cannot read, that break the contract or of another event', async () => {
+    const other = { separate_duties: true };
+    const cases: [number, string | null, number, EventEntry[]][] = [];
+    const t0 = await taskWorld();
+    cases.push([6, 's6', 6, [entry(t0, 5, DEFAULTS)]]); // the hub's newest event is not held here
+    cases.push([5, 's5', 5, [entry(t0, 5, { junk: true })]]); // the contract
+    cases.push([5, 'other', 5, [entry(t0, 5, DEFAULTS)]]); // another event of that number
+    cases.push([4, 's4', 5, [entry(t0, 4, DEFAULTS), entry(t0, 5, DEFAULTS)]]); // kept for an older event
+    cases.push([0, null, 0, [entry(t0, 5, DEFAULTS, 'locked')]]); // no key of the only settings event
+    for (const [seq, id, newest, entries] of cases) {
+      const t = await taskWorld();
+      hub(t, seq, id, other, newest);
+      putEvents(
+        t.store,
+        t.wg,
+        entries.map((held) => ({ ...held, org: t.org, scopeId: t.wg })),
+      );
+      await expect(loadCompared(t.context, t.wg, true)).resolves.toMatchObject({ state: 'current' });
+      expect(sent(t)).toEqual([]);
+    }
+  });
+
+  it('compares the defaults of a workgroup without any settings event', async () => {
+    const t = await taskWorld();
+    hub(t, 0, null, { separate_duties: true });
+    await expect(state(t)).resolves.toBe('disputed');
+    expect(sent(t)).toEqual([constraintsBody(DEFAULTS, 0, null)]);
   });
 });
 

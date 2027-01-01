@@ -22,11 +22,11 @@ import pytest
 from agent_hub.automerge import check_details
 from agent_hub.automerge.conditions import CHECKS, HAND_OVER, OUTCOMES, REASONS, Conditions
 from agent_hub.automerge.reads import READ_REASONS
-from agent_hub.coordinator import machine
+from agent_hub.coordinator import machine, nextstep
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
-from agent_hub.mergepolicy.contract import Rule
+from agent_hub.mergepolicy.contract import BY_A_PERSON, Rule
 from agent_hub.mergepolicy.kept import CURRENT, STATES
 from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import BASE_ENDS, BASE_WAITS, REASON_TEXTS
@@ -1133,17 +1133,22 @@ def test_a_decision_without_a_blocker_holds_nothing() -> None:
     assert held(()) is None
 
 
+@pytest.mark.parametrize("outcome", ["fail", "unknown"])
 @pytest.mark.parametrize(
     ("stage", "code"),
     [(stage, code) for stage, codes in tree.STAGE_RULES.items() for code in codes if code not in OF_THE_LINK],
 )
-def test_the_hold_of_a_failing_rule_is_what_its_entry_of_the_tree_says(stage: str, code: str) -> None:
-    """The stored hold (`tree.HOLD`) and the page of the merge conditions never name different things."""
-    rules = rules_of(stage, **{code: ("fail", None)})
+def test_the_hold_of_a_failing_rule_is_what_its_entry_of_the_tree_says(stage: str, code: str, outcome: str) -> None:
+    """The stored hold (`tree.HOLD`) and the page of the merge conditions never name different things, also of a rule
+    the facts of the head did not answer (`unknown`): the hub did read the head, so neither says it never did."""
+    rules = rules_of(stage, **{code: (outcome, None)})
     base = {tree.FEATURE: "develop", tree.STAGING: "staging"}.get(stage, "main")
-    found = tree.held(rules, (code,), base=base, now=NOW, count=2)
+    found = tree.held(rules, (code,), base=base, now=NOW, facts_at=NOW, count=2)
+    assert found is not None
+    assert found["found"]["code"] != "never_read"
     if code == "merge_blockers":
-        assert found == {"kind": "review1_blockers", "found": {"code": "blockers", "values": {"count": 2}}}
+        word = {"fail": "blockers", "unknown": "unread"}[outcome]
+        assert found == {"kind": "review1_blockers", "found": {"code": word, "values": {"count": 2}}}
         return
     # the pull request's row, from which the tree reads these two
     rows: dict[str, dict[str, Any]] = {"closed": {"state": "closed"}, "draft": {"draft": True}}
@@ -1154,6 +1159,14 @@ def test_the_hold_of_a_failing_rule_is_what_its_entry_of_the_tree_says(stage: st
     assert code not in rows or entry["found"]["code"] == code
     assert found["found"]["code"] in tree.FOUND
     assert entry["state"] not in tree.DONE
+
+
+@pytest.mark.parametrize("code", sorted(BY_A_PERSON))
+def test_the_hold_of_a_head_only_a_person_merges_names_the_person_as_the_next_actor(code: str) -> None:
+    """Red before for `rules_release`: the page named the hub, which waits there for an admin's release."""
+    found = held((code,), rules_of(tree.FEATURE, **{code: ("fail", None)}))
+    assert found is not None
+    assert found["found"]["code"] in nextstep.HELD_BY_PERSON
 
 
 @pytest.mark.parametrize(("code", "word"), [("closed", "closed"), ("not_open", "closed"), ("draft", "draft")])

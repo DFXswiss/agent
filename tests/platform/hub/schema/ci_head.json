@@ -21,6 +21,9 @@
     ["ended_at", "timestamp with time zone"],
     ["base_sha", "text"]
   ],
+  "indexes": [
+    "(task_id) WHERE (state = 'open'::text)"
+  ],
   "plaintext_allowed": [
     "base",
     "base_sha",
@@ -33,6 +36,9 @@
     "columns": [
       "hub migration 20261230133000_hub_ci_controller: a pull request head the hub checks (ADR-1316 P11a); posted is what GitHub took of agent/ci",
       "hub migration 20270101124500_ci_check_base: base_sha, the merge base of the head with its base branch, read by the synchronizer"
+    ],
+    "indexes": [
+      "the open heads of a task, for its checks that wait for a device (migration 20270101145500_ci_head_open_task)"
     ],
     "writer": [
       "never deleted (E-66, migration 20261230133000_hub_ci_controller)"
