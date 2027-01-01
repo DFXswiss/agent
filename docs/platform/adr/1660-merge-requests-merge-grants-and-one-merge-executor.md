@@ -157,8 +157,8 @@ What existed before this decision:
   - When a check fails - a cancel, a freeze, lost authority, a moved head, a new policy version - the writer first takes it out of the merge queue (`dequeuePullRequest`), and the request is settled only once GitHub no longer holds it there and has not merged it; while that is not known it stays enqueued.
     A look that found the pull request no longer open is settled by the hub's facts instead, as a request that may hide a merge (below).
     So is every look whose writer found the entry gone before it took it out: the queue may have merged it while GitHub's read lags behind, whichever check stopped it (amended after the reviews of #5035 and #5144).
-    It waits with `merge_unconfirmed` without an attempt, also where the check would only have put it back (a freeze, a changed exemption, missing facts of a release), and GitHub is not read for it again ([E-93](../KONZEPT.md#e-93)); ended `failed`, it is ordered again like every request without that proof.
-    Only where the hub's row of the pull request names another head by then is that doubt over: the pinned head was not merged and no fact can prove it, so the look settles the request at once and the new head can be ordered.
+    It waits with `merge_unconfirmed` without an attempt, also where the check would only have put it back (a freeze, a changed exemption, missing facts of a release), and GitHub is not read for it again ([E-93](../KONZEPT.md#e-93)); ended `failed`, auto-merge orders it again like every request of its own without that proof; the request of a person or a coordinator is not ordered again by itself.
+    Only where the hub's row of the pull request names another head by then is that doubt over (note 21): the pinned head was not merged and no fact can prove it, so the request ends at once, whichever check stopped it, and the new head can be ordered.
     An entry counts as taken out by the writer only where GitHub's answer names exactly that entry; after any other answer the writer reads the pull request again.
     A freeze therefore still claims the enqueued requests of its organization, only to take them out.
   - A cancel of an enqueued request marks it `cancel_requested` instead of ending it at once.
@@ -187,7 +187,8 @@ What existed before this decision:
   A refusal that cannot hide a merge - the first write's definite refusal, or one before any write - is recorded at once.
   One that may hide a merge - an earlier write of the request may still have merged, or the answer to a sent enqueue was unclear and GitHub's queue no longer held it (`queue_refused`) - is decided by the hub's own synced facts alone: the reader's row merged at exactly the pinned head and the mirror of GitHub's deliveries with its merge commit (`hub.core_pull`, `hub.gh_pull`) end it `merged`.
   Until they do it waits `queued` with `merge_unconfirmed` (`merge_unconfirmed_workflows` for a refusal for `workflows`), without an attempt and without a write.
-  After ten minutes without them it ends `failed` with `merge_unconfirmed`, never `refused`, whatever the facts show (Review 1 of #4332 at c75779de): the hub keeps the time it wrote a pull request's facts (`read_at`), not the time GitHub was asked, so an open row read before the merge may look newer than GitHub's answer, and no read of the facts rules a merge out.
+  After ten minutes without them it ends `failed` with `merge_unconfirmed`, never `refused`, whatever the facts show (Review 1 of #4332 at c75779de): the hub keeps the time it wrote a pull request's facts (`read_at`), not the time GitHub was asked, so an open row read before the merge may look newer than GitHub's answer, and no read of the facts at the pinned head rules a merge out.
+  Another head in the reader's row does (note 21).
   `refused` stays only where no write was sent, or where GitHub's answer is the clear refusal of exactly the write just sent with no earlier unclear one.
   Auto-merge counts such an end as unclear against the head (`automerge.store._against_head`) and orders the open head again, so `MAX_REFUSALS` bounds its requests; a merge the facts show later leaves the pull request closed, and nothing is ordered for it.
   Amended after Review 2 of #4332 at ac68ad7f: one rule decides every end of a request that may hide a merge (`executor._conclude`, `executor._unsettled_end`).
@@ -203,13 +204,14 @@ What existed before this decision:
   | A refusal of a check, of the scope or of GitHub, without those facts | waits `queued` with `merge_unconfirmed`, no attempt, no read, no write |
   | It waits; the hub's facts show the merge at the pinned head with its commit | `merged` with that commit |
   | It waits; a cancel was asked | waits on, also frozen or without a writer (Review 1 of #4445) |
+  | At a refusal or while it waits, the hub's row names another head | `cancelled` after a cancel, else `refused` with `stale_head`, at once (note 21) |
   | It waits; 600 seconds passed since `unconfirmed_at` without that merge | `cancelled` after a cancel, else `failed` with `merge_unconfirmed` |
   | Claimed on facts that showed the merge, gone at the second read | waits on, until one of the rows above |
   | Facts that showed the merge at a refusal, gone before the end, or the lease ran out | waits with its waiting reason, no attempt, no read or write at GitHub (Review 1 of #4428) |
   | The hub stops while it holds the claim; its lease runs out | `queued` with its waiting reason and no attempt |
   | The hub starts again | the same, read from the database alone |
 
-  None of these rows ends `refused`, reads GitHub or writes to it again.
+  Only the row of another head ends `refused`, and none of them reads GitHub or writes to it again.
 
   **The states of a request that may hide a merge** (Review 2 of #4445 at 3f45d4e5; this table is the rule, `agent_hub.merging.executor`, `agent_hub.merging.requests` and `agent_hub.personacts.settle` carry it out, and `tests/platform/hub/merging/test_uncertain_table.py` drives every order of its events against a model of this table alone).
   The states: `W` waits `queued` with `merge_unconfirmed` or `merge_unconfirmed_workflows` (the rows above); `S` is `W` that a cancel marked.
@@ -225,6 +227,7 @@ What existed before this decision:
   | State | Event | The one outcome |
   | --- | --- | --- |
   | `W`, `S`, `L`, `P`, `P+c`, `Pw` | proof, before the request ended | `merged` with that commit at the first pass that reaches it (note 17), `L` also without a writer (notes 1 and 12) |
+  | `W`, `S`, `L` at its refusal | no proof, and the hub's row names another head | `refused` with `stale_head`, with a cancel `cancelled`, at once (note 21) |
   | `W` | the wait passed without proof | `failed` with `merge_unconfirmed` |
   | `S` | the wait passed without proof | `cancelled` with `cancelled` |
   | `W` | a cancel | `S`; nothing ends before the wait |
@@ -253,7 +256,7 @@ What existed before this decision:
   | `R` | the lease is taken back, with or without a writer | `S`: it waits from then for the facts, `merged` with them, `cancelled` after the wait, never read at GitHub (note 12) |
   | a request a cancel marked while it ran | the write's answer is unclear | `S` with one more attempt, from then; never written again (note 12) |
   | a request without an attempt that a cancel marked after the last check of its claim saw none | the claim stops before a send (failed check, writer cannot begin, the writer takes it out of the queue unmerged) | `cancelled` at once, as that check would have ended it (note 18) |
-  | a request that waits in GitHub's merge queue, marked or not | a check stops it, and the queue no longer holds its entry before the writer takes it out | `merged` with the proof; else `W`, with a cancel `S`, no attempt; at once if the hub's row has another head (note 20) |
+  | a request that waits in GitHub's merge queue, marked or not | a check stops it, and the queue no longer holds its entry before the writer takes it out | `merged` with the proof; else `W`, with a cancel `S`, no attempt (notes 20 and 21) |
   | a request with an attempt that a cancel marked during its claim, after the claim's read of GitHub found no merge | a check of the claim sees the cancel, or the claim stops before a send | `merged` where the proof is there; else `S`, from then (note 18) |
   | a request with an attempt that a cancel marked while the claim's read of GitHub runs, before the third attempt | that read finds no merge, so the next check of the claim sees the cancel | `merged` where the proof is there; else `S`, from then (note 18) |
   | a request with an attempt that waits in GitHub's merge queue | a cancel the look sees, or one that comes while the writer takes it out; GitHub did not merge it | `merged` where the proof is there; else `S`, from when GitHub holds it no more (note 18) |
@@ -359,6 +362,10 @@ What existed before this decision:
   With `unclear` or `read_failed` auto-merge counts that end nowhere, so it ordered the head again although it was cancelled.
   Note 20: new with the follow-up of #5144.
   Before, such a look counted an attempt: a request a freeze put back then read GitHub at its next claim, and one whose head had moved kept its pull request for the ten minutes of a proof that could not come, so the new head was refused `duplicate`.
+  Note 21: new with the follow-up of #5209 (`executor._head_moved`).
+  A request is created only for the head the hub's row names, GitHub keeps the head of a merged pull request and refuses a write pinned to another one, so a row with another head shows that the pinned one was not merged and never will be.
+  Before, only an entry gone from the merge queue without an earlier attempt ended so; every other request held the new head back for up to ten minutes.
+  A row outside the core repositories ends no doubt this way, since its head may be a push a session registered.
   The wait is written in the transaction that ends the request's stay in the queue, and nothing is read at GitHub between the writer's answer and that transaction, so neither a failed read nor a stop of the hub loses it.
 
   Properties that hold for every order of these events:

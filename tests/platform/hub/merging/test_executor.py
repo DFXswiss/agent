@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -1063,25 +1063,84 @@ def test_an_entry_gone_during_a_freeze_is_settled_by_the_hubs_facts_alone(
     assert engine.assessed == [ident]
 
 
-@pytest.mark.parametrize("cancelled", [False, True])
-def test_a_new_head_ends_a_request_whose_entry_is_gone_at_once(checkpoints: Checkpoints, cancelled: bool) -> None:
+@pytest.mark.parametrize("frozen", [False, True], ids=["open", "frozen"])
+@pytest.mark.parametrize("attempts", [0, 1])
+@pytest.mark.parametrize("cancelled", [False, True], ids=["kept", "cancelled"])
+def test_a_new_head_ends_a_request_whose_entry_is_gone_at_once(
+    checkpoints: Checkpoints, cancelled: bool, attempts: int, frozen: bool
+) -> None:
     """Review 2 of #5144: a push over the enqueued head makes GitHub drop its entry. The hub's row names the new head,
-    so the old one was never merged and no fact can prove it: the request ends at once, and the new head is ordered
-    right after it. Red before: it waited for a proof that could not come, and the new request was refused `duplicate`
-    for up to ten minutes."""
+    so the old one was never merged and no fact can prove it: the request ends at once, also with an attempt before and
+    during a freeze (follow-up of #5209), and the new head is ordered right after it. Red before: it waited for a proof
+    that could not come, and the new request was refused `duplicate` for up to ten minutes."""
     engine, writer = Engine(), Gone()
     ident = enqueued(checkpoints, 98, engine, writer)
-    person, head = checkpoints.scene.writer, "d" * 40
+    person, head, desk = checkpoints.scene.writer, "d" * 40, checkpoints.outbox.desk
+    desk.execute("UPDATE hub.merge_request SET attempts = %s WHERE id = %s", attempts, ident)
     if cancelled:
         path = f"{requests_path(checkpoints)}/{ident}/cancel"
         assert error(person.browser.post(path, json={}))[0] == 200
     set_pull(checkpoints, 98, head_sha=head)
+    if frozen:
+        freeze(checkpoints)
     run(checkpoints, engine, writer)
-    ended = ("cancelled", "cancelled", 0, None) if cancelled else ("refused", "stale_head", 0, None)
-    assert state(checkpoints, ident) == ended
+    ended = ("cancelled", "cancelled") if cancelled else ("refused", "stale_head")
+    assert state(checkpoints, ident) == (*ended, attempts, None)
     assert (writer.dequeued, writer.late) == ([ident], [])
     status, body = ask(checkpoints, person, 98, head_sha=head)
     assert (status, body.get("state")) == (200, "queued"), body
+
+
+def freeze(checkpoints: Checkpoints) -> None:
+    """Freeze every merge of the organization."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+
+
+@pytest.mark.parametrize("frozen", [False, True], ids=["open", "frozen"])
+@pytest.mark.parametrize("cancelled", [False, True], ids=["kept", "cancelled"])
+def test_a_push_during_the_wait_for_the_hubs_facts_ends_the_request_at_once(
+    checkpoints: Checkpoints, cancelled: bool, frozen: bool
+) -> None:
+    """Follow-up of #5209: the request waits for the hub's facts of its head already when a push comes, also through a
+    freeze and after a cancel. The next pass ends it, GitHub is not asked, and the new head is ordered right after it.
+    Red before: it waited on, and the new request was refused `duplicate` for up to ten minutes."""
+    engine, writer = Engine(), Gone()
+    ident = enqueued(checkpoints, 99, engine, writer)
+    person, head, desk = checkpoints.scene.writer, "d" * 40, checkpoints.outbox.desk
+    engine.version_now = "policy-v2"  # a check stops it, and its entry is gone
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0, None)
+    if cancelled:
+        path = f"{requests_path(checkpoints)}/{ident}/cancel"
+        assert error(person.browser.post(path, json={}))[0] == 200
+    if frozen:
+        freeze(checkpoints)
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "queued"  # the same head: it waits on
+    set_pull(checkpoints, 99, head_sha=head)
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    ended = ("cancelled", "cancelled") if cancelled else ("refused", "stale_head")
+    assert state(checkpoints, ident) == (*ended, 0, None)
+    assert (len(writer.calls), writer.late) == (1, [])  # the enqueue alone
+    desk.execute("UPDATE hub.merge_freeze SET frozen = false WHERE org_id = %s", desk.org)
+    status, body = ask(checkpoints, person, 99, head_sha=head)
+    assert (status, body.get("state")) == (200, "queued"), body
+
+
+def test_the_head_of_a_row_outside_the_core_repositories_ends_no_doubt() -> None:
+    """Follow-up of #5209: the head of such a row may be a push a session registered, not one the hub read at GitHub.
+    It says nothing of the pinned head, so no statement runs (there is no connection here) and the request waits for
+    the hub's facts. Red before: another head of that row ended the doubt."""
+    row: list[Any] = [None] * (executor.ORIGIN + 1)
+    row[executor.ORIGIN] = requests.OUTSIDE
+    assert not executor._head_moved(cast(Any, None), tuple(row))
 
 
 def test_a_request_github_dropped_from_the_queue_is_assessed_and_written_again(checkpoints: Checkpoints) -> None:

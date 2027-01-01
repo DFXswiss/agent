@@ -89,14 +89,16 @@
   `queued` with `UNCONFIRMED` (no attempt, no write, looked at in every pass, also frozen or without a writer,
   `_settle_waiting`, `_unconfirmed_waits`), and after `CONFIRM_SECONDS` without them it ends `failed`
   (`MERGE_UNCONFIRMED`) - `cancelled` where a cancel marked it, which never ends it before (`WAITING`) -, never
-  `refused` (Review 1 of #4332 at
-  c75779de): the time the hub keeps of its read is the time it wrote the facts, not the time GitHub was asked, so an
-  open row read before the merge may look newer than the answer, and no read of the hub's facts can rule a merge out.
+  `refused` while the row holds the pinned head (Review 1 of #4332 at c75779de): the time the hub keeps of its read is
+  the time it wrote the facts, not the time GitHub was asked, so an open row read before the merge may look newer than
+  the answer, and no read of the facts at that head can rule a merge out.
   One rule decides every end of such a request (`_conclude`, `_unsettled_end`; the table of ADR-1660 section 4, Review 2
   of #4332 at ac68ad7f): a refusal of any check or of GitHub, also outside the known scope, of a request with an attempt
   is never recorded either, it waits as above; the wait counts from `unconfirmed_at`, which no claim, lease expiry or
   restart moves, and a lease that runs out keeps its waiting reason and adds no attempt (`_EXPIRED`), so nothing but
-  the hub's facts or the end of the wait ever settles it. The whole table of its states and events, with the one
+  the hub's facts or the end of the wait ever settles it. Among these facts is another head in the reader's row
+  (`_head_moved`): the pinned head was not merged then and never will be, so the request ends at once, `cancelled` after
+  a cancel, else `refused` with `stale_head`. The whole table of its states and events, with the one
   outcome of each cell and the request of a person's own account that takes its place, stands in ADR-1660 section 4
   ("The states of a request that may hide a merge"); `tests/platform/hub/merging/test_uncertain_table.py` drives every
   order of its events against a model of that table alone.
