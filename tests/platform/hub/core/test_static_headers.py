@@ -365,7 +365,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # released task that its conversation in the support area leads to (ADR-096); and the full list of the platform's
     # GitHub identities with their free share (06-web.md section 4.0); and the nights without a measuring run with the
     # rows of develop that need a person (ADR-2852); and the platform's alert rules (ADR-4754)
-    assert len(SPA_ROUTES) == 221
+    assert len(SPA_ROUTES) == 223
     assert {
         "/platform/alerts",
         "/o/{org}/repos/measuring",
