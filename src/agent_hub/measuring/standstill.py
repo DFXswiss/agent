@@ -127,6 +127,9 @@ _FAILED = (
     " AND stands_since IS NOT DISTINCT FROM %s FOR NO KEY UPDATE SKIP LOCKED"
 )
 """The run, held, unless another look wrote since then what this one could not."""
+_UNTOLD: set[UUID] = set()
+"""The runs under way whose code this process kept without its frame (`_failing`). A restart ends the open connections
+of its browsers, which then read the page anew, so nothing of it is stored."""
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
@@ -240,10 +243,14 @@ def _code(error: Exception) -> str:
 
 
 def _keep_code(context: Any, run: Run, code: str | None, now: datetime, *, tells: bool) -> None:
-    """Write the code of `_failing`, and with `tells` the frame of the page in the same transaction."""
+    """Write the code of `_failing`, and with `tells` the frame of the page in the same transaction, also for the same
+    code while its frame is missing (`_UNTOLD`). Without `tells` only the code this look read is replaced: another one
+    came from a later look, with its frame."""
     with transaction(context.pool) as connection:
         held = connection.execute(_FAILED, (run.id, run.stands_since)).fetchone()
-        if held is None or held[1] == code:
+        if held is None or (held[1] == code and not (tells and run.id in _UNTOLD)):
+            return
+        if not tells and held[1] != run.failed:
             return
         connection.execute(
             "UPDATE hub.measuring_run SET stands_failed = %(code)s, stands_failed_at = CASE WHEN %(code)s::text IS"
@@ -252,6 +259,10 @@ def _keep_code(context: Any, run: Run, code: str | None, now: datetime, *, tells
         )
         if tells:
             store.page_changed(connection, held[0])
+    if tells:
+        _UNTOLD.discard(run.id)
+    else:
+        _UNTOLD.add(run.id)
 
 
 def _failing(context: Any, run: Run, code: str | None, now: datetime) -> None:
@@ -259,8 +270,8 @@ def _failing(context: Any, run: Run, code: str | None, now: datetime) -> None:
     can again, and tell its page with the same commit. Nothing is written while the code stays the same, another
     transaction holds the run or another look wrote its standstill meanwhile: the next pass comes again. Where that
     transaction fails, None is left to the next pass, which finds the code still there. A code is then kept without the
-    frame, since the frame may be what fails; the first write that works tells the page. An error here is logged and no
-    more."""
+    frame, since the frame may be what fails, unless another look replaced meanwhile what this one read; the next look
+    with the same code sends the frame, once. An error here is logged and no more."""
     for tells in (True, False) if code is not None else (True,):
         try:
             _keep_code(context, run, code, now, tells=tells)
@@ -313,6 +324,7 @@ def watch(context: Any) -> int:
     times = _times(context.clock())
     with transaction(context.pool) as connection:
         runs = [Run(*row) for row in connection.execute(_UNDER_WAY, times).fetchall()]
+    _UNTOLD.intersection_update({run.id for run in runs})
     return _write(context, runs, times, job=True)[0]
 
 
