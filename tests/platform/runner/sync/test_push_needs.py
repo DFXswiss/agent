@@ -411,7 +411,7 @@ RESTORE_S = 11.0
 @pytest.mark.parametrize("late", ["combined", "first"])
 @ASKING
 def test_an_item_a_restored_hub_takes_from_a_late_push_is_not_charged_again(
-    harness: Harness, behind: int, pushes: int, question: str, late: str, beyond: bool
+    harness: Harness, *, behind: int, pushes: int, question: str, late: str, beyond: bool
 ) -> None:
     """The finding of Review 2 of #5215: the hub was restored to the item before while the runner asked, and then took
     a push that was still under way. Its item in conflict is another one than before, so the answers from before the
@@ -493,11 +493,10 @@ def test_a_receipt_a_restored_hub_has_again_does_not_settle_the_item(harness: Ha
 
 def test_the_item_asked_for_is_the_first_after_the_position(harness: Harness) -> None:
     async def body() -> None:
-        async with harness.env() as env:
-            async with env.pool.connection() as conn:
-                for stored in ("2", "2 again"):  # the second as an earlier state of the program stored it
-                    await outbox.set_state(conn, outbox.ASKED, stored)
-                    assert (await outbox.asked(conn, 1), await outbox.asked(conn, 2)) == (2, None)
+        async with harness.env() as env, env.pool.connection() as conn:
+            for stored in ("2", "2 again"):  # the second as an earlier state of the program stored it
+                await outbox.set_state(conn, outbox.ASKED, stored)
+                assert (await outbox.asked(conn, 1), await outbox.asked(conn, 2)) == (2, None)
 
     run(body)
 
