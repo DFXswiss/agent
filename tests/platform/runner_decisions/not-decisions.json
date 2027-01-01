@@ -425,6 +425,9 @@
     "agent_runner.model.policy": {
       "CHILD_LOGIN_WAIT_S": "format"
     },
+    "agent_runner.model.retry": {
+      "_scheduled": "format"
+    },
     "agent_runner.notices.delivery": {
       "PENDING_S": "transport"
     },
