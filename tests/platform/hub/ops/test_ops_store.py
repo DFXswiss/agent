@@ -313,7 +313,7 @@ def test_the_result_names_what_moved(hub: HubHarness) -> None:
     write(hub, [item(key, GREEN, hub.clock(), name="device", value={"number": n}) for n, key in enumerate("ab", 1)])
     written = write(hub, [item("a", GREEN, hub.clock(), name="device")])
     assert {found.key for found in written.moved} == {"a", "b"}
-    assert (written.gone, written.untold) == ({"b"}, {"a"})
+    assert (set(written.gone), set(written.untold)) == ({"b"}, {"a"})
     assert write(hub, [item("a", GREEN, hub.clock(), name="other", value={"number": 1})]).untold == frozenset()
 
 
@@ -339,7 +339,8 @@ def test_every_item_of_one_name_is_found_by_its_number(hub: HubHarness) -> None:
 def test_the_word_for_a_quiet_evaluation_finds_no_other_state_of_it(hub: HubHarness) -> None:
     now, search = hub.clock(), store.Search("nothing", states=[store.QUIET])
     for state, found in (("ok", ["alerts"]), ("unknown", []), ("not_judged", [])):
-        write(hub, [item("alerts", GREEN, now, kind="alerts", state=state), item("a", GREEN, now)], owns={PROBE, "alerts"})
+        items = [item("alerts", GREEN, now, kind="alerts", state=state), item("a", GREEN, now)]
+        write(hub, items, owns={PROBE, "alerts"})
         assert [row["key"] for row in read(hub, search=search)["items"]] == found, state
         assert [row["key"] for row in read(hub, search=store.Search("nothing", states=["ok"]))["items"]] == ["a"]
 

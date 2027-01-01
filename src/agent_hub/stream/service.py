@@ -721,7 +721,8 @@ class StreamService:
         # the row is committed: whatever ends the connection from here on, its end is recorded and announced, also that
         # of one no socket came of, which may have taken the place of another one
         try:
-            # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section 7)
+            # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section
+            # 7)
             adopted.flush()
             if self.is_closing():  # the hub began to shut down during the write
                 await websocket.close(RESTART)

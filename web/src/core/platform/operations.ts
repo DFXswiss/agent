@@ -193,7 +193,7 @@ export function numberedText(text: string, mark: string): string {
   const at = text.toLowerCase().lastIndexOf(mark.trim().toLowerCase());
   if (at < 0) return text;
   const number = text.slice(at + mark.trim().length);
-  return /^[\d\s.,'’]*\d\s*$/.test(number) ? `${text.slice(0, at)} ${number.replace(/\D/g, '')}`.trim() : text;
+  return /^[\d\s.,'’]*\d\s*$/.test(number) ? `${text.slice(0, at).trimEnd()} ${number.replace(/\D/g, '')}`.trim() : text;
 }
 
 /** The search for `text`: `says` tells whether the page's word of a text key holds it, `rules` are the alert rules the
