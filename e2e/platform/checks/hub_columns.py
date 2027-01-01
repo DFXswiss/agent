@@ -659,11 +659,11 @@ ci_handover: cichecks | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:u
 ci_check: cichecks | id:uuid head_id:uuid org_id:uuid name:code place:number command:clear cwd:clear
   cpus:number timeout_seconds:number n:number attempt:number held:flag state:code reason:code not_before:time
   counts:json exit_code:number duration_ms:number url:clear url_at:time posted:clear created_at:time started_at:time
-  ended_at:time
+  ended_at:time base_url:clear
 ci_controller: cichecks | id:number heard_at:time seen_at:time leads:flag
 ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code base:clear digest:code wg_id:uuid
   task_id:uuid session_id:uuid priority:number invalid:clear state:code reason:code posted:clear post_after:time
-  settled_at:time created_at:time ended_at:time basis:code
+  settled_at:time created_at:time ended_at:time base_sha:code basis:code
 ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_id:uuid epoch:number cpus:number
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
@@ -749,6 +749,7 @@ core_pull_count: corepulls | id:number org_id:uuid repo_id:uuid user_id:uuid ope
   listed_conflict:number listed_red:number listed_ready:number listed_waiting:number listed_superseded:number
   state_open:number state_conflict:number state_red:number state_ready:number state_review:number
   state_progress:number stored_at:time
+core_repo_worked: corepulls | repo_id:uuid org_id:uuid worked_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
   value:number stored_at:time
 core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code age:code kind:code name:code key:code

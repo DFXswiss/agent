@@ -3353,6 +3353,7 @@ The task list links here
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
   below the state line, for an open task no agent works on, the record's `since` (`task.details.agent.since`: the beginning of the reason it names), since when nothing of it has run where that is earlier (`task.details.agent.stands`, the record's `stands_since`) and what the hub does next (`task.details.agent.next`, `hub_next`, ADR-4783);
   while `hub_next` is `unknown` (a silent device) that second line says since when no work is known and that it is unknown whether anything runs, never "Nothing has run" and never "Running for";
+  while it is `nothing`, the (i) beside the last line (`task.details.agent.next.info`) says when the hub closes the task;
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
   What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
 - The card "Labels" shows the first ten of the task's labels with their count ("No labels yet." without one); with more, "Show all", without a number since the labels are sealed, leads to the list page `/o/:org/t/:task/labels` (`LabelsScreen.tsx`, the windowed list `task.labels`) with a search over the names;
@@ -5369,7 +5370,8 @@ The hub sends no alert, and the page says so behind its "(i)".
 - The time of the evaluation stands once above the list: that of the oldest row, because one pass evaluates all rules and the rule about the connections is also judged between two of them.
 - From the `stale_at` of its row on a state is shown as not known, in the neutral tone, with the last one it had; the page needs no answer of the hub for that.
   The evaluation as a whole counts as out of date with the oldest row, so the fresh state of a device stays readable beside rules that were not evaluated yet.
-- The frame `platform_alerts` reports every evaluation: the page reads the list again when it names a change, and otherwise only moves the time of the evaluation.
+- The frame `platform_alerts` reports every evaluation of all rules, and one of the rule about the connections alone when it changed the list or renewed a row that had ended; one that did neither stores nothing, so the page shows each state as long as the hub does.
+  The page reads the list again when the frame names a change, and otherwise only moves the time of the evaluation.
   It asks for nothing by an interval ([E-105](../KONZEPT.md#e-105)).
 - When the list cannot be read, the page shows no row and says why.
 - Without the right the page is the neutral "not available" page, asks for nothing and has no entry in the navigation.
@@ -8361,7 +8363,15 @@ On a list page the window moves by itself while scrolling: near either end of th
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
 The heads of the task list order all loaded tasks, not only the rows of the window: the window moves in that order within its bound, every loaded task can be reached, and a new order is shown from its first row on.
-The tasks of a further page come in anywhere in that order: the last row shown stays where it is, and the focus that waits at the end goes to the first new task, also when that one stands above.
+The tasks of a further page come in anywhere in that order.
+In every list one rule holds the place when the rows change, by a page, a live row, a row that moves or goes, or a filter: the window is computed from the topmost row in view, by its key, and that row keeps its place on the screen.
+Only when that row is gone, or itself moved elsewhere among the others, the nearest one that stayed takes over: the next one below, else the one above.
+The topmost row is the one that begins highest on the screen in the box the rows scroll in, in whatever column it stands, and the window and the scroll offset go by the same one.
+A row that stands whatever page is loaded, such as the header of a session in the chat, is never that row: older lines come in below it, and while nothing else is in view nothing is held.
+A reader at the newest end stays at that end instead, and a new order, a jump to the newest rows and the first rows of an empty list start anew.
+The focus that waits at the end is a state of its own: it ends with the answer to the page it asked for, at the first row of that page, also when that one stands above, or with the failure of the read.
+The rows of a page are the ones behind the last known row in the order the hub sent them, whatever order or groups the list shows; a live row is no answer, and neither is a known task that comes into a further group.
+After a pause, another read or a page without a row to show it asks again, and while the reader is away from the end it moves nothing and goes on when they are back.
 In every list a page that brings no row behind the last loaded one is followed by the next one while the reader stays at the end: the first five at once, then one per second.
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.

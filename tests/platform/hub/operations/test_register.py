@@ -499,6 +499,10 @@ CORE_PULL_TABLES = (
     # a push was built on contained in the default branch of a listed core repository (`repo_id` references
     # `hub.core_repo`, `org_id` set), with the number of the pull request whose walk asked, SHAs and times only
     "core_default_answer",
+    # ADR-1516 section 13, CONTRIBUTING E-105 (migration `20270101172000_core_repo_worked`): when a pass last worked out
+    # every open pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set), a time
+    # only
+    "core_repo_worked",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset(
