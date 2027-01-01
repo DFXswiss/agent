@@ -19,7 +19,8 @@ short transaction of its own, after the commit of what changed, on the notificat
 refresh fails is logged and holds back no other. It takes the audit lock
 first like every writer of a record. Its wait for a lock is bounded (`agent_hub.jobs.turns`, ADR-4716 section 7): a lock
 held longer ends the work, and `attention.recheck` is woken to finish it, whose search finds the same tasks. That job
-stays the safety net for a signal that was lost with its process, and logs what it still had to correct.
+stays the safety net for a signal that was lost with its process, and logs what it still had to correct, for either
+cause.
 
 The queue is bounded by the organizations and devices it names, not by how often they are named (as
 `agent_hub.sessions.signals`).

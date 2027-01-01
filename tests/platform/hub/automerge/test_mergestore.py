@@ -31,6 +31,7 @@ from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy.inputs import KEY as INPUTS
 from agent_hub.mergepolicy.inputs import config_subset
+from agent_hub.merging import basewait
 from agent_hub.pulls import core_repos, frames, handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue
@@ -514,7 +515,7 @@ def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_one
 ) -> None:
     """Review 2 of #4556, KONZEPT E-105. Red before: the queue became `EVERY`, which found no change of the release the
     save stored itself, so its decision waited for the 60-second batch, and left out the closed pull request of the
-    released task."""
+    released task. A merge request that waits for a commit of the mirror is looked at before all the releases."""
     waiting_for_review_2(checkpoints)
     desk, repo = checkpoints.outbox.desk, pull_of(checkpoints)[0]
     closed, own, other = range(NUMBER + 1, NUMBER + 4)
@@ -531,12 +532,16 @@ def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_one
     monkeypatch.setattr(mergestore, "PAGE", 1)
     named: list[tuple[UUID, int]] = []
     monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append((repo_id, number)))
+    looks: list[int] = []  # how many pull requests were named before each look of the merge executor
+    monkeypatch.setattr(basewait, "moved", lambda: looks.append(len(named)))
     for wanted, of_task, of_pull in (("review1", "task", "pull"), ("inherit", None, None)):
         assert save(checkpoints, task_path(task_of(checkpoints)), wanted)[0] == 200
         assert save(checkpoints, pull_path(checkpoints, number=own), wanted)[0] == 200
         asked.org(desk.org)
+        looks.clear()
         assert page.run() == 2
         assert sorted(named) == [(repo, number) for number in (NUMBER, closed, own)]
+        assert looks == [0, 3]
         levels = [page.shown(number) for number in (NUMBER, closed, own, other)]
         assert levels == [(of_task, True), (of_task, True), (of_pull, True), (None, True)]
         named.clear()

@@ -239,26 +239,34 @@ def _code(error: Exception) -> str:
     return _CAMEL.sub("_", type(error).__name__.strip("_")).lower()[:64]
 
 
+def _keep_code(context: Any, run: Run, code: str | None, now: datetime, *, tells: bool) -> None:
+    """Write the code of `_failing`, and with `tells` the frame of the page in the same transaction."""
+    with transaction(context.pool) as connection:
+        held = connection.execute(_FAILED, (run.id, run.stands_since)).fetchone()
+        if held is None or held[1] == code:
+            return
+        connection.execute(
+            "UPDATE hub.measuring_run SET stands_failed = %(code)s, stands_failed_at = CASE WHEN %(code)s::text IS"
+            " NOT NULL THEN coalesce(stands_failed_at, %(now)s::timestamptz) END WHERE id = %(run)s",
+            {"code": code, "now": now, "run": run.id},
+        )
+        if tells:
+            store.page_changed(connection, held[0])
+
+
 def _failing(context: Any, run: Run, code: str | None, now: datetime) -> None:
     """Keep at the run by which error the hub cannot write its standstill, since the first failure, or with None that it
-    can again, and then tell its page. Nothing is written while the code stays the same, another transaction holds the
-    run or another look wrote its standstill meanwhile: the next pass comes again. The page is told in a transaction of
-    its own, since the frame may be what fails: the code is kept all the same, and the first write that works tells the
-    page. An error here is logged and no more."""
-    try:
-        with transaction(context.pool) as connection:
-            held = connection.execute(_FAILED, (run.id, run.stands_since)).fetchone()
-            if held is None or held[1] == code:
-                return
-            connection.execute(
-                "UPDATE hub.measuring_run SET stands_failed = %(code)s, stands_failed_at = CASE WHEN %(code)s::text IS"
-                " NOT NULL THEN coalesce(stands_failed_at, %(now)s::timestamptz) END WHERE id = %(run)s",
-                {"code": code, "now": now, "run": run.id},
-            )
-        with transaction(context.pool) as connection:
-            store.page_changed(connection, held[0])
-    except Exception:
-        LOG.exception("measuring: the error of the standstill of run %s could not be kept or told", run.id)
+    can again, and tell its page with the same commit. Nothing is written while the code stays the same, another
+    transaction holds the run or another look wrote its standstill meanwhile: the next pass comes again. Where that
+    transaction fails, None is left to the next pass, which finds the code still there. A code is then kept without the
+    frame, since the frame may be what fails; the first write that works tells the page. An error here is logged and no
+    more."""
+    for tells in (True, False) if code is not None else (True,):
+        try:
+            _keep_code(context, run, code, now, tells=tells)
+            return
+        except Exception:
+            LOG.exception("measuring: the error of the standstill of run %s could not be kept or told", run.id)
 
 
 def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: bool = False) -> tuple[int, bool]:

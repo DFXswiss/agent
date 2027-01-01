@@ -57,11 +57,13 @@ def seeding_of(migration: Path) -> str:
 
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
-    asked.ASKED.clear()  # what earlier tests of the process asked for
+    """Nothing another test of this process left: also no ask for `mergestore`, which would send a frame of its own."""
+    asked.ASKED.clear()
     hubdecide.WAITING.clear()
     before = selfmerge._BOUND[0]
     yield
     selfmerge._BOUND[0] = before
+    asked.ASKED.clear()
     hubdecide.WAITING.clear()
     policy.set_hand_over(False)
     policy.configure()

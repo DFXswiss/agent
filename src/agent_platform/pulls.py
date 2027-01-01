@@ -225,8 +225,8 @@ AUTO_MERGE_NEXT = {
         "the hub tries again when the pull request changes, since GitHub or a check of the hub refused the merge"
     ),
     "outdated": (
-        "the hub checks again by itself: the last attempt ended without a decision on this head, or another merge"
-        " request or a merge freeze comes first"
+        "the hub checks again by itself: the last attempt ended without a decision on this head, the hub itself merged"
+        " the base into it, or another merge request or a merge freeze comes first"
     ),
     "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
 }

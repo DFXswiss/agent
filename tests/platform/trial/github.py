@@ -493,6 +493,9 @@ class GitHub:
 
     def __init__(self, clock: VirtualClock, tree: Mapping[str, str], outside: tuple[str, ...] = ()) -> None:
         self.clock = clock
+        self.leads = True
+        """Whether the hub leads the pull requests, the setting under trial (`process.HubProcess` sets it): only then
+        may it retry a light run (`repeats`)."""
         self.lock = threading.RLock()
         self.repos: dict[str, Repo] = {}
         self.tokens: dict[str, float] = {}
@@ -631,6 +634,10 @@ class GitHub:
     def repeats(self, repo: Repo, file: str, sha: str, way: str) -> None:
         """The hub asks for a run of `file` on `sha` in the way `way`: judge it before it begins, when it repeats one.
 
+        Only a hub that leads the pull requests (`leads`) may retry a run, by the rule below. Where the sessions lead,
+        each retry is forbidden, whatever ended the run. A start that brought no run is no retry and may be made up for
+        either way.
+
         A light run may be started once more per head, and only when the time limit or a failure of a runner or of
         GitHub ended every red light run of the head (`RETRIES` names the documents). The first start of a workflow and
         one after a start that brought no run repeat nothing. A run that a newer one replaced or that somebody
@@ -647,6 +654,10 @@ class GitHub:
         newest = {run.file: run for run in repo.runs.values() if run.sha == sha and not run.moved}
         before = newest.get(file)
         if before is None and way == DISPATCH:
+            return
+        if not self.leads and (before is None or before.conclusion != "startup_failure"):
+            not_led = f"{file} of {repo.name}@{sha[:8]}: the hub does not lead the pull request"
+            self.forbidden.append((self.clock.elapsed(), not_led))
             return
         ended = [run for run in newest.values() if run.status == "completed" and run.conclusion != "success"]
         failed = [run.file for run in ended if not self._not_the_change(repo, run)]

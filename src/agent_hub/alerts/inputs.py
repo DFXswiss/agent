@@ -39,9 +39,11 @@ MIRROR_RUNS = labels_of({"holder": "mirror"})
 KEPT_MARGIN = 120
 PRUNED = 5000
 PRESENCES = (
-    "SELECT d.id::text, p.last_heartbeat_at, p.disconnected_at"
-    " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-    " WHERE d.kind = 'platform' AND d.state = 'active'"
+    "SELECT d.id::text, coalesce(e.received_at, d.enrolled_at),"
+    " CASE WHEN d.state <> 'active' THEN coalesce(d.retired_at, d.updated_at) END,"
+    " p.connected_at, p.last_heartbeat_at, p.disconnected_at"
+    " FROM hub.device d LEFT JOIN hub.platform_entry e ON e.seq = d.certified_seq"
+    " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.kind = 'platform'"
 )
 DEVICES = "SELECT entity_id FROM hub.metric_latest WHERE entity_kind = 'device' AND ts >= %s"
 VMS = (
@@ -116,39 +118,66 @@ def with_mirror(own: Figures, text: str, now: datetime) -> Figures:
     return replace(own, series={**own.series, **joined})
 
 
+def clock(connection: Any) -> datetime:
+    """The time of a pass: PostgreSQL's at this moment, not at the begin of the transaction, which may have waited for a
+    lock. Every hub process shares it."""
+    now = connection.execute("SELECT pg_catalog.clock_timestamp()").fetchone()
+    assert now is not None  # one row, always
+    found: datetime = now[0]
+    return found
+
+
 @dataclass(frozen=True)
 class Presence:
-    """The newest connection of a device: its last sign of life (a connect is one) and when it ended. Both are None
-    before the first one."""
+    """What the hub holds of the connection of a platform device: when it was certified last, when it left (None: it is
+    active), and the begin, the last heartbeat and the end of its newest connection (None before the first; the end also
+    while nobody ended it)."""
 
+    certified_at: datetime
+    left_at: datetime | None
+    connected_at: datetime | None
     heard_at: datetime | None
     ended_at: datetime | None
 
-    def silent(self, at: datetime, online_seconds: int) -> bool:
-        return self.heard_at is None or self.heard_at <= at - timedelta(seconds=online_seconds)
-
-    def stands(self, now: datetime, online_seconds: int) -> bool:
+    def stands(self, now: datetime, window: timedelta) -> bool:
         """Whether the device is connected."""
-        return self.ended_at is None and not self.silent(now, online_seconds)
+        return self.heard_at is not None and self.ended_at is None and self.heard_at + window > now
 
-    def stood(self, at: datetime, online_seconds: int) -> bool:
-        """Whether the device was connected at the past time `at` or has connected since, lost again or not."""
-        return not self.silent(at, online_seconds) and (self.ended_at is None or self.ended_at > at)
+    def lost_at(self, window: timedelta) -> datetime:
+        """Since when a device that is not connected is lost: the end of its connection or, when that is earlier, the
+        moment its last heartbeat was too old; never before its certification. `stream.presence_expire` ends a silent
+        connection later and changes nothing of it."""
+        if self.heard_at is None:
+            return self.certified_at
+        silent = self.heard_at + window
+        return max(self.certified_at, silent if self.ended_at is None else min(silent, self.ended_at))
+
+    def loss_told_at(self, window: timedelta) -> datetime | None:
+        """When the event of that loss was: the end of the connection, or the certification of a device that had none.
+        None for a silent connection nobody ended yet: its end is the event."""
+        if self.ended_at is not None:
+            return max(self.certified_at, self.ended_at)
+        lost = self.lost_at(window)
+        return lost if lost == self.certified_at else None
 
 
 def presences(connection: Any) -> dict[str, Presence]:
-    """The newest connection of each active platform device, in one statement: a pass takes the state and the past of a
-    connection from this one read, so a change committed meanwhile is either in both or in none."""
+    """The connection of each platform device, also of those that left, in one statement: a pass takes all it says about
+    connections from this one read, so a change committed meanwhile is either in all of it or in nothing."""
     return {device: Presence(*times) for device, *times in connection.execute(PRESENCES).fetchall()}
 
 
-def connected(found: Mapping[str, Presence], now: datetime, online_seconds: int) -> dict[str, bool]:
-    """Each of these devices with whether its connection stands."""
-    return {device: presence.stands(now, online_seconds) for device, presence in found.items()}
+def connections(found: Mapping[str, Presence], now: datetime, window: timedelta) -> dict[str, datetime | None]:
+    """Each active one of these devices with since when it is lost, None while it is connected."""
+    return {
+        device: None if presence.stands(now, window) else presence.lost_at(window)
+        for device, presence in found.items()
+        if presence.left_at is None
+    }
 
 
-def devices(connection: Any, now: datetime, connections: Mapping[str, bool]) -> rules.Devices:
-    """What the devices reported, with their `connections` (module docstring)."""
+def devices(connection: Any, now: datetime, connected: Mapping[str, datetime | None]) -> rules.Devices:
+    """What the devices reported, with their connections as `connected` has them."""
     since = now - timedelta(seconds=STALE_SECONDS)
     set_aside = {device: 0 for (device,) in connection.execute(DEVICES, (since,)).fetchall()}
     memory = {}
@@ -157,7 +186,7 @@ def devices(connection: Any, now: datetime, connections: Mapping[str, bool]) -> 
             set_aside[device] += 1
         if alarm is not None:
             memory[(device, vm, KINDS[entity])] = alarm
-    return rules.Devices(connections, set_aside, memory)
+    return rules.Devices(connected, set_aside, memory)
 
 
 def keep(connection: Any, figures: Figures) -> None:
@@ -184,10 +213,10 @@ def past(connection: Any) -> Mapping[str, Mapping[Labels, Samples]]:
     return found
 
 
-def read(connection: Any, now: datetime, config: Any, connections: Mapping[str, bool]) -> rules.Inputs:
-    """All a pass judges the rules with, the `connections` of the devices as it read them before; keeps the values of a
+def read(connection: Any, now: datetime, config: Any, connected: Mapping[str, datetime | None]) -> rules.Inputs:
+    """All a pass judges the rules with, the connections of the devices as it read them before; keeps the values of a
     fresh measurement."""
     figures = fresh(now, config.textfile_dir)
     if figures is not None:
         keep(connection, figures)
-    return rules.Inputs(figures, past(connection), devices(connection, now, connections))
+    return rules.Inputs(figures, past(connection), devices(connection, now, connected))
