@@ -49,6 +49,8 @@ export const LIST_IDS = [
   // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
   'repos.pulls',
+  // everything behind the red branches of one repository (ADR-4679, at most 200 of each list per cause)
+  'repos.branches',
   // every measuring run of an organization, ten a page of the hub (ADR-2852)
   'repos.measuring',
   // every night in which a measured repository got no measuring run, ten a page of the hub (ADR-2852)
@@ -171,6 +173,8 @@ export const LIST_IDS = [
   'task.ci',
   // the checks of one of these runs
   'task.ci.checks',
+  // the checks of a task that wait for a device in the queue of the hub (CI-WAITS)
+  'task.ci.waiting',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',

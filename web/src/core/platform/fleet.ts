@@ -40,6 +40,7 @@ import {
 } from '../org/capacity';
 import { type DeviceFeatureDifference, isDeviceFeatureDifference } from '../org/feature-difference';
 import { type DeviceOperationsWaiting, isDeviceOperationsWaiting } from '../org/operations-waiting';
+import { type StorageNotice, storageNoticeOf } from '../org/storage-notice';
 import { countedTotal, LIMIT, type ListPage, pageTotal, PREVIEW } from '../org/pages';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
@@ -137,6 +138,9 @@ export interface FleetDevice extends CapacityFigures {
   /** The features by which the device differs from the other runner devices (rule E-78); null or absent when it does
    *  not differ, is not compared, or an older hub sent none. */
   readonly feature_difference?: DeviceFeatureDifference | null;
+  /** What fills the device's disk (the hub's `storage_notice`); null or absent when there is nothing to say or an older
+   *  hub sent none. */
+  readonly storage_notice?: StorageNotice | null;
   /** The device's number among the listed devices of the same name the hub knows (its host name, else its hardware
    *  name), the oldest enrolment first; null while that name is its own, absent from an older hub. */
   readonly name_number?: number | null;
@@ -578,6 +582,7 @@ function device(item: unknown): FleetDevice | null {
     load_use: loadUseOf(item.load_use),
     free_shares: freeSharesOf(item.free_shares),
     feature_difference: isDeviceFeatureDifference(item.feature_difference) ? item.feature_difference : null,
+    storage_notice: storageNoticeOf(item.storage_notice),
     ...((item.name_number === null || (count(item.name_number) && item.name_number > 0)) && {
       name_number: item.name_number,
     }),

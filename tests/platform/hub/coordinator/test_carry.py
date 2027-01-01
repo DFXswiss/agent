@@ -876,7 +876,7 @@ def test_a_failed_build_of_the_same_head_keeps_the_carry_of_the_baselines_for_th
     _session(ops, session, "idle")
     _sweep(ops, now)
     assert (_state(ops, task).step, _state(ops, task).order) == ("checks", None)
-    _set(ops, repo, head_sha="c" * 40)
+    _set(ops, repo, head_sha="d" * 40)
     assert _counted(ops, task, now) == [None, None]
     _set(ops, repo, head_sha=HEAD)
     later = now + timedelta(minutes=1)

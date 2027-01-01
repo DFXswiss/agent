@@ -103,6 +103,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
   `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
   each time it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  The row of a job `fix_checks` or `write_back` also names its `cause`, a code without any name or text, so the figures tell a second job for another cause from a doubled one (ADR-1417, "The figures of named tasks").
   A job that stays unconfirmed is told to the device again after 15, 45 and 105 minutes and then every 120, without a
   further row; after one hour a resting session that did not take it ends `stopped` (`stalled`) and the task's next one
   starts (ADR-3370).
@@ -117,6 +118,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   for at most 15 minutes (ADR-1417, addendum of 2026-12-23).
   Only two heads wait so (ADR-1417, addendum "A review needs no fresh read"): one whose last answer was a conflict, for which the session then merges the base, and one without any answer, whose review the hub then orders.
   A finished pull request waits with `person_merge` when only a person can make it Ready or merge it, and with `earlier_open` while an earlier one of its line `Merge order` is open (ADR-3371).
+  While the hub leads, a pull request waits with `heavy_queue` while another one of its task has the job for the rows of its heavy runs, and with `base_red` while every red check of its head is red at the tip of its base too (ADR-3486, amendment of 2026-12-31).
+  A head waits with `base_red` at most six hours in all, however often that wait ends and begins again, and its Review 1 and a job somebody works on go on meanwhile.
   The head of a fork waits in `checks` with `fork_head` for at most 15 minutes while the hub leads, then with `person_merge`: only a person may start its light checks (ADR-1417, addendum "A branch in a fork gets no light checks from the hub").
   A finished pull request waits with `no_change_yet` when its head adds nothing to its base: the hub neither makes it Ready nor merges it.
   What a session can remove is a job `ask` at once, and `ready_pending` or `merge_pending` lasts at most one hour before that job comes, counted after the quiet time of a link where there is one.
@@ -127,6 +130,13 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   The wait of a pull request for a person (`agent_hub.personwaits`) holds only Ready and the merge: every job before them comes as without it, and the finished head waits with `person_wait` (ADR-3398).
   While the hub leads, a hand-back ends once the hub can lead the pull request, and until then it is ordered again while nobody works on it (ADR-3398).
   The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
+  From ten rounds of a pull request on the row `many_rounds` names their `count`, one row for each further round, and the next Review 1 waits with `rounds_pause`, from 15 minutes up to two hours; the row `job_again` names how often a job came again without a result, from the third time on (ADR-4718).
+  While the hub leads, `review_waits_device` names a review whose subagent has no device yet, and `session_asked` a stop a session has the job `ask` for (ADR-4700; `person_asked` stands only in rows before it).
+  A job that waits for the end of the session's turn has one row `parked` and is not `undelivered` meanwhile.
+  A session whose turn showed no sign of work for two hours is replaced for the job that waits, with the row `turn_hung`.
+  What keeps the hub from replacing a session that does not take its job has one row each: `session_busy`, `session_paused`, `session_updating`, `session_offline` or `no_device`.
+  A review subagent that gave its verdict and has rested for 15 minutes is ended by the hub, but not while its parent has a `subagent.instruct` that goes on or ended less than 15 minutes ago.
+  All of this holds only while the hub leads, by the setting as each pass reads it.
   The reason `step_failed` names a decision of the hub that failed three times in a row, with the class of the error in `error`; it is written once, and the first decision that works ends it (ADR-1417, addendum "One failing pull request stops no other").
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).

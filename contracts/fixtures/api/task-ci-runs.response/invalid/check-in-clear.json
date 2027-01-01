@@ -40,5 +40,7 @@
     }
   ],
   "next_before": null,
-  "total": 1
+  "total": 1,
+  "waiting": [],
+  "waiting_next_before": null
 }

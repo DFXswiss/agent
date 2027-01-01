@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-ci-reports.response.json",
   "title": "GET /v1/device/github-mirror/{owner}/{name}/ci-reports response",
-  "description": "What the App reported on a commit under the names of a CI controller, agent/<check>, agent/ci and agent/migrations, as the hub's mirror of GitHub holds it (ADR-4550, agent_hub.ghmirror.cireports). kept false, alone: the hub does not mirror the checks of the repository, or the device is assigned to no workgroup of its organization. kept true with current, check_runs (the App's check runs, newest first) and statuses (the newest state of each context of the App's account). What is named GitHub has; what is not named is missing at GitHub only while current is true.",
+  "description": "What the App reported on a commit under the names of a CI controller, agent/<check>, agent/ci and agent/migrations, as the hub's mirror of GitHub holds it (ADR-4550, agent_hub.ghmirror.cireports). kept false, alone: the hub does not mirror the checks of the repository, reads it only for the overview (coordinated false), no longer lists it, or the device is assigned to no workgroup of its organization. kept true with current, check_runs (the App's check runs, newest first) and statuses (the newest state of each context of the App's account). What is named GitHub has; what is not named is missing at GitHub only while current is true.",
   "type": "object",
   "properties": {
     "kept": {
@@ -11,6 +11,18 @@
     "current": {
       "type": "boolean"
     },
+    "check_runs": {
+      "$ref": "#/$defs/check_runs"
+    },
+    "statuses": {
+      "$ref": "#/$defs/statuses"
+    }
+  },
+  "required": [
+    "kept"
+  ],
+  "additionalProperties": false,
+  "$defs": {
     "check_runs": {
       "type": "array",
       "maxItems": 200,
@@ -77,9 +89,5 @@
         "additionalProperties": false
       }
     }
-  },
-  "required": [
-    "kept"
-  ],
-  "additionalProperties": false
+  }
 }
