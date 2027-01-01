@@ -160,6 +160,10 @@ REPAIR_REASON = "platform_branch_repair"
 """The reason of the first transition of the session the hub starts for the repair of a red branch
 (`agent_hub.redrepair`, ADR-4983): the first one of a task it created, or the next one of a task whose session ended; it
 takes over like HOT-51's attempt."""
+ROW_REPAIR_REASON = "platform_row_repair"
+"""The reason of the first transition of the session the hub starts for a task that repairs an entry of a repository's
+lists (`agent_hub.tasks.repair_starts`, ADR-5456). It is the task's first main session, so it takes over nothing and is
+none of `RETRY_REASONS`."""
 HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
 """SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
 prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""

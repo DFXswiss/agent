@@ -12,7 +12,7 @@ in a pass that follows soon (`agent_hub.jobs.turns`). What goes to a device or a
 
 An order can come before its session takes one: the session still starts, or it works. The job `redrepair.tell` runs
 when a session becomes able to (`agent_hub.redrepair.signals`) and tells the device of each such task a message waits
-for.
+for, also the order of a task started to repair a row of a list (`agent_hub.tasks.repair_starts`, ADR-5456).
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from agent_hub.pulls import frames
 from agent_hub.redrepair import orders, store
 from agent_hub.redrepair.case import Hub
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import repair_starts
 
 LOG = logging.getLogger("agent_hub.redrepair")
 SWEEP_SECONDS = 60.0
@@ -123,7 +124,7 @@ def tell(context: Any) -> int:
     if not tasks:
         return 0
     with transaction(context.pool) as connection:
-        devices = orders.takers(connection, tasks)
+        devices = sorted({*orders.takers(connection, tasks), *repair_starts.takers(connection, tasks)})
     effects = Effects()
     for device in devices:
         effects.hint(device, NOTICE_HINT, {})

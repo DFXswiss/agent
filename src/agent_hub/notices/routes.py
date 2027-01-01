@@ -32,7 +32,7 @@ from agent_hub.monitorops.notices import LIST_MAX
 from agent_hub.records import outside, outside_read
 from agent_hub.workgroups.routes import path_id
 
-from . import coordinator, early_stop, model_wake, monitor, moved_target, note, pull, repair, supervision
+from . import coordinator, early_stop, model_wake, monitor, moved_target, note, pull, repair, row_repair, supervision
 
 router = HubRouter()
 NOTICE_HINT = "notice_now"
@@ -42,9 +42,12 @@ OUTCOMES = ("delivered", "held", "refused")
 
 
 def _note(connection: Any, device: UUID, key: UUID, outcome: str, **named: Any) -> dict[str, Any]:
-    """The outcome of a notice of the kind `note`: an order of the repair of a red branch, or notes of other tasks."""
+    """The outcome of a notice of the kind `note`: an order of the repair of a red branch or of a row of a list, or notes
+    of other tasks."""
     if repair.takes(connection, key):
         return repair.outcome(connection, device, key, outcome, **named)
+    if row_repair.takes(connection, key):
+        return row_repair.outcome(connection, device, key, outcome, session=named["session"], covers=named["covers"])
     return note.outcome(connection, device, key, outcome, **named)
 
 
@@ -100,7 +103,8 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     # room left after all three, the answers of the moved-target check (ADR-1316 P9b) the room left after all four, the
     # continuations of the early-stop check (#2194) the room left after all five, the notes of other tasks about a
     # task's pull requests (ADR-2925) the room left after all six, the orders of the repair of a red branch (ADR-4983)
-    # the room left after all seven, and the rest are listed with a later fetch once these are delivered
+    # and those of a task started to repair a row of a list (ADR-5456) the room left after all seven, and the rest are
+    # listed with a later fetch once these are delivered
     found = monitor.listed(connection, device, now)
     found += coordinator.listed(
         connection,
@@ -120,6 +124,7 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     found += early_stop.listed(connection, device, LIST_MAX - len(found), now, switches)
     found += note.listed(connection, device, LIST_MAX - len(found))
     found += repair.listed(connection, device, LIST_MAX - len(found))
+    found += row_repair.listed(connection, device, LIST_MAX - len(found))
     # the hub's continuations after a refusal of the model provider (ADR-4686), of the kind `supervision`, the room left
     return [*found, *model_wake.listed(connection, device, LIST_MAX - len(found), now)]
 

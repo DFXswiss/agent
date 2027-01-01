@@ -688,7 +688,7 @@ def start_main(
     (`agent_hub.coordinator.untaken`). After a start without a model access the hub chooses the program it chose itself
     again before the placement (`agent_hub.sessions.rechoice.after_failure`); a session `untaken` replaces had its
     access and was ended as `stalled`, so its program stays. `reason`: why the session starts, one of
-    `prompts.RETRY_REASONS`."""
+    `prompts.RETRY_REASONS`, or `prompts.ROW_REPAIR_REASON` for the first session of a task."""
     from agent_hub.sessions import rechoice  # noqa: PLC0415 - its imports reach this area
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 

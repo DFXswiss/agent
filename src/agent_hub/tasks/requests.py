@@ -13,7 +13,7 @@ as `POST /v1/tasks` with one `task.meta` does (ADR-107): in the workgroup of the
 owner (ADR-636: the registration's `triggered_by` decides nothing here and is named in the audit only), state `idle`,
 status `todo`, no session and no assignee; `request_operation_id` names the operation. Audit `task.create {origin:
 device, captured: true}` (ADR-455 section 1) by the session on behalf of the owner. A subagent may ask too: nobody is
-asked or told. While `work_management` is on the owner watches the task as its creator (ADR-906 section 9,
+asked. The hub starts the task after the commit (`agent_hub.tasks.repair_starts`, ADR-5456). While `work_management` is on the owner watches the task as its creator (ADR-906 section 9,
 `agent_hub.watchers.changes.requested`).
 
 The captured task takes its agent program like every new task (ADR-1027 section 5): while `multi_agent` is on, it is

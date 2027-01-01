@@ -1,0 +1,54 @@
+# ADR-5456: The hub starts the task that repairs an ignored row
+
+Status: Accepted (2027-01-02), under rule [E-105](../KONZEPT.md#e-105): an event starts the work, and a timer stands behind it only as a safety net.
+It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an-ignored-entry.md) and the consequences of [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md).
+
+- [KONZEPT](../KONZEPT.md): [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87)
+- Deviates from DESIGN.md: no
+- Summary: A task that `task.capture` assigned to an entry of a repository's lists gets its session from the hub.
+  A captured one starts at once, a named one after an hour without a session while its row is ignored.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- `task.capture` only stored the new task: no session, no prompt, and nobody was told.
+- ADR-3374 asks that an ignore names an open task, not that anybody works on it.
+- On 2027-01-01, 22 heavy runs were red on `develop` of DFXswiss/agent, and 14 of them named a task that never had a session, some for a week.
+- So a row stayed red until its ignore ended, and the next session ignored it again.
+
+## Decision
+
+1. **The job `tasks.repair_starts` starts such a task** (`agent_hub.tasks.repair_starts`), when the task is open, never had a main session or a prompt, and its repository is listed and coordinated:
+   - at once, when the operation that assigned the entry also captured the task; the registration wakes the job after its commit;
+   - one hour after the assignment otherwise, while the row is ignored on `develop` in the hub's stored lists ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)) and its last run did not pass.
+2. **The session is the one a first prompt creates**, for the owner of the task, who must still have the right to write in the workgroup.
+   Program, model and device follow the same rules, and the task is in progress from then on.
+   Its first transition has the reason `platform_row_repair`, which the audit row `session.requested` of the hub repeats.
+3. **Once, and a few at a time.**
+   A main session of any kind ends the rule for that task for ever, so no task is started twice and none that a person started is touched.
+   A start that fails is left to the platform's own attempts, as for every session.
+   Three of these sessions work in an organization at the same time; the end of a turn starts the next one.
+4. **The order is a notice of the kind `note`** (`agent_hub.notices.row_repair`), as in [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) point 6, because the hub has no key and writes no prompt.
+   It names the repository, the list and the row, and says that the cause is repaired and never the test loosened.
+   It is listed while the newest main session of the task waits for its first prompt, and the prompt the device stores ends it.
+5. **Nothing new is stored.**
+   The session, the reason of its first transition and the first prompt of the task say everything, so there is no table, column or migration.
+6. The task that asks still never waits for the repair.
+   No ignore gets longer, no check weaker, and no setting or switch turns this on.
+
+## Consequences
+
+- Each such task costs the turns of a model of its owner, at once instead of when somebody finds it.
+- The pass is one statement every five minutes and after each captured task.
+- The hub reaches a task through `hub.entry_repair` only.
+  One that stands in the line of an ignore without an assignment of `task.capture` is in none of its tables, so it is not started; the texts ask for the assignment first.
+- A session reads the title of its captured task, not its text, so the order tells it to look at the row itself.
+- Tasks of the other handling, such as a monitor, and entries that name a pull request are left alone.
+
+## Alternatives considered
+
+- **Refuse an ignore whose task has no session**: refused, it holds back a pull request that did not cause the failure.
+- **Start the task in the registration**: refused, the start chooses a device, and a request does not wait for that.
+- **A mark in `hub.entry_repair` for started and told**: refused, it repeats what the session and the prompt say already.
+- **Start a named task at once**: refused, the one who names it may be about to start it or to write to it.
