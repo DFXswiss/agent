@@ -68,7 +68,8 @@
       "colour": "grey",
       "value": {
         "not_judged": 3,
-        "rules": 40
+        "rules": 40,
+        "elsewhere": 20
       },
       "measured_at": "2026-12-31T09:59:40.000Z",
       "stale_at": "2026-12-31T10:02:10.000Z",

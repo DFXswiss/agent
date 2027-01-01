@@ -127,7 +127,7 @@ function AlertFigures({ alert }: { readonly alert: FiringAlert }) {
 function Figures({ item }: { readonly item: OperationsItem }) {
   const { t, locale } = useI18n();
   const { used_percent: used, waiting, version, last_seen_at: seen, last_success_at: good } = item.value;
-  const { not_judged: open, rules } = item.value;
+  const { not_judged: open, rules, elsewhere } = item.value;
   const at = typeof seen === 'string' ? Date.parse(seen) : typeof good === 'string' ? Date.parse(good) : NaN;
   const result = decidingResult(item);
   return (
@@ -138,6 +138,12 @@ function Figures({ item }: { readonly item: OperationsItem }) {
             count: formatNumber(open, locale),
             total: formatNumber(rules, locale),
           })}
+        </span>
+      )}
+      {item.kind === 'alerts' && typeof elsewhere === 'number' && elsewhere > 0 && (
+        // a note, no state: these rules never have data in the hub
+        <span data-testid="platform-operations.item.elsewhere">
+          {t('platform-operations.value.elsewhere', { count: formatNumber(elsewhere, locale) })}
         </span>
       )}
       {result !== null && (

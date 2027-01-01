@@ -73,5 +73,6 @@
   "value.good": "last good one {time}",
   "value.since": "began {time}",
   "value.more": "More of this rule are firing than are listed here",
-  "value.not_judged": "{count} of {total} rules have no data"
+  "value.not_judged": "{count} of the {total} rules the hub measures have no data",
+  "value.elsewhere": "Further rules the hub does not measure: {count}"
 }

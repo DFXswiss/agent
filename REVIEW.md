@@ -277,7 +277,7 @@ These are the chart "Net free over time" of the devices and the hourly charts of
 Exception of 2026-12-31 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-4753](docs/platform/adr/4753-an-operations-page-of-stored-items.md) decision 8): the operations page shows one line of state per item, runner devices included, whose states also stand on the platform overview.
 The line of a device links to its page there and shows the state and the age of its value, for an offline device its last contact, and no other value of the device; that is no defect.
 The line of a registered operations source links to `/platform/operations/sources` in the same way and shows its worst state, which result that is and its age (decision 9); that is no defect either.
-The line of a firing alert links to `/platform/alerts` in the same way and shows its rule, what it is about, since when it fires and the age of the evaluation; one further line says that no alert fires, or that this is not known (decision 10).
+The line of a firing alert links to `/platform/alerts` in the same way and shows its rule, what it is about, since when it fires and the age of the evaluation; one further line says that no alert fires, that this is not known, or how many of the rules the hub measures were not judged (`not_judged`), and notes how many further rules the hub does not measure itself (decision 10); that is no defect either.
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 

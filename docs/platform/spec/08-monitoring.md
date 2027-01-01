@@ -1641,7 +1641,7 @@ A migration, a configuration file or a test of the repository never names a real
 | `hub_env` | state and colour of the worst stored result of a registered hub environment (§6.4) | `result`, which one decided, unless all are green | as long as that result; all green: until the first of them ends |
 | `live_tests` | state and colour of the stored result of registered live tests (§6.4) | - | as long as that result |
 | `alert` | `firing`, one item per firing series of an alert rule (§6.5): critical red, warning yellow | `since`, `labels`, `device_name`, `more` where more series fire than the hub lists | 150 s after the evaluation |
-| `alerts` | the evaluation of the alert rules: `ok` green while every rule was judged and nothing fires; `not_judged` and `unknown` grey | `not_judged` and `rules` in the state `not_judged` | 150 s after the evaluation |
+| `alerts` | the evaluation of the alert rules: `ok` green while every rule the hub measures was judged and nothing fires; `not_judged` and `unknown` grey | `elsewhere`; `not_judged` and `rules` in the state `not_judged` | 150 s after the evaluation |
 
 `not_measured` is a source the hub is not configured for.
 A database that does not answer stores nothing, so every item turns grey when its time ends.
@@ -1661,12 +1661,15 @@ The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows 
 
 - `ref` is the rule and `name` its title in the hub's catalogue; the page puts both into the reader's language.
 - The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
-- `alerts` is green only while the last evaluation holds, judged every rule and found nothing that fires.
+- `alerts` is green only while the last evaluation holds, judged every rule the hub measures and found nothing that fires.
   It is `unknown` when the hub never evaluated and when the last evaluation has ended.
-  It is `not_judged` while the evaluation holds and a listed rule is `no_data`, whatever the reason (§6.5): the hub does not hold its input, its figures were too old, it has no series, or no history yet.
-  Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many rules that are.
+  It is `not_judged` while the evaluation holds and a rule the hub measures has a listed row that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
+  Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many measured rules that are (`not_judged`, `rules`).
   A rule whose missing series means that all is well by its expression is stored as in order by the evaluation and is none of them.
-  While an alert fires and every rule was judged, the row is absent: the alerts speak for themselves.
+  While an alert fires and every measured rule was judged, the row is absent: the alerts speak for themselves.
+- A rule without a measure in the hub is measured by a device or by the monitoring of the CI and is `no_data` in the hub for good (§6.5).
+  It decides nothing about the line, whatever its reason says; the catalogue decides which rules these are.
+  The line does not hide them: `value.elsewhere` is their number in every state of the line, and the page shows it as a note, also at a green line.
 - An alert whose evaluation has ended stays in grey, as the last known one.
 - Which rules were not judged, and the pending ones, stand only on `/platform/alerts`, to which both kinds lead.
 

@@ -295,10 +295,12 @@ describe('the operations page', () => {
     const w = await world();
     const rules = (colour: string, state: string, fields: Fields = {}) =>
       answer([item('alerts', colour, { kind: 'alerts', ref: null, name: null, state, ...fields })]);
-    w.client.on(ROUTE, () => rules('green', 'ok'));
+    w.client.on(ROUTE, () => rules('green', 'ok', { value: { elsewhere: 20 } }));
     await open(w);
     expect([text(rows()[0]!, 'link'), text(rows()[0]!, 'state')]).toEqual(['Alert rules', 'No alert is firing']);
     expect(colours()).toEqual(['green']);
+    // the rules the hub does not measure are a note at the green line, no state
+    expect(text(rows()[0]!, 'elsewhere')).toBe('Further rules the hub does not measure: 20');
     // past the end of the evaluation the page gives no all-clear as the last known state either
     await pass(60_000);
     expect([text(rows()[0]!, 'state'), text(rows()[0]!, 'colour')]).toEqual(['Not known', 'No current data']);
@@ -308,15 +310,17 @@ describe('the operations page', () => {
     await pass();
     expect([text(rows()[0]!, 'state'), text(rows()[0]!, 'colour')]).toEqual(['Not known', 'No current data']);
     expect(document.body.textContent).not.toContain('No alert is firing');
-    // rules without data were not judged: no all-clear, and how many of how many
-    w.client.on(ROUTE, () => rules('grey', 'not_judged', { value: { not_judged: 3, rules: 40 } }));
+    expect(text(rows()[0]!, 'elsewhere')).toBeNull();
+    // measured rules without data were not judged: no all-clear, and how many of how many
+    w.client.on(ROUTE, () => rules('grey', 'not_judged', { value: { not_judged: 3, rules: 40, elsewhere: 20 } }));
     act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
     await pass();
     expect([text(rows()[0]!, 'state'), text(rows()[0]!, 'colour')]).toEqual([
       'Not every rule could be judged',
       'No current data',
     ]);
-    expect(text(rows()[0]!, 'not-judged')).toBe('3 of 40 rules have no data');
+    expect(text(rows()[0]!, 'not-judged')).toBe('3 of the 40 rules the hub measures have no data');
+    expect(text(rows()[0]!, 'elsewhere')).toBe('Further rules the hub does not measure: 20');
     expect(document.body.textContent).not.toContain('No alert is firing');
   });
 

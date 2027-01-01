@@ -365,33 +365,69 @@ def test_that_nothing_fires_is_said_only_while_the_hub_evaluates(
     assert told(published) == [operator]
 
 
-@pytest.mark.parametrize(
-    "reason", [rules.FIGURES_OLD, rules.NO_SERIES, rules.NO_HISTORY, rules.DEVICE_ONLY, rules.CI_CONTROLLER]
-)
+MEASURED = [rule.id for rule in rules.RULES if rule.measure is not None]
+"""The rules of the catalogue the hub measures itself."""
+ELSEWHERE = [rule for rule in rules.RULES if rule.measure is None]
+"""The rules only a device or the monitoring of the CI measures: without data in the hub for good."""
+NOTE = {"elsewhere": len(ELSEWHERE)}
+GROWTH = "agent-hub-database-growth"
+OTHER = next(name for name in MEASURED if name not in {VOLUME, FAILING, GROWTH})
+JUDGED_SQL = "UPDATE hub.alert_state SET state = 'ok', rank = 4, reason = NULL WHERE rule = %s"
+"""What the next evaluation stores for a rule it could judge and found in order."""
+
+
+@pytest.mark.parametrize("reason", [rules.FIGURES_OLD, rules.NO_SERIES, rules.NO_HISTORY])
 def test_a_rule_that_was_not_judged_is_no_all_clear(watch: Watch, reason: str) -> None:
-    """Whatever kept the hub from judging a rule: nobody knows that it does not fire."""
+    """Whatever kept the hub from judging a rule it measures: nobody knows that it does not fire."""
     not_judged = ("alerts", None, "not_judged", GREY)
+    elsewhere = ELSEWHERE[0]
+    assert {VOLUME, GROWTH} <= set(MEASURED)
     state(watch, VOLUME, {}, "no_data", 3, reason=reason)
-    state(watch, "agent-hub-database-growth", {}, "ok", 4)
+    state(watch, GROWTH, {}, "ok", 4)
     state(watch, "agent-hub-former", {}, "no_data", 3, reason=reason)  # no rule of the catalogue any more
+    state(watch, elsewhere.id, {}, "no_data", 3, reason=elsewhere.missing)  # measured elsewhere: it decides nothing
     jobs.store_alerts(context_of(watch.hub))
     assert alerts(watch) == [not_judged]
     (line,) = read(watch.hub)["items"]
-    assert line["value"] == {"not_judged": 1, "rules": len(rules.RULES)}
+    assert line["value"] == {"not_judged": 1, "rules": len(MEASURED), **NOTE}
     assert line["stale_at"] == format_time(watch.now() + timedelta(seconds=STALE_SECONDS))
-    state(watch, FAILING, {}, "no_data", 3, reason=rules.NO_HISTORY)
-    state(watch, FAILING, {"device": watch.shared.id}, "no_data", 3, reason=rules.NO_HISTORY)  # its series: unlisted
+    state(watch, OTHER, {}, "no_data", 3, reason=rules.NO_HISTORY)
+    state(watch, OTHER, {"device": watch.shared.id}, "no_data", 3, reason=rules.NO_HISTORY)  # its series: unlisted
     watch.desk.execute("UPDATE hub.alert_state SET listed = false WHERE labels <> '{}'::jsonb")
     jobs.store_alerts(context_of(watch.hub))
     assert read(watch.hub)["items"][0]["value"]["not_judged"] == 2  # rules, not rows
-    series = "UPDATE hub.alert_state SET state = %s, rank = %s, listed = true, reason = NULL WHERE rule = %s AND "
-    watch.desk.execute(series + "labels <> '{}'::jsonb", "firing", 1, FAILING)  # the next evaluation judged the rule
-    watch.desk.execute(series + "labels = '{}'::jsonb", "ok", 4, FAILING)
+    watch.desk.execute(JUDGED_SQL, OTHER)
+    state(watch, FAILING, {"device": watch.shared.id}, "firing", 1)
     jobs.store_alerts(context_of(watch.hub))
     assert alerts(watch) == [("alert", FAILING, "firing", YELLOW), not_judged]  # beside an alert as well
-    watch.desk.execute("UPDATE hub.alert_state SET state = 'ok', rank = 4, reason = NULL WHERE state = 'no_data'")
+    watch.desk.execute(JUDGED_SQL, VOLUME)
     jobs.store_alerts(context_of(watch.hub))
-    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)]  # every rule judged: the alerts speak for themselves
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)]  # every measured rule judged: the alerts speak
+
+
+@pytest.mark.parametrize("reason", [rules.DEVICE_ONLY, rules.CI_CONTROLLER])
+def test_the_rules_the_hub_does_not_measure_are_a_note_and_no_state(watch: Watch, reason: str) -> None:
+    """The real catalogue: its rules without a measure in the hub never have data, and the line is green anyway."""
+    assert MEASURED
+    assert reason in {rule.missing for rule in ELSEWHERE}
+    for name in MEASURED:
+        state(watch, name, {}, "ok", 4)
+    for rule in ELSEWHERE:
+        state(watch, rule.id, {}, "no_data", 3, reason=rule.missing)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+    (line,) = read(watch.hub)["items"]
+    assert line["value"] == NOTE  # their number stands at the green line too
+    one = next(rule.id for rule in ELSEWHERE if rule.missing == reason)
+    watch.desk.execute("UPDATE hub.alert_state SET reason = %s WHERE rule = %s", rules.NO_SERIES, one)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]  # the rule decides, not the words of the reason
+    no_data = "UPDATE hub.alert_state SET state = 'no_data', rank = 3, reason = %s WHERE rule = %s"
+    watch.desk.execute(no_data, reason, VOLUME)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "not_judged", GREY)]
+    (line,) = read(watch.hub)["items"]
+    assert line["value"] == {"not_judged": 1, "rules": len(MEASURED), **NOTE}
 
 
 def test_an_alert_of_an_ended_evaluation_is_only_the_last_known(watch: Watch) -> None:

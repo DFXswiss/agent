@@ -107,7 +107,7 @@
       "additionalProperties": false
     },
     "value_none": {
-      "description": "An item without a figure: the database, the log access, the evaluation of the alert rules while it judged every rule or is not known, and every item that was not measured.",
+      "description": "An item without a figure: the database, the log access and every item that was not measured.",
       "type": "object",
       "additionalProperties": false
     },
@@ -260,23 +260,27 @@
       "additionalProperties": false
     },
     "value_alerts": {
-      "description": "Kind `alerts` in the state `not_judged`: the evaluation holds, and rules without data were not judged.",
+      "description": "Kind `alerts`, the evaluation of the alert rules. `not_judged` and `rules` stand only in the state `not_judged`: the evaluation holds, and rules the hub measures had no data and were not judged.",
       "type": "object",
       "properties": {
+        "elsewhere": {
+          "description": "How many rules of the catalogue the hub does not measure itself: a device or the monitoring of the CI measures them. A note in every state, no state.",
+          "type": "integer",
+          "minimum": 0
+        },
         "not_judged": {
-          "description": "How many rules the evaluation could not judge.",
+          "description": "How many of the rules the hub measures the evaluation could not judge.",
           "type": "integer",
           "minimum": 1
         },
         "rules": {
-          "description": "How many rules the hub's catalogue has.",
+          "description": "How many rules of the catalogue the hub measures itself.",
           "type": "integer",
           "minimum": 1
         }
       },
       "required": [
-        "not_judged",
-        "rules"
+        "elsewhere"
       ],
       "additionalProperties": false
     },

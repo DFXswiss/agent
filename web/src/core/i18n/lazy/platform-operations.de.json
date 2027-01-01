@@ -73,5 +73,6 @@
   "value.good": "letztes gutes {time}",
   "value.since": "begonnen {time}",
   "value.more": "Von dieser Regel sind mehr ausgelöst, als hier stehen",
-  "value.not_judged": "{count} von {total} Regeln haben keine Daten"
+  "value.not_judged": "{count} der {total} Regeln, die der Hub misst, haben keine Daten",
+  "value.elsewhere": "Weitere Regeln, die der Hub nicht misst: {count}"
 }
