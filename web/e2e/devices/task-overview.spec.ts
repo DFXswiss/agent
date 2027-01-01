@@ -9,7 +9,8 @@ import { addAuthenticator } from '../helpers/authenticator.ts';
 import { scrollToListEnd } from '../helpers/lists.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { navigateInApp, onboard } from '../helpers/onboard.ts';
-import { closeMoreFilters, freshUser, openMoreFilters, sendPrompt } from '../helpers/tasks.ts';
+import { mainSession, walk } from '../helpers/director.ts';
+import { closeMoreFilters, freshUser, openMoreFilters, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
 import { explained } from '../helpers/explained';
@@ -49,11 +50,13 @@ const LAUNCH = '#1 Plan the product launch';
 const MARKET = '#3 Market report for Switzerland';
 const WEEKLY = '#4 Weekly report for the team';
 
-/** The board's columns: the five states of the DFX Work design (#1608, `WORK_STATES`) with their words. */
+/** The board's columns: the seven states of the DFX Work design (#1608, ADR-4759, `WORK_STATES`) with their words. */
 const BOARD = [
   ['merge', 'Waiting for merge'],
   ['waiting', 'Waiting'],
   ['working', 'Running'],
+  ['pending', 'Goes on by itself'],
+  ['unknown', 'Not known'],
   ['noagent', 'No agent'],
   ['done', 'Finished'],
 ] as const;
@@ -277,6 +280,11 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await page.getByTestId('tickets.capture.submit').click();
   await expect(page.getByTestId('tickets.capture.done')).toBeVisible();
   await expect(rows).toHaveCount(4);
+  // the agent of the market report really works: only such a task stands in the column "Running" (ADR-4759); Bob's own
+  // task, whose agent has not started, goes on by itself
+  const session = await mainSession(market!);
+  await walk(session.session_id, [...START_STEPS, 'working']);
+  await expect.poll(async () => (await mainSession(market!)).state, { timeout: 20_000 }).toBe('working');
   await page.getByTestId('tasks.mode.board').click();
   const columns = BOARD;
   const chooser = page.getByRole('group', { name: 'Board column' });
@@ -284,6 +292,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   if (phone) {
     await expect(chooser).toBeVisible();
     const buttons = chooser.getByRole('button');
+    await expect(buttons).toHaveText(columns.map(([, label]) => label));
     for (let index = 0; index < columns.length; index += 1) {
       await buttons.nth(index).click();
       const [id, label] = columns[index]!;
@@ -293,6 +302,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
     }
   } else {
     await expect(chooser).toBeHidden();
+    await expect(page.locator('[data-testid^="tasks.board.column."]')).toHaveCount(columns.length);
     for (const [id, label] of columns) {
       const column = page.getByTestId(`tasks.board.column.${id}`);
       await expect(column).toBeVisible();
@@ -324,6 +334,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   }
   const marketCard = await showBoardCard(page, 'Market report for Switzerland', 'working');
   await expect(marketCard).toBeVisible();
+  await expect(await showBoardCard(page, 'Weekly report for the team', 'pending')).toBeVisible();
   await marketCard.click();
   // on the board a card opens the task's preview dialog at every width, whose "Open task" leads to it (#1608)
   const dialog = page.getByTestId('tasks.preview-dialog');

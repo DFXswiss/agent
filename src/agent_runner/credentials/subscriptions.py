@@ -15,7 +15,8 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 - `sync_owner(context, owner)`: `GET /v1/device/subscriptions?owner_id=` lists the owner's records; records the list
   names in another version than cached are fetched, those whose last answer was refused here (`cache.refused`), one
   of the first program the primary cache holds as another login of the same version (`_outdated`), and after a change
-  notice of the hub (`noticed`) every one once, since the list does not tell a login stored again at the same version;
+  notice of the hub (`noticed`) every one once whose login the list does not prove to be the cached one (`_current`):
+  by the signature it names, which an older hub does not send, so there every one is read;
   cached ones it no longer names are purged, and so is what is kept of their refused answers (`_drop_refused`). One of
   them cached under the owner goes as after a `404` (`_gone_at_owner`), and no read that began before the list brings
   one back (`cache.unlisted`). The list is a hint only
@@ -623,9 +624,16 @@ def _listed(owner: str, answer: Mapping[str, object]) -> tuple[dict[str, int], f
     return found, frozenset(primary)
 
 
+def _signatures(answer: Mapping[str, object]) -> dict[str, str]:
+    """The signatures the list names, by record ID; an older hub names none. Without one, or with one out of form, the
+    version alone tells a change, as before."""
+    rows = wire.array(answer.get("subscriptions"), "subscriptions")
+    return {str(row["id"]): row["sig"] for row in rows if isinstance(row, Mapping) and isinstance(row.get("sig"), str)}
+
+
 def noticed(context: Any, owner: str) -> None:
     """The hub noticed a change of the owner's records: the next list of each program reads every record it names once
-    (`cache.owed`), whatever version this device holds."""
+    (`cache.owed`), whatever version this device holds, but for those the list proves to be held (`_current`)."""
     cache.owed(context).update({(owner, entry.kind): owner for entry in SUBSCRIPTIONS})
 
 
@@ -699,11 +707,17 @@ def _drop_refused(context: Any, owner: str, kind: str, listed: Mapping[str, int]
 
 def _outdated(held: Login | None, version: int, read: Login | None) -> bool:
     """The listed `version` of a record is not the login `held` here; a lower one is a record stored again, or a list
-    older than this device's own write, which the fetch tells. The list names no signature; the login `read` as the
+    older than this device's own write, which the fetch tells. An older hub names no signature; the login `read` as the
     owner's primary one tells that the record was stored again at the same version."""
     if held is None or held[1] != version:
         return True
     return read is not None and read[:2] == held[:2] and read[2] != held[2]
+
+
+def _current(copy: Subscription | None, version: int, sig: str | None, *, primary: bool) -> bool:
+    """The `copy` is exactly the login the list names, by its version and signature, and has its mark: a read of the
+    record would bring nothing. Never without a signature."""
+    return copy is not None and sig is not None and copy.state == (version, sig) and copy.primary == primary
 
 
 async def _fetch_listed(context: Any, owner: str, record_id: str, kind: str) -> bool:
@@ -785,6 +799,7 @@ async def sync_listed(
     try:
         answer = await cache._sync(context).client.request("GET", query)
         listed, primary = _listed(owner, answer)
+        signed = _signatures(answer)
     except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
         _line(context, f"list_failed owner={owner} error={type(exc).__name__}")
         cache.read_failed(context, owner, exc)
@@ -801,7 +816,8 @@ async def sync_listed(
             cache.proved(context, owner, kind, order)
             proven = True
             copies = await _copies(context, owner, kind)
-        await _bring_up(context, owner, kind, (listed, primary), asked, held_now=copies, first=first, proof=proof)
+        found = (listed, primary, signed)
+        await _bring_up(context, owner, kind, found, asked, held_now=copies, first=first, proof=proof)
     except BaseException:  # also a cancelled read: the notice of the hub is cleared, so this device asks again
         cache.unread(context).add(owner)
         if proven:
@@ -814,7 +830,7 @@ async def _bring_up(
     context: Any,
     owner: str,
     kind: str,
-    found: tuple[dict[str, int], frozenset[str]],
+    found: tuple[dict[str, int], frozenset[str], dict[str, str]],
     asked: cache.Asked,
     *,
     held_now: Copies,
@@ -824,7 +840,7 @@ async def _bring_up(
     """Bring this device up to the owner's list (`found`, `asked` for then): `sync_owner` once the list counts.
     `held_now`: what it holds of the owner, read after the list came; nothing for an empty list nobody proved.
     `first`: the kind is the first program's."""
-    (listed, primary), (copies, under) = found, held_now
+    (listed, primary, signed), (copies, under) = found, held_now
     held = {one.id: one.login for one in copies.values()}
     own = under if first else None
     read = None if own is None else (str(own[1]["header"]["id"]), own[0], cache.signature(own[1]))
@@ -844,11 +860,16 @@ async def _bring_up(
                 await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
             continue
         # one whose last answer this device refused is asked for again, like an owner's primary record: the cached login
-        # may be a former one of the same version, which the list does not tell. A proof only needs the list and is
+        # may be a former one of the same version, which an older hub's list does not tell. A proof only needs it and is
         # asked for with every try of a pending renewal, so it reads no record whose answer may be refused each time
         login, refused = held.get(record_id), (record_id, kind) in cache.refused(context)
+        sig = signed.get(record_id)
+        if not refused and _current(copies.get(record_id), version, sig, primary=record_id in primary):
+            cache.owed(context).pop((record_id, kind), None)  # the list itself answers what a notice owes
+            continue
         lower = login is not None and version < login[1]
-        due = refused or record_id in owed or _outdated(login, version, read)
+        another = login is not None and sig not in (None, login[2])  # stored again at the same version
+        due = refused or record_id in owed or another or _outdated(login, version, read)
         if (proof and (refused or lower)) or not due:
             continue
         if lower and own is not None and cache.stored_again(copies[record_id].record, own[1]):
@@ -880,8 +901,8 @@ async def _primary_replaced(context: Any, owner: str, kind: str, primary: frozen
 def _later(copy: Subscription, version: int, record: Mapping[str, Any]) -> bool:
     """The `copy` by ID is another login of the same record than the one cached under its owner, and the hub may answer
     it for the owner too: a higher version, one stored again at the same version, or at a lower one
-    (`cache.stored_again`). The list names no signature, so only this comparison tells a login stored again at the same
-    version from the former one."""
+    (`cache.stored_again`). An older hub's list names no signature, so there only this comparison tells a login stored
+    again at the same version from the former one."""
     if copy.state == state_of(version, record):
         return False
     return copy.version >= version or cache.stored_again(record, copy.record)

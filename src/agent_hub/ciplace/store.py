@@ -54,9 +54,10 @@ nothing. So a `placed` row never ran anywhere - which is what lets the job place
 after `lost` - and a `running` row may have run: the job never places it anew or ends it `lost`, only `vm_lost` after
 `RUNNING_LOST`, and a restarted target ends a listed `running` row it does not know without a VM.
 
-Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.ciplace.jobs`), never a request's. Two ends
-of a check of the hub's own queue come from its controller instead: the head is over (`cicontrol.store.end_head`), or
-GitHub gave no download link in time (`cicontrol.store.give_up_link`, `gone` with `transfer_failed`). The job's are:
+Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.ciplace.jobs`), never a request's. Three
+ends of a check of the hub's own queue come from its controller instead: the head is over (`cicontrol.store.end_head`),
+GitHub gave no download link in time (`cicontrol.store.give_up_link`, `gone` with `transfer_failed`), or the merge base
+of the head is read again before the device claimed the check (`cicontrol.store._renew_base`). The job's are:
 
 - a `requested` check is placed on the first eligible device (`placed`), or `gone` with `no_room` when none has room
   (with `refused` when devices refused it before);

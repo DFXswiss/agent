@@ -30,9 +30,9 @@ def test_an_undelivered_close_of_a_step_gets_its_end(hub_db: HubDatabase, tmp_pa
     with hub_db.admin() as admin:  # the task without the rows its triggers want
         admin.execute("SET session_replication_role = replica")
         admin.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
-            " status_at, rank) VALUES (%(id)s, %(id)s, %(id)s, %(id)s, 'closed', %(at)s, %(at)s, %(at)s, 1, %(at)s,"
-            " hub.rank_head(1))",
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, status, created_at, state_at, last_activity_at,"
+            " closed_at, number, status_at, rank) VALUES (%(id)s, %(id)s, %(id)s, %(id)s, 'closed', 'completed',"
+            " %(at)s, %(at)s, %(at)s, %(at)s, 1, %(at)s, hub.rank_head(1))",
             {"id": task, "at": FIXED_NOW},
         )
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:

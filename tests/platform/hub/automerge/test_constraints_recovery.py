@@ -34,6 +34,7 @@ from agent_hub.merging import executor, policy, resume
 from agent_hub.merging.requests import COLUMNS, REASON_TEXTS
 from agent_hub.notifications import constraints as alarm
 from agent_hub.notifications import signals as notification_signals
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automerge.test_decision import decided, events, facts, merge_item, ready, shown
 from tests.platform.hub.automerge.test_executor_handover import core_repo, merging_policy_configure
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
@@ -48,6 +49,7 @@ from tests.platform.hub.merging.test_merge_constraints import (
     connected_agent,
     publish,
     ref_of,
+    settings_event,
     state,
 )
 from tests.platform.hub.tasks.support import audit_rows
@@ -371,6 +373,27 @@ def test_constraints_that_are_not_the_events_tell_the_admins_at_once_and_dispute
     assert alarms(checkpoints) == told_once
     assert state(checkpoints) == "stale"
     status, kept = publish(checkpoints, body(seq, event))
+    assert (status, kept["current"], kept["disputed"]) == (200, True, False), kept
+    assert state(checkpoints) == "current"
+    assert alarms(checkpoints) == told_once
+
+
+def test_an_agents_event_that_names_no_constraints_tells_the_admins_at_once(checkpoints: Checkpoints) -> None:
+    """A publication for a settings event of the person's connected agent that names no digest of its constraints is
+    refused (`settings_event_unbound`) and the admins are told at once of the save without constraints, once however
+    often it is tried; the next save that names the digest is published and tells nobody."""
+    scene = checkpoints.scene
+    agent = stored_agent(checkpoints.outbox.hub, UUID(scene.writer.id))
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent", ref="")
+    refused = (409, {"error": "conflict", "detail": {"reason": constraints.UNBOUND}})
+    assert publish(checkpoints, body(seq, event)) == refused
+    told_once = one_each(checkpoints, f"stale:{seq}", admins=1)
+    assert alarms(checkpoints) == told_once  # at once, before the pass of the hub
+    assert publish(checkpoints, body(seq, event)) == refused
+    assert alarms(checkpoints) == told_once
+    assert state(checkpoints) == "stale"
+    later_seq, newer = settings_event(checkpoints, author=agent.agent_id, kind="agent")
+    status, kept = publish(checkpoints, body(later_seq, newer))
     assert (status, kept["current"], kept["disputed"]) == (200, True, False), kept
     assert state(checkpoints) == "current"
     assert alarms(checkpoints) == told_once

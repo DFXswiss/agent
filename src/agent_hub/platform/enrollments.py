@@ -12,12 +12,13 @@ against its own root key and builds the next entries from it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, cast
 
 import psycopg
 
 from agent_hub.crypto import enroll
-from agent_hub.crypto.encoding import b64u_decode, format_time
+from agent_hub.crypto.encoding import b64u_decode, format_time, is_b64u
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.log.platform import CERTIFIED, PlatformState
 
@@ -44,6 +45,30 @@ def _verified(request: object, state: PlatformState, invite_id: str, device_id: 
     except CryptoError:
         return None
     return cast(dict[str, object], request)
+
+
+def _certified_invite(entry: object) -> str | None:
+    """The invitation ID of an entry that claims to be a `device_certify`; the entry is not checked yet."""
+    body = entry.get("body") if isinstance(entry, dict) else None
+    if not isinstance(body, dict) or body.get("type") != "device_certify":
+        return None
+    invite_id = body.get("invite_id")
+    return invite_id if isinstance(invite_id, str) and is_b64u(invite_id) else None
+
+
+def verified_before(connection: psycopg.Connection[Any], entries: Sequence[object]) -> dict[str, object]:
+    """Per invitation the stored enrollment of the devices `entries` certify. The hub stored each of a platform device
+    only after both its signatures verified under the key of that invitation in the verified platform log
+    (`agent_hub.device.enroll.enroll_platform`), and an ID of an invitation is used once in the log: so a certification
+    that repeats one exactly needs no second check of them (`agent_hub.log.platform.apply_batch`). They are two of the
+    three signatures of each certification, the longest part of a batch of them (ADR-1191)."""
+    invites = sorted({found for found in map(_certified_invite, entries) if found is not None})
+    if not invites:
+        return {}
+    rows = connection.execute(
+        "SELECT invite_id, request FROM hub.device_enrollment WHERE invite_id = ANY(%b::text[])", (invites,)
+    )
+    return {str(invite_id): request for invite_id, request in rows}
 
 
 def pending(connection: psycopg.Connection[Any], state: PlatformState | None) -> list[dict[str, object]]:

@@ -53,7 +53,7 @@ def fresh_position() -> Iterator[None]:
     def reset() -> None:
         decide._after[0] = decide.FIRST
         decide._ASKED.clear()
-        decide._OUTDATED[0], decide._BATCH_AT[0] = False, 0.0
+        decide._EVERY[0], decide._OUTDATED[0], decide._BATCH_AT[0] = False, False, 0.0
         decide._BEGAN[0] = -decide.SPACING_SECONDS
         decide._LOOKED[0] = decide.NO_LOOK
 
@@ -146,6 +146,10 @@ class FakePool:
         """The answer of `decide._NEXT_BUILT`."""
         self.readable: list[tuple[Any, ...]] = []
         """The rows of `decide._READABLE`: the marked views whose facts can decide again."""
+        self.ended_views: list[tuple[UUID, int]] | None = []
+        """The ended pull requests `decide._ENDED_VIEWS` finds; None: the statement fails."""
+        self.paged = False
+        """Whether `decide._OPEN` answers the page its position and its limit ask for, not all of `opened`."""
         self.expiry_read: Callable[[], None] = lambda: None
         """Called while `decide._NEXT_BUILT` runs, for a statement that takes time."""
 
@@ -169,6 +173,9 @@ class FakePool:
                     decide._NEXT_BUILT: [(pool.next_built,)],
                     decide._EXCUSED: pool.checks,
                 }
+                keys = pool.ended_views if sql == decide._ENDED_VIEWS else pool.opened if pool.paged else None
+                if sql in (decide._OPEN, decide._ENDED_VIEWS) and keys is not None:
+                    lists[sql] = [key for key in keys if key > tuple(params[:2])][: params[2]]
                 if sql == decide._NEXT_BUILT:
                     pool.expiry_read()
                 if sql in lists:
@@ -297,12 +304,56 @@ def test_events_that_outdate_facts_begin_one_pass_with_a_space_to_the_last(monke
     assert decide._OUTDATED == [False], "without a loop of the job nothing is waited for"
 
 
-def test_the_names_of_recorded_reviews_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A process without the job's loop never takes them; red before: the set grew for the life of the process."""
+def overrun(monkeypatch: pytest.MonkeyPatch, pool: FakePool) -> list[int]:
+    """More names than `ASKED_MAX`, then one more; what is decided from here on, where 41 names 99 meanwhile."""
     monkeypatch.setattr(decide, "ASKED_MAX", 2)
-    for number in (1, 2, 1, 3):
+    monkeypatch.setattr(decide, "BATCH", 2)
+    decided: list[int] = []
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        if number == 41 and 99 not in decided:
+            decide.again(REPO_ID, 99)
+        return "wait"
+
+    monkeypatch.setattr(decide, "decide_switched", one)
+    pool.opened = [(REPO_ID, number) for number in range(41, 46)]
+    pool.ended_views = [(REPO_ID, number) for number in range(1, 4)]
+    pool.paged = True
+    for number in (41, 1, 41, 3):
         decide.again(REPO_ID, number)
-    assert decide._asked() == ([(REPO_ID, 2), (REPO_ID, 3)], False)
+    assert (decide._ASKED, decide._EVERY) == ({}, [True]), "a process without the job's loop keeps a bounded number"
+    decide.again(REPO_ID, 45)
+    return decided
+
+
+def test_more_names_than_are_kept_begin_a_pass_over_every_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-105, Review 2 of #5053. Red before: the oldest name was dropped without a word, so its decision waited
+    for the cycle, and that of an ended pull request for ever. The pass needs no batch and no timer, goes over the open
+    ones and the ended ones with a kept view in bounded pages, and an event meanwhile still goes first."""
+    pool = FakePool([], {})
+    decided = overrun(monkeypatch, pool)
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+    assert decided == [45, 41, 99, 42, 43, 44, 45, 1, 2, 3]
+    pages = [params[2] for sql, params in pool.asked if sql in (decide._OPEN, decide._ENDED_VIEWS)]
+    assert pages == [2] * 5
+    assert decide._after[0] == decide.FIRST, "the cycle keeps its own position"
+    decided.clear()
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+    assert decided == []
+
+
+def test_an_overrun_whose_pages_cannot_be_read_is_left_to_the_next_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = FakePool([], {})
+    decided = overrun(monkeypatch, pool)
+    ended, pool.ended_views = pool.ended_views, None
+    with pytest.raises(AttributeError):
+        decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+    assert decide._EVERY == [True]
+    decided.clear()
+    pool.ended_views = ended
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+    assert decided == [41, 99, 42, 43, 44, 45, 1, 2, 3]
 
 
 def test_a_new_review_record_begins_the_next_pass_with_its_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
