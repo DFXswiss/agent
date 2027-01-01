@@ -4410,6 +4410,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Nur die jeweils zuständigen zentralen Executor-Dienste dürfen autorisierte Schreibbefehle an GitHub senden, und sie nutzen dafür die Quellen und die zentralen Schreiboperationen der Plattform.
      Kein Client, keine Session und kein Gerät ruft die GitHub-API selbst auf.
      Der Merge-Executor sendet ausschliesslich den freigegebenen Merge-Befehl, gebunden an genau den geprüften Commit.
+     Sein einziger anderer Schreibbefehl ist der Basis-Merge ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) Abschnitt 4, #4680): Er mergt die Basis in genau den geprüften Commit eines fertigen Pull Requests, höchstens einmal je Commit und Basisstand, und bewegt keine Basis.
   8. **Erfolg nur über die Datenbank.**
      Der Merge-Executor liest nach dem Befehl nichts bei GitHub nach.
      Den Erfolg bestätigen allein die unabhängig synchronisierten Daten in der Agent-Datenbank.
@@ -4970,7 +4971,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wortlaut:** «messzeilen sind csv dateien, csv datein zählen nicht als änderung / auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
   - **Umsetzung:** [ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
-  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
+  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, dessen Stand je Umgebung `src/agent_hub/features.json` nennt (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
   Ein Head ohne jeden Check gilt nie als grün: Ready verweigert dann `no_checks`, der Hub setzt weder Ready noch merged er, und eine Person setzt Ready und merged wie bisher (#2549).
   Den Merge baut #2558 hinter demselben Schalter und nur mit `merge_executor`: der eine Merge-Executor merged solche Pull Requests nach der Regel und den Bedingungen der Kern-Repositories (`assess.assess`, mit `Conditions.self_merge` von #2550), nie in eine Release-Basis.
@@ -5284,6 +5285,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ab RA-05 entscheidet der Hub über Git-Transport, GitHub-Operationen der Aufgaben und deren Tokens, mit RA-06 folgen seine eigenen Ausführer, mit RA-07 die Lese-Routen, mit RA-09 die Deploy-Ziele, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
 - Regel / Stelle: [E-105](#e-105) Events in under one second
   - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval, among them `webhooks.relay` and `pulls.read` with a pass every second.
+    Since pull request #4657 the commit of a stored delivery wakes `webhooks.relay` by a database notification, and its pass every second is only the safety net (ADR-4518 section 2); `pulls.read` is unchanged.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.

@@ -727,6 +727,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/platform/fleet/:device/orgs`
   - Screen: every organization one device serves, with search (§7.6, ADR-796)
   - Right: platform:admin
+- Route: `/platform/alerts`
+  - Screen: every alert rule of the platform with its state, the most urgent first, with search, order and the filter by state (§7.6a, ADR-4754)
+  - Right: platform:admin
 - Route: `/security`
   - Screen: security page (§10.5)
   - Right: anon
@@ -5245,6 +5248,21 @@ The data behind these three pages, as the hub delivers it (where each value stan
 - Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
   visible); a value is greyed once the client clock is past the hub's `stale_at` of its sample (60 s after it), with its
   age counted every second in its own cell.
+
+### 7.6a Alert rules of the platform (`/platform/alerts`, `platform:admin`)
+
+[ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md): one list page (`FullListPage`, list `platform.alerts`) with every alert rule of the platform as the hub evaluated it last (`GET /v1/platform/alerts`, `08-monitoring.md` §6.5).
+The hub sends no alert, and the page says so behind its "(i)".
+
+- A row is a rule, or one thing of it that is not in order: its name, what it is about (the device by its name), its state in words with the ring of its tone, since when, and for "No data" the reason in words.
+- The order is the hub's: firing critical, firing warning, pending, no data, in order; the reader can also order by the newest change or by name, search, and filter by state (`?state=`).
+- The tones: firing critical is bad, firing warning and pending are a warning, "In order" is good, "No data" is neutral.
+- The time of the evaluation stands once above the list, because one pass evaluates all rules.
+- From the evaluation's `stale_at` on every state is shown as not known, in the neutral tone, with the last one it had; the page needs no answer of the hub for that.
+- The frame `platform_alerts` reports every evaluation: the page reads the list again when it names a change, and otherwise only moves the time of the evaluation.
+  It asks for nothing by an interval ([E-105](../KONZEPT.md#e-105)).
+- When the list cannot be read, the page shows no row and says why.
+- Without the right the page is the neutral "not available" page, asks for nothing and has no entry in the navigation.
 
 ### 7.7 Operations sources (`/platform/operations/sources`, `platform:admin`, ADR-4755)
 

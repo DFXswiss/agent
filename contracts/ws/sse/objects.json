@@ -648,9 +648,50 @@
           "$ref": "#/$defs/frame_org"
         },
         {
+          "$ref": "#/$defs/frame_platform_alerts"
+        },
+        {
           "$ref": "#/$defs/frame_platform_ops_sources"
         }
       ]
+    },
+    "data_platform_alerts": {
+      "type": "object",
+      "description": "the hub evaluated the platform's alert rules (ADR-4754): with `changed` reload GET /v1/platform/alerts, else the listed states hold until `stale_at`",
+      "properties": {
+        "evaluated_at": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "stale_at": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "evaluated_at",
+        "stale_at",
+        "changed"
+      ],
+      "additionalProperties": false
+    },
+    "frame_platform_alerts": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "platform_alerts"
+        },
+        "data": {
+          "$ref": "#/$defs/data_platform_alerts"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_platform_ops_sources": {
       "type": "object",

@@ -115,6 +115,7 @@
     "pulls.auto-merge.next.checks": "state",
     "pulls.auto-merge.next.draft": "state",
     "pulls.auto-merge.next.heavy_rows": "state",
+    "pulls.auto-merge.next.merge_method": "state",
     "pulls.auto-merge.next.not_mergeable": "state",
     "pulls.auto-merge.next.ready_unread": "state",
     "pulls.auto-merge.next.ready_writer_unavailable": "state",

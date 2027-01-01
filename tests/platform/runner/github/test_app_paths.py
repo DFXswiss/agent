@@ -245,12 +245,22 @@ def test_githubs_refusals_of_a_mint_are_told_apart() -> None:
     assert app.refusal(GitHubError("server_error")) is None
 
 
-def installation_answers(mints: list[tuple[int, str]], permissions: list[dict[str, str]]) -> Callable[..., Any]:
-    """Answers of a listed installation 41 (its permissions, in turn) and of the mints (status and message)."""
+GRANTED = {"contents": "write", "metadata": "read"}
+Located = tuple[int, dict[str, Any]]
+"""GitHub's answer to `GET /repos/{r}/installation`: the status and the body."""
+MISSING: Located = (404, {"message": "Not Found"})
+MOVED: Located = (301, {"message": "Moved Permanently", "url": "https://api.github.com/repositories/7/installation"})
+
+
+def installation_answers(mints: list[tuple[int, str]], located: Located) -> Callable[..., Any]:
+    """Answers of a listed installation 41, of the repository's installation (`located`) and of the mints (status and
+    message, in turn)."""
 
     def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/repos/{REPO}/installation":
+            return httpx.Response(located[0], json=located[1])
         if request.method == "GET":
-            return httpx.Response(200, json={"id": 41, "permissions": permissions.pop(0)})
+            return httpx.Response(200, json={"id": 41, "permissions": GRANTED})
         status, message = mints.pop(0)
         if status == 201:
             return httpx.Response(201, json={"token": "ghs_new", "expires_at": "2027-01-15T09:00:00Z"})
@@ -260,48 +270,85 @@ def installation_answers(mints: list[tuple[int, str]], permissions: list[dict[st
 
 
 @pytest.mark.parametrize(
-    ("mints", "outcome"),
+    ("mints", "located", "outcome"),
     [
         # the installation granted less since it was read: fresh permissions, and the second mint passes
-        ([(422, NOT_GRANTED), (201, "")], "ghs_new"),
-        # it no longer reaches the repository, twice: not installed
-        ([(422, NOT_ACCESSIBLE), (422, NOT_ACCESSIBLE)], "not_installed"),
-        # the installation is gone, then the repository is refused: not installed
-        ([(404, "Not Found"), (422, NOT_ACCESSIBLE)], "not_installed"),
+        ([(422, NOT_GRANTED), (201, "")], MISSING, ("ghs_new", 41)),
+        # GitHub names no installation of the App for the repository: not installed
+        ([(422, NOT_ACCESSIBLE)], MISSING, "not_installed"),
+        ([(404, "Not Found")], MISSING, "not_installed"),
+        ([(422, NOT_GRANTED), (422, NOT_ACCESSIBLE)], MISSING, "not_installed"),
+        # the record names an outdated installation: the one GitHub names mints the token
+        ([(404, "Not Found"), (201, "")], (200, {"id": 42, "permissions": GRANTED}), ("ghs_new", 42)),
+        # the refusal was outdated: the same installation mints it now
+        ([(422, NOT_ACCESSIBLE), (201, "")], (200, {"id": 41, "permissions": GRANTED}), ("ghs_new", 41)),
+        # GitHub names the installation and refuses it twice: a failure of the moment
+        (
+            [(422, NOT_ACCESSIBLE), (422, NOT_ACCESSIBLE)],
+            (200, {"id": 41, "permissions": GRANTED}),
+            ("invalid_response", True, None),
+        ),
+        # the repository was renamed: GitHub redirects its former name
+        ([(422, NOT_ACCESSIBLE)], MOVED, ("invalid_response", False, REPO)),
+        # the installation cannot be read: the failure is passed on
+        ([(422, NOT_ACCESSIBLE)], (502, {}), ("server_error", True, None)),
+        ([(422, NOT_ACCESSIBLE)], (403, {"message": "Forbidden"}), ("forbidden", False, None)),
         # the permissions are refused twice: GitHub's refusal is passed on
-        ([(422, NOT_GRANTED), (422, NOT_GRANTED)], "unprocessable"),
+        ([(422, NOT_GRANTED), (422, NOT_GRANTED)], MISSING, ("unprocessable", False, None)),
         # any other 422 is no refusal of the installation: passed on at once
-        ([(422, "Validation Failed")], "unprocessable"),
+        ([(422, "Validation Failed")], MISSING, ("unprocessable", False, None)),
     ],
 )
-def test_a_refused_mint_drops_the_kept_installation_and_tries_once_more(
-    mints: list[tuple[int, str]], outcome: str
+def test_a_refused_mint_is_not_installed_only_when_github_names_no_installation(
+    mints: list[tuple[int, str]], located: Located, outcome: Any
 ) -> None:
     found = app.app_of(app_body(installations=[{"id": 41, "account": "octo-org"}]))
     assert found is not None
-    asked = [dict(item) for item in [{"contents": "write", "metadata": "read"}, {"contents": "read"}]]
     queue = list(mints)
 
-    async def main() -> str:
+    async def main() -> Any:
         tokens = app.AppTokens()
-        async with mock_client(installation_answers(queue, asked)) as client:
+        async with mock_client(installation_answers(queue, located)) as client:
             try:
                 grant = await tokens.grant(client, found, app.Scope("github.commit", REPO), 1_800_000_000.0)
             except app.NotInstalled:
                 assert tokens.granted == {}  # dropped, so the next use reads the installation again
                 return "not_installed"
             except GitHubError as error:
-                return error.kind
-            return grant.token
+                return error.kind, error.retryable, error.moved
+            return grant.token, grant.installation_id
 
     assert asyncio.run(main()) == outcome
     assert queue == []
 
 
+def test_the_installation_github_names_replaces_an_outdated_one_of_the_record() -> None:
+    """The record's installation is gone (`404`): the one GitHub names for the repository is used and kept."""
+    found = app.app_of(app_body(installations=[{"id": 41, "account": "octo-org"}]))
+    assert found is not None
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        if request.url.path == "/app/installations/41":
+            return httpx.Response(404, json={"message": "Not Found"})
+        return httpx.Response(200, json={"id": 42, "permissions": GRANTED})
+
+    async def main() -> None:
+        tokens = app.AppTokens()
+        async with mock_client(answer) as client:
+            for _ in range(2):
+                assert await tokens.installation(client, found, REPO, 1_800_000_000.0) == (42, GRANTED)
+
+    asyncio.run(main())
+    assert asked == ["/app/installations/41", f"/repos/{REPO}/installation"]
+
+
 def test_a_listed_installation_that_is_gone_is_not_installed() -> None:
     found = app.app_of(app_body(installations=[{"id": 41, "account": "octo-org"}]))
     assert found is not None
-    answers = [(404, {"message": "Not Found"}), (502, {})]
+    # the installation of the record, then the repository's; at the second use the first of them fails
+    answers = [(404, {"message": "Not Found"}), (404, {"message": "Not Found"}), (502, {})]
 
     def answer(_request: httpx.Request) -> httpx.Response:
         status, data = answers.pop(0)
