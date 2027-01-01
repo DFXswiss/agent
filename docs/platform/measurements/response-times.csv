@@ -1789,6 +1789,8 @@ WORK coordinator.scope_due,0,0,,500,
 
 WORK coordinator.standstill,0,0,,500,
 
+WORK core_heads.routes_beside_holders,0,0,,500,
+
 WORK covered.release_kept,0,0,,500,
 
 WORK decisions.STORED_SQL,0,0,,500,
