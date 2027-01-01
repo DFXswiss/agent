@@ -1173,7 +1173,11 @@ def authorizes_write(
 
     A request authorizes exactly one owner (`_owner_of`): a request of `ORG_SUBSCRIPTION_KINDS` that names an
     organization writes only that organization's record, while its sender is still an active admin of it - never the
-    sender's own record, also for a device that holds both keys; any other request writes only its sender's own."""
+    sender's own record, also for a device that holds both keys; any other request writes only its sender's own.
+
+    A request an agent signed authorizes nothing once the agent is revoked (`active_senders`, ADR-4880), also when the
+    device fetched it before and its row is still open: a session's end or a recovery leaves the row to the job
+    `requests.expire`, and a request stored at the moment of the revocation is open as well."""
     row = load(connection, request_id)
     return (
         row is not None
@@ -1182,4 +1186,5 @@ def authorizes_write(
         and row.active(now)
         and kind in CREDENTIAL_KINDS.get(row.kind, frozenset())
         and (row.kind != TELEGRAM_LINK or hosted.newest_main_device(connection, owner_id) == device_id)
+        and row.sender in active_senders(connection, [row])
     )

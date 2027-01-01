@@ -400,6 +400,11 @@ async def _placed(flow: Flow, follow: FollowUp, session: str, access: str, opts:
     else:
         directory = f"{attachments.ROOT}/{WINDOW_FILES.format(request=follow.request.id)}"
         try:
+            await flow.confirm(to=follow)  # nothing is placed for an agent revoked meanwhile (ADR-4880)
+        except RequestClosed as closed:
+            _line(flow, f"files_refused code={closed.code}")
+            return {"step": "failed", "code": "forbidden"}
+        try:
             paths = await opts.place(flow.context, session, directory, refs)
         except (PromptRefused, GuestRefused):
             code = "upstream_error"  # a file that does not verify, or the guest's import refused it

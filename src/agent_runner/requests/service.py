@@ -328,6 +328,15 @@ class Flow:
         if final:
             self.finished = True
 
+    async def confirm(self, *, to: FollowUp | None = None) -> None:
+        """Ask the hub once more whether it still serves this request - and the follow-up `to` -, directly before the
+        handler does something on this device that lasts (ADR-4880): `RequestClosed` when it does not, for example
+        because the agent that signed the request was revoked since the device fetched it, or when the hub cannot be
+        reached. A handler whose effect is a write at the hub needs no question: the hub decides in that write
+        (`agent_hub.requests.store.authorizes_write`, `asked_write`)."""
+        for request_id in (self.id, *(() if to is None else (to.request.id,))):
+            await self.service.confirm(request_id)
+
     async def picture(self, body: Mapping[str, object], *, frame: int) -> None:
         """Send the picture of a check for humans of this root to the hub's relay (`RequestService.picture`)."""
         await self.service.picture(self.request, body, frame=frame)
@@ -843,6 +852,16 @@ class RequestService:
         the hub keeps only the newest one, never stores it, and drops it with the next response after its `verify` or
         with the request's end. Its number counts no response (`last_seq` stays); `RequestClosed` as for `respond`."""
         await self.send(request.id, self.seal(request, body, seq=frame, final=False), path="picture")
+
+    async def confirm(self, request_id: str) -> None:
+        """The hub still serves the request to this device (`Flow.confirm`), else `RequestClosed`; one question without
+        a repeat: without an answer nothing is done."""
+        try:
+            await self.sync.client.request("GET", f"/v1/device/requests/{request_id}")
+        except HubRefusal as refusal:
+            raise RequestClosed(refusal.code) from None
+        except HubTransportError:
+            raise RequestClosed("hub_unreachable") from None
 
     async def send(
         self,
