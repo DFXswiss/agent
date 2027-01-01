@@ -8,7 +8,7 @@ pull-request-records.md ("How a release is recorded"), 02-data-model.md section 
   `builds_on.task_id` is null for a caller who neither reads the workgroup of that review nor may start one.
 - `api/tasks-create.request.json`: optional `release_review {repo, number, type, head_sha, base_sha, from_sha, builds_on}`.
   The new task is that review.
-  Only a person with a live grant to merge the repository into `main` in the workgroup starts one.
+  Only a person with a live grant to merge the repository into `main` in the workgroup starts one; since [ADR-4749-hub-repairs.md](ADR-4749-hub-repairs.md) their agent with full access does so too.
   It takes no `modes` and no `todos`, and no named `handling` `orchestrator`; without `handling` one session handles it, whatever the organization preselects.
   Its refusals: `403 forbidden` `no_grant`; `409 conflict` `not_open`, `stale_head` (the head moved), `stale_base` (only `base_sha`, `from_sha` or `builds_on` moved), `exists`, `records_off`.
 - A pull request of a fork is no release, whatever its branch is called: the read is `404 not_found`, the start `409 conflict` (`not_open`).

@@ -106,7 +106,7 @@ from typing import Any, cast
 
 import httpx
 
-from agent_platform import subaddresses
+from agent_platform import refusals, subaddresses
 from agent_platform.account import Account
 from agent_platform.credentials import Guard, ReadFirst, Told, is_email, put_record, whom
 from agent_platform.errors import PlatformError
@@ -633,13 +633,13 @@ def connect(
 
 def preflight(account: Account, environ: Mapping[str, str]) -> None:
     """`service install` syncs once first: an account that is an organization's subscription installs nothing; any
-    other failure is left to the service, which tries again."""
+    other failure installs the service, which tries again, and is named: the login is not stored yet."""
     try:
         connect(account, environ, replace=False, only_changed=True)
     except PlatformError as error:
         if error.code == DUPLICATE:
             raise
-        return
+        refusals.refuse("first_sync", error)
 
 
 def _reported(result: Mapping[str, Any], reported: str | None) -> str | None:
@@ -671,6 +671,7 @@ def _sync_failed(error: PlatformError) -> bool:
     return True
 
 
+@refusals.apart()  # every round says its own failure on stderr
 def watch(
     open_account: Callable[[], Account],
     environ: Mapping[str, str],

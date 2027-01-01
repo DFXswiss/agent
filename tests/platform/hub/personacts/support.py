@@ -168,14 +168,14 @@ def worked_out(hub: Any) -> None:
 class Acts:
     """The scene's writer with a connected account of role `write` in `REPO`, which GitHub named for their record
     (`record`, the one the executor opens), its open pull request `NUMBER` with no condition, and a central executor
-    that carries out acts (`device`)."""
+    that carries out acts (`device`). `sealer`: the desk that holds the scene's credential keys already."""
 
-    def __init__(self, checkpoints: Checkpoints, *, role: str | None = "write") -> None:
+    def __init__(self, checkpoints: Checkpoints, *, role: str | None = "write", sealer: Sealer | None = None) -> None:
         self.checkpoints = checkpoints
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
         self.org = str(self.desk.org)
         self.writer = checkpoints.scene.writer
-        self.sealer = Sealer(checkpoints.scene.world, checkpoints.outbox.fleet, checkpoints.scene)
+        self.sealer = sealer or Sealer(checkpoints.scene.world, checkpoints.outbox.fleet, checkpoints.scene)
         self.device = central_executor(self.sealer)
         self.announce(["central.requests", KIND])
         self.task = kept_pull(checkpoints, NUMBER, name=KEPT)

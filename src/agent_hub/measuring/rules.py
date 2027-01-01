@@ -62,6 +62,9 @@ that a run always ends. The first holds for a VM that measures, the second for o
 the next night."""
 NO_DEVICE, TOO_LATE = "no_room", "too_late"
 """The reasons of a job that ended by `NO_ROOM`, and by a last limit."""
+NOT_PLACED = "not_placed"
+"""The reason while no device takes a VM that waits: of a run that stands still (`agent_hub.measuring.standstill`) and
+of a row whose renewal waits for its VM (`agent_hub.measuring.renewal`)."""
 
 
 def after_loss(losses: int, *, complete: bool) -> str:

@@ -380,6 +380,28 @@ describe('the page of the measuring runs', () => {
     }
   });
 
+  it.each([
+    [
+      'en',
+      'The run waits: for more than an hour no device could take its test VM. The hub goes on trying.',
+      'Tries: 1',
+    ],
+    [
+      'de',
+      'Der Lauf wartet: Seit mehr als einer Stunde konnte kein Gerät seine Test-VM aufnehmen. Der Hub versucht es weiter.',
+      'Versuche: 1',
+    ],
+  ] as const)('says in %s, on both pages, that no device takes the VM of a row', async (locale, said, tries) => {
+    const rows = [givenUpRow('hub/1', { tries: 1, reason: 'not_placed' })];
+    for (const page of ['', '/given/all']) {
+      await open(runPage([], { given_up: { total: 1, rows } }), {}, locale, page);
+      const row = await screen.findByTestId('measuring.given');
+      expect(row).toHaveTextContent(said);
+      expect(row).toHaveTextContent(tries);
+      cleanup();
+    }
+  });
+
   it('shows the first rows that need a person, with the reason, and leads to every one', async () => {
     const rows = [
       givenUpRow('repository/contracts'),
