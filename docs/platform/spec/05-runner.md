@@ -661,6 +661,9 @@ Steps (each idempotent):
   The others follow behind the last item in the transaction that stores the hub's acknowledgement of the first (`runtime_rest origin_seq=… items=…`); no other item is renumbered.
   A conflict at a divided item, also in a later process, means that a push still under way stored the combined item behind that position.
   The item then gets its combined body back (`runtime_undivided origin_seq=…`) and is answered `replayed`, and nothing follows, so its runtime is charged once.
+  A push ends at a divided item, and nothing behind it goes before its answer, because the hub deletes the receipts below its position after an hour and then compares no body.
+  After `replayed` for the first measurement the runner reads the hub's position (unconfirmed → `replayed_unconfirmed`, retried).
+  At the item, the others follow; beyond it, the hub has the combined item, which the row gets back, and nothing follows.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in

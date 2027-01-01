@@ -27,9 +27,14 @@ From now on such a hub refuses the whole push, and no receipt of the item exists
   - A combined item at or below the position was stored by the hub that took it: it goes again without `needs` and is answered `replayed`.
   - A combined item above it is divided (`agent_runner.sync.outbox.divide`): its first measurement goes under its number, and the others follow as new items once the hub acknowledged the first, so no other item changes its number.
   - When the hub holds another body under that number (`409 origin_seq_conflict`), a push still under way stored the combined item after all: the item gets its combined body back, is answered `replayed`, and nothing follows.
+  - A push ends at a divided item, and nothing behind it goes before its answer.
+    The hub deletes a receipt after an hour, except the one at its position, so `replayed` for the first measurement counts only together with the position.
+    At the item, the hub has the first measurement and the others follow; beyond it, the hub has the combined item and nothing follows.
 
 ## Compatibility
 
 - An older runner with this hub: it sends no `needs`, and its items are taken as before.
+- A runner that goes back to a version from before `needs` while an item is divided: it sends the first measurement and knows nothing of the others, so those stay uncharged.
+  An item is divided only from the refusal of an older hub to the acknowledgement of its first measurement; nothing is charged twice.
 - This runner with a hub that takes `ticks` but not `needs`, a state between two changes that was never released: it refuses the push and has no receipt, so the runner sends the measurements alone.
 - Hub and runner may be updated in any order.

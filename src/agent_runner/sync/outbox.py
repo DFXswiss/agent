@@ -56,8 +56,9 @@ An item with a number keeps its body, with one exception: a combined item that a
 cannot read, and says it does not have, is divided (`divide`). Its first part takes the number, and the row keeps the
 combined body in `sealed`, which no other item but an event uses. So the row itself says what the number held before,
 across a restart and a renumbering. Once the hub acknowledged the first part, the others follow (`follow`); when the
-hub holds another body under the number, a push that was under way while the two hubs changed places stored the
-combined item after all, and the row gets it back (`undivide`): none of the other parts was ever written then.
+hub has another body under the number, a push that was under way while the two hubs changed places stored the
+combined item after all, and the row gets it back (`undivide`): none of the other parts was ever written then. How the
+push loop tells the two apart: `agent_runner.sync.push`.
 """
 
 from __future__ import annotations

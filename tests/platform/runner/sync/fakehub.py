@@ -92,6 +92,8 @@ class FakeHub:
     # False: a hub from before `needs` and `ticks`, which refuses a push with an unknown field as a whole and a body
     # with one as a single item, as its strict models do
     takes_ticks: bool = True
+    # the items whose receipt is deleted (`prune`): a resend is answered `replayed` whatever its body
+    pruned: set[int] = field(default_factory=set)
     # observation and fault injection
     requests: list[Received] = field(default_factory=list)
     violations: list[str] = field(default_factory=list)
@@ -271,7 +273,7 @@ class FakeHub:
             self.check(f"outbox/{item['item_kind']}.json", item["body"])
             seq, raw = item["origin_seq"], canonical(item)
             if seq in self.stored:
-                if self.stored[seq] != raw:
+                if self.stored[seq] != raw and seq not in self.pruned:
                     return 409, {"error": "origin_seq_conflict"}
                 results.append({"origin_seq": seq, "status": "replayed"})
                 continue
@@ -301,6 +303,10 @@ class FakeHub:
         answer = {"acked_through": last, "results": results}
         self.check("api/device-outbox.response.json", answer)
         return 200, answer
+
+    def prune(self) -> None:
+        """More than an hour passed: the receipts below the position are deleted, the one at the position stays."""
+        self.pruned = {seq for seq in self.stored if seq < self.last}
 
     def items(self) -> list[dict[str, Any]]:
         return [json.loads(self.stored[seq]) for seq in sorted(self.stored)]
