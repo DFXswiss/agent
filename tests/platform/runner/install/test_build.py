@@ -544,6 +544,81 @@ def test_a_notarised_release_with_the_longest_expiry(tmp_path: Path, keys: Keys)
     assert (feed["notarized"], feed["expires"]) == (True, "2027-03-24T12:00:00Z")
 
 
+def test_the_feed_of_the_stapled_package_is_signed_without_building_again(tmp_path: Path, keys: Keys) -> None:
+    bench = make_bench(tmp_path, keys)
+    build.build(bench.options, bench.tools)
+    out = bench.options.out
+    package = out / f"DFX-Agent-Runner-{VERSION}.pkg"
+    manifest = (out / "release.json").read_bytes()
+    with package.open("ab") as handle:
+        handle.write(b"stapled ticket")  # what `xcrun stapler staple` does to the bytes
+    before = len(bench.run.calls)
+    again = replace(bench.options, feed_only=True, notarized=True)
+    result = build.build(again, bench.tools)
+    assert bench.run.calls[before:] == [
+        ["git", "-C", str(bench.checkout), "rev-parse", "v1^{commit}"],
+        ["git", "-C", str(bench.checkout), "show", "-s", "--format=%H %ct", "v1"],
+    ]
+    assert result == build.Result(VERSION, package, release.sha256_file(package), hashlib.sha256(manifest).hexdigest())
+    data = (out / "latest.json").read_bytes()
+    feed = release.feed_from(
+        release.verify(data, (out / "latest.json.sig").read_text(encoding="ascii"), [release.public_key(keys.private)])
+    )
+    assert (feed.package_sha256, feed.notarized) == (release.sha256_file(package), True)
+    assert (out / "release.json").read_bytes() == manifest
+    assert sorted(item.name for item in out.iterdir()) == [
+        package.name,
+        "latest.json",
+        "latest.json.sig",
+        "release.json",
+    ]
+
+
+def test_a_feed_only_run_from_an_exported_tree_needs_no_git(tmp_path: Path, keys: Keys) -> None:
+    bench = make_bench(tmp_path, keys)
+    build.build(bench.options, bench.tools)
+    before = len(bench.run.calls)
+    again = replace(bench.options, feed_only=True, source=tmp_path / "nowhere", commit=COMMIT, commit_time=SECONDS)
+    assert build.build(again, bench.tools).version == VERSION
+    assert bench.run.calls[before:] == []
+
+
+@pytest.mark.parametrize(
+    ("spoil", "name"),
+    [
+        (lambda out: (out / "release.json").unlink(), "feed_only_manifest"),
+        (lambda out: (out / "release.json").write_bytes(b"[1]"), "feed_only_manifest"),
+        (lambda out: (out / "release.json").write_bytes(b"\xff"), "feed_only_manifest"),
+        (lambda out: (out / f"DFX-Agent-Runner-{VERSION}.pkg").unlink(), "feed_only_package"),
+    ],
+)
+def test_a_feed_only_run_without_the_builds_outputs_is_refused(
+    tmp_path: Path, keys: Keys, spoil: Any, name: str
+) -> None:
+    bench = make_bench(tmp_path, keys)
+    build.build(bench.options, bench.tools)
+    out = bench.options.out
+    feed = (out / "latest.json").read_bytes()
+    spoil(out)
+    with refused("build_failed", name):
+        build.build(replace(bench.options, feed_only=True), bench.tools)
+    assert (out / "latest.json").read_bytes() == feed
+
+
+@pytest.mark.parametrize(
+    "change", [{"hub": "https://other.example"}, {"commit_time": SECONDS + 60}, {"commit": "f" * 40}]
+)
+def test_a_feed_only_run_refuses_the_release_of_another_commit_or_hub(
+    tmp_path: Path, keys: Keys, change: dict[str, Any]
+) -> None:
+    bench = make_bench(tmp_path, keys)
+    build.build(bench.options, bench.tools)
+    fields: dict[str, Any] = {"commit": COMMIT, "commit_time": SECONDS, **change}
+    again = replace(bench.options, feed_only=True, source=tmp_path / "nowhere", **fields)
+    with refused("build_failed", "feed_only_manifest"):
+        build.build(again, bench.tools)
+
+
 @pytest.mark.parametrize("days", [0, 121])
 def test_an_expiry_outside_the_limits_is_refused(tmp_path: Path, keys: Keys, days: int) -> None:
     bench = make_bench(tmp_path, keys, expires_days=days)
@@ -990,6 +1065,7 @@ def test_parse_every_option(tmp_path: Path, keys: Keys) -> None:
         INSTALLER_IDENTITY,
         "--notarized",
         "--trust-build-key",
+        "--feed-only",
         "--expires-days",
         "30",
     ]
@@ -1008,6 +1084,7 @@ def test_parse_every_option(tmp_path: Path, keys: Keys) -> None:
         source=tmp_path / "src",
         commit_time=SECONDS,
         trust_build_key=True,
+        feed_only=True,
     )
 
 
@@ -1020,7 +1097,12 @@ def test_parse_the_defaults(tmp_path: Path, keys: Keys) -> None:
         None,
         None,
     )
-    assert (options.notarized, options.trust_build_key, options.expires_days) == (False, False, 90)
+    assert (options.notarized, options.trust_build_key, options.expires_days, options.feed_only) == (
+        False,
+        False,
+        90,
+        False,
+    )
 
 
 @pytest.mark.parametrize(

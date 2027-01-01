@@ -249,13 +249,18 @@ async def deliver(
     again: bool = False,
     retry: bool = False,
     registered: Callable[[AsyncConnection[Any], str], Awaitable[None]] | None = None,
-    sending: Callable[[AsyncConnection[Any]], Awaitable[None]] | None = None,
+    sending: Callable[[AsyncConnection[Any], str], Awaitable[str | None]] | None = None,
+    answered: Callable[[AsyncConnection[Any], str | None], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
     prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`). `sending` runs in a
     transaction of its own right before the registration goes to the guest, and never when none goes: the caller keeps
-    what the prompt holds, so a restart after the hand-over still knows it (`notices.delivery.taken`, #4699).
+    what the prompt holds, so a restart after the hand-over still knows it (`notices.delivery.taken`, #4699). It gets
+    the ID of the VM and answers the identity of this attempt the registration names, None for none. `answered`
+    runs in a further one once the guest answered definitively (`_refused`): with None for `2xx`, else with the code of
+    the refusal, which tells the caller whether the guest holds this text or an earlier one; never while the answer is
+    unknown.
 
     With `still` (the hub's continuation of an early stop, `notices.delivery.IDLE_ONLY`) the prompt belongs to one turn
     end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
@@ -287,7 +292,10 @@ async def deliver(
             return False  # a newer turn, a waiting instruction or a pause came after the turn end it answers
         async with env.transaction() as conn:
             acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
-            await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=cause)
+            holds = sending is not None  # a new row begins with an empty list of jobs (`notices.delivery._keeping`)
+            await acting.continuation(
+                conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=cause, holds_jobs=holds
+            )
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
@@ -296,9 +304,10 @@ async def deliver(
         goes, turn = await _with_turn(env, row, turn, bind, again=again, retry=retry)
         if not goes:
             return False
+        named = None if turn is None else attempt
         if sending is not None:
             async with env.transaction() as conn:
-                await sending(conn)
+                named = await sending(conn, row.id)
         try:
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -311,15 +320,27 @@ async def deliver(
                     line=line,
                     turn=turn,
                     again=again,
-                    attempt=None if turn is None else attempt,
+                    attempt=named,
                 )
         except (GuestError, RunnerError) as failed:
+            if _refused(failed):
+                await _tell(env, answered, getattr(failed, "error", failed.code))
             # unknown unless refused: the guest may hold the registration, its acceptance decides (`notices.delivery`)
             return not (bind is None or turn is None or _refused(failed))
+        await _tell(env, answered, None)
         if registered is not None and turn is not None:
             async with env.transaction() as conn:
                 await registered(conn, row.id)
     return True
+
+
+async def _tell(
+    env: Any, answered: Callable[[AsyncConnection[Any], str | None], Awaitable[None]] | None, refusal: str | None
+) -> None:
+    """Tell the caller of `deliver` the guest's definitive answer, in a transaction of its own."""
+    if answered is not None:
+        async with env.transaction() as conn:
+            await answered(conn, refusal)
 
 
 async def _with_turn(

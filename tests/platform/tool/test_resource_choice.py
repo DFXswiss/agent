@@ -461,11 +461,28 @@ def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: Hu
     assert show(record("working", "working"))["agent_state"] == "working"
     asked = show(record("needs_decision", "question"))
     assert (asked["agent_state"], asked["next_action"]) == ("question", "answer")
-    assert show(record("blocked", "session_failed"))["agent_state"] == "failed"
+    failed = show(record("blocked", "session_failed"))
+    assert (failed["agent_state"], "pulls_unfinished" in failed) == ("failed", False)
+    both = show({**record("blocked", "session_failed"), "pulls_unfinished": True})  # ADR-1517 section 10
+    assert (both["agent_reason"], both["pulls_unfinished"]) == ("session_failed", True)
     assert show(record("done", "idle"))["agent_state"] == "result"
     lacking = show(record("done", "pull_checks_red"))
     assert (lacking["agent_state"], lacking["agent_reason"]) == ("pull", "pull_checks_red")
     assert show(record("done", "unstarted"))["next_action"] is None
+    # why it stands still and what the hub does next (ADR-4783), as sent, also for a reason the tool does not know
+    stored = {
+        "since": "2026-11-21T12:00:00.000Z",
+        "wait_until": "2026-11-21T14:00:00.000Z",
+        "hub_next": "continues",
+        "stands_since": "2026-11-21T09:00:00.000Z",
+    }
+    stands = show(record("blocked", "a_later_reason") | stored)
+    assert (stands["agent_reason"], stands["agent_since"]) == ("a_later_reason", stored["since"])
+    assert (stands["wait_until"], stands["hub_next"]) == (stored["wait_until"], "continues")
+    assert stands["stands_since"] == stored["stands_since"]
+    older = show(record("done", "idle"))
+    assert (older["agent_since"], older["wait_until"], older["hub_next"]) == (None, None, None)
+    assert older["stands_since"] is None
     # no usable record: another task's, one of an older hub without the field, none at all
     assert show(record("working", "working", uuid7()))["agent_state"] is None
     assert show({"task_id": task, "category": "working", "reason": "working"})["agent_state"] is None

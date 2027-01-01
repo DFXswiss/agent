@@ -32,6 +32,7 @@ from agent_hub.agents import scope
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.crypto.recovery import sign_proof
+from agent_hub.device.runner_version import DECISIONS_VERSION
 from tests.platform.hub.agents import route_parity_cases as cases
 from tests.platform.hub.agents import route_parity_kept as kept_cases
 from tests.platform.hub.agents import route_parity_table as table
@@ -101,7 +102,11 @@ def _requests() -> Mapping[str, tuple[str, Any]]:
 
 
 def _known(stage: Stage) -> Json:
-    """The IDs of the scene by the names the paths and bodies use for them."""
+    """The IDs of the scene by the names the paths and bodies use for them. The scene's device runs a program that takes
+    the decisions of an admin, which the hub refuses for an older one (`409 decision_ignored`)."""
+    stage.desk.fleet.execute(
+        "UPDATE hub.device SET runner_version = %s WHERE id = %s", DECISIONS_VERSION, stage.scene.device.id
+    )
     task, session = stage.scene.start_session()
     ids = {
         "org": stage.scene.org,
@@ -151,7 +156,8 @@ def _steps() -> dict[str, str]:
 def _sent(
     stage: Stage, client: SignedClient, known: Json, after: Callable[[str], None] = lambda _route: None
 ) -> Answers:
-    """`{route: (status, plain answer)}` of one request per route by `client`; `after(route)` follows each. The clock
+    """`{route: (status, plain answer)}` of one request per route by `client`, and of the claim once more with the name
+    of an orchestrator (`route_parity_table.NAMED_CLAIM`); `after(route)` follows the requests of each route. The clock
     moves on between two requests, so the limit of requests per minute is met by no side."""
     requests = _requests()
     made: dict[str, str] = {}
@@ -163,18 +169,22 @@ def _sent(
             return str(stage.scene.org)
         return str(known.get(name) or FIXED.get(name) or made.setdefault(name, uuid7()))
 
-    for route in _routes():
+    def send(route: str, **options: Any) -> tuple[int, Any]:
         method, path = route.split(" ", 1)
         kind, request = requests.get(PARAM.sub("{}", route), ("body", {}))
-        options: Json = {"extensions": NO_CONTRACT}
         if kind == "query":
             options["params"] = _placed(request, known)
         if method != "DELETE":
             options["json"] = _placed(request, known) if kind == "body" else {}
-        response = client.request(method, PARAM.sub(value, path), **options)
+        response = client.request(method, PARAM.sub(value, path), extensions=NO_CONTRACT, **options)
         body = response.json() if response.content else None
-        answers[route] = (response.status_code, plain(body, {**stage.names, **{i: f"<{n}>" for n, i in made.items()}}))
         stage.hub.clock.advance(1)
+        return response.status_code, plain(body, {**stage.names, **{i: f"<{n}>" for n, i in made.items()}})
+
+    for route in _routes():
+        answers[route] = send(route)
+        if route == table.CLAIM:
+            answers[table.NAMED_CLAIM] = send(route, headers={"Agent-Lead": "parity-lead"})
         after(route)
     return answers
 
@@ -209,6 +219,14 @@ def _code(answer: tuple[int, Any]) -> tuple[int, Any]:
     return answer[0], answer[1].get("error") if isinstance(answer[1], dict) else None
 
 
+def _wanted(route: str, by: Role, agent: Agent) -> tuple[int, Any]:
+    """The answer the agent has to get: the person's, or that of the agent the person connected where no browser acts
+    (`route_parity_table.LAPTOP`, `CLAIM`)."""
+    if route == table.CLAIM and agent == "hosted":
+        return _generic(by, "local")[table.NAMED_CLAIM]
+    return _generic(by, "local" if route in table.LAPTOP else "person")[route]
+
+
 @pytest.mark.parametrize("agent", table.AGENTS)
 @pytest.mark.parametrize("by", table.ROLES)
 def test_the_agent_gets_the_answer_of_its_person_on_every_writing_route(by: Role, agent: Agent) -> None:
@@ -217,7 +235,7 @@ def test_the_agent_gets_the_answer_of_its_person_on_every_writing_route(by: Role
     own = _generic(by, agent)
     different = {}
     for route in _routes():
-        person = _generic(by, "local" if route in table.LAPTOP else "person")[route]
+        person = _wanted(route, by, agent)
         same = _code(person) == _code(own[route]) if route in table.OWN_SIGN_IN else person == own[route]
         if not same:
             different[route] = {"person": person, "agent": own[route]}

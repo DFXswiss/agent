@@ -591,6 +591,33 @@ def test_the_results_of_an_urgent_renewal_are_entered_before_test_runs(scene: Mo
     assert start(scene, device, job)["kind"] == rules.ENTER
 
 
+@pytest.mark.parametrize(("finished", "count"), [((), 1), (("soon",), 0)], ids=["still to measure", "measured"])
+def test_a_repeated_vm_is_urgent_only_for_a_row_it_still_has_to_measure(
+    scene: Moves, finished: tuple[str, ...], count: int
+) -> None:
+    """Its other row only came along, and another run has used the guaranteed share, which is one VM here."""
+    device = one_host(scene)
+    in_all(scene, 2)
+    run_of(scene, *vms(1, 2))
+    assert placed(scene) == 1
+    [other] = listed(scene, device)
+    started(scene, "run", expires_at=scene.now() + ALL_THE_TIME)
+    renews(scene, {"soon": 3, "came along": settings.RENEW_HOURS + 2}, name=SECOND)
+    rows = "UPDATE hub.measuring_row SET job_id = (SELECT job_id FROM hub.measuring_row WHERE entry = 'soon')"
+    scene.desk.execute(f"{rows} WHERE entry = 'came along'")
+    scene.desk.execute(
+        "UPDATE hub.measuring_job SET state = 'done', ended_at = %s WHERE state = 'waiting' AND id NOT IN"
+        " (SELECT job_id FROM hub.measuring_row)",
+        scene.now(),
+    )
+    assert placed(scene) == 1
+    [job] = [one for one in listed(scene, device) if one["job_id"] != other["job_id"]]
+    assert start(scene, device, job) is not None
+    lines = [line(("test-results", entry)) for entry in finished]
+    assert end(scene, device, job, outcome="lost", rows=lines)
+    assert (placed(scene), after(scene, place.FREED)) == (count, 0)
+
+
 def test_the_waits_of_checks_and_of_test_runs_are_told_apart(scene: Moves) -> None:
     started(scene, "run")
     running(scene)

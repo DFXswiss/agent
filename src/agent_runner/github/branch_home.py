@@ -5,9 +5,7 @@ The platform starts no light checks for a pull request from a fork, so its heavy
 merges it. The way through a fork (`fork.route`) is therefore the last one. **The hub decides** which account writes and
 whether a branch stays in a fork (`GET /v1/device/core-writer/{owner}/{name}`, `agent_hub.pulls.device_writer`); this
 module asks and carries the answer out (E-76). GitHub's answer that the acting account may only read the repository is
-the one the pre-check has already. Where the hub keeps no answer of GitHub about the installation of the App it names
-(`installed` false), the device looks with that App whether it may write the repository (`identity.writes`), the look
-every write with an App needs; if not, it asks again and names the record as `passed`.
+the one the pre-check has already; nothing else is read at GitHub for it (E-93).
 
 - `writes_here` before `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` look for
   a fork;
@@ -15,20 +13,21 @@ every write with an App needs; if not, it asks again and names the record as `pa
   of a pull request and to accounts that write the repository.
 
 With the request go the device's facts: whether the task's own operations wrote the branch last, or made the commit to
-push, in a fork or in the repository (`_place`; the signed results of another device count where the session moved),
-whether the acting identity was chosen (`identity.Resolved.chosen`), the login of the acting account, and the record the
-task opened a pull request with here (`records.pull_opener`), which counts until the hub keeps that pull request.
-
-The answer `unknown` is a new pull request whose head neither side knows: a person pushed it, to the repository or to
-the acting account's fork alone. So is, outside the core repositories, a commit or push of a branch with an open pull
-request of the acting account. The branch is found as always (`fork.pull_route`), only in the repository first
-(`gitdata.tip`), because a fork holds copies of its branches. Found there, the hub is asked again with that fact and the
-operation goes on in the repository; else the acting account's own way finds the fork.
+push, in a fork or in the repository, and the event of that write (`_place`; the newest counts on whichever device of a
+moved session it ran, and one that cannot be read refuses the operation visibly where the hub names an account,
+`UNPLACED`), whether the acting identity was chosen (`identity.Resolved.chosen`), the login of the acting
+account, and the record the task opened a pull request with here (`records.pull_opener`), which counts until the hub
+keeps that pull request.
 
 An answer with a writer raises `identity.WriterNeeded` with exactly that record: the pre-check runs once more with it,
-or is `repo_read_only` and names it where the acting account was chosen. Without a writer the acting account goes on as
-before. A hub of before this route answers `404`, which is no writer. A hub that cannot answer now is `upstream_error`:
-the operation fails visibly and is never sent to a fork for it.
+or is `repo_read_only` and names it where the acting account was chosen. With the reasons of `GOES_ON` the hub decided
+that the acting account goes on as before.
+
+Everything else is no decision, and without one nothing is written and nothing goes to a fork: the operation fails
+visibly (`upstream_error`) and says what is missing and what helps. So it is with a hub that does not know where the
+branch is (`unknown`) or which App reaches the repository (`unread`, and an account named without `installed` true,
+`_writer`), one that does not know the session (`session`), one of before this route (`404`) and one that cannot answer
+now.
 """
 
 from __future__ import annotations
@@ -39,7 +38,7 @@ from typing import Any, cast
 from urllib.parse import quote, urlencode
 
 from agent_runner.credentials import cache
-from agent_runner.github import fork, gitdata, identity
+from agent_runner.github import fork, identity
 from agent_runner.github.client import GitHubClient
 from agent_runner.operations import records, results
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -54,11 +53,10 @@ UPDATE_TYPE = "github.update_pull_request"
 ISSUE_TYPE = "github.update_issue"
 CHANGE_TYPES = frozenset({UPDATE_TYPE, ISSUE_TYPE})
 """The types that change a pull request that exists (`changes_here`)."""
-UNKNOWN = "unknown"
-FORK, HERE = "fork", "here"
-"""The facts where the task's own operations wrote a branch (`_place`)."""
-REASONS = frozenset({"session", "fork", "chosen", "author", "no_writer", UNKNOWN})
-"""The reasons of an answer without a writer (`contracts/api/device-core-writer.response.json`)."""
+FORK, HERE, WROTE = "fork", "here", "wrote"
+"""The facts where the task's own operations wrote a branch, and by which event (`_place`)."""
+GOES_ON = frozenset({"fork", "chosen", "author", "no_writer"})
+"""The reasons of an answer without a writer with which the acting account goes on (`device_writer.REASONS`)."""
 RECORD_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 BOT_RE = re.compile(r"[A-Za-z0-9-]{1,100}\[bot\]")
 LOGIN_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -66,6 +64,30 @@ LOGIN_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
 UNREACHABLE = "The platform could not reach the hub for the account that writes the repository; try again."
 REFUSED = "The hub refused to name the account that writes the repository ({code}); nothing was written."
 BROKEN = "The hub named the account that writes the repository with something that is not its contract."
+NO_ROUTE_TEXT = (
+    "This hub does not name the account that writes the repository yet, because it is older than this runner; nothing"
+    " was written. Try again once the hub is updated."
+)
+NO_SESSION = "The hub does not know this session on this device; nothing was written. Try again."
+UNKNOWN = (
+    "The platform does not know whether this branch is in the repository or in a fork; nothing was written. Push the"
+    " branch with this task, or name the account to go on with in the parameter github_identity: an App that writes the"
+    " repository for a branch there, the account of the fork for a branch in its fork."
+)
+UNREAD = (
+    "The platform does not know which GitHub App of the workgroup reaches the repository; nothing was written. Name the"
+    " account to go on with in the parameter github_identity: an App that writes the repository, or the account whose"
+    " fork is meant."
+)
+UNDECIDED = {"session": NO_SESSION, "unknown": UNKNOWN, "unread": UNREAD}
+"""The reasons with which the hub decided nothing, each with the text of the refusal."""
+UNPLACED = (
+    "The platform could not read where the task wrote this branch on another device, the repository or a fork; nothing"
+    " was written. Try again, or name the account that writes the repository with the parameter github_identity"
+    " ({identity}) when the branch belongs there."
+)
+"""`writes_here`: an account writes the repository, and a result of another device that names the branch's place is
+missing. Without such an account the place changes nothing, so nothing is refused."""
 
 
 async def writes_here(
@@ -82,17 +104,20 @@ async def writes_here(
     push moves it to."""
     if fork.app_writes_itself(client) or fork.may_push(answer):
         return
-    facts = {"act": "pull" if request.operation.type == PULL_TYPE else "branch"}
+    facts, unread = {"act": "pull" if request.operation.type == PULL_TYPE else "branch"}, False
     if branch is not None:
         facts["branch"] = branch
-        place = await _place(request, repo, branch, commit)
-        if place is not None:
-            facts[place] = "1"
+        try:
+            place = await _place(request, repo, branch, commit)
+        except results.Unread:
+            unread = True
+        else:
+            facts.update(place)
         if client.login is not None and LOGIN_RE.fullmatch(client.login):
             facts["login"] = client.login
-    writer, reason = await _named(request, repo, facts)
-    if reason == UNKNOWN and await gitdata.tip(client, repo, str(branch)) is not None:
-        writer, _reason = await _named(request, repo, {**facts, HERE: "1"})
+    writer = await _named(request, repo, facts)
+    if writer is not None and unread:
+        raise CheckFailed("upstream_error", message=UNPLACED.format(identity=writer.identity))
     if writer is not None:
         raise identity.WriterNeeded(fork.read_only(client, repo, "branch_here", rights=fork.rights(answer)), writer)
 
@@ -108,7 +133,7 @@ async def changes_here(request: PrecheckRequest, client: GitHubClient, repo: str
         opened = await records.pull_opener(conn, request.session.task_id, repo, int(number))
     if opened is not None:
         facts["opened"] = opened
-    writer, _reason = await _named(request, repo, facts)
+    writer = await _named(request, repo, facts)
     if writer is not None:
         values = {"rights": fork.rights(answer), "author": writer.login, "number": number}
         raise identity.WriterNeeded(fork.read_only(client, repo, "author_here", **values), writer)
@@ -124,44 +149,31 @@ def _changes(request: PrecheckRequest, answer: dict[str, Any]) -> bool:
     return "title" in params or "body" in params or params.get("draft") is True
 
 
-async def _place(request: PrecheckRequest, repo: str, branch: str, commit: str | None) -> str | None:
+async def _place(request: PrecheckRequest, repo: str, branch: str, commit: str | None) -> dict[str, str]:
     """Where the task's operations made the commit to push (`results.commit_result`), or, without such a commit, wrote
-    the branch last (`results.branch_fork`), on whichever device they ran: `FORK`, `HERE` for the repository, None for a
-    branch they did not write."""
+    the branch last (`results.branch_fork`), on whichever device they ran, as the facts of the request: `FORK`, or
+    `HERE` for the repository, and for a write of the branch `WROTE`, the event whose time the hub compares with a
+    deletion; empty for a branch they did not write. `results.Unread` when the operations of another device could not be
+    read."""
     context, task = request.context, request.session.task_id
     kept: dict[str, Any] = {
         "wg_id": request.session.wg_id,
         "storage_key": cast(SyncRuntime, runtime(context)).storage_key,
     }
     if commit is not None:
-        made = await results.commit_result(context, context.pool, task, commit, **kept)
+        made = await results.commit_result(context, context.pool, task, commit, whole=True, **kept)
         if made is not None:
-            return HERE if made.get("fork") is None else FORK
-    forked = await results.branch_fork(context, context.pool, task, repo, branch, **kept)
-    return None if forked is None else FORK if forked else HERE
+            return {HERE if made.get("fork") is None else FORK: "1"}
+    found = await results.branch_fork(context, context.pool, task, repo, branch, **kept)
+    return {} if found is None else {FORK if found[0] else HERE: "1", WROTE: found[1]}
 
 
-async def _named(
-    request: PrecheckRequest, repo: str, facts: Mapping[str, str]
-) -> tuple[identity.Writer | None, str | None]:
-    """The account the hub names for `facts` (module docstring), or None with the reason of an answer without one; no
-    reason comes from a hub of before the route. A named App that may not write the repository is passed over."""
+async def _named(request: PrecheckRequest, repo: str, facts: Mapping[str, str]) -> identity.Writer | None:
+    """The account the hub names for `facts`, None where it decided that the acting account goes on; without a decision
+    of the hub the operation is refused (module docstring)."""
     query = {"session": str(request.session.id), **facts}
     if identity.current().chosen:
         query["chosen"] = "1"
-    while True:
-        writer, reason = await _asked(request, repo, query)
-        if writer is None or writer.installed or await identity.writes(request, writer, repo):
-            return writer, reason
-        if writer.identity <= query.get("passed", ""):  # the hub names them in the order of their IDs
-            raise CheckFailed("upstream_error", message=BROKEN)
-        query["passed"] = writer.identity
-
-
-async def _asked(
-    request: PrecheckRequest, repo: str, query: Mapping[str, str]
-) -> tuple[identity.Writer | None, str | None]:
-    """One answer of the hub (`_named`)."""
     owner, _, name = repo.partition("/")
     target = TARGET.format(owner=quote(owner), name=quote(name), query=urlencode(query))
     try:
@@ -170,16 +182,27 @@ async def _asked(
         raise CheckFailed("upstream_error", message=UNREACHABLE) from None
     except HubRefusal as refused:
         if refused.status == NO_ROUTE:
-            return None, None  # a hub of before this route decides nothing here: the acting account, as before
+            raise CheckFailed("upstream_error", message=NO_ROUTE_TEXT) from None
         message = UNREACHABLE if cache.passing(refused) else REFUSED.format(code=refused.code)
         raise CheckFailed("upstream_error", message=message) from None
     found, reason = answer.get("writer"), answer.get("reason")
-    if found is None and reason in REASONS:
-        return None, reason
+    if found is None and reason in UNDECIDED:
+        raise CheckFailed("upstream_error", message=UNDECIDED[reason])
+    if found is None and reason in GOES_ON:
+        return None
+    return _writer(found)
+
+
+def _writer(found: Any) -> identity.Writer:
+    """The account of an answer that names one. Only one whose installation the hub knows (`installed` exactly true):
+    the hub of #4889 also named an App it had not verified and left the look at GitHub to the runner of its time, which
+    is no decision any more (`UNREAD`)."""
     named = found if isinstance(found, Mapping) else {}
     record, login, installed = named.get("identity"), named.get("login"), named.get("installed")
-    if not (isinstance(record, str) and RECORD_RE.fullmatch(record)):
+    sound = isinstance(record, str) and RECORD_RE.fullmatch(record) is not None
+    sound = sound and isinstance(login, str) and BOT_RE.fullmatch(login) is not None
+    if not sound or not isinstance(installed, bool):
         raise CheckFailed("upstream_error", message=BROKEN)
-    if not (isinstance(login, str) and BOT_RE.fullmatch(login) and isinstance(installed, bool)):
-        raise CheckFailed("upstream_error", message=BROKEN)
-    return identity.Writer(record, login, installed), None
+    if not installed:
+        raise CheckFailed("upstream_error", message=UNREAD)
+    return identity.Writer(cast(str, record), cast(str, login))

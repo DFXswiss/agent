@@ -117,6 +117,14 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
 SEALED = re.compile(r"(\\x[0-9a-f]*|[A-Za-z0-9_+/=-]{22,})")
 WORDS = re.compile(r"[a-z_-]+")
+DRAWN = re.compile(
+    r"SHA256:[A-Za-z0-9+/]{43}"
+    r"|(?<=ssh-ed25519 )[A-Za-z0-9+/=]{22,}"
+    r"|(?<=-----BEGIN SSH SIGNATURE-----\n)[A-Za-z0-9+/=\n]+(?=-----END SSH SIGNATURE-----)"
+    r"|(?<=\nnonce )[0-9a-f]{32}"
+)
+"""What a run draws anew inside a longer text: the fingerprint and the body of an SSH key, an SSH signature, and the
+nonce line of a release text."""
 
 
 def plain(value: Any, names: Mapping[str, str]) -> Any:
@@ -142,7 +150,8 @@ def text(value: str, names: Mapping[str, str]) -> Any:
             return plain(json.loads(value), names)
         except ValueError:
             pass
-    found = UUID.sub(lambda match: names.get(match.group(0), "<id>"), value)
+    found = DRAWN.sub("<sealed>", value)
+    found = UUID.sub(lambda match: names.get(match.group(0), "<id>"), found)
     found = TIME.sub("<time>", found)
     if found == value and SEALED.fullmatch(value) and not WORDS.fullmatch(value):
         return "<sealed>"

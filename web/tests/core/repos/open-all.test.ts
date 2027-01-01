@@ -7,7 +7,6 @@ import heldFixture from '../../../../contracts/fixtures/api/pulls-open-all.respo
 import { HubError } from '../../../src/core/net/signedFetch';
 import { loadOpenAll, NEXT, openAllQuery, readOpenAll, STATES, WORK_REPEATS } from '../../../src/core/repos/openAll';
 import { loadOpenCounts, loadOpenList } from '../../../src/core/repos/openCounts';
-import { loadOpenHistory } from '../../../src/core/repos/openHistory';
 import { taskWorld } from '../tasks/world';
 
 const ROW = {
@@ -163,7 +162,7 @@ describe('the answer of the hub', () => {
 
   it('reads a step the hub sends as unknown by its word, and keeps a word it does not know', async () => {
     const t = await taskWorld();
-    const words = ['parked', 'no_device', 'rounds_pause', 'a_newer_step', null];
+    const words = ['parked', 'no_device', 'rounds_pause', 'review_refused', 'a_newer_step', null];
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
       total: null,
       uncounted: 0,
@@ -176,6 +175,7 @@ describe('the answer of the hub', () => {
       ['parked', null],
       ['no_device', null],
       ['rounds_pause', null],
+      ['review_refused', null],
       ['unknown', 'a_newer_step'],
       ['unknown', null],
     ]);
@@ -326,42 +326,28 @@ describe('a hub from before the present form of the answer', () => {
     }
   });
 
-  it('gives no figure, list or chart of a person either', async () => {
+  it('gives no figure or list of a person either', async () => {
     const t = await taskWorld();
     const answers: Readonly<Record<string, Record<string, unknown>>> = {
       'open-counts': { repos: [{ repo: ROW.repo, open: 3 }], total: 3, uncounted: 0 },
       'open-list': { repo: ROW.repo, open: 3, pulls: [], more: false, next: null },
-      'open-history': { slot_seconds: 1800, days: 7, person: 'p', first_at: null, latest_at: null, points: [] },
-    };
-    const chart = {
-      counts: { wg: 'w', person: 'p', age: null },
-      slots: 0,
-      complete: 0,
-      gaps: 0,
-      absent: 0,
-      stale: false,
     };
     const reads: Readonly<Record<string, (person: string | null) => Promise<unknown>>> = {
       'open-counts': (person) => loadOpenCounts(t.context, t.org, person),
       'open-list': (person) => loadOpenList(t.context, t.org, ROW.repo, null, person),
-      'open-history': (person) => loadOpenHistory(t.context, t.org, 7, person, null, 'w'),
     };
     for (const [name, read] of Object.entries(reads)) {
-      // the course over time counts a person within one workgroup, the others in every one the reader reads
-      const form = name === 'open-history' ? '2' : '3';
       let present = false;
       t.client.on(`GET /v1/orgs/${t.org}/pulls/${name}`, (_body: unknown, target: string) => {
         const query = new URL(target, 'https://hub.example').searchParams;
         // the present hub refuses a person without the form, as it does the page from before (Review 1 of #4386)
-        if (present && query.has('person') && query.get('form') !== form) throw new HubError('client_outdated', 409);
+        if (present && query.has('person') && query.get('form') !== '3') throw new HubError('client_outdated', 409);
         if (!present && (query.has('wg') || query.has('form'))) throw new HubError('request_invalid', 400);
-        return { ...answers[name], ...(present && { counted_at: null, ...chart }) };
+        return { ...answers[name], ...(present && { counted_at: null }) };
       });
       await expect(read('p'), name).rejects.toMatchObject({ code: 'response_invalid' });
-      // everybody's figures mean the same there, but its chart names none of what the page shows beside the line; the
-      // present hub answers the person's
-      if (name === 'open-history') await expect(read(null)).rejects.toMatchObject({ code: 'response_invalid' });
-      else await expect(read(null), name).resolves.toBeDefined();
+      // everybody's figures mean the same there; the present hub answers the person's
+      await expect(read(null), name).resolves.toBeDefined();
       present = true;
       await expect(read('p'), name).resolves.toBeDefined();
       // any other failure stays as the hub named it

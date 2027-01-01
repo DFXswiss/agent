@@ -522,14 +522,23 @@ a renewal without a new login), or none any more, because its owner logged out."
 LOGGED_IN = "c.ended_version IS DISTINCT FROM c.version"
 """SQL over a credential `c`: its owner did not log out of it. The hub cannot open a record, so it keeps the version
 that ended the login (`ended_version`, hub migration `20261229090909_credential_ended_version`); every later version
-that keeps the login carries it (`STILL_ENDED`), and a login ends it, also one a hub from before the column stores,
+that keeps the login carries it (`SAME_LOGIN`), and a login ends it, also one a hub from before the column stores,
 which raises the version alone."""
-STILL_ENDED = "ended_version = CASE WHEN {c}.ended_version = {c}.version THEN {version} END"
-"""The assignment of a write that keeps the login: a record without one stays without one under the new `version`; `c`
-names the table's row before the write."""
+LOGIN_AT = "CASE WHEN c.login_kept_version = c.version THEN c.login_at ELSE c.updated_at END"
+"""SQL over a credential `c`: when the login it holds was written. That is the record's last write, unless that one kept
+the login (`SAME_LOGIN`): then the time it carried along (`login_at`, which counts while `login_kept_version` is the
+version, hub migration `20270101102500_credential_login_at`). A write of a hub from before the columns raises the
+version alone and counts as a login, as it did there."""
+SAME_LOGIN = (
+    "ended_version = CASE WHEN {c}.ended_version = {c}.version THEN {version} END,"
+    " login_at = CASE WHEN {c}.login_kept_version = {c}.version THEN {c}.login_at ELSE {c}.updated_at END,"
+    " login_kept_version = {version}"
+)
+"""The assignments of a write that keeps the login: a record without one stays without one under the new `version`, and
+the time of the login stays (`LOGIN_AT`); `c` names the table's row before the write. `version` stands there twice."""
 _ENDED = {
     "login": "ended_version = NULL",
-    "kept": STILL_ENDED.format(c="credential", version="%(version)s"),
+    "kept": SAME_LOGIN.format(c="credential", version="%(version)s"),
     "ended": "ended_version = %(version)s",
 }
 
@@ -1249,12 +1258,12 @@ def rotate(
     # account (`agent_hub.subscriptions.accounts.same`)
     connection.execute(_NAMED_SINCE, (now, owner.id))
     named = set(accounts.named_now(connection, owner.id)) & {values[-1] for values in updates}
-    kept = STILL_ENDED.format(c="credential", version="%s")
+    kept = SAME_LOGIN.format(c="credential", version="%s")
     for values in updates:
         connection.execute(
             f"UPDATE hub.credential SET {kept}, version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s,"
             " updated_at = %s WHERE id = %s",
-            (values[0], *values),
+            (values[0], values[0], *values),
         )
     claims.carry(connection, [values[-1] for values in updates])  # the same logins under a new key
     _audit(
