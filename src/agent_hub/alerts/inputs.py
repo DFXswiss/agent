@@ -3,7 +3,7 @@
 - **The hub's own figures** are the text the job `storage.textfile` measured last (`agent_hub.storage.textfile.LATEST`),
   so the operator's monitoring and the hub judge the same numbers, and the longest durations, which start again with
   each measurement, are taken once. Where `AGENT_HUB_TEXTFILE_DIR` is not set nobody else measures them, so the pass
-  does (`measure`), into a directory it removes again. Figures older than `FRESH_SECONDS` count as none.
+  does (`measure`), into a directory it removes again, once per interval (`aged`). Figures older than `FRESH_SECONDS` count as none.
 - **The mirror process's counters** (ADR-4716): what it counts of `rules.SPLIT` stands in the file it writes beside the
   hub's (`MIRROR_FILE`), each series with the label `process="mirror"`. While that process runs the lane jobs and its
   file is missing or old, these counters are `incomplete`, and a rule about one has no data. After its end the file
@@ -31,6 +31,8 @@ from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.storage import textfile
 
 FRESH_SECONDS = 120.0
+MEASURE_SECONDS = 50.0
+"""The least age of the figures before a pass measures them again: just below the interval of the job."""
 MIRROR_FILE = "agent_hub_mirror.prom"
 """`agent_hub.mirror.server.FILE_NAME`, whose module starts a process of its own and is not imported here."""
 MIRROR_TIMESTAMP = "agent_hub_mirror_textfile_timestamp_seconds"
@@ -82,6 +84,13 @@ def measure(context: Any, connection: Any, now: datetime) -> None:
             hooks=ledger.current_hooks(config),
             expected=ledger.expected_hooks(config),
         )
+
+
+def aged(now: datetime) -> bool:
+    """Whether the pass that measures the figures itself has to measure again. A pass an event woke soon after another
+    one does not: the longest durations start again with each measurement, so it would shorten their window."""
+    found = parse(textfile.LATEST.get("text", ""), rules.WANTED)
+    return found is None or now.timestamp() - found.at >= MEASURE_SECONDS
 
 
 def fresh(now: datetime, directory: Path | None) -> Figures | None:

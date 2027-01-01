@@ -9,16 +9,19 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.alerts import inputs, jobs, rules
+from agent_hub.alerts import signals as alert_signals
 from agent_hub.alerts.evaluate import STALE_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.read import STALE_SECONDS as SAMPLE_SECONDS
 from agent_hub.storage import textfile
-from agent_hub.stream import publish
+from agent_hub.stream import presence, publish
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -28,6 +31,7 @@ ROUTE = "/v1/platform/alerts"
 USED = "agent_hub_data_volume_used_ratio"
 VOLUME = "agent-hub-data-volume-critical"
 FAILING = "agent-hub-device-start-failing"
+DISCONNECTED = "agent-runner-hub-disconnected"
 
 
 def context(watch: Watch, directory: Path | None) -> Any:
@@ -233,6 +237,91 @@ def test_one_hub_process_evaluates_at_a_time(watch: Watch, tmp_path: Path, publi
         assert evaluate(watch, tmp_path) is False
     assert watch.desk.rows("SELECT count(*) FROM hub.alert_state") == [(0,)]
     assert frames(published) == []
+
+
+@pytest.fixture
+def wakes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
+    """Every wake of a job the area asks for, with its delay."""
+    found: list[tuple[str, float]] = []
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        found.append((name, after))
+        return True
+
+    monkeypatch.setattr(jobs, "wake", wake)
+    return found
+
+
+def test_the_event_of_a_device_begins_an_evaluation_at_once(watch: Watch, wakes: list[tuple[str, float]]) -> None:
+    """E-105: a connection that came or went is known at once and waits for no interval."""
+    [job] = jobs.JOBS
+    assert (job.name, job.wakeable) == (jobs.JOB, True)
+    found = signals.configure()
+    assert all(alert_signals.on_device in found[name] for name in alert_signals.SUBSCRIBERS)
+    device = UUID(watch.shared.id)
+    signals.configure(alert_signals.SUBSCRIBERS)  # the other areas do no work of their own here
+    try:
+        presence.announce_presence(device, False)
+        assert wakes == []  # no figures measured yet: the first pass judges it
+        figures(watch, f"{USED} 0.4")
+        for online in (False, True):
+            presence.announce_presence(device, online)
+        signals.emit("device.retired", device_id=device)
+        signals.emit("device.decertified", device=device)
+    finally:
+        signals.configure()
+    assert wakes == [(jobs.JOB, 0.0)] * 4
+
+
+def test_an_event_during_the_pass_of_another_process_is_judged_right_after_it(
+    watch: Watch, tmp_path: Path, wakes: list[tuple[str, float]]
+) -> None:
+    figures(watch, f"{USED} 0.4")
+    with transaction(watch.hub.pool) as other:
+        other.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (jobs.EVALUATE_LOCK,))
+        assert evaluate(watch, tmp_path) is False
+        assert wakes == []  # a timed pass leaves it to the other process
+        jobs.tell()
+        assert evaluate(watch, tmp_path) is False
+    assert wakes == [(jobs.JOB, 0.0), (jobs.JOB, jobs.BUSY_SECONDS)]
+    wakes.clear()
+    evaluate(watch, tmp_path)
+    assert wakes == []  # judged: nothing waits any more
+
+
+def test_a_pending_alert_fires_when_its_time_ends_and_not_at_the_next_interval(
+    watch: Watch, tmp_path: Path, wakes: list[tuple[str, float]]
+) -> None:
+    reader = admin(watch)
+    watch.desk.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s", watch.now(), watch.shared.id
+    )
+    [rule] = [rule for rule in rules.RULES if rule.id == DISCONNECTED]
+    for _ in range(rule.for_seconds // 60 - 1):
+        evaluate(watch, tmp_path)
+        assert wakes == []
+        watch.hub.clock.advance(60)
+    watch.hub.clock.advance(15)
+    evaluate(watch, tmp_path)
+    assert [name for name, _ in wakes] == [jobs.JOB]
+    assert wakes[0][1] == pytest.approx(45 + jobs.DUE_MARGIN)
+    assert [row["state"] for row in of(read(reader), DISCONNECTED)] == ["pending"]
+    watch.hub.clock.advance(45)
+    evaluate(watch, tmp_path)
+    assert [row["state"] for row in of(read(reader), DISCONNECTED)] == ["firing"]
+    assert len(wakes) == 1
+
+
+def test_a_woken_pass_measures_the_figures_only_when_they_are_old(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each measurement begins the window of the longest durations anew."""
+    measured: list[bool] = []
+    monkeypatch.setattr(inputs, "measure", lambda *_: measured.append(True))
+    for age, count in ((0, 0), (inputs.MEASURE_SECONDS - 1, 0), (inputs.MEASURE_SECONDS, 1)):
+        figures(watch, f"{USED} 0.4", age=age)
+        jobs.run(context(watch, None))
+        assert len(measured) == count, age
 
 
 def test_a_window_keeps_its_values_and_no_longer(watch: Watch, tmp_path: Path) -> None:

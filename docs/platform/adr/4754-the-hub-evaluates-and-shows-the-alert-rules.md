@@ -4,7 +4,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 
 - [KONZEPT](../KONZEPT.md): [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
-- Summary: A job of the hub evaluates every alert rule once a minute, stores the states and shows them to platform admins; it sends nothing, and a rule whose input the hub does not hold is shown without data, never as in order.
+- Summary: A job of the hub evaluates every alert rule at once when a device comes or goes and at least once a minute, stores the states and shows them to platform admins; it sends nothing, and a rule whose input the hub does not hold is shown without data, never as in order.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -47,6 +47,12 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 8. **The device stands in the labels by its ID.**
    Its name is joined for the reader with the right; the frame, the audit and the rule texts name none.
 9. **One process evaluates at a time**, held by an advisory lock of the transaction.
+   A pass an event began that finds the lock taken follows 0.2 s later, because the other pass may have read before the event.
+10. **An event begins an evaluation, sampled figures keep the interval** (E-105).
+    The connection of a device is an event of the hub: its signal wakes the job in the same process, so no message between processes is needed and a hub process of an earlier release meets nothing it does not know.
+    The end of a rule's `for` is known beforehand, so the evaluation before wakes the job for that moment.
+    The other rules judge figures the hub samples once a minute; no event announces such a value, and the interval stays as an open deviation from E-105.
+    Until the process has measured its figures once, an event waits for the first pass: judged without them, every rule about a figure would lose its state after each start.
 
 ## Consequences
 

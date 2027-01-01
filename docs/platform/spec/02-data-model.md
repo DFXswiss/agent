@@ -3579,7 +3579,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `alert_state`
   - Columns: (`rule`, `labels` jsonb) PK, `state` in `ok`, `pending`, `firing`, `no_data`, `rank` 0-4, `listed` bool, `since`, `value` null, `reason` null, `evaluated_at`, `stale_at`
   - Notes: the platform's alert rules as the hub evaluated them last (ADR-4754): one row per rule with the labels `{}` and one per series of a rule that was ever not in order; `listed` marks the rows `GET /v1/platform/alerts` shows and `rank` their place.
-    The job `alerts.evaluate` alone writes it, every 60 s; from `stale_at` on a row counts as unknown.
+    The job `alerts.evaluate` alone writes it, at once when a device came or went and at least every 60 s (`08-monitoring.md` §6.5); from `stale_at` on a row counts as unknown.
     A label `device` holds the ID of a device, never its name.
     History trigger `alert_state_history` (hub migration `20261231235900_alert_state_history`, E-66): when a rule or a series stops firing, `row_history` keeps the period, selected as `hub`: `since` is its begin, `evaluated_at` the last evaluation it fired in, `changed_at` its end; an evaluation that finds it still firing keeps nothing.
     The table itself is derived and in no export; the kept periods are exported with `row_history`.

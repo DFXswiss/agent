@@ -178,6 +178,17 @@ def _named(series: Series) -> dict[Labels, float]:
     return {labels or (("scope", "platform"),): value for labels, value in series.items()}
 
 
+def due_in(catalogue: Iterable[rules.Rule], rows: Iterable[Row], now: datetime) -> float | None:
+    """The seconds until the first pending series of `rows` has lasted its rule's `for`, None without one."""
+    lasts = {rule.id: rule.for_seconds for rule in catalogue}
+    ends = [
+        lasts[row.rule] - (now - row.since).total_seconds()
+        for row in rows
+        if row.state == "pending" and _active(row) and row.rule in lasts
+    ]
+    return min(ends, default=None)
+
+
 def changed(before: Mapping[Key, Row], rows: Collection[Row]) -> bool:
     """A reader of the list is told something new: a row appeared, left the list or changed its state or reason."""
     for row in rows:

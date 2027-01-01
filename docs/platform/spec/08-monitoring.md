@@ -1515,9 +1515,18 @@ The page `/platform/operations/sources` shows for each registered hub environmen
 
 ### 6.5 The alert rules as the hub evaluates them (platform admins)
 
-[ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md): the job `alerts.evaluate` judges every rule of `alerting/agent-platform.yaml` and `alerting/ci-queue.yaml` (§5) once a minute and stores the states in `hub.alert_state`; `GET /v1/platform/alerts` and the page `/platform/alerts` (`06-web.md` §7.6a) show them.
+[ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md): the job `alerts.evaluate` judges every rule of `alerting/agent-platform.yaml` and `alerting/ci-queue.yaml` (§5) and stores the states in `hub.alert_state`; `GET /v1/platform/alerts` and the page `/platform/alerts` (`06-web.md` §7.6a) show them.
 The delivery of the alerts stays with Grafana: the hub sends none.
 The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test_catalogue.py` fails when a rule, a threshold or a `for` differs from the two files, so a change of a rule changes both in one pull request.
+
+**When it evaluates** ([E-105](../KONZEPT.md#e-105)).
+
+- At once when a device connected, disconnected, stopped its heartbeat, was retired or lost its certification: the hub process that learns of it wakes the job after the commit.
+  The heartbeat's end itself is found by the job `stream.presence_expire`, every 5 s.
+- When a pending violation has lasted its rule's `for`, a moment the evaluation before knows.
+- At least every 60 s for the rules over figures the hub samples: these values are measured once a minute and announce nothing, so an alert over them shows up to about two minutes after the value moved.
+  That is an open deviation from E-105.
+- After a start of the hub the first evaluation follows the first measurement (45 to 50 s), and an event before the hub has measured waits for it: without the figures every rule about one would lose its state.
 
 **States.**
 
