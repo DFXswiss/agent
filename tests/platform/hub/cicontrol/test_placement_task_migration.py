@@ -22,9 +22,9 @@ REPO = (
     " VALUES (%s, %s, 'invented-org/invented-core', %s, 'ok', 60)"
 )
 HEAD = (
-    "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id, session_id, priority,"
-    " state, post_after, created_at) VALUES (%s, %s, %s, 7, repeat('a', 40), 'develop', '0123456789ab', %s, %s, %s, 2,"
-    " 'open', %s, %s)"
+    "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id, session_id,"
+    " priority, state, post_after, created_at) VALUES (%s, %s, %s, 7, repeat('a', 40), 'develop', '0123456789ab',"
+    " %s, %s, %s, 2, 'open', %s, %s)"
 )
 CHECK = (
     "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus, timeout_seconds, n, attempt, held,"
