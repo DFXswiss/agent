@@ -241,11 +241,12 @@ final class MenuBarStore: ObservableObject {
         return job
     }
 
+    /// Counts a refresh that was not stopped, also when the next one began already; that one then sets the timer.
     private func finish(_ job: Task<Void, Never>) async {
         await job.value
-        guard running, !job.isCancelled, refresh == nil else { return }
+        guard running, !job.isCancelled else { return }
         failures = offline ? failures + 1 : 0
-        schedule()
+        if refresh == nil { schedule() }
     }
 
     /// Reads the summary and the counts beside the check of the pairing (`answer`), and the open pages after it.
