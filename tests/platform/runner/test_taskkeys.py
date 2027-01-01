@@ -213,6 +213,10 @@ def test_the_id_of_the_heads_repository_stays_in_the_plain_column_alone() -> Non
     assert records.stripped(pull) == {"number": 7, "url": "https://github.com/o/r/pull/7", "id": 9, "draft": True}
     assert records.shaped("github.create_pull_request", records.stripped(pull))
     assert not records.shaped("github.create_pull_request", pull)  # why an older runner must never see it
+    # `undecided_at` (`operations.creations`) likewise: kept on the device, in no answer
+    undecided = {"number": 7, "existing": True, "undecided_at": "2027-01-01T00:00:00Z"}
+    assert records.references("github.create_pull_request", undecided) == undecided
+    assert records.stripped(undecided) == {"number": 7, "existing": True}
     assert records.references("github.comment", {"head_repo_id": 42}) == {}
 
 

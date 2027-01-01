@@ -4,8 +4,8 @@
 |---|---|
 | `GET /v1/platform/alerts` | `platform:admin`: every rule, with the series that are not in order first |
 
-The answer is the rows the job `alerts.evaluate` stored (`hub.alert_state`), in their stored order; nothing is evaluated
-here. A row carries its identifiers of devices as labels, and `device_name` the name of the device `device` for display.
+The answer is the rows the jobs `alerts.evaluate` and `alerts.connections` stored (`hub.alert_state`), in their stored
+order; nothing is evaluated here. A row carries its identifiers of devices as labels, and `device_name` the name of the device `device` for display.
 A reader shows a row as unknown from `stale_at` on.
 """
 
@@ -16,7 +16,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.alerts import rules
-from agent_hub.alerts.evaluate import SERIES_MAX
+from agent_hub.alerts.evaluate import DEVICE_ID, SERIES_MAX
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.http.context import Context, CurrentPrincipal
@@ -30,8 +30,7 @@ LIST = (
     "SELECT a.rule, a.labels, a.state, a.since, a.value, a.reason, a.evaluated_at, a.stale_at,"
     " coalesce(d.host_name, d.name_hint)"
     " FROM (SELECT * FROM hub.alert_state WHERE listed ORDER BY rank, rule, labels LIMIT %s) a"
-    " LEFT JOIN hub.device d ON d.id = CASE WHEN a.labels ->> 'device'"
-    " ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' THEN (a.labels ->> 'device')::uuid END"
+    f" LEFT JOIN hub.device d ON d.id = {DEVICE_ID}"
     " ORDER BY a.rank, a.rule, a.labels"
 )
 """The listed rows with the name of their device; a label `device` that is no ID of one names none and fails nothing."""

@@ -19,7 +19,9 @@ older connection over a newer one.
 After the commit every platform admin gets the frame `platform_alerts` with the times the whole list counts from and
 until (those of its oldest row) and whether the list changed (`changed`): a page reads the list again on a change and
 otherwise only knows that what it shows still holds. `alerts.connections` sends it on a change only. The frame names no
-rule and no device. Nothing here notifies anybody else: an alert is delivered by the operator's monitoring alone.
+rule and no device. With the frame the commit also wakes the job that shows the firing alerts on the operations page
+(`agent_hub.ops.ALERTS_JOB`, ADR-4753): after every pass of `alerts.evaluate`, and after one of `alerts.connections`
+that changed the list. Nothing here notifies anybody else: an alert is delivered by the operator's monitoring alone.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from agent_hub.alerts import evaluate, inputs, rules
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake
+from agent_hub.ops import ALERTS_JOB
 from agent_hub.platform.fleet import ADMIN_ROLES
 from agent_hub.stream.publish import Audience, publish
 
@@ -83,6 +86,7 @@ def run(context: Any) -> bool:
         evaluate.store(connection, rows, now)
         missed = _missed(connection, before, rows, now, context.config.device_online_seconds)
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall()
+    wake(ALERTS_JOB)
     for device in missed:
         LOG.warning("metric %s device=%s: the event path did not tell its connection", MISSED_METRIC, device)
     changed = evaluate.changed(before, rows)
@@ -110,6 +114,8 @@ def run_connections(context: Any) -> bool:
         evaluate.store(connection, rows, now)
         changed = evaluate.changed(own, rows)
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall() if changed else []
+    if changed:
+        wake(ALERTS_JOB)
     _tell(admins, before, rows, changed=changed)
     _wait(rows, now)
     return changed

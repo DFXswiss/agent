@@ -1,0 +1,6 @@
+{
+  "repository": "example-org/example-repo",
+  "number": 7,
+  "base": "develop",
+  "merge_after": "review1"
+}

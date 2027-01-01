@@ -1,6 +1,6 @@
-"""U-HUB-workflowruns (timing, ADR-1191): every route of the starts and re-runs answers each call within 100 ms in the
-hub's process, on a real PostgreSQL, at a volume far above the real one, and so does every statement of the routes and
-of the job `workflowruns.send`.
+"""U-HUB-workflowruns (timing, ADR-1191): every route of the starts and re-runs answers each call within the maximum in
+the hub's process, on a real PostgreSQL, at a volume far above the real one, and so does every statement of the routes
+and of the job `workflowruns.send`.
 
 The estate is `support.Estate` with
 
@@ -25,11 +25,11 @@ The estate is `support.Estate` with
 - `REQUESTS` ended requests outside the list, in their own table.
 
 Measured, `CALLS` calls each, by the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`,
-`Bench`), every one below 100 ms: a start stored, a start refused `run_active` with its audit row in a transaction of
-its own, a start on the branch of a pull request, a re-run stored, a request shown with the run it made, the newest
+`Bench`), every one below the maximum: a start stored, a start refused `run_active` with its audit row in a transaction
+of its own, a start on the branch of a pull request, a re-run stored, a request shown with the run it made, the newest
 runs of the repository and of develop, and the re-run and the newest runs of a repository outside the list. A
-slow call writes the hub's line `hub.slow`, here from 100 ms on, with its database, pool, thread and outbound time, and
-the test prints the slowest statements of the starts, `COMMIT` among them. Every statement of `slots`, `store`,
+slow call writes the hub's line `hub.slow`, here from the maximum on, with its database, pool, thread and outbound time,
+and the test prints the slowest statements of the starts, `COMMIT` among them. Every statement of `slots`, `store`,
 `target`, `outside` and `jobs` on these tables and the mirror's position (`ci.POSITION`) is timed one by one on a
 connection of the hub's role. The plans of the reads are asserted to go by index, never by a
 sequential scan of a seeded table.
@@ -467,7 +467,7 @@ def test_every_route_answers_and_no_statement_reads_a_seeded_table_whole(
 
 
 @pytest.mark.timing
-def test_every_route_and_statement_stays_below_100_ms(
+def test_every_route_and_statement_stays_below_the_maximum(
     estate: Estate, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     took = _measured(estate, owner, migrated_db, monkeypatch)

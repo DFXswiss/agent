@@ -1,4 +1,4 @@
-"""The hub's own read and Ready of the pull requests outside the core repositories hold 100 ms at a production-like
+"""The hub's own read and Ready of the pull requests outside the core repositories hold the maximum at a production-like
 volume (the owner's rule for every Agent API endpoint and every statement, ADR-1191 section 6; switch
 `pull_records_outside_hub`, `agent_hub.records.outside_read`, `outside_ready`, `outside_write`), measured at the hub
 (`agent_hub.http.timing`), from the client's call to its answer, and for the jobs' statements from the call to its rows.
@@ -23,7 +23,9 @@ and the statements of the hub's merge
 whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person;
 and the statements that look for an `off` of any link of a pull request (`requests.OUTSIDE_OFF`, #4723), with a named
 link per pull request and `UNNAMED` unnamed links of the task every row belongs to, once more while one of those
-unnamed links alone holds every held row, and the whole request of a setting that takes back `FAN` - 1 other links.
+unnamed links alone holds every held row, and the whole request of a setting that takes back `FAN` - 1 other links;
+and who can merge the held rows (`outside_follow.FOLLOW`, #4956) with the whole setting and the whole append of a role
+that change it, and the whole registrations of a Ready and of a review record that end a hold (`outside_hold.MOVED`).
 Every request and every statement must hold the bound, no percentile
 (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: it runs only in a
 measuring run."""
@@ -42,12 +44,13 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
 from agent_hub.automerge import hubfacts, store
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.merging import requests
 from agent_hub.operations import limits
 from agent_hub.prflow import live
 from agent_hub.records import (
     outside,
+    outside_follow,
     outside_hold,
     outside_light,
     outside_merge,
@@ -78,7 +81,7 @@ from tests.platform.hub.quiet import quiet
 
 PULLS, DUE_EVERY, PENDING_EVERY, OUT_EVERY, CHANGED_EVERY = 20_000, 10, 50, 7, 13
 ROUNDS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 REPO = "example-org/measured"
 HEAD = "c" * 40
 FACTS: dict[str, Any] = {
@@ -167,7 +170,7 @@ def _target() -> dict[str, Any]:
 
 
 @pytest.mark.timing
-def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms(
+def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
@@ -197,13 +200,30 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms
     took: dict[str, list[float]] = {}
     for _round in range(ROUNDS):
         ops.hub.clock.advance(1)
+        owner.execute(REFUSED_READY, {"now": ops.hub.clock(), "repo": REPO})
+        assert _holds(owner) == [("held:ready_refused", "hub")]
         request = ops.request(session, "github.update_pull_request", ready_target=_target())
         answer, ms = _timed(partial(ops.register, request))
         assert answer.json() == {"state": "accepted", "ready_target": {"accepted": True}}
+        assert _holds(owner) == [(None, None)]
         took.setdefault("ready", []).append(ms)
         _jobs(ops, took)
     _refused(ops, owner, session, took)
-    _report(figures, took, (outside.LISTED, outside_ready.READY, outside_ready.MARK, outside_ready.DUE_NOW))
+    statements = (outside.LISTED, outside_ready.READY, outside_ready.MARK, outside_ready.DUE_NOW, outside_hold.MOVED)
+    _report(figures, took, statements)
+    measured_work("outside_hold.ready", max(took["ready"]) / 1000, "a Ready that ends the hold of a refused one")
+
+
+REFUSED_READY = (
+    "UPDATE hub.pull_record_pull SET ready_head = head_sha, ready_operation = gen_random_uuid(), ready_at = %(now)s,"
+    " ready_outcome = 'refused:github_403', refused_by = 'hub' WHERE repo = %(repo)s"
+)
+"""The measured pull request with a Ready GitHub refused, which the next one replaces."""
+
+
+def _holds(owner: psycopg.Connection[Any]) -> list[tuple[Any, ...]]:
+    """The hold the page of the measured pull request shows and who can merge it."""
+    return owner.execute("SELECT hold, hold_by FROM hub.pull_record_pull WHERE repo = %s", (REPO,)).fetchall()
 
 
 def _refused(ops: Ops, owner: psycopg.Connection[Any], session: str, took: dict[str, list[float]]) -> None:
@@ -269,7 +289,7 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
 
 
 @pytest.mark.timing
-def test_the_start_of_the_light_checks_outside_the_core_repositories_stays_below_100_ms(
+def test_the_start_of_the_light_checks_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = ops.session()
@@ -298,6 +318,54 @@ def test_the_start_of_the_light_checks_outside_the_core_repositories_stays_below
         took.setdefault("record", []).append(ms)
         _light_jobs(ops, took)
     _report(figures, took, (outside_light.MARK,))
+
+
+REFUSED_LIGHT = (
+    "UPDATE hub.pull_record_pull SET state = 'open', read_at = %(now)s, light_head = head_sha, light_at = %(now)s,"
+    " light_outcome = 'refused:github_403', refused_by = 'hub',"
+    " facts = %(facts)s || jsonb_build_object('head_sha', head_sha, 'checks', 'none') WHERE repo = %(repo)s"
+)
+"""The measured pull request with a start of its light checks GitHub refused at the head the hub read last."""
+UNREAD_S = 301
+"""So long after the newest registration a session's read may name another head (`agent_hub.records.outside.seen`)."""
+
+
+@pytest.mark.timing
+def test_a_review_record_that_ends_a_hold_outside_the_core_repositories_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4788: the whole registration of a clean Review 1 record whose session read a newer head, so the row
+    takes that head, the hold of the one before ends and the start of the light checks is marked, with each of its
+    statements (`outside_hold.MOVED` among them)."""
+    task, session = ops.session()
+    created = done(ops, session, "github.create_pull_request")
+    pull = {"repo": REPO, "number": 1, "head_sha": HEAD}
+    assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    quiet(migrated_db, *SEEDED)
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    took: dict[str, list[float]] = {}
+    for round_ in range(ROUNDS):
+        owner.execute(REFUSED_LIGHT, {"now": ops.hub.clock(), "facts": Jsonb(FACTS), "repo": REPO})
+        assert _holds(owner) == [("held:light_refused", "hub")]
+        ops.hub.clock.advance(UNREAD_S)
+        head = f"e{round_:039x}"
+        operation = done(ops, session, "github.get_pull_request")
+        assert involve(ops, session, operation, "read") == (200, {"replayed": False})
+        named: dict[str, Any] = {"read": {"operation_id": operation, "head_sha": head}, "details": True}
+        body = verdict(ops, session, repo=REPO, number=1, head_sha=head, run=1, findings=[], **named)
+        registered, ms = _timed(partial(ops.register, body))
+        assert told(registered.json()) == ACCEPTED
+        assert _holds(owner) == [(None, None)]
+        took.setdefault("record that ends a hold", []).append(ms)
+    _report(figures, took, (outside_light.MARK, outside_hold.MOVED))
+    slowest = max(took["record that ends a hold"]) / 1000
+    measured_work("outside_hold.review", slowest, "a Review 1 record at a newer head")
 
 
 def _light_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
@@ -341,7 +409,7 @@ REQUEST_SEED = (
 
 
 @pytest.mark.timing
-def test_the_hubs_merge_outside_the_core_repositories_stays_below_100_ms(
+def test_the_hubs_merge_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     task, _session = ops.session()
@@ -398,7 +466,7 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         found, ms = _timed(partial(connection.execute, requests.OUTSIDE_PULL, pulled))
         assert found.fetchone() is not None
         took.setdefault("outside pull", []).append(ms)
-        head = {"id": row[0], "head": row[5], "failure": "held:review2", "who": "hub"}
+        head = {"id": row[0], "head": row[5], "failure": "held:review2", "who": "hub", "person": False}
         _cursor, ms = _timed(partial(connection.execute, outside_merge.HOLD, head))
         took.setdefault("hold", []).append(ms)
         _cursor, ms = _timed(partial(connection.execute, outside_merge.ASKED, head))
@@ -440,7 +508,7 @@ its build, due."""
 
 
 @pytest.mark.timing
-def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories_stays_below_100_ms(
+def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     task, session = ops.session()
@@ -514,6 +582,10 @@ LINK_SEED = (
     " %(now)s FROM hub.pr_link_pull n",
     "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
     " SELECT l.wg_id, l.epoch, l.tag, 'inherit', '{}', %(user)s, %(now)s FROM hub.pr_link l WHERE l.epoch = 2",
+    # the lists count the links still open of a workgroup anew at each setting: one in ten, and those without a name,
+    # which is four times those of `contexts/test_pr_links_timing.py`, where that statement is measured
+    "UPDATE hub.pr_link_state s SET state = 'ended', reason = 'closed' FROM hub.pr_link_pull n"
+    " WHERE s.wg_id = n.wg_id AND s.epoch = n.epoch AND s.tag = n.tag AND n.number %% 10 <> 0",
     # every open pull request is ready for the merge with an old build: with an `off` held for it, else for good
     "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha),"
     " merge_head = head_sha, merge_base = 'develop', merge_facts = '{}'::jsonb,"
@@ -540,7 +612,7 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     for statement in LINK_SEED:
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     links = owner.execute("SELECT wg_id::text, epoch, tag, repo, number FROM hub.pr_link_pull LIMIT 1000").fetchall()
@@ -610,7 +682,7 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
     for statement in ONE_UNNAMED:
         owner.execute(statement)
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     held = owner.execute(
@@ -678,13 +750,123 @@ def _ended_at_once(
         owner.execute(hold, (ops.desk.org,))
         owner.execute(off, ("off", *key))
         assert owner.execute(still).fetchone() == (held,)
-        figures = timing.Timings()
-        monkeypatch.setattr(timing, "TIMINGS", figures)
-        assert put().status_code == 200
-        [route] = [found for found in figures.snapshot().routes if found.route.endswith("/auto-merge")]
-        took.setdefault(f"{requests.RELEASE_ROWS} holds end, the whole request", []).append(route.largest * 1000)
+        whole = f"{requests.RELEASE_ROWS} holds end, the whole request"
+        took.setdefault(whole, []).append(_at_the_hub(monkeypatch, put, "/auto-merge"))
         assert owner.execute(still).fetchone() == (held - requests.RELEASE_ROWS,)
         owner.execute(hold, (ops.desk.org,))
+
+
+HELD_BY_HUB = (
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('base_ref', 'develop'),"
+    " merge_failure = 'held:pr_text', merge_by = 'hub' WHERE org_id = %(org)s AND state = 'open' AND number %% 10 = 0"
+)
+"""Every tenth open pull request is held for its text, and the hub merges it once that is repaired."""
+ROLE_LATER = (
+    "UPDATE hub.task SET owner_id = %(person)s WHERE id = %(task)s",
+    "UPDATE hub.pull_record_pull SET by_person = true WHERE org_id = %(org)s AND merge_by = 'hub'",
+)
+"""The task that created every pull request is that of a member, so each is left to a person until the role changes."""
+
+
+@pytest.mark.timing
+def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4788: one unnamed link of the one task, or the role of its person, decides who merges each of the
+    held pull requests. Measured are `outside_follow.FOLLOW` when it changes none and as many as it may, each through
+    the triggers of the row, the whole request of the setting and the whole append of the role."""
+    task, session = ops.session()
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    tasks = [ops.session()[0] for _ in range(LINK_TASKS)]
+    for statement in LINK_SEED:
+        owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
+    owner.execute("UPDATE hub.pr_link_auto_merge SET setting = 'inherit' WHERE setting = 'off'")
+    for statement in OWNER_SEED[2:5]:  # the creation of each by the one task and its person as an admin
+        owner.execute(statement, {**params, "session": session, "sealed": "A" * 379})
+    owner.execute(HELD_BY_HUB, {"org": ops.desk.org})
+    links = ("hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, *links, "hub.pr_involvement")
+    owner.execute("ANALYZE " + ", ".join(seeded))
+    quiet(migrated_db, *seeded)
+    who = "SELECT hold_by, count(*) FROM hub.pull_record_pull WHERE hold = 'held:pr_text' GROUP BY 1 ORDER BY 1"
+    [(merger, held)] = owner.execute(who).fetchall()
+    assert merger == "hub"
+    assert held > 1000
+    moved = [("hub", held - outside_follow.FOLLOW_ROWS), ("person", outside_follow.FOLLOW_ROWS)]
+    wg, epoch, tag_ = _one_unnamed(owner)
+    setting = "UPDATE hub.pr_link_auto_merge SET setting = %s WHERE (wg_id, epoch, tag) = (%s, %s, %s)"
+    back = "UPDATE hub.pull_record_pull SET by_person = false WHERE by_person"
+    path = f"/v1/workgroups/{wg}/pr-links/{epoch}/{tag_}/auto-merge"
+    follow = {"org": ops.desk.org}
+    took: dict[str, list[float]] = {}
+    for _round in range(ROUNDS):
+        for case, value, rows in (("none", "inherit", 0), ("as many as it may", "off", outside_follow.FOLLOW_ROWS)):
+            owner.execute(setting, (value, wg, epoch, tag_))
+            with ops.hub.pool.connection() as connection:
+                found, ms = _timed(partial(connection.execute, outside_follow.FOLLOW, follow))
+                assert found.rowcount == rows
+            took.setdefault(f"who can merge follows, {case}", []).append(ms)
+        assert owner.execute(who).fetchall() == moved
+        owner.execute(back)
+        owner.execute(setting, ("inherit", wg, epoch, tag_))
+        put = partial(ops.scene.writer.browser.put, path, json={"setting": "off"})
+        took.setdefault("the whole setting", []).append(_at_the_hub(monkeypatch, put, "/auto-merge"))
+        assert owner.execute(who).fetchall() == moved
+        owner.execute(back)
+        owner.execute(setting, ("inherit", wg, epoch, tag_))
+    with ops.hub.pool.connection() as connection:
+        lines = connection.execute("EXPLAIN " + outside_follow.FOLLOW, follow).fetchall()
+    plan = "\n".join(str(row[0]) for row in lines)
+    assert "Seq Scan on pull_record_pull" not in plan, plan
+    assert "pull_record_pull_hub_merges" in plan, plan
+    _roles(ops, owner, monkeypatch, task, took)
+    _within(took)
+    slowest = max(took["who can merge follows, as many as it may"]) / 1000
+    measured_work("outside_hold.follow", slowest, f"{outside_follow.FOLLOW_ROWS} rows at once")
+
+
+def _one_unnamed(owner: psycopg.Connection[Any]) -> tuple[Any, ...]:
+    """The last of the `UNNAMED` links without a name of the task every pull request belongs to."""
+    last = "SELECT wg_id, epoch, tag FROM hub.pr_link WHERE epoch = 2 ORDER BY tag DESC LIMIT 1"
+    return cast(tuple[Any, ...], owner.execute(last).fetchone())
+
+
+def _at_the_hub(monkeypatch: pytest.MonkeyPatch, call: Callable[[], Any], route: str) -> float:
+    """The time of the one request `call` sends to `route`, which the hub answers 200, at the hub in ms; its longest
+    statements are printed."""
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    answer = call()
+    assert answer.status_code == 200, answer.text
+    snapshot = figures.snapshot()
+    [found] = [one for one in snapshot.routes if one.route.endswith(route)]
+    longest = sorted((one for one in snapshot.statements if one.owner.endswith(route)), key=lambda one: -one.seconds)
+    parts = "; ".join(f"{one.seconds * 1000:.1f} ms {one.shape.text[:60]!r}" for one in longest[:6])
+    whole = sum(one.seconds for one in longest) * 1000
+    print(f"{route}: {found.largest * 1000:.1f} ms, {whole:.1f} ms in {len(longest)} statements: {parts}")
+    return float(found.largest * 1000)
+
+
+def _roles(
+    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, task: str, took: dict[str, list[float]]
+) -> None:
+    """Each round another member becomes an admin, whose task created all the held pull requests: the whole append."""
+    draft, admin = ops.scene.draft, ops.scene.admin
+    left = "SELECT count(*) FROM hub.pull_record_pull WHERE by_person"
+    for _round in range(ROUNDS):
+        person = ops.scene.world.user()
+        ops.scene.world.join(draft, person)
+        for statement in ROLE_LATER:
+            owner.execute(statement, {"person": person.id, "task": task, "org": ops.desk.org})
+        before = cast(tuple[int], owner.execute(left).fetchone())[0]
+        draft.add("role", admin, subject=person.id, role="admin")
+        took.setdefault("the whole append of a role", []).append(
+            _at_the_hub(monkeypatch, partial(draft.post, admin), "/log")
+        )
+        assert owner.execute(left).fetchone() == (before - outside_follow.FOLLOW_ROWS,)
 
 
 FAN = 200
@@ -715,7 +897,7 @@ def test_a_persons_setting_that_takes_back_many_offs_stays_below_100_ms(
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     for statement in FAN_SEED:
         owner.execute(statement, {**params, "repo": REPO, "user": ops.scene.writer.id})
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     [(wg, epoch, link_tag)] = owner.execute("SELECT wg_id, epoch, tag FROM hub.pr_link WHERE epoch = 11").fetchall()

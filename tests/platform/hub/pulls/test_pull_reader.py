@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import features
+from agent_hub.automerge import asked
 from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
@@ -67,7 +68,8 @@ def key() -> rsa.RSAPrivateKey:
 
 @pytest.fixture
 def pool(migrated_db: HubDatabase) -> Iterator[Any]:
-    opened = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
+    # two readers of one test share it: each holds its locks (`underway`) and owns a read beside its transaction
+    opened = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=6)
     try:
         yield opened
     finally:
@@ -293,6 +295,29 @@ def test_a_reconciliation_asks_the_policy_once_per_base(scene: Scene, monkeypatc
     scene.run(60)
     assert "pull" not in scene.operations()[count:]  # nothing changed: no pull request is read again
     assert [base for _repo, base in asked] == ["develop"]  # pull requests 11 and 14: the policy is asked once
+
+
+def test_what_a_read_changed_asks_what_the_page_shows(scene: Scene) -> None:
+    """A pull request the reader finds first, or changed without a delivery, and a repository whose chain it read ask
+    for the stored answers after the commit (`agent_hub.automerge.asked`)."""
+
+    def taken() -> list[asked.Key]:
+        found = []
+        while (item := asked.ASKED.take()) is not None:
+            found.append(item[0])
+        return found
+
+    asked.ASKED.clear()
+    scene.run()
+    repo = scene.repo().id
+    assert (asked.REPO, repo) in taken()
+    scene.run(30)
+    asked.ASKED.clear()
+    scene.github.repos[NAME].pulls[11].base = "staging"
+    scene.queue.enqueue(Key.pull(repo, 11), "pull_request")
+    scene.run(1)
+    assert scene.pull(11, "base") == ("staging",)
+    assert (asked.PULL, repo, 11) in taken()
 
 
 def test_a_reconciliation_writes_the_stored_state(scene: Scene, frames: MemoryPublisher) -> None:

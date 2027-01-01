@@ -440,8 +440,8 @@ def test_an_ignored_run_holds_no_change_back(repository: Repository, capfd: pyte
 
 
 TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
-UNNAMED = "without the ID of the task that repairs it or an overrun of 100 ms"
-OVER = "106.2 ms: SELECT 1, 'pulls'"
+UNNAMED = "without the ID of the task that repairs it or an overrun"
+OVER = "506.2 ms: SELECT 1, 'pulls'"
 FAR = "is not a time in the future, at most 3 days ahead"
 
 
@@ -589,7 +589,7 @@ def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
     repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
     repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
     repository.save()
-    for why in (f"106.2 ms: SELECT {'x' * 120}", TASK):  # a long line stays beside the one after it
+    for why in (f"506.2 ms: SELECT {'x' * 120}", TASK):  # a long line stays beside the one after it
         due.results.ignore(file, UNITS, far, NOW, why)
     base = repository.commit()
     assert call(repository, "check", "--base", base, now=NOW) == 0
@@ -609,7 +609,7 @@ def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
         ("2027-01-23T12:00:00Z", "", f"2027-01-23T12:00:00Z {FAR}"),
         ("2026-12-26T00:00:00Z", "", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
         ("2026-12-26T00:00:00Z", TASK, ""),
-        ("2027-01-23T12:00:00Z", "107.0 ms: COMMIT", ""),
+        ("2027-01-23T12:00:00Z", "507.0 ms: COMMIT", ""),
     ],
 )
 def test_nothing_takes_the_place_of_an_overrun_of_the_base_with_its_far_time(
@@ -1047,7 +1047,8 @@ def test_what_a_release_needs(
     del repository.rows[MERGE]
     repository.save()
     at = due.times.times.written(NOW - timedelta(hours=1))
-    text = f"endpoint,duration_ms,measured_at\nGET /a,1.0,{at}\nGET /b,0,0\n"
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason"
+    text = f"{header}\nGET /a,1.0,{at},,500,\nGET /b,0,0,,500,\n"
     repository.write("docs/platform/measurements/response-times.csv", text)
     monkeypatch.setattr(due.times.times, "endpoints", lambda root: ["GET /a", "GET /b"])
     assert call(repository, "list", now=NOW) == 0
@@ -1068,7 +1069,7 @@ def test_what_a_release_needs(
         PAGES: "0,0,,,soon",
     }
     repository.save()
-    repository.write("docs/platform/measurements/response-times.csv", text.replace("/b,0,0", f"/b,0,0,{until}"))
+    repository.write("docs/platform/measurements/response-times.csv", text.replace("/b,0,0,", f"/b,0,0,{until}"))
     assert call(repository, "list", now=NOW) == 0
     assert capfd.readouterr().out.splitlines() == [
         "2 of 5 heavy test runs are due, 2 ignored",

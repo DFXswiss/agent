@@ -1519,6 +1519,7 @@ def test_a_restart_supersedes_the_running_checks_of_a_head_that_is_no_longer_the
             "ordered": [],
             "attempts": {},
             "queued_at": "1970-01-12T13:46:40.000Z",
+            "whole": True,
         }
     ]
     assert os.stat(before.ledger).st_mode & 0o777 == 0o600
@@ -1789,6 +1790,8 @@ def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp
         {**good, "attempts": {"Bad Name": 1}},
         {**good, "queued_at": 5},
         {**good, "queued_at": "yesterday"},
+        {**good, "whole": 1},
+        {**good, "carried": "unit"},
     ]
     cancels = {
         "ck-00000000000a": "superseded",

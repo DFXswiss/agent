@@ -1,5 +1,5 @@
 """U-HUB-costs-lists (timing, rule E-87, ADR-1191): the costs of a person responsible for every task, and the overview
-beside them, within 100 ms at the volume of `lists_volume.py`.
+beside them, within the maximum at the volume of `lists_volume.py`.
 One test per file, so each fits a run of its own.
 Marked `timing`: it runs only in a measuring run."""
 
@@ -39,7 +39,7 @@ def one_for_all(many: Value, migrated_db: HubDatabase, owner: psycopg.Connection
 
 
 @pytest.mark.timing
-def test_a_person_responsible_for_every_task_is_read_within_100_ms(one_for_all: Value) -> None:
+def test_a_person_responsible_for_every_task_is_read_within_the_maximum(one_for_all: Value) -> None:
     ask = partial(one_for_all.costs.person, PERSON)
     _slowest(one_for_all, ask, _choices(read.PERSON_PARTS), VOLUME_TASKS)
     _slowest(one_for_all, one_for_all.costs.overview, _choices(read.PARTS, WHOLE), VOLUME_TASKS)

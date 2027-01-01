@@ -1,6 +1,6 @@
 """U-HUB-dfx-app (timing, ADR-2842, ADR-1191 section 6): the statement by which the background job `dfx_app.verify` and
-the scope's read learn the organization's further installations (`binding.FURTHER_BOUND`) stays within 100 ms on every
-run, on a real PostgreSQL with 50,000 company records of other organizations that hold the App and name the most
+the scope's read learn the organization's further installations (`binding.FURTHER_BOUND`) stays within the maximum on
+every run, on a real PostgreSQL with 50,000 company records of other organizations that hold the App and name the most
 further installations. Synthetic data only."""
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ ANALYZE hub.github_app
 
 
 @pytest.mark.timing
-def test_the_read_of_the_further_installations_stays_below_100_ms(
+def test_the_read_of_the_further_installations_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     studio = Studio(desk)

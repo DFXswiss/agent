@@ -20,6 +20,7 @@ from agent_hub.alerts.evaluate import STALE_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.read import STALE_SECONDS as SAMPLE_SECONDS
+from agent_hub.ops import ALERTS_JOB
 from agent_hub.storage import textfile
 from agent_hub.stream import publish
 from tests.platform.hub.monitoring.support import Watch
@@ -358,12 +359,15 @@ def test_a_vm_set_aside_after_a_failed_restart_fires_by_its_sample(watch: Watch,
 
 @pytest.fixture
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """After how many seconds the job `alerts.connections` was woken, per wake."""
+    """After how many seconds the job `alerts.connections` was woken, per wake. The only other job the alerts wake is
+    the one of the operations page, at once (`tests/platform/hub/ops/test_ops_jobs.py` says when)."""
     found: list[float] = []
 
     def wake(name: str, after: float = 0.0) -> bool:
-        assert name == jobs.CONNECTIONS
-        found.append(after)
+        if name == jobs.CONNECTIONS:
+            found.append(after)
+        else:
+            assert (name, after) == (ALERTS_JOB, 0.0)
         return True
 
     monkeypatch.setattr(jobs, "wake", wake)

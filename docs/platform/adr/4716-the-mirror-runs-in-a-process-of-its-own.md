@@ -100,7 +100,23 @@ Each part that lived in the memory of one process, and its form between two:
   What each writes of the repository, its branches and its lists is ordered by the time its read began (`hub.core_repo.read_at`): under the lock of the repository's row, a first page whose read began before that of the stored one writes nothing, and that reconciliation ends there without a mark, because the later one covers it (`store.superseded`).
   The later one can still fail or be held after its first page, so the lane looks in each following pass how it ended (`store.covered`).
   Complete, it has read everything the dropped one would have, and GitHub is not asked again.
-  When a read of the repository failed since, or nothing is known after 30 seconds (a process that ended, a hold), the lane reconciles the repository again at once.
+  When a read of the repository failed since or GitHub refused the repository, the lane reconciles it again at once.
+  When the row says neither, the later one is slow or was given up, and no time tells the two apart: its mark comes only after every pull request it found is written.
+  So each reader holds a lock of every reconciliation it has under way (`agent_hub.pulls.underway`): a session advisory lock, shared, named by the repository and the time the read began.
+  That time is the `read_at` its first page writes, so the row names the lock of the read that covers the dropped one.
+  It takes the lock before it asks GitHub, and after each reconciliation and each pass it holds exactly those it still has to finish, so a hold, a failure or a full queue leaves none behind.
+  The locks go when its lane halts, and with the session when its process ends.
+  From 30 seconds after the drop on the lane asks in each pass for the lock of exactly that read, exclusively.
+  Not granted, somebody still works on it, and the dropped one waits, however long that takes.
+  A read that began before the dropped one covers nothing and has another lock, so a slow one of a third reader delays no repeat.
+  Granted, nobody does: the lane looks at the row once more, since a mark is written before its lock is given back, and reconciles again at once if there is still none.
+  The 30 seconds decide nothing by themselves; they give a reader that could not take its lock, or one of an older release, time to complete.
+  A reader that gets no connection or no lock in time, or whose session broke, reads on without it and takes it again after that reconciliation or pass; until then it can look given up, which costs one request and never leaves a repository unread.
+  The row names only the newest first page: a later read that has not written its own yet is not seen, and neither is one whose row a still later read took and gave up, so a repeat may run beside it.
+  A process of a release before this rule (2027-01-01) names its lock by the repository alone and looks given up to a newer one while both run.
+  Each of these costs one request per dropped reconciliation and never leaves a repository unread.
+  A process that takes the job over knows of no dropped reconciliation, so it looks itself: where a repository is due at once and the read its row names is not ended and still held, it waits for that read in the same way, without the 30 seconds and at most until 60 seconds after that read began.
+  A process that stands still without ending keeps its locks; the lane's own next reconciliation, due one period after the dropped one, asks for no lock and bounds that wait.
   A repeat that is dropped as well waits its period, so two readers never drive each other.
   The read errors and the recorded failures follow the same rule, each by the start of its own read: a failure after the first page of the same reconciliation is recorded.
   Nothing waits for the other reader, only for the row during its short write.
@@ -109,6 +125,7 @@ Each part that lived in the memory of one process, and its form between two:
 - **The repositories an installation reaches** come from `hub.installation_reach`, which the hub keeps, so the second process does not list them again.
 - **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`heads.decide_again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.
+- **The pull requests whose stored merge level an event may have changed** (`agent_hub.automerge.asked`, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md)) go over the same channel, so the job `automerge.merge_after` of the hub stores them at once.
 - **The one more read of a repository** whose lost delivery GitHub cannot give any more, or nobody may judge ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)), is asked for by the ledger's comparison and done by the hub's reader, whose queue lives in the hub's memory.
   The mirror process sends it over the same channel (`pulls.queue.read_repository`); the hub that runs the lanes itself queues it directly, so it is read once in either case.
   A gap whose message could not be sent is not noted as read; a lost message leaves the repository to its regular reconciliation.
@@ -122,8 +139,8 @@ Each part that lived in the memory of one process, and its form between two:
 Of two readers that want the same pull request one asks.
 An unchanged repository whose list has one page costs one list request per interval, as before.
 Where two reconciliations of it overlap, each has sent its own, two in that interval: as many as the one reader sent before when an event asked for the page beside the interval, or when a restarted hub read every repository anew.
-The dropped one is not repeated when the later one completed.
-Only where the later one failed or did not complete is the list read one more time.
+The dropped one is not repeated when the later one completed, nor while it is still under way, also when it completes after more than 30 seconds.
+Only where the later one failed, was refused or was given up is the list read one more time, and where its lock could not be held or was not seen (section 4).
 Apart from that, moving the reconciliation sends no other request than before.
 A second process adds these, stated so that nobody has to find them:
 
@@ -140,12 +157,13 @@ The exchanged guards bound the sum: both processes pause at the same reading.
 
 **The connections.**
 
-- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 7 of the lanes, 29.
-  The reader's ownership of a read takes one of the general ones while it reads.
-- The mirror process: at most 7 of the lanes (a job each, the ownership of a read and the messages) and 1 of the duty, 8, and 16 while two of them run during a release.
+- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 8 of the lanes, 30.
+  The reader's ownership of a read takes one of the general ones while it reads, and the locks of its reconciliations one more while one that an event asked for is under way.
+  The general pool does not grow for it: at its limit the reader waits 1 second for that connection and then reads without the lock.
+- The mirror process: at most 8 of the lanes (a job each, the ownership of a read, the locks of the reconciliations under way and the messages) and 1 of the duty, 9, and 18 while two of them run during a release.
 - The relay process of #4674: none.
 
-That is at most 45 of the 97 the database gives (`max_connections` 100, 3 reserved).
+That is at most 48 of the 97 the database gives (`max_connections` 100, 3 reserved).
 While a mirror process runs the lanes, the hub's lane pool rests at one connection.
 
 ## 5. The fold catches up
@@ -176,7 +194,9 @@ The hub's stand-in is silent by design, so without that alarm nobody would see i
 **Which lock.**
 `pulls.merge_obligations`, `attention.recheck`, `models.access_pending`, `models.access_review` and `monitor.sweep` all waited for the one global audit lock (`audit.chain.AUDIT_LOCK`).
 `pulls.merge_obligations` also has a lock of its own, which only another pass of the same job holds.
-`models.access_children`, which has since taken the first decisions of subagents over from `models.access_pending`, waits by the same rules, and so does `openpulls.sweep`, whose orders are written to the audit chain: seven jobs follow this section.
+`openpulls.sweep`, whose orders are written to the audit chain, waits by the same rules: six jobs follow this section.
+A seventh, `models.access_children`, made the first decisions of subagents; since #4724 the registration of a subagent makes them in its own transaction.
+The net behind it, `sessions.first_start`, waits for the audit lock only as the first lock too, longer after each pass that did not get it, and a pass ends at the first refusal.
 The audit rows of the device streams use the same waits without being a job (`stream.backlog.Rows`): one background task of the hub writes them together, in their order, with one thread and one connection at a time, and tries again 0.1 seconds after a refusal.
 
 **Who holds it.**
@@ -196,7 +216,8 @@ This is read from the code and from the sum of the waits; who held the lock in a
    `monitor.sweep` looks at each monitored task and at each waiting orchestrator by the same functions that then decide under the lock.
    Its first step, which ends the runs of monitors that may no longer run, needs no look: it changes only rows that are due and never takes the audit lock, unless it was refused a row several times (point 2).
    `models.access_pending` looks at each session of a row, those of a reading when it finds them.
-   Four parts take the lock without a look: the first decision of a subagent and the row of a stored own login, because each is work by itself, the notice of `models.access_review` to the admins of an organization with a waiting session, and `openpulls.sweep` for each open pull request with a responsible task.
+   The row of a stored own login looks first whether there is a block to end, and locks only then.
+   Two parts take the lock without a look: the notice of `models.access_review` to the admins of an organization with a waiting session, and `openpulls.sweep` for each open pull request with a responsible task.
    The last one only tried the lock for a while, so behind a queue it ended each decision as `busy` and did not come back sooner than its interval; it waits by point 2 again.
 2. **Wait briefly.**
    Each step is a transaction whose waits for a lock are bounded (`agent_hub.jobs.turns`, PostgreSQL's `lock_timeout`): to 80 ms in the first two tries, then to 160, 320, 640, 1,280 and at most 2,560 as it is refused again.
@@ -205,7 +226,7 @@ This is read from the code and from the sum of the waits; who held the lock in a
 3. **End early, come back soon.**
    A pass ends after three refused steps, or once a second went into steps that were refused or that got their lock with a longer wait than the first 80 ms.
    A row of `models.access_pending` decides each of its sessions in a transaction of its own, so it stops between two of them by the same rule and goes on with the rest in the next pass.
-   A stored own login first locks its tasks; the pass may stop after that too, and the next one does not repeat it.
+   A stored own login that ends a block first locks its tasks; the pass may stop after that too, and the next one does not repeat it.
    So the long waits hold a thread and a connection for less than 3.6 seconds in each part of a job; `monitor.sweep` has three parts, `attention.recheck` and `models.access_review` have two.
    The parts do not share one bound, since a busy first part would then keep the next one from its turn.
    A step that gets its lock within its first 80 ms does not count: it finishes work, and a pass without long waits is not cut.
@@ -214,7 +235,7 @@ This is read from the code and from the sum of the waits; who held the lock in a
    The refused steps come first in the next pass with a longer wait, and PostgreSQL grants a lock in the order of the waits.
    A refused wait loses its place in that order, so a step gets its turn once its wait outlasts the writers that queue before it.
    Up to 11 sessions waited at once in production; the longest wait is enough while they hold the lock for less than 230 ms each.
-   With a first bound of 320 ms, a queue of eight writers of 80 ms kept every step out; the tests of the seven jobs now run each of them beside such a queue until all of its work is done, each part once.
+   With a first bound of 320 ms, a queue of eight writers of 80 ms kept every step out; the tests of the six jobs and of `sessions.first_start` now run each of them beside such a queue until all of its work is done, each part once.
    The stream's rows have no such test: theirs shows the longer wait after each refusal and that every row is written in its order.
    A queue that holds the lock for more than 2.5 seconds together still keeps the steps out: they stay due and are tried again every 8 seconds, and the metrics of the lock waits show it.
    The order is kept in memory alone; what is due every pass reads from the database, so a restart loses no work.
@@ -272,6 +293,7 @@ The order avoids that.
 
 - More threads or a larger pool in the hub: the interpreter runs one of them at a time, and a thread that waits for a lock would fill them as before.
 - The whole pull reader in the new process: the builds and the event's reads share the queue the webhook route fills in memory, and the merge decision reads their state in the hub.
+- A time after which a reconciliation counts as given up, or a sign of life in the repository's row with such a time: a slow read looks like an ended one, and the repeat costs the quota a request.
 - A setting that says which process runs the jobs: a wrong value would leave them undone or done twice, and the locks say it without one.
 - A lease in a table: it has to be renewed in time by the very process whose lateness is the problem, and after a crash the work waits until it runs out.
 - The other jobs in the new process as well: they write the audit chain and decide, and their waits would move with them.

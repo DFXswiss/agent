@@ -33,7 +33,7 @@ requests of the hub's own pass on 1,000 heads:
 Every timed call is measured, none is left out as a warm-up (`every_call`). The maximum, 99th percentile and
 median are printed only as an aid for reports. The test judges no time (ADR-3753): the slowest call of each statement
 goes to `tests/platform/hub/measured.py` as its piece of work (`WORKS`), and the row `WORK <name>` of the response-time
-list, entered from a measuring run, judges it at 100 ms."""
+list, entered from a measuring run, judges it at the maximum."""
 
 from __future__ import annotations
 
@@ -339,8 +339,9 @@ def heads_of(
     head in a transaction that is rolled back."""
     [(name,)] = owner.execute("SELECT full_name FROM hub.core_repo WHERE id = %s", (one[0],)).fetchall()
     keys: dict[str, Any] = {"org": org, "repo": str(name), "number": int(one[1])}
-    assert isinstance(owners.holds(connection, **keys, now=now), bool)
-    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **keys, now=now))
+    asks: dict[str, Any] = {**keys, "now": now, "marked": []}
+    assert isinstance(owners.holds(connection, **asks), bool)
+    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **asks))
     wg = UUID(str(scene_.wg))
     measured["requests.owner_hold"] = every_call(lambda: merge_requests.owner_hold(connection, wg=wg, **keys))
     [(task,)] = owner.execute("SELECT task_id FROM hub.core_head_write WHERE org_id = %s LIMIT 1", (org,)).fetchall()
@@ -710,7 +711,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
             lambda c=connection: reads.rows(c, keys)
         )
         row = (None, one[0], one[1])
-        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now))
+        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now, []))
         org_id = UUID(org)
         assert len(owners.answer(connection, org_id)["owners"]) == owners.OWNERS_MAX
         measured["owners.answer, 100 persons"] = every_call(lambda c=connection: owners.answer(c, org_id))

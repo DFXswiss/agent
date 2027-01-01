@@ -59,9 +59,11 @@ class Taken:
         bounds: list[str] | None = None,
         named: bool = True,
         take: str | None = "sent",
+        released: bool = True,
     ) -> None:
         """The task of `who` pushed `BEFORE` with the boundaries `bounds` (none `named`: the device could not walk);
-        the hub's call for it ended `take`, None for no call."""
+        the hub's call for it ended `take`, None for no call; without `released` the check right before the send never
+        marked its row."""
         self.checkpoints, self.desk = checkpoints, checkpoints.outbox.desk
         owners_pull(checkpoints, proved=False)
         self.head = head_of(checkpoints)[1]
@@ -69,7 +71,7 @@ class Taken:
         opened_at_the_write(checkpoints)
         self.ident = str(uuid7())
         if take is not None:
-            self.called(take)
+            self.called(take, released=released)
         self.state: dict[str, Any] = {
             "tip": TIP,
             "merge_base": TIP,
@@ -85,13 +87,13 @@ class Taken:
         self.app.compared(BEFORE, OLD_BASE, file())
         self.app.compared(self.head, TIP, file(patch=PATCH.replace("-1,2 +1,2", "-7,2 +8,2")))
 
-    def called(self, state: str) -> None:
+    def called(self, state: str, *, released: bool) -> None:
         now = self.desk.hub.clock()
         self.desk.execute(
             "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip,"
-            " merge_base, common, own, round, state, reason, taken_at, held_until) SELECT %s, p.org_id, p.id, %s, %s,"
-            " p.number, 'develop', %s, %s, %s, ARRAY['src/a.py'], NULL, 1, %s, %s, %s, %s FROM hub.core_pull p"
-            " WHERE p.number = %s",
+            " merge_base, common, own, round, state, reason, taken_at, held_until, sent_at) SELECT %s, p.org_id, p.id,"
+            " %s, %s, p.number, 'develop', %s, %s, %s, ARRAY['src/a.py'], NULL, 1, %s, %s, %s, %s, %s"
+            " FROM hub.core_pull p WHERE p.number = %s",
             self.ident,
             uuid7(),
             REPO,
@@ -102,6 +104,7 @@ class Taken:
             None if state == "sent" else "base_refused",
             now,
             now + timedelta(minutes=30),
+            now if released else None,
             NUMBER,
         )
 
@@ -177,6 +180,7 @@ def test_a_commit_that_does_not_look_like_the_hub_s_merge_proves_nothing(
 CALLS: dict[str, dict[str, Any]] = {
     "no call": {"take": None},
     "a call that never left the hub": {"take": "unsent"},
+    "an order that was never released for the send": {"released": False},
     "a call GitHub refused": {"take": "refused"},
     "a member's head before": {"who": "member"},
     "a head before without boundaries": {"named": False},

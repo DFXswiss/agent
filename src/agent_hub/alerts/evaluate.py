@@ -189,6 +189,11 @@ def changed(before: Mapping[Key, Row], rows: Collection[Row]) -> bool:
 
 # --- store -----------------------------------------------------------------------------------------------------------
 
+DEVICE_ID = (
+    "CASE WHEN a.labels ->> 'device' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'"
+    " THEN (a.labels ->> 'device')::uuid END"
+)
+"""The device a row `a` of `hub.alert_state` names, for a join: null for a label that is no ID, which fails nothing."""
 LOAD = (
     "SELECT rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at"
     " FROM hub.alert_state WHERE listed OR labels = '{}'"

@@ -16,12 +16,14 @@ from typing import Any
 import pytest
 
 from agent_hub import features, github_access
+from agent_hub.contexts import linkstates
 from agent_hub.operations import limits
 from agent_hub.prflow import live
 from agent_hub.records import outside_hold, outside_read
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import core_org
+from tests.platform.hub.contexts.test_merge_outside_hub import created_link
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
@@ -113,6 +115,21 @@ def test_a_refused_ready_is_kept_and_told_once_after_its_commit(ops: Ops, told: 
     assert (shown(ops), told()) == (REFUSED, 1)
     assert carried(ops, Lifecycle(error=REFUSING)) == {}
     assert told() == 0
+
+
+def test_who_goes_on_after_a_refused_ready_follows_the_setting_of_its_link(
+    ops: Ops, told: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4788: a refused draft is never judged again, so the page named the hub for good although a person
+    had set the link `off`."""
+    refused(ops)
+    monkeypatch.setattr(linkstates, "store_later", lambda *_args, **_kwargs: None)  # the lists send the same frame
+    wg, epoch, link_tag = created_link(ops)
+    told()
+    for setting, merger in (("off", "person"), ("inherit", "hub")):
+        path = f"/v1/workgroups/{wg}/pr-links/{epoch}/{link_tag}/auto-merge"
+        assert ops.scene.writer.browser.put(path, json={"setting": setting}).status_code == 200
+        assert (shown(ops), told()) == (("ready_refused", merger), 1)
 
 
 @pytest.mark.parametrize("data", [{"repository": None}, {}], ids=["no repository", "no answer"])

@@ -520,6 +520,17 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   with three or more waiting at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
+- Metric: `agent_hub_start_undecided_seconds` (the longest time a start of a session was without a decision of the hub, the worst of the last 4 minutes, measured every 5 seconds: `order` for a child on a device without its access order, `placement` for a main session the scheduler's worker has not judged yet;
+  a session that waits for a named reason counts in neither; both lines always, 0 without such a start; hub textfile, `agent_hub.sessions.start_figures`)
+  - Type: gauge
+  - Labels: `kind`
+- Metric: `agent_hub_access_pending_due` (the rows of `hub.access_pending` a drain would take now) / `agent_hub_access_pending_oldest_seconds` (the time since the newest request of the oldest of them) / `agent_hub_access_pending_still_seconds` (how long rows have been due while the hub process closed none; hub textfile, `agent_hub.models.pending_figures`, ADR-818 section 6)
+  - Type: gauge / gauge / gauge
+  - Labels: none
+- Metric: `agent_hub_wait_seconds` (the longest wait of the hub's own work in the database that its watch kept in the last 2 minutes: `lock` for a lock of which a wait or the holder's transaction took longer than 3 seconds, `queue` for the queue of the access decisions while it closed nothing for 30 seconds; both lines always, 0 without a wait; hub textfile, `agent_hub.db.lockwatch`);
+  the watch looks every 2 seconds in a thread and on a connection of its own and keeps in `hub.hub_wait` which work held the lock, how long, in which state and at which place of the code, a ring of 2,000 rows
+  - Type: gauge
+  - Labels: `kind`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
   - Type: gauge / counter
   - Labels: `urgency` (`low`, `normal`, `high`; a line for each, 0 without a hold)
@@ -665,15 +676,17 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 
 ### 3.1 Durations of hub requests and statements
 
-Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
-The hub measures it itself (`agent_hub.http.timing`); how an operator reads it is in [hub-operation.md §7](../runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule).
+Owner rule of 2026-12-30: every API call of the hub answers within the maximum of its endpoint, 500 ms by default, server-side, from the request received to the response sent, for every request ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
+The hub knows the maximum of each route from `agent_hub.http.maximum`, whose table `scripts/response_times.py` generates from the list of the response times.
+A statement is judged by the default or, when that is higher, by the maximum of its request; a statement of a job or a thread by the default.
+The hub measures it itself (`agent_hub.http.timing`); how an operator reads it is in [hub-operation.md §7](../runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-maximum-of-each-endpoint).
 
 - **Request duration.**
   A `plain` request and a `long_poll` are timed to the last body message of their response, a `stream` to the response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end.
   The figures of a `stream` and a `websocket` therefore end at the response start, accept or close: they are narrower than the measure of ADR-1191 section 2 (to the last byte of the answer) and say nothing about how long such a call stays open after it.
   The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7) is a different measure: it times only the read of a core pull request route, while `agent_hub_request_duration_seconds` times the whole request as above, so a call of such a route counts in both.
-- **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
-  - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
+- **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over its maximum.
+  - `hub.request method= route= kind= status= ms= max_ms= budget=ok|over statements= db_ms=`; `max_ms` is the maximum of the route, and `budget` is `over` when `ms` is above it
   - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
 - **Slow requests** on the same logger: one WARNING line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms; a long poll writes none), with where its time went.
   - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= outbound_ms= outbound= in_flight=`
@@ -691,7 +704,7 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - The admissions of the streams between two devices (`task live.ends`) and the audit rows of these streams (`task live.audit`) are work of the process on the general lane, at most one thread and one connection each at a time (`agent_hub.stream.backlog`).
     So a stream opens while every thread of the device calls is taken.
   - The connections follow the device lane and the general lane (`agent_hub.db.pool.HubPool`); the report lane and the start lane borrow from the device calls' pool: `pool_*` is the device calls' pool of 10, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
-  - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than 100 ms).
+  - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than the default maximum of 500 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
 - **The release of freed memory** (`agent_hub.health.memory`, the job `health.memory_release` every 30 s): one INFO line per pass on the logger `agent_hub.memory`, not passed on to the root logger.
@@ -730,14 +743,20 @@ The fields, statuses, owners and what is and is not timed are defined in `agent_
 - Metric: `agent_hub_request_duration_seconds` (`_bucket`, `_sum`, `_count`; server-side duration of hub requests by route)
   - Type: histogram
   - Labels: `method`, `route`, `kind`
-- Metric: `agent_hub_requests_over_budget_total` (hub requests by route that took longer than 100 ms)
+- Metric: `agent_hub_requests_over_budget_total` (hub requests by route over the maximum of their endpoint)
   - Type: counter
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_request_limit_seconds` (the maximum of the endpoint those requests are judged by)
+  - Type: gauge
   - Labels: `method`, `route`, `kind`
 - Metric: `agent_hub_request_duration_seconds_max` (longest hub request by route since the copy of the file before)
   - Type: gauge
   - Labels: `method`, `route`, `kind`
-- Metric: `agent_hub_statements_total` (database statements and transaction commands of the hub by owner and shape) / `agent_hub_statement_seconds_total` (time of those statements) / `agent_hub_statements_over_budget_total` (those statements that took longer than 100 ms)
+- Metric: `agent_hub_statements_total` (database statements and transaction commands of the hub by owner and shape) / `agent_hub_statement_seconds_total` (time of those statements) / `agent_hub_statements_over_budget_total` (those statements over the default maximum or the higher one of their request)
   - Type: counter
+  - Labels: `owner`, `statement`
+- Metric: `agent_hub_statement_limit_seconds` (the maximum those statements are judged by)
+  - Type: gauge
   - Labels: `owner`, `statement`
 - Metric: `agent_hub_statement_duration_seconds_max` (longest such statement since the copy of the file before)
   - Type: gauge
@@ -748,28 +767,24 @@ The fields, statuses, owners and what is and is not timed are defined in `agent_
 - Metric: `agent_hub_timing_failures_total` (failures of the hub's duration measurement; the work went on)
   - Type: counter
   - Labels: –
-- Metric: `agent_hub_request_open_call` (1 for each open call of [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5, the frozen list of `agent_hub.http.open_calls`)
-  - Type: gauge
-  - Labels: `method`, `route`
 
 **Alarm and view** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7).
 The figures live in the hub process and start anew at each hub start; Prometheus keeps them across starts, and `increase()` spans the reset of a counter.
 There is one hub process per database ([hub-operation.md §1](../runbooks/hub-operation.md)), so nothing is merged across processes; the label `server` names the hub host.
 The mirror process writes the statements of its own jobs with the label `process="mirror"` into a file of its own ([ADR-4716](../adr/4716-the-mirror-runs-in-a-process-of-its-own.md)); a query that joins `agent_hub_statement_info` aggregates it by `statement` first, since both processes may name one shape.
 
-- `agent-hub-request-over-budget` (§5) fires per route (`server`, `method`, `route`, `kind`) while the longest request of the last 15 minutes is above 100 ms.
+- `agent-hub-request-over-budget` (§5) fires per route (`server`, `method`, `route`, `kind`) while the longest request of the last 15 minutes is above the maximum of its endpoint.
   The condition reads `agent_hub_request_duration_seconds_max`, the longest request the hub kept per file, so one request is enough, also the first of a route after a hub start, which `increase()` of a new series does not count.
-  It shows the worst duration and, as its second figure, the requests over 100 ms of the window.
-- The open calls of ADR-1191 section 5 (`agent_hub_request_open_call`) are open until the owner decides, not exempt: they fire `agent-hub-open-call-over-budget`, the same condition for them only, so a notification policy can route the two rules apart and no call is silent.
-  The kind decides nothing: every `stream`, `long_poll` and `websocket` route of the snapshot is an open call, and such a route that enters later has the full duty (ADR-1191 section 6) and fires the first rule.
-- What the open-call rule reads: a `stream` is measured to its response start and a `websocket` to its accept or close, so they fire only when their opening is slow; a `long_poll` is measured to the last body message of its answer, so a long poll that holds on purpose (up to 20 s, `POST /v1/me/host/poll` and `POST /v1/device/host/request`) fires on every hold.
-  That is what the rule, read strictly, produces until the owner decides on those calls; it is not suppressed here.
-- `agent-hub-statement-over-budget` fires per statement shape and owner, with the start of the shape's text (`sql`), for the statements of requests (owners `GET /v1/x`, also `(late)` and `(open)`): a statement over the bound breaks the rule also when its route answers in time (ADR-1191 section 3).
+  It compares that figure with `agent_hub_request_limit_seconds`, so the rule holds no number of its own.
+  It shows the worst duration and, as its second figure, the requests over the maximum of the window.
+- A `stream` is measured to its response start and a `websocket` to its accept or close, so such a route fires only when its opening is slow.
+  A `long_poll` is measured to the last body message of its answer; one that holds on purpose (up to 20 s, `POST /v1/me/host/poll` and `POST /v1/device/host/request`) has a higher maximum for that reason and fires only above it.
+- `agent-hub-statement-over-budget` fires per statement shape and owner, with the start of the shape's text (`sql`), for the statements of requests (owners `GET /v1/x`, also `(late)` and `(open)`): a statement over its maximum breaks the rule also when its route answers in time (ADR-1191 section 3).
   The statements of jobs, signal workers, threads and tasks are no calls and are only shown.
-- An alert stays firing while its route or statement keeps breaking the bound and clears 15 minutes after the last time: one alert per route or statement, never one per request.
-  No switch, no threshold above 100 ms and no silence: a known violation fires from the start.
-- The view is the dashboard `agent-platform-hub` (§5), over the chosen time range: the other calls and the open calls over 100 ms (as the two rules split them), the statements of requests and those of the other work.
-  Each row has its count over 100 ms, the worst duration and the last minute over the bound; a route also its requests, median and 95th percentile (from its histogram, an aid for reports, never the bound), a statement its runs and mean (the hub keeps no histogram per statement).
+- An alert stays firing while its route or statement stays over its maximum and clears 15 minutes after the last time: one alert per route or statement, never one per request.
+  No switch, no threshold above the maximum and no silence: a known violation fires from the start.
+- The view is the dashboard `agent-platform-hub` (§5), over the chosen time range: the calls over their maximum, the statements of requests and those of the other work.
+  Each row has its count over the maximum, the worst duration and the last minute over it; a route also its requests, median and 95th percentile (from its histogram, an aid for reports, never the bound), a statement its runs and mean (the hub keeps no histogram per statement).
 
 ## 4. Sink B – hub (web display and user-owned devices)
 
@@ -799,9 +814,10 @@ The mirror process writes the statements of its own jobs with the label `process
 - A work VM that does not run (`stopping`, `stopped`, `deleting`) is sampled for its sizes (`13-work-vm.md` §10); its
   samples stay raw samples and never reach a rollup, so they add no runtime, CPU or memory to a task
   (`rollup.WORKVM_RAN`).
-- Every statement of the pass stays within the 100 ms of [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (#2752): the pass reads the buckets of the received samples once (`rollup.read_touched`) and gives them to each recompute as keys, a chunk, an hour, a two-hour bucket or a day per statement; the fold, the back-fills and the prunes go in such steps as well.
-  Limit: this is not proven for the passes that fold a history not folded yet, where one statement took over 100 ms in three of five runs on a test VM ([F-PR2752](../hub-call-inventory/F-PR2752.md)); production has folded its history.
-  Nor is it proven for the pass after hours of standstill, where `rollup.PRUNE_SAMPLES` took 136.4 ms once on a test VM with 2 cores.
+- Every statement of the pass stays within the default maximum of a statement ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md), #2752).
+  The pass reads the buckets of the received samples once (`rollup.read_touched`) and gives them to each recompute as keys, a chunk, an hour, a two-hour bucket or a day per statement; the fold, the back-fills and the prunes go in such steps as well.
+  At the bound of 100 ms of that time this was not shown for the passes that fold a history not folded yet, where one statement took over 100 ms in three of five runs on a test VM ([F-PR2752](../hub-call-inventory/F-PR2752.md)); production has folded its history.
+  Nor was it for the pass after hours of standstill, where `rollup.PRUNE_SAMPLES` took 136.4 ms once on a test VM with 2 cores.
   The pass stays one transaction; it folds about 25,000 rollups at most (`rollup.FOLD_BATCH`), and the next pass goes on from there.
 - Works for user-owned devices that have no DFX monitoring stack.
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
@@ -833,7 +849,7 @@ Beside the timeline the helper reads `/proc/diskstats` ten times a second (JOB-D
 
 - `flushes` and `writes`: how many ended, the time they took together, and the slowest reading with its moment.
   A reading's value is the mean of what ended in it on one disk, rounded down, so the slowest single one took at least that long.
-- `slow_seconds`: the seconds with a reading whose mean reached 100 ms, the bound of one database statement.
+- `slow_seconds`: the seconds with a reading whose mean reached 100 ms.
 - `stall_ms` and `stall_at_ms`: the longest time in which requests waited at one disk and none ended, and when it began.
   It is seen between readings, so a stall may be up to two readings (200 ms) longer, and one shorter than that may not show.
 
@@ -931,7 +947,7 @@ never pushed there; `PROJECT.md`):
   - Content: variable `session`; CPU, memory vs limit, workspace, IO, OOM, hook denies, egress denies, model tokens
 - Asset: `dashboards/agent-platform-hub.json`
   - Target path in the infrastructure repo: same folder
-  - Content: variable `server` from `label_values(agent_hub_textfile_timestamp_seconds, server)`; the hub's requests and statements over 100 ms (§3.1, ADR-1191 section 7); not checked for data by the test stack, which reads the runner's textfile only
+  - Content: variable `server` from `label_values(agent_hub_textfile_timestamp_seconds, server)`; the hub's requests and statements over their maximum (§3.1, ADR-1191 section 7); not checked for data by the test stack, which reads the runner's textfile only
 - Asset: `alerting/agent-platform.yaml`
   - Target path in the infrastructure repo: `grafana/provisioning/alerting/`
   - Content: rules below; format `apiVersion: 1`, folder `Infrastructure`, interval 1m, `execErrState: OK`, `noDataState: OK`, header comment explaining each rule
@@ -1000,8 +1016,8 @@ The rules:
   - Expression (sketch): `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`)
   - For: 30m
 - Rule: `agent-hub-pulls-read-slow` (ADR-1137 §7)
-  - Expression (sketch): `histogram_quantile(0.95, sum by (server, route, le) (rate(agent_hub_pulls_read_seconds_bucket[10m]))) > 0.1` - the reads of the core pull requests, in `agent_hub.prom`
-    This alarm at the 95th percentile is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
+  - Expression (sketch): `histogram_quantile(0.95, sum by (server, route, le) (rate(agent_hub_pulls_read_seconds_bucket[10m]))) > 0.5` - the reads of the core pull requests, in `agent_hub.prom`
+    It watches a percentile of the read alone and is no maximum: `agent-hub-request-over-budget` watches every single request of these routes ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
   - For: 10m
 - Rule: `agent-hub-pulls-read-failing` (warning, ADR-1316 P5)
   - Expression (sketch): `sum by (server) (increase(agent_hub_pulls_read_failures_total[15m])) > 5` - the failed reads of the hub's pull reader by code, in `agent_hub.prom`; the repository's `hub.core_repo.read_failure*` names GitHub's words
@@ -1064,6 +1080,12 @@ The rules:
 - Rule: `agent-hub-device-prompts-late` (warning)
   - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready got its prompt late or not yet; the operator looks at the runner process of the device, not at the load of the machine
   - For: 2m
+- Rule: `agent-hub-start-undecided` (critical, ADR-818 section 6)
+  - Expression (sketch): `max by (server, kind) (agent_hub_start_undecided_seconds) > 10` - the start of a session was without a decision of the hub for more than 10 seconds; the log lines `first_start.*` (`kind="order"`) and `reschedule.held` / `reschedule.failed` (`kind="placement"`) name the session and what stopped it
+  - For: 0m
+- Rule: `agent-hub-access-queue-still` (warning, ADR-818 section 6)
+  - Expression (sketch): `max by (server) (agent_hub_access_pending_still_seconds) > 180` - access decisions have been due for more than 3 minutes while none was closed; the log line `access.pending_drained` names the rows, those left behind a held lock and the longest decision of each drain
+  - For: 0m
 - Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
   - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
   - For: 0m
@@ -1080,13 +1102,12 @@ The rules:
   - Expression (sketch): `sum by (server, event) (increase(agent_hub_github_handoff_failures_total[15m])) > 0` - the hand-off of a stored webhook delivery to the pull reader failed and was rolled back alone; the reconciliation corrects the core pull requests within 60 seconds (hub log line `pulls.handoff event= seq= failed` names the delivery and the error's type)
   - For: 0m
 - Rule: `agent-hub-request-over-budget` (warning, ADR-1191 section 7)
-  - Expression (sketch): `max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m])) unless on (server, method, route) agent_hub_request_open_call > 0.1` - one alert per route; it also shows the requests over 100 ms of the window (`increase` of `agent_hub_requests_over_budget_total`, a second figure the rule shows, §3.1)
-  - For: 0m
-- Rule: `agent-hub-open-call-over-budget` (warning, ADR-1191 section 7)
-  - Expression (sketch): the same as `agent-hub-request-over-budget` with `and on (server, method, route) agent_hub_request_open_call` - one alert per open call of ADR-1191 section 5 (§3.1: a long poll fires on every hold)
+  - Expression (sketch): the longest request of a route in 15 minutes (`max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))`) above `agent_hub_request_limit_seconds` of the same route - one alert per route.
+    It also shows the requests over the maximum of the window (`increase` of `agent_hub_requests_over_budget_total`, a second figure the rule shows, §3.1)
   - For: 0m
 - Rule: `agent-hub-statement-over-budget` (warning, ADR-1191 section 7)
-  - Expression (sketch): `max by (server, owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m])) * on (server, statement) group_left (sql) agent_hub_statement_info > 0.1` - one alert per statement shape and owner of a request; it also shows the runs over 100 ms of the window
+  - Expression (sketch): the longest run of a statement shape in 15 minutes (`max by (server, owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m]))`, joined with `agent_hub_statement_info`) above `agent_hub_statement_limit_seconds` of the same statement and owner - one alert per statement shape and owner of a request.
+    It also shows the runs over it of the window
   - For: 0m
 - Rule: `agent-hub-github-quota-wait` (critical, ADR-1914)
   - Expression (sketch): `sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane=~"write|read|operation"}[15m])) > 0` - something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21: a central executor's, a hub client's (`agent_hub.github_budgets.hub_meter`) or a session's wait
@@ -1432,7 +1453,7 @@ An entity measured in the rolled-up part when its first bucket lies before that 
 The rollup pass keeps the four tables for every bucket a received sample touches and back-fills them in bounded, restartable steps behind the two-hour rollups (`usage_before`); until the back-fill reached a window's start, that window is read per session as before (`measured_entities`).
 Both reads give the same people with the same figures for samples within the lifetime of their session plus one bucket (`SESSION_GRACE`) and a work VM that keeps its session; the per-session read takes a session by its lifetime and grace also in the rolled-up parts, the per-person read only in the raw part.
 A two-hour row holds sums, never averages, in `numeric`: per gauge the samples that measured it and the sum of each 5-minute average times its samples, so a step summed from either table gives exactly the same figure.
-Both routes are held to the bound of 100 ms for every single request at the hub (CONTRIBUTING.md, "Every hub call within 100 ms"); a median is no bound, so a measurement of them names the slowest single request of each series.
+Both routes are held to the maximum of their endpoint for every single request at the hub (CONTRIBUTING.md, "Every hub call within its maximum"); a median is no bound, so a measurement of them names the slowest single request of each series.
 Both were measured as ADR-1191 section 2 asks, up to the last byte: the hub app served by uvicorn on loopback, each request timed by an HTTP client from sending it to reading the last byte of the answer, with the client's signature check outside the timed part and no contract check.
 The series ran one warm request and then 20 requests per range, on a work VM of 4 CPUs with PostgreSQL 16 after `VACUUM ANALYZE` and `CHECKPOINT`, on synthetic data of 90 days (follow-up of #1234).
 The runner usage with 5 000, 24 000 and 150 000 sessions of 20 people (5 to 115 minutes each, a work VM for every third session, 300 running) took at most 20, 24 and 23 ms in its slowest single request of any range.
@@ -1523,8 +1544,8 @@ Per hour everybody's core-seconds, one line per kind (always all three), and the
 Who used most is read from the day sums `runner_usage_person_day` for the whole UTC days of the window and from `runner_usage_hour` for the hours of the days at its edges; the lines of the kinds and the hours from `runner_usage_hour_kind`, the lines of the people shown from `runner_usage_person_hour` (one row per hour and person, not per kind) by its index on the person.
 So a request reads a bounded number of rows per hour, whatever the number of people.
 
-**The bound of 100 ms.**
-`GET /v1/monitoring/runner-hours` is held to the bound for every single request (CONTRIBUTING.md, "Every hub call within 100 ms").
+**The maximum.**
+`GET /v1/monitoring/runner-hours` is held to the maximum of its endpoint for every single request (CONTRIBUTING.md, "Every hub call within its maximum").
 It was measured through the whole hub pipeline of the test suite (routing, rights, read log, the answer as JSON), each request timed from sending to reading the last byte with the client's signing included, so the figures are an upper bound of the hub's own time; one warm request, then 20 per range, on a work VM of 8 CPUs with PostgreSQL 16 after `VACUUM ANALYZE` and `CHECKPOINT`.
 The data were 90 days of hours in which every person of the organization's two workgroups used a session, a work VM and a CI VM in every other hour (the worst case), beside as many rows of 200 or 400 further workgroups: 1.4 million rows with 20 people and 3.0 million with 60.
 The slowest single request of any range took 44 ms with 20 people and 62 ms with 60 (`90d`, an answer of 0.37 MB); `24h`, the default range, at most 17 ms.
@@ -1574,13 +1595,16 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   While that process runs the jobs and its file is missing or older than 120 s, the four rules about these counters are `no_data` (`figures_old`), for the hub's own part alone would show them in order.
 - The values a rule compares over time are kept in `hub.alert_input` as long as the longest window that reads them.
   A counter that is lower than before restarted with its process, so its new value counts as growth, as in `increase()`.
+- `agent-hub-request-over-budget` and `agent-hub-statement-over-budget` hold no number of their own: as the two rules do, the pass compares the longest duration of each series in 15 minutes with the largest maximum the hub wrote for the same series in that time (`agent_hub_request_limit_seconds`, `agent_hub_statement_limit_seconds`).
+  Of each measurement it keeps only the durations over their maximum, each with that maximum.
+  `agent-hub-pulls-read-slow` takes its threshold from the default maximum (`agent_hub.http.maximum`).
 - The hub samples these figures once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
-**The rules the hub evaluates (33).**
+**The rules the hub evaluates (34).**
 
 | Rules | Input in the hub |
 |---|---|
-| the 30 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
+| the 31 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
 | `agent-runner-hub-disconnected` | the connection of each active platform device |
 | `agent-runner-vm-broken` | the VMs set aside in the newest samples of a device |
 | `agent-runner-vm-memory` | the memory alarms of a VM's newest sample |
@@ -1622,3 +1646,141 @@ An audit row `runner.alert` marks only the beginning of a condition and never it
   errors (Grafana HTTP API), queries return series for device, VM and session of a running E2E task; the web
   shows the same values as the hub API (the device on its card on the page Devices with its VMs and sessions below it,
   ADR-760).
+
+## 8. The operations page
+
+The page `/platform/operations` shows a platform admin the state of every item the hub knows at a glance (ADR-4753).
+It adds no measurement of its own: each state is the one this document or an existing rule defines already.
+
+### 8.1 The row contract
+
+Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), written only through `agent_hub.ops.store.write`.
+
+- `key`: `<kind>` where the kind has exactly one item, otherwise `<kind>:<ref>`
+- `kind`: what the item is; each writer owns its kinds and no two writers share one
+- `ref`: the ID of the item within its kind; null where the kind has one item
+- `name`: the item's own name; null where the kind names it
+- `state`: a code of the kind
+- `colour`: `green` only for fresh good data, `yellow` for a state that limits, `red` for a bad one, `grey` for missing or old data
+- `value`: the few figures shown beside the state; they stay the same while nothing changed, so they hold no duration and no time of the measurement
+- `measured_at` and `stale_at`: when the state was measured and until when it holds; both are required for every colour but grey
+- `changed_at`: since when the item has this state and colour; `write` keeps it
+
+A writer hands over all items of its kinds in every pass: an owned row that is not among them is removed.
+Which items exist lives only in the database.
+A migration, a configuration file or a test of the repository never names a real one.
+
+### 8.2 The kinds the hub writes itself
+
+| Kind | State and colour | `value` | Holds |
+|---|---|---|---|
+| `device` | `online` green; `paused`, `restricted` yellow; `offline` red (§1.2) | `reasons`, `number` for one of several equal names, `last_seen_at` while offline | 60 s |
+| `hub` | `ok` green | `version`, `commit` | 60 s |
+| `database` | `ok` green | - | 60 s |
+| `volume` | `ok` green; `warning` above 0.8 yellow; `critical` above 0.9 red; `unknown`, `not_measured` grey | `used_percent` | 60 s |
+| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s after the read of its status file |
+| `subscriptions` | `ok` green; `waiting` yellow; `unknown`, `not_measured` grey | `waiting`, the number alone | 300 s after the count |
+| `log_access` | `ok` green; `failed` red; `not_measured` grey | - | 660 s |
+| `hub_env` | state and colour of the worst stored result of a registered hub environment (§6.4) | `result`, which one decided, unless all are green | as long as that result; all green: until the first of them ends |
+| `live_tests` | state and colour of the stored result of registered live tests (§6.4) | - | as long as that result |
+| `alert` | `firing`, one item per firing series of an alert rule (§6.5): critical red, warning yellow | `since`, `labels`, `device_name`, `more` where more series fire than the hub lists | 150 s after the evaluation |
+| `alerts` | evaluation: `ok` green while every rule the hub measures was judged and nothing fires; `not_judged`, `unknown` grey | `elsewhere`; `not_judged` and `rules` in the state `not_judged` | 150 s after the evaluation |
+
+`not_measured` is a source the hub is not configured for.
+A database that does not answer stores nothing, so every item turns grey when its time ends.
+The job `ops.collect` writes all of them but `log_access`, `hub_env`, `live_tests`, `alert` and `alerts` every 15 seconds; the job `ops.log_access` asks the log store every 300 seconds with one query that reads no log line.
+The row `summary` holds the number of items, in total and per colour; `write` renews it in the same transaction.
+
+The job `ops.sources` writes one item per live source of `hub.ops_source` from the stored rows of `hub.ops_report` (`agent_hub.ops.sources`); it asks no source.
+
+- The worst result decides the line, in the order red, yellow, grey, green, and of equal ones the first in the order of the sources page.
+  So a source with a missing or an old result is grey, or worse, and never green.
+- The line is as old as the result that decided it; a green line is as old as the oldest of its results.
+- A result a reporter dated ahead of the hub's clock counts from its arrival, here too.
+- A retired source loses its row with the next pass.
+- The line leads to `/platform/operations/sources`, which shows every result of the source with its values.
+
+The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows of `hub.alert_state` (`agent_hub.ops.alerts`); it judges no rule.
+
+- `ref` is the rule and `name` its title in the hub's catalogue; the page puts both into the reader's language.
+- The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
+- `alerts` is green only while the last evaluation holds, judged every rule the hub measures and found nothing that fires.
+  The last evaluation is that of the oldest row the hub lists, so a pass over the rule about the connections alone never prolongs it.
+  It is `unknown` when the hub never evaluated and when the last evaluation has ended.
+  It is `not_judged` while the evaluation holds and a rule the hub measures has a listed row that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
+  Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many measured rules that are (`not_judged`, `rules`).
+  A rule whose missing series means that all is well by its expression is stored as in order by the evaluation and is none of them.
+  While an alert fires and every measured rule was judged, the row is absent: the alerts speak for themselves.
+- A rule without a measure in the hub is measured by a device or by the monitoring of the CI and is `no_data` in the hub for good (§6.5).
+  It decides nothing about the line, whatever its reason says; the catalogue decides which rules these are.
+  The line does not hide them: `value.elsewhere` is their number in every state of the line, and the page shows it as a note, also at a green line.
+- An alert whose evaluation has ended stays in grey, as the last known one.
+- Which rules were not judged, and the pending ones, stand only on `/platform/alerts`, to which both kinds lead.
+
+A further writer adds its own kind and states.
+The page shows a kind or a state it has no word for with a neutral word, never the code.
+
+### 8.3 Old data is never green
+
+- Every pass turns each expired row of any writer grey and counts it as grey, and a pass is due at the moment the next row expires.
+- Every reader of the table applies `stale_at`.
+  The route serves a row whose `stale_at` has passed grey, orders it among the grey ones, and leaves the summary out once it is old, so also a stopped job leaves no green behind.
+- The page turns a row it shows grey at its `stale_at` on the hub's clock; the agent tool prints the answer of the moment.
+
+Comparing a stored time with the clock is no computation of a state at request time (KONZEPT E-101): the state, its end, the order and the numbers are stored.
+
+### 8.4 The event
+
+A pass that wrote anything sends the frame `platform_operations` without content to every person with a live platform role, after the commit, once per pass and person.
+It wrote something when an item appeared, left or changed its name, state, colour or figures, and when it renewed a measurement, which moves its `stale_at`.
+So new times reach an open page by the event as well, and the page never asks at an interval.
+A row that says the same as before and would hold less than ten seconds longer stays as it is, so passes that follow each other quickly send nothing.
+
+A change the hub learns of wakes the collection after its own commit, so it reaches an open page in under a second (KONZEPT E-105):
+
+- a device that connects, closes its connection or reports another capacity (the signals `device.presence` and `device.capacity`)
+- a device whose newest sample says for the first time that it is not reachable, or that it is again (the signal `device.reachable`)
+- an operator's change of a device and an enrolment
+- a device that a production release closes or opens again: the command runs outside the hub's process and tells every hub process by a notification of its own transaction on the channel `hub_job_wake` (`agent_hub.stream.bus.wake_job`)
+- another number of waiting subscriptions: each of these wakes the count `health.subscription_state` (`agent_hub.health.signals`), and a new number wakes the collection
+  - a stored report of what the organization's subscription needs, of its reading or of a failed measurement, and the failure the hub names when no device reported in time
+  - a block by the provider and its end
+  - a written record or use, an entry of a log and a decision about the access of sessions
+
+The job `ops.sources` has wakes of its own: every stored report, every pass of `ops.probe` that stored or ended a result, and a source that is registered or retired (`agent_hub.opssources.store.announce`).
+It also runs at the moment the first of its items ends, and every 60 seconds as the safety net.
+How fast a source itself is noticed is the matter of its probe and its reports ([ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md)).
+
+Every pass of `alerts.evaluate` wakes the job `ops.alerts`, and so does one of `alerts.connections` that changed the list; it also runs at the moment the last evaluation ends, and every 60 seconds as the safety net.
+How fast an alert itself is noticed is the matter of the evaluation: once a minute, and for the rule about the connections with its event (§6.5).
+
+Wakes that follow each other closely are one pass: two passes of the count, two of the collection, two of the sources and two of the alerts begin at least 0.4 seconds apart.
+So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
+
+How many frames a person gets follows from that:
+
+- while nothing changes, about five a minute: the pass every 15 seconds renews the measurements, and every evaluation of the alert rules, once a minute, renews its lines
+- with wakes in between, renewals add up to six a minute for the collection, four for the read of the backup's status file and six for the count of the subscriptions, since each source renews its rows at most every ten seconds: at most sixteen a minute, beside the one of the alert rules
+- one more for every pass that found a change, and one for every query at the log store (every 300 seconds)
+- with registered sources, at most one more for every pass of the probe (every 60 seconds) and for every report, and one at the end of a result
+
+The interval of 15 seconds only renews the measurements and samples the data volume.
+Four things reach the page no faster than the hub can notice them:
+
+- Silence of a device: a device that stops without closing its connection, such as one without power or network.
+  - Delay: up to 35 seconds: a device counts as online for 30 seconds after its last heartbeat (`AGENT_HUB_DEVICE_ONLINE_SECONDS`), and the job `stream.presence_expire` looks every 5 seconds; what it finds is an event and arrives in under a second
+  - Why no event: nothing happens at the hub; only its own clock says that a heartbeat is missing
+  - Fastest way that remains: a shorter window or a shorter interval of that job; a shorter window would show a device as offline after one late heartbeat
+- Log access: the log store outside the hub.
+  - Delay: up to 300 seconds, plus at most 20 seconds of the query itself
+  - Why no event: a store that is down, or refuses the login, sends nothing, and its interface answers queries only; the hub learns of the failure by asking
+  - Fastest way that remains: a shorter interval, at the price of more queries at the store
+  - Kept: each change is the audit row `ops.log_access` with the new and the replaced state
+- Data volume: the file system of the hub's host.
+  - Delay: up to 15 seconds
+  - Why no event: a file system reports its fill level only when it is asked
+  - Fastest way that remains: a shorter interval; the fill level moves slowly, so 15 seconds lose nothing
+- Backup: the status file that the backup script writes on the host.
+  - Delay: up to 15 seconds, the interval of `health.backup_state`; a new state then wakes the collection
+  - Why no event: the script runs outside the hub without a connection to it, and the directory is a read-only mount, across which a change of a file is not reliably announced
+  - Fastest way that remains: a shorter interval of that read, or a script that reports its end to the hub itself, which would need a way in and a credential on the host of the backup

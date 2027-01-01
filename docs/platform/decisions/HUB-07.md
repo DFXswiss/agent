@@ -77,6 +77,7 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
    All other frames and hints are
    delivered locally at once and sent as JSON on `hub_stream` (`{"i","a","f","d","w"}`); a process skips its own
    messages by its instance ID.
+   The one exception is the wake of a job from outside the process (ADR-4753): it travels with the job's name alone on `hub_job_wake`, so a hub process that does not know such a wake never receives it.
 6. **Oversized frames.**
    PostgreSQL limits a notification to 8000 bytes.
    A frame over 7900 bytes travels as

@@ -1,6 +1,6 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 6): the polls of a work start whose own device can start
 no work VM now (`agent_hub.capacity.starts.Request.unready`, ML-18, contracts/changes/ML-18-UNREADY-DEVICE.md), each
-single call at a volume like production's; every call answers within 100 ms.
+single call at a volume like production's; every call answers within the maximum.
 
 The estate is the one of `test_work_start_placed_timing.py`: `_seeded` of `test_work_start_timing.py`, every device a
 certified platform device that announced `work.placed`, and `PLACEMENTS` ended placements. Here the caller has the disk
@@ -86,7 +86,7 @@ def switches() -> Switches | None:
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @pytest.mark.usefixtures("work_starts_left")
-def test_the_polls_of_an_unready_device_answer_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
+def test_the_polls_of_an_unready_device_answer_within_the_maximum_at_production_volume(  # noqa: PLR0915 - one path per block
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

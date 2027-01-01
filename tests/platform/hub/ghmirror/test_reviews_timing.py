@@ -1,5 +1,5 @@
 """U-HUB-ghmirror (timing, ADR-1191, ADR-2032 S3b): every statement the reviews add to the mirror's projector and its
-rebuild stays within 100 ms on each single call, on a real PostgreSQL, at production-like volume.
+rebuild stays within the maximum on each single call, on a real PostgreSQL, at production-like volume.
 
 Seeded: `REVIEWS` reviews and `THREADS` review threads of `OWNER`, and rows of another owner (`OTHER`) with the same IDs
 around the middle one (ADR-2032 S3b), so each statement by GitHub's identifier and the owner passes over another
@@ -82,7 +82,7 @@ def test_every_statement_of_the_reviews_reads_by_its_key_and_answers_for_its_own
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_reviews_stays_within_100_ms(
+def test_every_statement_of_the_reviews_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _seed_reviews(owner, *FULL)

@@ -6,7 +6,7 @@
 // counts: from the end the hub names on, every state is shown as not known, in grey, with the last one it had. Read by
 // `useAlerts`, kept current by the live channel. Only for platform admins, whose right the hub's route asks for: for
 // anyone else the neutral "not available" page, and nothing is asked for.
-import { hasRuleName } from '../../../core/i18n/lazy/platform-alerts';
+import '../../../core/i18n/lazy/platform-alerts';
 import { useCallback, useMemo } from 'react';
 import { type Alert, ALERT_STATES, alertKey } from '../../../core/platform/alerts';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -23,50 +23,17 @@ import type { RowProps } from '../../lists/WindowedList';
 import { NotAvailable } from '../errors/pages';
 import { usePlatformAdmin } from '../platform-fleet/usePlatformAdmin';
 import { useAlerts } from './data';
+import { ruleName, subject } from './words';
 
 type T = ReturnType<typeof useI18n>['t'];
 
-/** The labels with a name of their own in the texts. The others of a row stand without one. */
-const NAMED = [
-  'app',
-  'closed_by',
-  'event',
-  'hook',
-  'identity',
-  'kind',
-  'lane',
-  'outcome',
-  'owner',
-  'reason',
-  'repository',
-  'resource',
-  'route',
-] as const;
-/** Labels whose value is not on the page: the ID of the device (its name stands there), that of a VM (handed out by its
- *  copy control), that of a statement (its text stands there), and that a rule is about the platform as a whole. */
-const SILENT: readonly string[] = ['device', 'vm', 'statement', 'scope'];
+/** What the page shows apart from the other labels: the ID of a VM, handed out by its copy control alone. */
+const APART: readonly string[] = ['vm'];
 
 interface Item {
   readonly alert: Alert;
   /** The evaluation behind the state no longer counts. */
   readonly stale: boolean;
-}
-
-const ruleName = (t: T, { rule, title }: Alert): string =>
-  hasRuleName(rule) ? t(`platform-alerts.rule.${rule}`) : title;
-
-/** What a row is about, '' for the rule as a whole. */
-function subject(t: T, { labels, deviceName }: Alert): string {
-  const device = labels.device === undefined ? [] : [deviceName ?? t('platform-alerts.device.unnamed')];
-  const others = Object.entries(labels)
-    .filter(([name]) => !SILENT.includes(name))
-    .map(([name, value]) => {
-      const known = NAMED.find((label) => label === name);
-      return known === undefined
-        ? value
-        : t('platform-alerts.about', { name: t(`platform-alerts.label.${known}`), value });
-    });
-  return [...device, ...others].join(' · ');
 }
 
 const lastWord = (t: T, { state, critical }: Alert): string =>
@@ -86,7 +53,7 @@ function toneOf({ alert: { state, critical }, stale }: Item): Tone {
 function AlertRow({ item }: RowProps<Item>) {
   const { t } = useI18n();
   const { alert, stale } = item;
-  const about = subject(t, alert);
+  const about = subject(t, alert, APART);
   return (
     <div
       className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm"
@@ -166,7 +133,7 @@ export function PlatformAlertsScreen() {
   const text = useCallback(
     (item: Item) =>
       // a pasted ID of a VM finds its row, though the page does not show it
-      [ruleName(t, item.alert), subject(t, item.alert), item.alert.labels.vm ?? '', stateWord(t, item)].join(' '),
+      [ruleName(t, item.alert), subject(t, item.alert), stateWord(t, item)].join(' '),
     [t],
   );
   const filters = useMemo<readonly FilterDef[]>(
