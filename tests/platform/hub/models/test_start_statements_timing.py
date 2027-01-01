@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import pytest
@@ -101,12 +101,19 @@ def _slowest(keys: Keys, work: str, what: str, act: Callable[[Any], Any]) -> Any
     return found
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(3600)
-def test_the_statements_of_the_queue_and_of_the_limits_are_measured_at_volume(
-    keys: Keys, parent: str, migrated_db: HubDatabase
-) -> None:
-    work, now = "models.access_queue", keys.hub.clock()
+class Queue(NamedTuple):
+    """What the queue and the limits are measured with: the owner of the rows, their live sessions, the candidates."""
+
+    owner: str
+    live: list[UUID]
+    records: list[str]
+    now: datetime
+
+
+@pytest.fixture
+def queue(keys: Keys, parent: str, migrated_db: HubDatabase) -> Queue:
+    """The volume of the queue and of the limits."""
+    now = keys.hub.clock()
     [(owner,)] = keys.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", parent)
     own = limits.own_key(owner)
     records = [
@@ -133,6 +140,14 @@ def test_the_statements_of_the_queue_and_of_the_limits_are_measured_at_volume(
             pending.sessions(connection, Effects(), live, access.OBSERVATION, now)
             pending.sessions(connection, Effects(), live, access.READING, now)
         quiet(migrated_db, "hub.access_limit", "hub.access_pending")
+    return Queue(str(owner), live, records, now)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(3600)
+def test_the_statements_of_the_queue_and_of_the_limits_are_measured_at_volume(keys: Keys, queue: Queue) -> None:
+    work, (owner, live, records, now) = "models.access_queue", queue
+    own = limits.own_key(owner)
     asked = [own, *records]
     held = _slowest(keys, work, "limits.active, no login open", lambda c: limits.active(c, asked, now))
     assert (len(held[own]), len(held)) == (LIVE + 1, 1 + len(records))
@@ -156,17 +171,10 @@ def test_the_statements_of_the_queue_and_of_the_limits_are_measured_at_volume(
     assert row[:4] == (True, *key)
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(3600)
-def test_the_reads_of_the_starts_that_are_due_are_measured_at_volume(
-    keys: Keys, parent: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`next_due` is measured with both positions of the switch it reads, since each position has an index of its own or
-    none."""
-    work, now = "sessions.start_waits", keys.hub.clock()
-    state = State()
-    monkeypatch.setattr(start_figures, "STATE", state)
-    state.keep(now - timedelta(hours=1), {})
+@pytest.fixture
+def starts(keys: Keys, parent: str, migrated_db: HubDatabase) -> datetime:
+    """The volume of the sessions; the time their rows were made for."""
+    now = keys.hub.clock()
     with statement_budget.fixture_setup("starts"):
         [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", parent)
         with keys.hub.pool.connection() as connection, connection.transaction():
@@ -174,6 +182,19 @@ def test_the_reads_of_the_starts_that_are_due_are_measured_at_volume(
             clone(connection, "task", task, WAITING, _WAITING_TASK)
             clone(connection, "session", parent, WAITING, _WAITING, now=now)
         quiet(migrated_db, "hub.session", "hub.task")
+    return now
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(3600)
+def test_the_reads_of_the_starts_that_are_due_are_measured_at_volume(
+    keys: Keys, starts: datetime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`next_due` is measured with both positions of the switch it reads, since each position has an index of its own or
+    none."""
+    work, now, state = "sessions.start_waits", starts, State()
+    monkeypatch.setattr(start_figures, "STATE", state)
+    state.keep(now - timedelta(hours=1), {})
     due = _slowest(keys, work, "UNJUDGED_SQL", lambda c: start_figures.unjudged(c, now))
     assert due == now - timedelta(minutes=1) + timedelta(milliseconds=3)
     [(attempt,)] = keys.rows("SELECT id FROM hub.session WHERE not_before < %s ORDER BY not_before LIMIT 1", now)
