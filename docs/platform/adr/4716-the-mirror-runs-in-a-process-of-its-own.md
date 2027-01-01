@@ -66,6 +66,8 @@ So this decision removes both.
 7. A pass beyond its bound (120 seconds for the projector and the fold, 600 for the jobs that wait for GitHub) cannot be ended from outside its thread, so the mirror process ends itself and is started again.
    The hub does not end itself for it, since it answers the requests: while it runs the lanes, such a pass keeps the duty of its one job until the hub restarts ([runbook](../runbooks/hub-operation.md#31-the-mirror-process-adr-4716)).
 8. The next holder of the reconciliation begins where the last one stood: each repository is due 60 seconds after `hub.core_repo.reconciled_at`, so a takeover lets none grow older than that and the time of the takeover.
+   A process that takes the job back counts the same way and not from the times it remembers: its lane tells the job each time it begins (`Job.on_duty`).
+   Only where it would have read a repository later itself does that later time hold, so a duty lost for a moment costs no request.
 
 ## 4. What the two processes share
 
@@ -107,6 +109,9 @@ Each part that lived in the memory of one process, and its form between two:
 - **The repositories an installation reaches** come from `hub.installation_reach`, which the hub keeps, so the second process does not list them again.
 - **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`heads.decide_again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.
+- **The one more read of a repository** whose lost delivery GitHub cannot give any more, or nobody may judge ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)), is asked for by the ledger's comparison and done by the hub's reader, whose queue lives in the hub's memory.
+  The mirror process sends it over the same channel (`pulls.queue.read_repository`); the hub that runs the lanes itself queues it directly, so it is read once in either case.
+  A gap whose message could not be sent is not noted as read; a lost message leaves the repository to its regular reconciliation.
 - **Frames for browsers** go over the live bus the hub processes have already (`agent_hub.stream.bus`).
 - **The counters of GitHub requests** (`github_calls`) and the meter of the budgets are counted in the process that sends.
   The meter is written to the database by each; the counters stand in `agent_hub_mirror.prom` with the label `process="mirror"`.
@@ -171,7 +176,8 @@ The hub's stand-in is silent by design, so without that alarm nobody would see i
 **Which lock.**
 `pulls.merge_obligations`, `attention.recheck`, `models.access_pending`, `models.access_review` and `monitor.sweep` all waited for the one global audit lock (`audit.chain.AUDIT_LOCK`).
 `pulls.merge_obligations` also has a lock of its own, which only another pass of the same job holds.
-`models.access_children`, which has since taken the first decisions of subagents over from `models.access_pending`, waits by the same rules, so six jobs follow this section.
+`models.access_children`, which has since taken the first decisions of subagents over from `models.access_pending`, waits by the same rules, and so does `openpulls.sweep`, whose orders are written to the audit chain: seven jobs follow this section.
+The audit rows of the device streams use the same waits without being a job (`stream.backlog.Rows`): one background task of the hub writes them together, in their order, with one thread and one connection at a time, and tries again 0.1 seconds after a refusal.
 
 **Who holds it.**
 Every transaction that appends to the audit chain or locks a task takes it and keeps it to its commit, since the chain has one order: the requests that change a task, the outbox of the devices, the fold and most jobs.
@@ -207,7 +213,8 @@ This is read from the code and from the sum of the waits; who held the lock in a
    The refused steps come first in the next pass with a longer wait, and PostgreSQL grants a lock in the order of the waits.
    A refused wait loses its place in that order, so a step gets its turn once its wait outlasts the writers that queue before it.
    Up to 11 sessions waited at once in production; the longest wait is enough while they hold the lock for less than 230 ms each.
-   With a first bound of 320 ms, a queue of eight writers of 80 ms kept every step out; the tests of the six jobs now run each of them beside such a queue until all of its work is done, each part once.
+   With a first bound of 320 ms, a queue of eight writers of 80 ms kept every step out; the tests of the seven jobs now run each of them beside such a queue until all of its work is done, each part once.
+   The stream's rows have no such test: theirs shows the longer wait after each refusal and that every row is written in its order.
    A queue that holds the lock for more than 2.5 seconds together still keeps the steps out: they stay due and are tried again every 8 seconds, and the metrics of the lock waits show it.
    The order is kept in memory alone; what is due every pass reads from the database, so a restart loses no work.
 
@@ -221,7 +228,7 @@ It measures the harder case: the hub runs the lanes itself, beside every other r
 
 **The load.**
 For 30 seconds deliveries arrived at 5,000 an hour with a burst of 66 every 7 seconds, 372 in all.
-Another transaction held the audit lock for 1.0 of every 1.01 seconds, every job outside the lanes and the six of section 7 waited for it without a bound, and 1.2 reports arrived a second.
+Another transaction held the audit lock for 1.0 of every 1.01 seconds, every job outside the lanes waited for it without a bound, but for six of section 7 (`openpulls.sweep` counts among those that waited), and 1.2 reports arrived a second.
 The hub's clock ran eight times as fast as the wall, so the ages of the reconciliations and the reports are those of 4 minutes; the wait for the projector is in real seconds.
 
 | What | Measured | Bound |
@@ -239,7 +246,7 @@ The hub's clock ran eight times as fast as the wall, so the ages of the reconcil
   At the first rate 40,000 reports and those that arrive meanwhile take about 4 minutes, and about 8 at the slowest rate of the other runs, calculated and not run in full; the bound is one hour.
 - **The takeover.**
   After an orderly stop of the mirror process the hub had projected the next 20 deliveries 0.15 seconds after they were stored, and 0.5 seconds in an earlier run.
-- Three runs on other test VMs, the last with `models.access_children` among the six jobs, gave 0.95 to 1.36 s, 82 to 85 s, 21 to 23 s, 88 to 180 reports a second of production's shape, and 7.3 to 14.7 at the maximum: the fold's rate depends on the machine, the ages hardly.
+- Three runs on other test VMs, the last with `models.access_children` among those six jobs, gave 0.95 to 1.36 s, 82 to 85 s, 21 to 23 s, 88 to 180 reports a second of production's shape, and 7.3 to 14.7 at the maximum: the fold's rate depends on the machine, the ages hardly.
 
 Production's effect is read after the release from `hub.core_pull_build_hour`: the shares of the reasons `projecting` and `not_reconciled` among the counted requests of builds.
 

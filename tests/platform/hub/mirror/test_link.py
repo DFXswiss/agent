@@ -26,8 +26,9 @@ from agent_hub.mirror import LANE_JOBS, duty, link, quota
 from agent_hub.mirror.duty import HUB, MIRROR, Duty
 from agent_hub.mirror.lane import Lane
 from agent_hub.mirror.link import KEYS_PER_MESSAGE, Link
-from agent_hub.pulls import reconciler, told
+from agent_hub.pulls import queue, reconciler, told
 from agent_hub.pulls.github_app import PAUSE_BELOW, RateGuard
+from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.stream import bus
 from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.stream.service import EVENT_FRAMES
@@ -48,6 +49,7 @@ def clean() -> Iterator[None]:
     yield
     told.relay(None)
     heads.relay(None)
+    queue.relay(None)
     told.TOLD.clear()
     shared.before_use(None)
     shared.configure(None)
@@ -118,6 +120,25 @@ def test_the_hub_decides_again_what_the_mirror_process_found_changed(
     for text in texts:
         hub.take(text)
     assert asked == [{"repo": REPO}, {"repo": ORG}]
+
+
+def test_the_hub_reads_a_repository_the_mirror_process_asks_for(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody takes from the queue of the mirror process, so nothing is put there; only the hub queues the read, once."""
+    kept = DirtyQueue()
+    monkeypatch.setattr(queue, "QUEUE", kept)
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    mirror.attach()
+    assert queue.read_repository(REPO)
+    mirror.detach()
+    [text] = heard(writer, 1)
+    for process in (mirror, Link(context, MIRROR)):
+        process.take(text)
+    assert kept.stats()["waiting"] == 0
+    hub.take(text)
+    assert [(item.key, item.reasons) for item in kept.take()] == [(Key.repo(REPO), frozenset({"reconcile"}))]
 
 
 def test_a_change_the_mirror_process_found_starts_the_build_in_the_hub_at_once(
@@ -208,6 +229,7 @@ def test_a_message_that_cannot_be_sent_is_logged_and_fails_no_pass(
     broken = SimpleNamespace(pool=SimpleNamespace(connection=gone), clock=clock, config=installation.config())
     Link(broken, MIRROR).announce([(REPO, 1)])
     assert "1 message(s) could not be sent" in caplog.text
+    assert Link(broken, MIRROR).read(REPO) is False  # so its caller asks again
 
 
 class Failing:

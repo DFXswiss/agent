@@ -7,8 +7,8 @@ For `SECONDS` seconds
 
 - GitHub's deliveries arrive at `DELIVERIES_PER_HOUR` with a burst of `BURST` every `BURST_S`, both kinds of hook;
 - another transaction holds the global audit lock nearly all the time (`HOLD_S` of every `HOLD_S` + `GAP_S`);
-- every registered job beside the lanes and the six of ADR-4716 section 7 runs at its own interval and waits for
-  that lock without a bound, so the job runner's threads and connections are taken;
+- every registered job beside the lanes and the six of `BRIEFLY` runs at its own interval and waits for that lock
+  without a bound, so the job runner's threads and connections are taken;
 - executors report their GitHub budgets, `REPORTS_PER_S` a second, through the real route;
 - GitHub's double answers the reconciliations of `REPOS` repositories, whose pull requests go on changing. The hub's
   clock runs `SCALE` times as fast as the wall, so every pause of a lane counts `SCALE` times in the ages of the
@@ -76,7 +76,8 @@ BRIEFLY = frozenset(
         "monitor.sweep",
     }
 )
-"""The jobs of ADR-4716 section 7, which run as they are."""
+"""The jobs of ADR-4716 section 7 that run as they are; its seventh, `openpulls.sweep`, waits here like all others, which
+is the harder case."""
 PROJECTED_S = 2.0
 RECONCILED_S = 120.0
 FOLDED_S = 60.0

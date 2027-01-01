@@ -248,6 +248,8 @@ class Reader:
     queue: DirtyQueue = QUEUE
     entries: Mapping[str, core_repos.CoreRepo] = field(default_factory=dict)
     due: dict[UUID, float] = field(default_factory=dict)
+    before: dict[UUID, float] = field(default_factory=dict)
+    """When each repository was due before this process lost the job and took it back (`Reconciler.taken_back`)."""
     guard_read: dict[UUID, float] = field(default_factory=dict)
     retries: dict[Key, int] = field(default_factory=dict)
     reconciling: dict[UUID, Reconciling] = field(default_factory=dict)
@@ -413,18 +415,23 @@ class Reader:
     def _first_due(self, context: Any, repos: list[store.Repo], at: float, period: float) -> None:
         """When each repository this reader does not know yet is due: one period after its last complete reconciliation,
         whichever process made it (`hub.core_repo.reconciled_at`, ADR-4716 section 3), so a takeover lets none grow
-        older than a period; those never reconciled are spread over the first period."""
+        older than a period; those never reconciled are spread over the first period. None is due sooner than it was
+        before this process lost the job (`before`)."""
         new = [repo.id for repo in repos if repo.id not in self.due]
         if not new:
             return
         with transaction(context.pool) as connection:
             last = store.last_reconciled(connection, new)
         for index, repo in enumerate(repos):
+            if repo.id in self.due:
+                continue
+            due = self.before.pop(repo.id, None)
             if repo.id in last:
-                # overdue: now and not earlier, or the pass after it would read the repository a second time
-                self.due[repo.id] = max(min(last[repo.id].timestamp(), at) + period, at)
-            else:
-                self.due.setdefault(repo.id, at + index * period / len(repos))
+                due = max(min(last[repo.id].timestamp(), at) + period, at if due is None else due)
+            elif due is None:
+                due = at + index * period / len(repos)
+            # overdue: now and not earlier, or the pass after it would read the repository a second time
+            self.due[repo.id] = max(due, at)
 
     async def _guarded(
         self, context: Any, work: Callable[[datetime], Awaitable[bool]], repo: store.Repo, changed: set[UUID]

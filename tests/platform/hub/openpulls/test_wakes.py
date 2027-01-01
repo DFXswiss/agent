@@ -29,7 +29,7 @@ from agent_hub.pulls import shown
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import TYPED_TURN
 from agent_hub.supervision import facts, rules
-from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.openpulls.test_openpulls import (
     HEAD,
     LATER,
@@ -124,11 +124,11 @@ def _own(ops: Ops, repo: str) -> bool:
     return found.own
 
 
-def _idle(ops: Ops, author: str = APP) -> Scene:
+def _idle(ops: Ops, author: str = APP, name: str = REPO) -> Scene:
     ended = _now(ops)
     task, session = ops.session()
     ops.desk.transition(session, "idle")
-    scene = Scene(task, session, _opened_by(ops, _pull(ops, task, role=None), author), ended)
+    scene = Scene(task, session, _opened_by(ops, _pull(ops, task, role=None, name=name), author), ended)
     _head(ops, scene, "created", ended - timedelta(hours=1))
     return scene
 
@@ -1010,6 +1010,20 @@ def test_a_held_audit_lock_neither_holds_the_sweep_nor_loses_an_order(ops: Ops) 
     assert _sweep(ops, at) == {"notice": 1}
     assert jobs.LEFT.left() == {}
     assert _kinds(ops, scene) == [("notice", "draft")]
+
+
+def test_the_sweep_gives_every_order_once_while_writers_queue_for_the_audit_lock(ops: Ops) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; every pull request gets its
+    notice all the same, and none a second one."""
+    scenes = [_idle(ops, name=f"{REPO}-{index}") for index in range(3)]
+    for scene in scenes:
+        _shown(ops, scene, "draft")
+    at = scenes[-1].ended + LATER
+    with queued(ops.hub.config.database):
+        passes_until(lambda: all(_kinds(ops, scene) for scene in scenes), lambda: _sweep(ops, at))
+    assert _sweep(ops, at) == {"left": len(scenes)}
+    assert jobs.LEFT.left() == {}
+    assert [_kinds(ops, scene) for scene in scenes] == [[("notice", "draft")]] * len(scenes)
 
 
 def test_a_pull_request_left_over_is_decided_although_the_pass_went_on(

@@ -6,6 +6,8 @@ The channel is PostgreSQL's `NOTIFY` on `duty.CHANNEL`, one JSON object per mess
 - `told`: the pull requests the reconciliation changed (`p`, pairs of repository and number); the hub announces them,
   which begins `pulls.ready` at once (`agent_hub.pulls.told.announce`).
 - `again`: a repository whose waiting pull requests are to be decided again (`agent_hub.automerge.heads.decide_again`).
+- `read`: a repository the hub's reader is to read once more as a whole, since GitHub has one of its deliveries no more
+  (`agent_hub.pulls.queue.read_repository`).
 - `guard`: the GitHub quota the sender knows (`agent_hub.mirror.quota`), sent when it changed, at most once per look of
   the duty, and again at each look until it could be sent. A word longer than one notification goes in parts (`n`, the
   number of the part, and `more` while another follows), each of which stands alone (`quota.parts`).
@@ -41,7 +43,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppProvider
 from agent_hub.mirror import duty, quota
-from agent_hub.pulls import told
+from agent_hub.pulls import queue, told
 from agent_hub.stream import bus
 from agent_hub.stream.publish import LIVE, Published
 from agent_hub.stream.service import EVENT_FRAMES
@@ -118,6 +120,10 @@ class Link:
     def again(self, repo: UUID) -> None:
         """The place of `heads.decide_again` in the mirror process: the hub decides."""
         self.send("again", repo=str(repo))
+
+    def read(self, repo: UUID) -> bool:
+        """The place of `queue.read_repository` in the mirror process: the hub reads; whether the message went out."""
+        return self.send("read", repo=str(repo))
 
     def publish(self, item: Published) -> None:
         """A frame published in the mirror process, for the hub's streams and sockets (`stream.publish.Publisher`)."""
@@ -209,6 +215,7 @@ class Link:
         found: Callable[[dict[str, Any]], None] | None = {
             "told": self._take_told,
             "again": self._take_again,
+            "read": self._take_read,
             "guard": self._take_guard,
             "hello": self._take_hello,
         }.get(body["k"])
@@ -222,6 +229,10 @@ class Link:
     def _take_again(self, body: dict[str, Any]) -> None:
         if self.role == duty.HUB:
             heads.decide_again(UUID(body["repo"]))
+
+    def _take_read(self, body: dict[str, Any]) -> None:
+        if self.role == duty.HUB:
+            queue.read_repository(UUID(body["repo"]))
 
     def _take_guard(self, body: dict[str, Any]) -> None:
         sender = str(body["i"])
@@ -239,14 +250,16 @@ class Link:
     # --- the mirror process's side ---
 
     def attach(self) -> None:
-        """In the mirror process: what its jobs announce, decide again and publish goes to the hub."""
+        """In the mirror process: what its jobs announce, decide again, want read and publish goes to the hub."""
         self.listen()
         told.relay(self.announce)
         heads.relay(self.again)
+        queue.relay(self.read)
         LIVE.attach(self)
 
     def detach(self) -> None:
         LIVE.detach(self)
+        queue.relay(None)
         heads.relay(None)
         told.relay(None)
         self.unlisten()

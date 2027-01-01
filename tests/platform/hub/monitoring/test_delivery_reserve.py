@@ -22,6 +22,8 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_hub.automerge import mirrored
 from agent_hub.deliveryledger import askstore, contents, ledger, listing, redelivery, signing, store
+from agent_hub.mirror import duty
+from agent_hub.mirror.link import Link
 from agent_hub.pulls import queue
 from agent_hub.webhooks import intake
 from tests.platform.hub.monitoring.support import Watch
@@ -641,6 +643,56 @@ def test_without_a_content_the_repository_is_read_once_and_the_gap_expires(
     for _ in range(3):
         scene.later(redelivery.CONTENT_AGAIN_SECONDS)
     assert len(scene.source.reads) == len(reader.keys) == 1
+
+
+@pytest.mark.parametrize("apart", [False, True], ids=["in the hub", "in the mirror process"])
+def test_the_hub_reads_the_repository_once_wherever_the_ledger_s_job_runs(
+    scene: Scene, owner: psycopg.Connection[Any], reader: Queue, apart: bool
+) -> None:
+    """ADR-4716 section 4. Red before: the mirror process queued the read in its own memory, from which nobody takes,
+    and noted the gap as read. As the hub's stand-in the job queues it directly and sends no message."""
+    once = [(queue.Key.repo(listed(scene)), "reconcile")]
+    lost_one(scene)
+    answers(scene, 404)
+    owner.execute(f"LISTEN {duty.CHANNEL}")
+    context = scene.watch.hub.app.state.hub
+    mirror = Link(context, duty.MIRROR)
+    if apart:
+        mirror.attach()
+    try:
+        scene.run()
+    finally:
+        if apart:
+            mirror.detach()
+    assert reader.keys == ([] if apart else once)
+    told = [note.payload for note in owner.notifies(timeout=1)]
+    asked = [text for text in told if json.loads(text)["k"] == "read"]
+    assert len(asked) == int(apart)
+    for text in asked:
+        Link(context, duty.HUB).take(text)
+    assert reader.keys == once
+
+
+def test_a_read_that_could_not_be_asked_for_is_asked_for_again(scene: Scene) -> None:
+    """The gap nobody may judge comes due every hour: until the hub was told, each time asks, and none after it."""
+    found = listed(scene)
+    lost_one(scene)
+    scene.watch.desk.execute("UPDATE hub.github_hook SET retired_at = created_at")
+    asked: list[UUID] = []
+
+    def told(repo_id: UUID) -> bool:
+        asked.append(repo_id)
+        return len(asked) > 1
+
+    queue.relay(told)
+    try:
+        scene.run()
+        assert (asked, contents.READ) == ([found], {})
+        for _ in range(3):
+            scene.later(redelivery.CONTENT_AGAIN_SECONDS)
+    finally:
+        queue.relay(None)
+    assert (asked, len(contents.READ)) == ([found, found], 1)
 
 
 @pytest.mark.parametrize("answer", [400, 422, "headers", "text", "large"])

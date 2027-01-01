@@ -19,6 +19,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
@@ -338,6 +339,78 @@ def test_a_stored_login_that_cannot_be_looked_at_holds_a_child_for_one_try(
         assert _current(keys, child)[1:3] == ("subscription", "own")
     assert keys.rows(decided, child) == [(1,)]
     assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
+
+
+def _beside_a_login(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, int]:
+    """A child whose first decision is open beside a login its owner stored, both due for the job; the child and the
+    version of its row."""
+    child, _answer = _elsewhere(keys, monkeypatch)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(keys.bill.scene.writer.id), "openai_subscription", _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    [(pos,)] = keys.rows("SELECT pos FROM hub.access_pending WHERE trigger = %s", access.CHILD)
+    return child, int(pos)
+
+
+TRIED = "SELECT attempts, decided_at IS NULL FROM hub.access_pending WHERE pos = %s"
+
+
+def test_the_note_of_a_failed_look_does_not_wait_for_the_audit_lock(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: a child's row that was refused several times waits long for the audit lock, and the look at
+    the stored login then fails. Another writer gets the lock before the failure is noted, which needs none. Red
+    before: the note waited for that lock as well, was refused, and the row had to begin again."""
+    child, pos = _beside_a_login(keys, monkeypatch)
+    left_rows = pending.LEFT[pending.CHILDREN]
+    for _ in range(4):
+        left_rows._refused(pos)
+    free = threading.Event()
+
+    def writes() -> None:
+        with held(keys.hub.pool):
+            free.wait(30)
+
+    other = threading.Thread(target=writes, daemon=True)
+    waiting = "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = 0 AND objid = %s"
+
+    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+        other.start()  # the look holds the lock to its end, and the other writer is next
+        ends = time.monotonic() + 20
+        while not keys.rows(waiting, AUDIT_LOCK):
+            assert time.monotonic() < ends, "the other writer does not queue"
+            time.sleep(0.01)
+        raise RuntimeError("the hub's own state")
+
+    monkeypatch.setattr(occasions, "credential_sessions", refused)
+    try:
+        assert brief(lambda: pending.children_left_over(keys.hub)) == 1
+        assert other.is_alive()
+        assert keys.rows(TRIED, pos) == [(1, True)]
+        assert left_rows.left() == {}
+    finally:
+        free.set()
+        other.join(20)
+    assert keys.rows("SELECT 1 FROM hub.session_access WHERE session_id = %s", child) == []
+
+
+def test_a_note_of_a_failed_look_that_is_refused_leaves_the_row_as_it_is(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another transaction holds the row: no attempt counts, and the row comes first in the next pass."""
+    _child, pos = _beside_a_login(keys, monkeypatch)
+
+    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+        raise RuntimeError("the hub's own state")
+
+    monkeypatch.setattr(occasions, "credential_sessions", refused)
+    left_rows = pending.LEFT[pending.CHILDREN]
+    with keys.hub.pool.connection() as other, other.transaction():
+        other.execute("SELECT 1 FROM hub.access_pending WHERE pos = %s FOR UPDATE", (pos,))
+        assert brief(lambda: pending.children_left_over(keys.hub)) == 1
+    assert (keys.rows(TRIED, pos), left_rows.left()) == ([(0, True)], {pos: 1})
+    assert pending.children_left_over(keys.hub) == 1
+    assert (keys.rows(TRIED, pos), left_rows.left()) == ([(1, True)], {})
 
 
 def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys) -> None:

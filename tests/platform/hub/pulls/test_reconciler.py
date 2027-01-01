@@ -48,6 +48,12 @@ class Two:
         self.job = Reconciler(self.scene.reader.app, queue=DirtyQueue(clock=self.scene.now), beside=True)
         reconciler._STATE["reconciler"] = self.job
 
+    def taken_back(self, job: Reconciler) -> None:
+        """The process of `job`, which ran it before, takes it again with all it remembers, as its lane begins it."""
+        self.job = reconciler._STATE["reconciler"] = job
+        assert reconciler.JOB.on_duty is not None
+        reconciler.JOB.on_duty()
+
     def both(self) -> None:
         """One second of the two jobs: the reconciliation first, which is the harder order, the reader after it."""
         reconciler.reconcile(self.scene.context)
@@ -460,6 +466,60 @@ def intervals(scene: Scene, second: Callable[[], None]) -> tuple[int, int]:
             second()
         found.append(lists(scene, count))
     return found[0], found[1]
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_process_that_takes_the_job_back_goes_on_where_the_other_one_stood(two: Two, held: bool) -> None:
+    """ADR-4716 section 3: the same process, with its memory, after another one ran the job for some minutes; also where
+    a hold of GitHub ended its last pass. Red before: it went by its own old due times, so it read the list at once and
+    again in the next pass."""
+    scene, first = two.scene, two.job
+    for _ in range(80):
+        two.both()
+    first.was_held = held
+    two.taken_over()
+    for _ in range(150):
+        two.both()
+    [marked] = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE full_name = %s", NAME)
+    due = marked + timedelta(seconds=60)
+    assert due - scene.clock() > timedelta(seconds=5)
+    two.taken_back(first)
+    count = len(scene.github.queries)
+    while scene.clock() < due:
+        two.both()
+    assert lists(scene, count) == 0
+    for _ in range(59):
+        two.both()
+    assert lists(scene, count) == 1
+
+
+def test_a_process_that_takes_the_job_back_after_a_standstill_reads_each_repository_once(two: Two) -> None:
+    """Nobody ran the job meanwhile: everything is overdue. Red before: each was read at once and in the next pass."""
+    scene = two.scene
+    for _ in range(80):
+        two.both()
+    scene.clock.advance(600)
+    two.taken_back(two.job)
+    count = len(scene.github.queries)
+    for _ in range(5):
+        two.both()
+    assert scene.operations()[count:].count("reconcile") == 2
+
+
+@pytest.mark.parametrize("completes", [True, False])
+def test_a_duty_lost_and_taken_every_second_costs_no_request(
+    two: Two, monkeypatch: pytest.MonkeyPatch, completes: bool
+) -> None:
+    """Each of the two repositories is read twice in two minutes, as without a loss, also where no reconciliation comes
+    to its end and the database names none."""
+    scene = two.scene
+    if not completes:
+        monkeypatch.setattr(two.job, "_listed_all", lambda *_args: None)
+    for _ in range(120):
+        two.taken_back(two.job)
+        reconciler.reconcile(scene.context)
+        scene.clock.advance(1)
+    assert (lists(scene, 0), scene.operations().count("reconcile")) == (2, 4)
 
 
 @pytest.mark.parametrize(("event", "asked"), [(False, 1), (True, 2)])

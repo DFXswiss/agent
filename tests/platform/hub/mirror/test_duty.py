@@ -286,6 +286,32 @@ def test_a_quiet_holder_keeps_its_session_and_its_duties(
         assert writer.execute(keys, (LOCK_CLASS, pid)).fetchone() == (len(ALL) + (role == MIRROR),)
 
 
+def test_a_failed_statement_after_a_look_costs_neither_the_session_nor_a_duty(
+    hub_config: HubConfig, writer: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`on_tick` uses the duty's own connection, whose session holds the locks: an error of the database there leaves the
+    same backend with every lock, and the jobs run on."""
+    runs = Runs()
+    connected: list[int] = []
+    failed: list[int] = []
+
+    def tick(own: psycopg.Connection[Any]) -> None:
+        failed.append(1)
+        own.execute("SELECT 1/0")
+
+    mirror = of(hub_config, MIRROR, runs.lanes(MIRROR), on_connected=lambda _own: connected.append(1), on_tick=tick)
+    keys = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND granted AND pid = %s"
+    with started(mirror):
+        until(lambda: mirror.held == ALL)
+        pid, looks, seen = mirror.pid, len(failed), len(runs.seen)
+        until(lambda: len(failed) >= looks + 3)
+        assert (mirror.pid, mirror.held, mirror.present, len(connected)) == (pid, ALL, True, 1)
+        assert writer.execute(keys, (LOCK_CLASS, pid)).fetchone() == (len(ALL) + 1,)
+        until(lambda: len(runs.seen) > seen + 10)
+    assert "was not handled" in caplog.text
+    assert "the duties are given up" not in caplog.text
+
+
 def test_a_holder_whose_lock_is_gone_gives_its_duties_up_and_takes_them_again(
     hub_config: HubConfig, caplog: pytest.LogCaptureFixture
 ) -> None:

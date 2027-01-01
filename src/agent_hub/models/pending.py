@@ -505,7 +505,7 @@ def decide(
         )
         and row.attempts == 0
     ):
-        with _transaction(connection, wait_ms):
+        with _transaction(connection, _brief(wait_ms)):
             connection.execute(_FAILED, (retry_at(context.clock(), 1), row.pos))
         return done
     asked_now = _find(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms, logins=logins, pause=pause)
