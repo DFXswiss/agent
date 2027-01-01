@@ -45,6 +45,26 @@ def _write(hub: HubHarness, statement: str, *values: Any) -> None:
         connection.execute(statement, values)
 
 
+def _v7(text: str) -> str:
+    """The SQL of a UUID of version 7 made from an SQL text."""
+    return f"overlay(overlay(md5({text}) placing '7' from 13) placing '8' from 17)::uuid"
+
+
+_WRITTEN_ID, _WRITTEN_REF = _v7("'ping-' || named.ref"), _v7("named.ref")
+
+
+def _as_written(hub: HubHarness) -> dict[str, str]:
+    """Give the pings of `_waiting` IDs as the hub writes them, for a test that reads the route: a ping and its ref are
+    UUIDs of version 7 there (`contracts/api/device-state.response.json`), while `_waiting` names each ping by its ref.
+    The new ref of each name."""
+    with hub.pool.connection() as connection, connection.transaction():
+        rows = connection.execute(
+            f"UPDATE hub.session_ping p SET id = {_WRITTEN_ID}, ref = {_WRITTEN_REF}::text"
+            " FROM hub.session_ping named WHERE named.id = p.id RETURNING named.ref, p.ref"
+        ).fetchall()
+    return {str(name): str(ref) for name, ref in rows}
+
+
 def _ref_of(board: Board, ping: UUID) -> str:
     return str(board.rows("SELECT ref FROM hub.session_ping WHERE id = %s", ping)[0][0])
 
@@ -59,20 +79,22 @@ def test_no_change_of_the_other_pings_hides_one_for_ever(
     for name, age in (("first", 9000), ("other", 8000), ("awaited", 7000), ("last", 6000)):
         _waiting(hub, session, name, 1, age=age)
     _waiting(hub, session, "newer", 6)
+    refs = _as_written(hub)
+    other, awaited = refs["other-1"], refs["awaited-1"]
     monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
     client = Fleet(board.scene.world).client(board.scene.device)
     device, distance = UUID(board.scene.device.id), 30
     found: list[int] = []
     for read in range(2 * _two_rounds(4, 30) // distance):
         for away in (None, hub.clock()):
-            _write(hub, "UPDATE hub.session_ping SET delivered_at = %s WHERE ref = 'other-1'", away)
+            _write(hub, "UPDATE hub.session_ping SET delivered_at = %s WHERE ref = %s", away, other)
             with hub.pool.connection() as connection:
                 shown = {item["ref"] for item in pings.undelivered(connection, device, hub.clock())}
-            if "awaited-1" not in shown:
+            if awaited not in shown:
                 break
         answer = client.get(ROUTE)
         assert answer.status_code == 200, answer.text
-        if "awaited-1" in {item["ref"] for item in answer.json()["pings"]}:
+        if awaited in {item["ref"] for item in answer.json()["pings"]}:
             found.append(read * distance)
         hub.clock.advance(distance)
     bound = _two_rounds(4, distance)
@@ -298,6 +320,7 @@ def test_the_route_stores_the_turn_and_runs_the_selection_once(
 ) -> None:
     """Each request runs the statement once, also none that only counts its rows; the turn is stored when it changes."""
     _waiting(hub, _session(board.scene, state="idle")[1], "wake", 20)
+    _as_written(hub)
     monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
     client = Fleet(board.scene.world).client(board.scene.device)
 
@@ -454,6 +477,7 @@ def test_a_turn_that_cannot_be_stored_keeps_no_state_from_the_device(
     """The database refuses the row of the turn: the fault is logged and the device gets its state with the page. The
     next read that can store it does so."""
     _waiting(hub, _session(board.scene, state="idle")[1], "wake", 20)
+    _as_written(hub)
     monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
     client = Fleet(board.scene.world).client(board.scene.device)
     fault = f"what the state of device {board.scene.device.id} has to store was not stored"
