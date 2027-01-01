@@ -30,8 +30,10 @@ of 2026-12-26), never a constant of the code.
   own included, without a deploy or a new build of the facts. The fact is the base Review 2 follows into, else null: a
   pull request retargeted since is never decided by the rule of its old base (`selfmerge.review2_after`).
 - **A release of one pull request or one task** (ADR-1153, amendment of 2026-12-30, `agent_hub.automerge.mergereleases`)
-  says for that pull request alone, or for every pull request of that task, what `review1` says here for all. `FACT`
-  answers for the release and the setting together, so whatever reads the fact follows both.
+  says for that pull request alone, or for every pull request that task created or adopted, what `review1` says here
+  for all. `FACT` answers for the release and the setting together, so whatever reads the fact follows both. Both hold
+  only for the pull request they were given to, proven by GitHub's ID of it, never for another one that got its number
+  (`released_to`, `TASK_RELEASE`).
 - **Nothing else is loosened.** The setting lifts the condition `review2` alone (`conditions.Conditions.review2_after`),
   and only for a Review 2 that is not there yet: a merge blocker recorded at the head holds
   (`conditions.review2_holds`). Conflicts, checks, protected paths, holds, the freeze and a link's `off` stay, and
@@ -93,19 +95,38 @@ KEY = "review2_after"
 _WHOSE: LiteralString = "(mr.pulls = 'all' OR " + owners.ADMIN_OR_OWNER + ")"
 """Whether the rule `mr` holds for the pull request `p`: a rule for all, or for admins and the pull request is an
 admin's or an owner's (`agent_hub.automerge.owners`)."""
+
+
+def released_to(row: LiteralString, pull: LiteralString) -> LiteralString:
+    """Whether the release `row` (an SQL alias of `hub.core_pull_merge_release`) was given to the pull request `pull`
+    (one of `hub.core_pull`), null or false when that is not proven. The hub keeps one pull request per repository name
+    and number, so after the repository was replaced under the same name another pull request has the number (ADR-695,
+    addendum of 2026-12-31). Only GitHub's node ID proves it, which GitHub never gives twice: a row without one, or a
+    pull request whose ID the hub does not hold, releases nothing. No time and no author stands in for it."""
+    return f"({row}.pull_node_id = {pull}.node_id)"
+
+
 PULL_RELEASE: LiteralString = (
-    "FROM hub.core_pull_merge_release pm WHERE pm.repo_id = p.repo_id AND pm.number = p.number AND pm.released"
+    "FROM hub.core_pull_merge_release pm JOIN hub.core_pull pc ON pc.repo_id = pm.repo_id AND pc.number = pm.number"
+    " WHERE pm.repo_id = p.repo_id AND pm.number = p.number AND pm.released AND " + released_to("pm", "pc")
 )
-"""The standing release of the pull request `p` itself (`agent_hub.automerge.mergereleases`), by the primary key."""
+"""The standing release of the pull request `p` itself (`agent_hub.automerge.mergereleases`), given to the present one
+of the number (`released_to`): both rows by their unique keys."""
 TASK_RELEASE: LiteralString = (
-    "FROM hub.core_pull_task lt JOIN hub.task_merge_release tm ON tm.task_id = lt.task_id AND tm.org_id = p.org_id"
-    " AND tm.released WHERE lt.repo_id = p.repo_id AND lt.number = p.number AND lt.source = 'operation'"
-    " AND lt.role IN " + owners.WRITES
+    "FROM hub.core_pull tc JOIN hub.core_pull_task lt ON lt.repo_id = tc.repo_id AND lt.number = tc.number"
+    " AND lt.pull_id = tc.github_id AND lt.source = 'operation' AND lt.role IN "
+    + owners.WRITES
+    + " JOIN hub.task_merge_release tm ON tm.task_id = lt.task_id AND tm.org_id = p.org_id AND tm.released"
+    " WHERE tc.repo_id = p.repo_id AND tc.number = p.number"
 )
 """The standing releases of the tasks of the pull request `p`: one range of `core_pull_task_pull`, each task by the
-primary key. A task counts only by a verified link, an operation of its own that wrote to the pull request
-(`owners.WRITES`): a row of a title is a guess, and a task that read, commented or reviewed does not own the pull
-request."""
+primary key. A task counts only by a verified link whose operation named the present pull request of the number by
+GitHub's ID (`core_pull_task.pull_id`, `core_pull.github_id`): so by its creation or its adoption, the two operations
+that report the ID (`agent_hub.pulls.tasks.CREATION_ROLES`). A link without an ID proves nothing and releases nothing,
+whenever its operation ended: one that pushed, a row of a title, a task that read, commented or reviewed, and a link of
+an older device. So does every link while the hub does not hold the ID of the pull request. The right of an admin's
+task to have its pull request merged (`admins.creation_counts`, ADR-695) also takes a proof by time; a release never
+does."""
 RELEASABLE: LiteralString = "(NOT p.release AND lower(p.base) NOT IN ('staging', 'main'))"
 """The pull request `p` may be released, as it is now: never a release pull request, never one into a base of
 `REFUSED_BASES`. Judged with every decision, so one retargeted there since waits for both reviews again."""

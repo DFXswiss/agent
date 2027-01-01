@@ -15,7 +15,8 @@ once (`keep`), because the merge, the review records and the start of checks rea
 The job `pulls.covered_created` (`run_job`) begins by the event (`wake`): such a row was registered, a link's outcome
 was stored, or the hub can no longer read a repository. Every `PASS_SECONDS` it also runs as the safety net, and what
 such a pass takes in, ends or brings back (`REVIVED`) without a wake is logged as a loss of the event path
-(`LOST_METRIC`, `_lost`), except what the first walk after a start of the hub finds.
+(`LOST_METRIC`, `_lost`), except what the first walk after a start of the hub finds. The next pass says so, when no
+wake came by then either: a wake follows its commit, and a timed pass between the two loses nothing.
 
 1. **Take in** (`_take`): it walks over both tables from the oldest row on, `BATCH` rows a statement, so the pull
    requests from before this job are taken in too; at the end it stays `OVERLAP` behind the present, for a registration
@@ -127,11 +128,14 @@ KNOWN: LiteralString = (
     " AND (r.full_name = v.repo OR r.github_id = o.github_id))"
     " AND NOT coalesce((SELECT bool_and(l.outcome IS NOT NULL OR coalesce(e.state IN ('merged', 'closed'), false))"
     " FROM hub.pr_link_pull e JOIN hub.pr_link l ON l.wg_id = e.wg_id AND l.epoch = e.epoch AND l.tag = e.tag"
-    " WHERE e.repo = v.repo AND e.number = v.number AND e.org_id = v.org_id), false)"
+    " WHERE e.repo = v.repo AND e.number = v.number AND e.org_id = v.org_id"
+    " AND e.named_at >= coalesce(o.name_taken_at, '-infinity')), false)"
 )
 """Those of a batch the hub still has to take in, each with the present name of its repository: not the ones it has, not
 those of a listed core repository, whose reader keeps them, and not those the platform knows as ended, which are the
-ones with a link and none that goes on.
+ones with a link and none that goes on. A link that got the repository's name before another repository took it is one
+of the pull request of that number there, as for `ENDED`: its end says nothing of a registration in the repository
+that has the name now, which may have no link yet.
 
 Nor a registration that is older than its repository under that name (`fresh`, the time the registration is of,
 against `covered_repo.name_taken_at`): GitHub gave the name to another repository since, by its ID, and the
@@ -205,9 +209,16 @@ one of the platform: `KEEP_PULL` makes that row due at once in a retired reposit
 window and was not asked for since brings its repository back. A read the reader itself put off is none of these: its
 claim and its next try are due a fixed time after the ask (`AGAIN_SECONDS`), so a row whose ask lies closer to its
 due time than that counts as asked for. So this ends with the first ask as well, and a read that stays due longer
-than the window brings nothing back any more."""
+than the window brings nothing back any more.
+
+The statement cannot tell the reader's own next try from a request that comes soon after an ask: a row GitHub was
+asked for within `AGAIN_SECONDS` (300 s) before the request made it due brings nothing back either. The job
+`pulls.covered_repos` alone covers that repository again, in its next pass of a minute, as it covers every retired
+repository an installation reaches with an open pull request the platform created (`repos._state`)."""
 AGAIN_SECONDS = max(store.CLAIM_SECONDS, store.READ_SECONDS)
-"""The longest time after an ask at which the reader makes the same pull request due again by itself (`REVIVED`)."""
+"""The longest time after an ask at which the reader makes the same pull request due again by itself (`REVIVED`):
+300 s. A request that makes a row due within this time after its ask brings its repository back by this job no more
+(`REVIVED`)."""
 KEEP_PULL: LiteralString = (
     "INSERT INTO hub.covered_pull AS p (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
     " created_at, updated_at, changed_at, due_at, platform) SELECT v.id, v.org_id, c.id, v.number, %(title)s,"
@@ -284,6 +295,10 @@ class _State:
     """The wakes so far."""
     seen: int = 0
     """The wakes before the newest pass began: while `wakes` differs, an event brought what a pass finds."""
+    late: tuple[tuple[UUID, ...], tuple[UUID, ...]] = ((), ())
+    """The pull requests the newest pass took in or ended and the retired repositories it brought back, when no wake
+    had announced them by its end. They are judged when the next pass begins (`_lost`): the wake of a commit is sent
+    after the commit, so the pass may have read what a wake on its way announces."""
 
 
 STATE = _State()
@@ -372,6 +387,7 @@ def run_job(context: Any) -> int:
     now, scope = context.clock(), github_access.scope_of(context)
     home = None if scope is None else scope.org_id
     wakes, starts = STATE.wakes, STATE.walks
+    _lost(wakes != STATE.seen)  # what the pass before found: a wake since it began announced it after all
     taken: list[UUID] = []
     late: list[UUID] = []  # what came with an event: a loss of the event path when no wake announced it
     walks = list(starts)
@@ -399,7 +415,9 @@ def run_job(context: Any) -> int:
         wake_job(READ_JOB)
     settled = all(start.caught_up for start in starts)  # not the first walk after a start of the hub
     late += ended if settled else []
-    _lost(late, back if settled else [])
+    # no wake since the pass before began: what this pass found waits for the judgement of the next one
+    timed = STATE.wakes == STATE.seen
+    STATE.late = (tuple(late), tuple(back) if settled else ()) if timed else ((), ())
     STATE.seen = wakes  # a wake that came while the pass ran counts for the next one too
     return len(taken)
 
@@ -409,11 +427,18 @@ def revived_by(now: datetime, home: str | None) -> dict[str, Any]:
     return {"now": now, "home": home, "since": now - KEPT_WINDOW, "again": AGAIN_SECONDS}
 
 
-def _lost(pulls: Sequence[UUID], repos: Sequence[UUID]) -> None:
-    """Log what a pass found that an event should have brought, when no wake announced it since the pass before
-    (rule E-105 point 6): the pull requests it took in or ended, and the retired repositories it brought back for a
-    pull request a request kept, whose wake (`wake_kept`) never came. By their IDs, never by a repository's name."""
-    if STATE.wakes != STATE.seen:
+def _lost(told: bool) -> None:
+    """Log what the pass before found that an event should have brought, when no wake announced it (rule E-105 point
+    6): the pull requests it took in or ended, and the retired repositories it brought back for a pull request a
+    request kept, whose wake (`wake_kept`) never came (`_State.late`). By their IDs, never by a repository's name.
+
+    `told`: a wake came since that pass began. Then the pass read what was committed while its wake was on its way:
+    the request that keeps a release pull request commits first and wakes the job afterwards (`wake_kept`), and a timed
+    pass between the two finds the row. No event was lost, and nothing is logged. The judgement waits for the next
+    pass for this reason, as the relay's does (`agent_hub.webhooks.relay._lost`); a wake names no pull request, so one
+    of a later registration counts the same, and the judgement never names what a wake announced."""
+    (pulls, repos), STATE.late = STATE.late, ((), ())
+    if told:
         return
     if pulls:
         LOG.warning(

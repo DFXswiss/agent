@@ -36,14 +36,22 @@ and the old keys an org learnt from it, valid again (`excluded`).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from typing import cast
+from dataclasses import dataclass, field, fields, replace
+from types import MappingProxyType
+from typing import Any, cast
 
 from agent_hub.crypto import enroll
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError, fail
 from agent_hub.crypto.identity import identity_valid, invited_user_id
-from agent_hub.log.entries import Head, check_platform_entry, entry_hash, platform_text, signature_valid
+from agent_hub.log.entries import (
+    Head,
+    platform_body,
+    platform_entry_text,
+    signature_valid,
+    signed_platform_text,
+    text_hash,
+)
 from agent_hub.log.state import OrgState, SupportPerson
 
 CERTIFIED = "certified"
@@ -239,8 +247,9 @@ class VerifiedPlatformLog:
         return self.states[-1]
 
 
-def _enrollment_valid(body: Mapping[str, object], pk_inv: str) -> bool:
-    signed = {
+def _enrollment(body: Mapping[str, object]) -> dict[str, object]:
+    """The signed enrollment a `device_certify` repeats, as the device sent it."""
+    return {
         "device_id": body["device"],
         "kind": "platform",
         "invite_id": body["invite_id"],
@@ -252,11 +261,44 @@ def _enrollment_valid(body: Mapping[str, object], pk_inv: str) -> bool:
         "enroll_sig": body["enroll_sig"],
         "inv_sig": body["inv_sig"],
     }
+
+
+def _enrollment_valid(signed: dict[str, object], pk_inv: str) -> bool:
     try:
         enroll.verify_enrollment(signed, b64u_decode(pk_inv))
     except CryptoError:
         return False
     return True
+
+
+NONE_ENROLLED: Mapping[str, object] = MappingProxyType({})
+
+
+class _Own[K, V](dict[K, V]):
+    """A mapping of the state that a running `apply_batch` copied for itself and so changes in place."""
+
+
+def _put[K, V](mapping: Mapping[K, V], key: K, value: V) -> Mapping[K, V]:
+    """`mapping` with `value` at `key`: a copy, as a state never changes, or the batch's own mapping changed."""
+    if isinstance(mapping, _Own):
+        mapping[key] = value
+        return mapping
+    return {**mapping, key: value}
+
+
+def _without[K, V](mapping: Mapping[K, V], key: K) -> Mapping[K, V]:
+    """`mapping` without `key`, as `_put`."""
+    if isinstance(mapping, _Own):
+        del mapping[key]
+        return mapping
+    return {k: v for k, v in mapping.items() if k != key}
+
+
+def _with_mappings(state: PlatformState, kind: type[dict[Any, Any]]) -> PlatformState:
+    """`state` with a copy of `kind` of each of its mappings."""
+    values = {item.name: getattr(state, item.name) for item in fields(state)}
+    copied: dict[str, Any] = {name: kind(value) for name, value in values.items() if isinstance(value, Mapping)}
+    return replace(state, **copied)
 
 
 def _invite(state: PlatformState, body: dict[str, object], seq: int) -> PlatformState:
@@ -267,17 +309,18 @@ def _invite(state: PlatformState, body: dict[str, object], seq: int) -> Platform
     invite = PlatformInvite(
         invite_id, kind, cast(str, body["pk_inv"]), cast(str, body["expires"]), seq, ts=cast(str, body["ts"])
     )
-    user_invites = {**state.user_invites, seq: invite_id} if kind == "user" else state.user_invites
-    return replace(state, invites={**state.invites, invite_id: invite}, user_invites=user_invites)
+    user_invites = _put(state.user_invites, seq, invite_id) if kind == "user" else state.user_invites
+    return replace(state, invites=_put(state.invites, invite_id, invite), user_invites=user_invites)
 
 
-def _certify(state: PlatformState, body: dict[str, object], seq: int) -> PlatformState:
+def _certify(state: PlatformState, body: dict[str, object], seq: int, enrolled: Mapping[str, object]) -> PlatformState:
     found = state.invites.get(cast(str, body["invite_id"]))
     if found is None or found.kind != "device":
         fail("invite_not_in_log")
     if found.certified_seq is not None:
         fail("invite_consumed")
-    if not _enrollment_valid(body, found.pk_inv):
+    signed = _enrollment(body)
+    if enrolled.get(found.invite_id) != signed and not _enrollment_valid(signed, found.pk_inv):
         fail("log_accept")
     device = cast(str, body["device"])
     if state.status(device) == CERTIFIED or device in state.users:
@@ -286,9 +329,9 @@ def _certify(state: PlatformState, body: dict[str, object], seq: int) -> Platfor
     cert = Certification(device, pub["kem"], pub["sig"], seq, found.invite_id)
     return replace(
         state,
-        invites={**state.invites, found.invite_id: replace(found, certified_seq=seq)},
-        certifications={**state.certifications, seq: cert},
-        devices={**state.devices, device: seq},
+        invites=_put(state.invites, found.invite_id, replace(found, certified_seq=seq)),
+        certifications=_put(state.certifications, seq, cert),
+        devices=_put(state.devices, device, seq),
     )
 
 
@@ -298,7 +341,7 @@ def _decertify(state: PlatformState, body: dict[str, object], seq: int) -> Platf
         fail("log_rights")
     latest = state.devices[device]
     ended = replace(state.certifications[latest], decertified_seq=seq)
-    return replace(state, certifications={**state.certifications, latest: ended})
+    return replace(state, certifications=_put(state.certifications, latest, ended))
 
 
 def _role(state: PlatformState, body: dict[str, object], seq: int) -> PlatformState:
@@ -308,22 +351,23 @@ def _role(state: PlatformState, body: dict[str, object], seq: int) -> PlatformSt
     # a support person must have root-certified identity keys: they are the keys its wraps are sealed to (ADR-096)
     if (key in state.roles) == grant or (grant and support and not state.user_certified(key[0])):
         fail("log_rights")
-    roles = {k: v for k, v in state.roles.items() if k != key}
-    bound = {**state.support_bound, key[0]: state.users[key[0]]} if grant and support else state.support_bound
-    return replace(state, roles={**roles, key: seq} if grant else roles, support_bound=bound)
+    bound = _put(state.support_bound, key[0], state.users[key[0]]) if grant and support else state.support_bound
+    return replace(
+        state, roles=_put(state.roles, key, seq) if grant else _without(state.roles, key), support_bound=bound
+    )
 
 
 def _org_access(state: PlatformState, body: dict[str, object], _seq: int) -> PlatformState:
-    return replace(state, org_access={**state.org_access, cast(str, body["org"]): cast(bool, body["granted"])})
+    return replace(state, org_access=_put(state.org_access, cast(str, body["org"]), cast(bool, body["granted"])))
 
 
 def _policy(state: PlatformState, body: dict[str, object], _seq: int) -> PlatformState:
-    return replace(state, policies={**state.policies, cast(str, body["name"]): cast(bool, body["on"])})
+    return replace(state, policies=_put(state.policies, cast(str, body["name"]), cast(bool, body["on"])))
 
 
 def _operator_subscriptions(state: PlatformState, body: dict[str, object], _seq: int) -> PlatformState:
     org, granted = cast(str, body["org"]), cast(bool, body["granted"])
-    return replace(state, operator_subscriptions={**state.operator_subscriptions, org: granted})
+    return replace(state, operator_subscriptions=_put(state.operator_subscriptions, org, granted))
 
 
 def _user_certify(state: PlatformState, body: dict[str, object], seq: int) -> PlatformState:
@@ -333,8 +377,8 @@ def _user_certify(state: PlatformState, body: dict[str, object], seq: int) -> Pl
     cert = UserCertification(user, pub["kem"], pub["sig"], seq)
     return replace(
         state,
-        user_certifications={**state.user_certifications, seq: cert},
-        users={**state.users, user: seq},
+        user_certifications=_put(state.user_certifications, seq, cert),
+        users=_put(state.users, user, seq),
     )
 
 
@@ -344,13 +388,12 @@ def _user_decertify(state: PlatformState, body: dict[str, object], seq: int) -> 
         fail("log_rights")
     latest = state.users[user]
     ended = replace(state.user_certifications[latest], decertified_seq=seq)
-    return replace(state, user_certifications={**state.user_certifications, latest: ended})
+    return replace(state, user_certifications=_put(state.user_certifications, latest, ended))
 
 
 _TRANSITIONS: dict[str, Callable[[PlatformState, dict[str, object], int], PlatformState]] = {
     "device_invite": _invite,
     "user_invite": _invite,
-    "device_certify": _certify,
     "device_decertify": _decertify,
     "role_grant": _role,
     "role_revoke": _role,
@@ -366,7 +409,60 @@ def apply_platform(
     state: PlatformState | None, entry: object, root: str, *, first_of_append: bool = False
 ) -> PlatformState:
     """The state after one more entry, or a refusal (P1-P4 and the type rules)."""
-    body = check_platform_entry(entry)
+    return _applied(state, entry, root, first_of_append=first_of_append)[0]
+
+
+@dataclass(frozen=True)
+class AppliedEntry:
+    """An entry `apply_batch` accepted, with its place in the chain and its canonical text."""
+
+    seq: int
+    hash: str
+    entry: dict[str, object]
+    text: str
+
+    @property
+    def body(self) -> dict[str, object]:
+        return cast(dict[str, object], self.entry["body"])
+
+
+def apply_batch(
+    state: PlatformState | None,
+    entries: Sequence[object],
+    root: str,
+    enrolled: Mapping[str, object] = NONE_ENROLLED,
+) -> tuple[PlatformState | None, list[AppliedEntry], CryptoError | None]:
+    """`apply_platform` for the entries of one append up to the first one it refuses: the state after them, they
+    themselves, and that refusal (None when all are accepted). The mappings of `state` are copied once for the batch
+    and not once per entry, which took longer the longer the log was (ADR-1191).
+
+    `enrolled` names per invitation the signed enrollment whose two signatures the caller verified before, under that
+    invitation's key: a `device_certify` that repeats exactly this one needs no second check of them, any other is
+    checked here."""
+    now = None if state is None else _with_mappings(state, _Own)
+    accepted: list[AppliedEntry] = []
+    refused: CryptoError | None = None
+    for index, entry in enumerate(entries):
+        try:
+            after, text = _applied(now, entry, root, enrolled, first_of_append=index == 0)
+        except CryptoError as error:
+            refused = error
+            break
+        now = _with_mappings(after, _Own) if now is None else after
+        accepted.append(AppliedEntry(after.seq, after.head, cast(dict[str, object], entry), text.decode("ascii")))
+    return None if now is None else _with_mappings(now, dict), accepted, refused
+
+
+def _applied(
+    state: PlatformState | None,
+    entry: object,
+    root: str,
+    enrolled: Mapping[str, object] = NONE_ENROLLED,
+    *,
+    first_of_append: bool,
+) -> tuple[PlatformState, bytes]:
+    """The state after one more entry and the entry's canonical text. Every check comes before the first change."""
+    body, body_text = platform_body(entry)
     seq = 0 if state is None else state.seq + 1
     if body["seq"] != seq:
         fail("seq_conflict" if first_of_append else "log_chain")
@@ -376,12 +472,16 @@ def apply_platform(
         fail("log_genesis")
     if state is None and body["pub"] != root:
         fail("platform_root_mismatch")
-    if not signature_valid(b64u_decode(root), cast(dict[str, object], entry)["sig"], platform_text(body)):
+    signature = cast(dict[str, object], entry)["sig"]
+    if not signature_valid(b64u_decode(root), signature, signed_platform_text(body_text)):
         fail("log_signature")
-    head = entry_hash(cast(dict[str, object], entry))
+    text = platform_entry_text(body_text, cast(str, signature))
+    head = text_hash(text)
     if state is None:
-        return PlatformState(root=root, seq=0, head=head)
-    return replace(_TRANSITIONS[cast(str, body["type"])](state, body, seq), seq=seq, head=head)
+        return PlatformState(root=root, seq=0, head=head), text
+    kind = cast(str, body["type"])
+    after = _certify(state, body, seq, enrolled) if kind == "device_certify" else _TRANSITIONS[kind](state, body, seq)
+    return replace(after, seq=seq, head=head), text
 
 
 def append_platform(log: VerifiedPlatformLog | None, entries: Sequence[object], root: str) -> VerifiedPlatformLog:

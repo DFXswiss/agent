@@ -39,6 +39,13 @@ Decisions taken where `03-api.md` sections 1, 4.1–4.3, 11, `04-crypto.md` sect
    against the configured key stops every platform request with `503 unavailable` (fail closed).
 7. **`subject_id`** of `platform_entry` = `device`, else `subject`, else `org` of the body (invitations: NULL).
 
+   (Since PR 5199 these rules are in `platform/rules.py`, and a batch is checked, stored, projected and audited in a
+   number of statements that does not grow with its entries.
+   The first entry that fails still decides the refusal.
+   An organization's row is locked before the audit lock.
+   A `device_certify` that repeats the stored enrollment exactly is not checked again for `enroll_sig` and `inv_sig`: the hub stored that enrollment only after both verified under the invitation's key.
+   Any other one is checked whole, and the root's signature always.)
+
 ## Projections and effects (`platform/projection.py`, `platform/projections.py`)
 
 8. **Invitation rows.**

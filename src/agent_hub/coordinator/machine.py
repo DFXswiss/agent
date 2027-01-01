@@ -300,7 +300,8 @@ every decision is the one above):
 - A red light check of the head ends the wait for Review 1 also without the light checks on push (`_ends_wait`).
 - A light run that only its time limit, or a proven failure of a runner or of GitHub, ended (`Facts.timed_out`) is
   started once more by the hub after a clean Review 1 (`agent_hub.prflow.plan`): the machine waits `RERUN_WAIT` for it
-  before it orders a fix (`State.limited`).
+  before it orders a fix (`State.limited`). One that still ran at that start and is lost later gets its own start, and
+  the machine waits for it once more (`Facts.first_loss`, `_second_start`).
 - One pull request of a task runs its heavy runs at a time (`agent_hub.coordinator.heavyqueue`): the job for their rows
   is given to the pull request nearest to its merge (`distance`), the others wait in `checks` with the reason
   `heavy_queue` and their place (`State.queue_place`), and no time of a job counts before its turn.
@@ -967,6 +968,9 @@ class Facts:
     timed_out: tuple[int, ...] = ()
     """The red check runs of the head that only their time limit or a proven failure of a runner or of GitHub ended,
     when no other check of it is red (`store.timed_out_of`); empty while the hub does not lead."""
+    first_loss: bool = False
+    """Each workflow such an end stopped has no other run of the head (`automerge.check_details.FIRST_LOSS`), so the hub
+    still starts it once more (`_second_start`); false while the hub does not lead."""
     fix_open: bool = False
     """Auto-fix (ADR-1088) ordered the conflict of the head and that order still stands (`autofix.store.repairing`),
     read only while the hub leads: the machine orders no second one."""
@@ -1432,7 +1436,8 @@ class State:
     step or head clears it."""
     limited: tuple[int, ...] = ()
     """The runs of the head that something outside the change ended (`Facts.timed_out`) whose second start the machine
-    waits for, or waited for: a later red head of other runs is a red head."""
+    waits for, or waited for: a later red head of other runs is a red head, unless those had no second start yet
+    (`_second_start`)."""
     limited_since: datetime | None = None
     """When that wait began."""
     silent_since: datetime | None = None
@@ -3648,6 +3653,18 @@ def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     return state
 
 
+def _second_start(facts: Facts, state: State, now: datetime) -> datetime | None:
+    """Since when the machine waits for the hub's second start of the lost light runs of the head (`Facts.timed_out`);
+    None where none follows. The wait begins once for the first ones, and anew for check runs lost since while no lost
+    workflow was started once more yet (`Facts.first_loss`). That ends: each check run begins it at most once, and a
+    workflow that was started again never counts as such a loss."""
+    if not facts.timed_out:
+        return None
+    if facts.first_loss and not set(facts.timed_out) <= set(state.limited):
+        return now
+    return (state.limited_since or now) if state.limited in ((), facts.timed_out) else None
+
+
 def _red(
     facts: Facts,
     state: State,
@@ -3685,13 +3702,12 @@ def _red(
         works = _worked(facts) and not facts.untied and now - _began(state) <= CHECKS_WAIT
         if told and (works or why == before.reason):
             return _unpushed(facts, state, now, make_id)
-    if facts.timed_out and not review and state.limited in ((), facts.timed_out):
+    limited_since = None if review else _second_start(facts, state, now)
+    if limited_since is not None and now - limited_since <= RERUN_WAIT:
         # the hub starts a light run that nothing in the change ended once more, after a clean Review 1 of the head
         # (`agent_hub.prflow.plan`)
-        limited_since = state.limited_since or now
-        if now - limited_since <= RERUN_WAIT:
-            waits = replace(state, limited=facts.timed_out, limited_since=limited_since)
-            return _waiting(waits, (RERUN_PENDING, None, ()))
+        waits = replace(state, limited=facts.timed_out, limited_since=limited_since)
+        return _waiting(waits, (RERUN_PENDING, None, ()))
     running, since = (None, None) if left is None else left
     kept = {} if running is None else {"tries": state.tries}
     # The budget applies also to retry candidates from an earlier build of the facts (ADR-1467).

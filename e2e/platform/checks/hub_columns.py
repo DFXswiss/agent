@@ -215,6 +215,8 @@ release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids
 release_review_run: operations | task_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids repo_id:uuid number:number type:code
   base:code base_sha:code head_sha:code from_sha:code builds_on:uuid person_id:uuid@ids state:code reason:code
   findings:number record_id:uuid closing:flag created_at:time updated_at:time posted_at:time
+release_total: corepulls | person_id:uuid repo:code number:number reviews:number places:number until:time
+release_total_due: corepulls | id:number person_id:uuid org_id:uuid
 release_update: placement | release_id:uuid@ids device_id:uuid org_id:uuid@ids wg_id:uuid@ids commit_sha:code
   state:code reason:code exit_status:number runner_sha:code ordered_at:time updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
@@ -727,7 +729,7 @@ core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clea
   merge_ready:flag release:flag read_at:time written_by:code delivery_seq:number claimed:flag changed_at:time
   review2_model:word node_id:code responsible_task:uuid changed_files:number changed_files_head:code
   open_blockers:number todos_left:number contained_open_todos:number record_agreed:number record_differed:number
-  decision_hold:json merge_hold:json shown_merge_ready:flag shown_class:code
+  decision_hold:json merge_hold:json shown_merge_ready:flag shown_class:code github_id:number
 core_pull_build_hour: corepulls | hour:time job:code trigger:code mirror:code reason:code missing:code outcome:code
   builds:number requests:number counted:number not_modified:number
 core_pull_change: corepulls | id:uuid org_id:uuid repo_id:uuid number:number at:time kind:code from_value:clear
@@ -1070,6 +1072,7 @@ org_access_totals: logs | org_id:uuid requested_at:time counted_at:time accounts
   platform_devices:number run_at:time run_after:uuid run_counts:json
 org_current_name: logs | org_id:uuid unique_name:code set_by:uuid set_at:time
 core_pull_merge_release: corepulls | repo_id:uuid number:number org_id:uuid released:flag set_by:uuid set_at:time
+  pull_node_id:code
 task_merge_release: corepulls | task_id:uuid org_id:uuid released:flag set_by:uuid set_at:time
 org_merge_owner: corepulls | org_id:uuid person_id:uuid set_by:uuid set_at:time ended_at:time
 org_release_branches: logs | org_id:uuid branches:codes set_by:uuid set_at:time
