@@ -21,6 +21,7 @@ from .support import Person, RealHub, pair, person, real_hub, run_ok
 KINDS = ("task.assigned", "task.status", "task.changed", "task.mentioned")
 ALL_ON = {
     "assigned": True,
+    "branches": True,
     "changed": True,
     "conflict_fixes": True,
     "due": True,
@@ -112,12 +113,14 @@ def test_mentions_are_named_to_the_hub(real: RealHub) -> None:
     listed = run_ok(ada.tool, "task", "watchers", "--task", task)
     assert {row["user_id"]: row["source"] for row in listed["watchers"]} == {ada.id: "creator", bob.id: "mention"}
     # `--event`: a text written before - here a whiteboard entry of the task; a person who does not read the task is
-    # skipped
+    # skipped, and the command names that instead of a success
     entry = run_ok(ada.tool, "whiteboard", "add", "--org", org, "--task", task, "--text", f"@[Bob](user:{bob.id})")
     carol = person(real, "Carol")
-    named = run_ok(
-        ada.tool, "task", "mention", "--task", task, "--user", bob.id, "--user", carol.id, "--event", entry["event_id"]
+    code, named = ada.tool.run(
+        "task", "mention", "--task", task, "--user", bob.id, "--user", carol.id, "--event", entry["event_id"]
     )
+    assert (code, named["error"]) == (1, "partly_refused"), named
+    assert [(item["step"], item["user_id"]) for item in named["refused"]] == [("mention", carol.id)]
     assert (named["event_id"], named["mentioned"], named["skipped"]) == (entry["event_id"], [bob.id], [carol.id])
     mentions = [detail["event"] for kind, detail in _told(bob) if kind == "task.mentioned"]
     assert mentions == [sent["event_id"], entry["event_id"]]

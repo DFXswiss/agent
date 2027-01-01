@@ -488,15 +488,20 @@ def test_a_task_pinned_by_a_model_of_dfx_access_keeps_its_sessions_and_subagents
     assert _programs(keys)[session] == "claude-code"
     _settings(keys, "subscription")
     assert _decide(keys, session, T0, again=True) == Order("platform")
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    keys.bill.scene.sessions[session] = (task, desk.wg)
+    ops = keys.bill.meter.ops
+    # a child that names no model inherits the task's model, the one the person chose, on DFX access
+    child = ops.decide(session, "subagent.request")[1]["child_session_id"]
+    assert _order(keys, child)[0] == "platform"
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(None,)]
+    entries = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}
+    assert entries[child]["model_id_pref"] == FLASH_1214
+    assert entries[session]["model_id_pref"] == FLASH_1214
     # the model changes only inside the pinned combination
     change = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": SUBSCRIPTION_MODEL})
     assert (change.status_code, change.json()["error"]) == (409, "combination_fixed")
     assert keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": DEEPSEEK}).status_code == 200
-    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
-    keys.bill.scene.sessions[session] = (task, desk.wg)
-    ops = keys.bill.meter.ops
-    child = ops.decide(session, "subagent.request")[1]["child_session_id"]
-    assert _order(keys, child)[0] == "platform"
     for model, answer in (
         (FLASH_1214, ("accepted", None)),
         (DEEPSEEK, ("accepted", None)),

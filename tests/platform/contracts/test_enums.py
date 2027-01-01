@@ -759,6 +759,8 @@ ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
 ADR4679_AUDIT = "branch.red"
 """The hub opened, changed or closed the red phase of a listed branch (ADR-4679, contracts/changes/ADR-4679.md)."""
+ADR4979_AUDIT = "branch.notice"
+"""The hub told people that a listed branch is red or green again (ADR-4979, contracts/changes/ADR-4979.md)."""
 ADR1914_AUDIT = "github.quota_wait"
 """Something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (ADR-1914,
 contracts/changes/ADR-1914.md)."""

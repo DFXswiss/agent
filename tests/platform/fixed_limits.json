@@ -2731,11 +2731,17 @@
    "PATH_MAX": "size",
    "TREES_MAX": "size"
   },
+  "src/agent_runner/github/gitmirror_facts.py": {
+   "TICKET_MAX": "size"
+  },
   "src/agent_runner/github/gitsend.py": {
    "CONTENT_LIMIT": "size",
    "OFFER_LIMIT": "size",
    "REPORT_LIMIT": "size",
    "STALE_MAX": "answer"
+  },
+  "src/agent_runner/github/gitwhole.py": {
+   "LIMIT": "size"
   },
   "src/agent_runner/github/gitwire.py": {
    "MAX_PKT": "external",
@@ -3768,6 +3774,9 @@
   "src/agent_hub/pulls/page_link.py": {
    "_CODE.sub('_', code.lower())[:40]": "size"
   },
+  "src/agent_hub/pulls/redbranch/notices.py": {
+   "self.name[:255]": "size"
+  },
   "src/agent_hub/records/outside_light.py": {
    "f'refused:{refused.code}'[:64]": "size"
   },
@@ -4309,7 +4318,8 @@
    "/oneOf/2/properties/child_refused/properties/models/maxItems": "answer"
   },
   "contracts/api/device-outbox.request.json": {
-   "/properties/items/maxItems": "answer"
+   "/properties/items/maxItems": "answer",
+   "/properties/needs/maxItems": "answer"
   },
   "contracts/api/device-outbox.response.json": {
    "/properties/results/maxItems": "answer"
@@ -4995,6 +5005,7 @@
    "/$defs/milestone_events/maxProperties": "page",
    "/$defs/notification_detail/anyOf/24/properties/seq/maximum": "integer",
    "/$defs/notification_detail/anyOf/26/properties/fields/maxItems": "answer",
+   "/$defs/notification_detail/anyOf/34/properties/causes/maxItems": "answer",
    "/$defs/one_subscription/properties/limits/maxItems": "page",
    "/$defs/one_subscription/properties/use/properties/orgs/maxItems": "open",
    "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",

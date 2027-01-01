@@ -53,10 +53,12 @@ import psycopg.errors
 from agent_hub.agents import fullaccess, hosted, orchestrator, proofend
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.keys import Principal
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.profiles.model import ORCHESTRATOR
 
 Connection = psycopg.Connection[Any]
 
@@ -594,6 +596,53 @@ def acting_user(connection: Connection, principal: UUID) -> UUID:
     """The user a principal acts for: the user of an agent (ADR-082), else the principal itself."""
     found = connection.execute("SELECT user_id FROM hub.agent WHERE id = %s", (principal,)).fetchone()
     return principal if found is None or found[0] is None else cast(UUID, found[0])
+
+
+_FULL_ACCESS = (
+    "(a.session_id IS NULL OR EXISTS (SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " WHERE s.id = a.session_id AND t.agent_profile->>'name' = %s))"
+)
+"""The agent `a` has full access: its user connected it, or it is the hosted orchestrator (the resolver's rule,
+`agents.keys.resolve_agent`; the parameter is `ORCHESTRATOR`). Every other agent acts as its session (E-72)."""
+
+
+def full_access(connection: Connection, principal: Principal) -> bool:
+    """Whether the caller acts as its person now: the person's browser session, or the person's agent with full access;
+    False for the agent of a session. Read in the transaction of the act, never taken from the request's principal:
+    the resolver read the agent before it, and an agent revoked since then takes no step any more (`401
+    key_revoked`). Without a lock, so it waits for no transition that holds the audit lock."""
+    if principal.kind != "agent":
+        return True
+    found = connection.execute(
+        "SELECT a.state = 'active' AND NOT EXISTS (SELECT 1 FROM hub.principal u WHERE u.id = a.user_id"
+        f" AND u.disabled_at IS NOT NULL), {_FULL_ACCESS} FROM hub.agent a WHERE a.id = %s",
+        (ORCHESTRATOR, principal.attributes.get("agent_id")),
+    ).fetchone()
+    if found is None or not found[0]:
+        raise HubError("key_revoked")
+    return bool(found[1])
+
+
+def person_of(connection: Connection, agent: UUID) -> UUID | None:
+    """The person a stored act of `agent` counts as (`hub.audit.agent_id`): the user of an agent with full access, None
+    for an agent that acts as its session and for an unknown one. Whether the agent was admitted was decided when it
+    acted, so a later revocation changes nothing here."""
+    found = connection.execute(
+        f"SELECT a.user_id FROM hub.agent a WHERE a.id = %s AND {_FULL_ACCESS}", (agent, ORCHESTRATOR)
+    ).fetchone()
+    return None if found is None else cast("UUID | None", found[0])
+
+
+def person_ids(connection: Connection, principal: UUID) -> list[UUID]:
+    """Every ID under which the person `principal` stands for wrote and read: the user first, then the user's
+    own-identity agents with full access, also revoked ones, whose past acts stay the person's. The same list for the
+    user and each of these agents; an agent that acts as its session is alone."""
+    person = person_of(connection, principal) or principal
+    rows = connection.execute(
+        f"SELECT a.id FROM hub.agent a WHERE a.user_id = %s AND a.own_identity AND {_FULL_ACCESS} ORDER BY a.id",
+        (person, ORCHESTRATOR),
+    ).fetchall()
+    return [person, *(row[0] for row in rows)]
 
 
 def _public_json(pub: tuple[bytes, bytes]) -> dict[str, str]:

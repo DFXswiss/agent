@@ -33,7 +33,9 @@ from tests.platform.hub.agents.support import (
     gesture_client,
     handover,
     new_agent,
+    revoke_after_gate,
     rows,
+    stored_agent,
 )
 from tests.platform.hub.conftest import HubHarness, SignedClient, contracts_registry
 from tests.platform.hub.device.support import Fleet
@@ -307,7 +309,6 @@ def test_only_the_browser_session_of_the_task_owner_may_ask(scene: Scene, world:
     # the user's own agent (also an agent of an account without a passkey) is no gesture of the person
     agent = agent_client(scene.hub, scene.user_id)
     refused(scene.request(agent), 403, "forbidden")
-    refused(agent.get(scene.path), 403, "forbidden")
     # a device - also the session's own - cannot ask
     refused(scene.request(scene.device_client()), 403, "forbidden")
     refused(scene.device_client().get(scene.path), 403, "forbidden")
@@ -336,6 +337,68 @@ def test_only_the_browser_session_of_the_task_owner_may_ask(scene: Scene, world:
     refused(scene.user.browser.post(f"/v1/sessions/{new_id()}/orchestrator", json={}), 404, "not_found")
     refused(scene.user.browser.get("/v1/sessions/x/orchestrator", extensions=NO_CONTRACT), 404, "not_found")
     assert scene.view()["requested_at"] is None
+
+
+def hosted_agent(scene: Scene) -> SignedClient:
+    """The hosted orchestrator of the scene's user: its agent is paired to a main session of a task with the built-in
+    profile (`agent_hub.agents.keys.resolve_agent`)."""
+    task, session = insert_session(scene.hub, scene.draft, scene.user, scene.device)
+    profile = '{"name": "orchestrator", "operations": [], "reads": "all"}'
+    execute(scene.hub, "UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s", profile, task)
+    agent = stored_agent(scene.hub, scene.user_id)
+    execute(
+        scene.hub,
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        *(session, scene.device.id, secrets.token_bytes(64), agent.agent_id),
+    )
+    return agent.client(scene.hub)
+
+
+@pytest.mark.parametrize("hosted", [False, True], ids=["local", "hosted"])
+def test_an_agent_with_full_access_reads_the_state_like_its_person(scene: Scene, hosted: bool) -> None:
+    """Before and after the keys of the session are there. Red on the state before: every agent was refused."""
+    agent = hosted_agent(scene) if hosted else agent_client(scene.hub, scene.user_id)
+    for prepared in (False, True):
+        if prepared:
+            register(scene)
+        response = agent.get(scene.path)
+        assert response.status_code == 200, response.text
+        assert response.json() == scene.view()
+        assert (response.json()["pairing"] is not None) == prepared
+
+
+def test_other_agents_do_not_read_the_state(scene: Scene, world: World) -> None:
+    """The agent of the session itself, a revoked agent of the task owner and the agents of other users: a stranger's
+    and one of a reader of the task who does not own it."""
+    session_agent = orchestrator_of(scene).client(scene.hub)
+    refused(session_agent.get(scene.path), 403, "forbidden")
+    refused(agent_client(scene.hub, scene.user_id, state="revoked").get(scene.path), 401, "key_revoked")
+    stranger, reader = world.user(), world.user()
+    refused(agent_client(scene.hub, uuid.UUID(stranger.id)).get(scene.path), 404, "not_found")
+    execute(
+        scene.hub,
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 1)",
+        *(scene.draft.default_wg, reader.id),
+    )
+    execute(
+        scene.hub,
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'user', 'member', 1)",
+        *(scene.draft.id, reader.id),
+    )
+    refused(agent_client(scene.hub, uuid.UUID(reader.id)).get(scene.path), 403, "forbidden")
+
+
+@pytest.mark.parametrize("hosted", [False, True], ids=["local", "hosted"])
+def test_an_agent_revoked_after_its_admission_does_not_read_the_state(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, hosted: bool
+) -> None:
+    """The read asks the database in its own transaction whether the agent still has full access. Red on the state
+    before: the answer followed the mark the resolver had read earlier."""
+    agent = hosted_agent(scene) if hosted else agent_client(scene.hub, scene.user_id)
+    revoked = revoke_after_gate(monkeypatch)
+    refused(agent.get(scene.path), 401, "key_revoked")
+    assert len(revoked) == 1
 
 
 def test_a_session_outside_the_rule_is_refused(world: World, fleet: Fleet) -> None:

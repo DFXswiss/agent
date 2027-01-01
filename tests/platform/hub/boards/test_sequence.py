@@ -261,10 +261,11 @@ def test_two_creates_in_one_microsecond_take_two_heads(desk: Desk, owner: psycop
     owner.execute("CREATE SCHEMA frozen")
     owner.execute(
         "CREATE FUNCTION frozen.clock_timestamp() RETURNS timestamptz LANGUAGE sql"
-        " AS $$ SELECT timestamptz '2027-01-01 00:00:00+00' $$"
+        " AS $$ SELECT timestamptz '2060-01-01 00:00:00+00' $$"
     )
     owner.execute("GRANT USAGE ON SCHEMA frozen TO PUBLIC")
-    moment = 1_798_761_600_000_000  # 2027-01-01 in microseconds since 1970
+    # 2060-01-01 in microseconds since 1970: ahead of the real clock, whose head the template took
+    moment = 2_840_140_800_000_000
     tasks = [new_id(), new_id()]
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL search_path = frozen, pg_catalog, hub, public")
