@@ -8,9 +8,10 @@ per RFB message (RFC 6143 section 7.3 on) between the viewer and the screen, fro
 `ms` is when the message began, `size` its bytes with its type. Nothing of a message's content is written: no picture,
 no key, no pointer position, no text of a clipboard; the handshake with the password is over before the trace begins.
 A message whose length this module does not know ends the reading of its direction: every later chunk of it is a line
-of the type `unread`. So does a picture whose pixels may be of the old or the new size, because the viewer changed them
-while an update could be on its way: nothing in the stream tells which, and a wrong guess would read the picture's bytes
-as types and lengths. The last line, `from` `tool`, names why the connection ended here (`local` of the result).
+of the type `unread`. So does a picture whose pixels may be of another size, because the viewer changed them while an
+update could be on its way, or could have changed them after a message of its own that was not read: nothing in the
+stream tells which, and a wrong guess would read the picture's bytes as types and lengths.
+The last line, `from` `tool`, names why the connection ended here (`local` of the result).
 
 The file is made only when the option asks for it, readable by its user alone. A line that cannot be written is left
 out: the diagnosis never ends the connection it watches.
@@ -119,7 +120,8 @@ class Trace:
         self.asked = False
         """Whether the viewer asked for a picture, so an update may be on its way at any time from then on."""
         self.unsure = False
-        """Whether the size of a pixel changed after that: an update may still have the old one."""
+        """Whether an update may have pixels of another size than `pixel`: it changed after that, or the viewer's
+        direction is not read any more."""
         self.viewer = Stream(lambda began, name, size: self._line(began, VIEWER, name, size), self._viewer)
         self.screen = Stream(lambda began, name, size: self._line(began, SCREEN, name, size), self._screen)
 
@@ -162,6 +164,7 @@ class Trace:
                 name = "ClientCutText"
                 yield -_text((yield 7)[3:])
             else:
+                self.unsure = True  # a change of the pixels would not be seen any more
                 done(f"type {kind}")
                 return
             done(name)

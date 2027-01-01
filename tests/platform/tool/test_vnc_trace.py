@@ -128,6 +128,18 @@ def test_a_picture_that_may_still_have_the_old_pixels_is_not_measured(encoding: 
     ]
 
 
+@pytest.mark.parametrize("before", [b"", REQUEST])
+def test_after_a_viewers_message_it_does_not_know_no_picture_is_measured(before: bytes, traced: Traced) -> None:
+    """The change to 8 bits behind the unknown message is not seen; measured with 32, the bell and the clipboard behind
+    the picture would be taken for its pixels, and the next byte for a type."""
+    bits_8 = b"\x00" + bytes(3) + bytes([8]) + bytes(15)
+    traced.trace.screen.passed(INIT, traced.now)
+    traced.trace.viewer.passed(b"\x01" + before + b"\x0a" + bits_8 + REQUEST, traced.now)
+    header = _update(_rectangle(2, 3, 0))
+    traced.trace.screen.passed(header + bytes(6) + b"\x02" + struct.pack(">BxxxI", 3, 0) + b"\xab" * 12, traced.now)
+    assert traced.messages(SCREEN)[1:] == [("FramebufferUpdate, encoding 0", len(header)), ("unread", 27)]
+
+
 def test_an_update_begun_before_the_pixels_changed_is_measured_to_the_next_picture(traced: Traced) -> None:
     traced.trace.screen.passed(INIT, traced.now)
     traced.trace.viewer.passed(b"\x01" + REQUEST, traced.now)

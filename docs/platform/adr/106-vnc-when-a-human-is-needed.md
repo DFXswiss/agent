@@ -233,7 +233,7 @@ Until the pull request that opens it lands, the code still behaves as described 
   The price: a viewer left open holds the session's browser (section 4a) for up to 15 minutes instead of 2; closing the viewer frees it at once.
 - **The diagnosis**: `agent-platform vnc --trace FILE` writes one JSON line per message of both directions with its time, type and size, and at the end who ended the connection.
   It never writes a content: no picture, no key, no pointer position, no clipboard text, and it begins after the handshake, so neither the password nor its answer.
-  Where the length of a message is not certain, for example of a picture on its way while the viewer changes the size of a pixel, it reads no further in that direction and notes only the size and time of each chunk, so no byte of a picture can appear as a type or a length.
+  Where the length of a message is not certain, for example of a picture on its way while the viewer changes the size of a pixel, or of any picture after a viewer's message it does not know, it reads no further in that direction and notes only the size and time of each chunk, so no byte of a picture can appear as a type or a length.
   It is an option of the command only; without it nothing is recorded.
 - **Not built: a viewer that connects again to the same port.**
   A request, its key and its password serve one connection (section 3b), and the hub and the device end the tunnel with it; a second viewer would need a new message between the tool and the device and a one-time password that is valid twice.
