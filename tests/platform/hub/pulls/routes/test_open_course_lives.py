@@ -10,11 +10,13 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_access
+from agent_hub.db.pool import transaction
 from agent_hub.pulls import frames, lives
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer
@@ -243,6 +245,41 @@ def test_a_failure_or_a_hold_after_a_failure_that_asked_later_changes_nothing(
     story.later(lives.RETRY.total_seconds())
     assert story.read() == 0
     assert (state(story, CORE)[2], len(told)) == ("not_installed", 2)
+
+
+@pytest.mark.parametrize("failed", [True, False], ids=["a later failure", "no failure"])
+@pytest.mark.parametrize(
+    "ends",
+    [None, covered_reader.Refused("not_installed"), GitHubAppError("throttled")],
+    ids=["answer of the former one", "failure", "hold"],
+)
+def test_a_read_from_before_another_repository_took_the_name_delays_no_read(
+    story: Story, monkeypatch: pytest.MonkeyPatch, ends: Any, failed: bool
+) -> None:
+    """The new repository is read at once, and a later failure stays said until then."""
+    assert story.read() == 2
+    story.due(CORE)
+    repo, kept = story.repos[CORE], list[Any]()
+    rows = "SELECT * FROM hub.pull_life_repo ORDER BY repo_id"
+
+    async def meanwhile(other: lives.Reader) -> None:
+        if failed:
+            story.github.errors[CORE] = "FORBIDDEN"
+            assert await other.run(story.context) == 0
+            story.github.errors.clear()
+        story.desk.hub.clock.advance(1)
+        story.github.repos[CORE].github_id = 9999
+        story.seed.run("UPDATE hub.core_repo SET github_id = 9999 WHERE id = %(repo)s", {"repo": repo})
+        with transaction(story.context.pool) as connection:
+            lives.note(connection, UUID(str(story.seed.org)), [UUID(repo)], story.desk.hub.clock())
+        kept[:] = story.desk.fleet.rows(rows)
+
+    overtaken(story, monkeypatch, meanwhile, ends)
+    assert story.read() == 0
+    assert story.desk.fleet.rows(rows) == kept
+    assert state(story, CORE) == (False, 0, "forbidden" if failed else None)
+    assert story.read() == 1
+    assert state(story, CORE) == (True, lives.AGAIN.total_seconds(), None)
 
 
 def test_an_answer_without_an_end_is_refused(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
