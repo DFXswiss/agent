@@ -848,6 +848,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
+        "core_pull_merge_release": ("entity", "at most one per core pull request: released after Review 1 (ADR-1153)"),
+        "core_pull_merge_after": ("entity", "at most one per core pull request: what lets Review 2 follow (ADR-1153)"),
+        "task_merge_release": ("entity", "at most one per task: its pull requests released after Review 1 (ADR-1153)"),
         "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
         "core_head_write": ("record", "one per push, rebase or base merge of the hub in a core repository (ADR-695)"),
         "core_default_head": (
@@ -1342,6 +1345,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
+        ),
+        "hub_wait": (
+            "latest",
+            "a ring of 2,000 rows, one per minute, lock or queue waited for and holder; a new row takes the place of"
+            " the oldest (agent_hub.db.lockwatch, 20261231143000_hub_wait)",
         ),
         # the mirror of ADR-2032 S3a: one row per GitHub object and owner whose hook spoke for it (S3b), replaced by its
         # newer fact (the facts of every repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)

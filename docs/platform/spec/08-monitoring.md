@@ -502,7 +502,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, or a new VM that failed because the network boundary did not hold;
   `agent-runner-vm-start-failed` reports the failed starts),
-  and sessions whose work VM or test VM the hub placed on the device, where it started, and whose source gave it up while a `workvm.request` or `test.run` of the session ran that failed `workvm_unavailable` (the VM ran and never answered its session, counted for the device it was placed on; hub migration `20261231202800_placed_start_failures`),
+  and sessions whose work VM or test VM the hub placed on the device, where it started, and whose source gave it up while a `workvm.request` or `test.run` of the session ran that failed `workvm_unavailable`, made at most two hours before the VM's start and ended at most 15 minutes before the VM was given up (counted for its target; `health.PLACED_SQL`),
   and sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they ever worked
   whose access decision on the device excluded a subscription as `runner_refused` for a reason of the device (`missing`, `unreadable`, `record_invalid`) and held none eligible
   (a start without a model access because of the device, task 01a29cae); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
@@ -520,6 +520,17 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   with three or more waiting at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
+- Metric: `agent_hub_start_undecided_seconds` (the longest time a start of a session was without a decision of the hub, the worst of the last 4 minutes, measured every 5 seconds: `order` for a child on a device without its access order, `placement` for a main session the scheduler's worker has not judged yet;
+  a session that waits for a named reason counts in neither; both lines always, 0 without such a start; hub textfile, `agent_hub.sessions.start_figures`)
+  - Type: gauge
+  - Labels: `kind`
+- Metric: `agent_hub_access_pending_due` (the rows of `hub.access_pending` a drain would take now) / `agent_hub_access_pending_oldest_seconds` (the time since the newest request of the oldest of them) / `agent_hub_access_pending_still_seconds` (how long rows have been due while the hub process closed none; hub textfile, `agent_hub.models.pending_figures`, ADR-818 section 6)
+  - Type: gauge / gauge / gauge
+  - Labels: none
+- Metric: `agent_hub_wait_seconds` (the longest wait of the hub's own work in the database that its watch kept in the last 2 minutes: `lock` for a lock of which a wait or the holder's transaction took longer than 3 seconds, `queue` for the queue of the access decisions while it closed nothing for 30 seconds; both lines always, 0 without a wait; hub textfile, `agent_hub.db.lockwatch`);
+  the watch looks every 2 seconds in a thread and on a connection of its own and keeps in `hub.hub_wait` which work held the lock, how long, in which state and at which place of the code, a ring of 2,000 rows
+  - Type: gauge
+  - Labels: `kind`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
   - Type: gauge / counter
   - Labels: `urgency` (`low`, `normal`, `high`; a line for each, 0 without a hold)
@@ -1064,6 +1075,12 @@ The rules:
 - Rule: `agent-hub-device-prompts-late` (warning)
   - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready got its prompt late or not yet; the operator looks at the runner process of the device, not at the load of the machine
   - For: 2m
+- Rule: `agent-hub-start-undecided` (critical, ADR-818 section 6)
+  - Expression (sketch): `max by (server, kind) (agent_hub_start_undecided_seconds) > 10` - the start of a session was without a decision of the hub for more than 10 seconds; the log lines `first_start.*` (`kind="order"`) and `reschedule.held` / `reschedule.failed` (`kind="placement"`) name the session and what stopped it
+  - For: 0m
+- Rule: `agent-hub-access-queue-still` (warning, ADR-818 section 6)
+  - Expression (sketch): `max by (server) (agent_hub_access_pending_still_seconds) > 180` - access decisions have been due for more than 3 minutes while none was closed; the log line `access.pending_drained` names the rows, those left behind a held lock and the longest decision of each drain
+  - For: 0m
 - Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
   - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
   - For: 0m
@@ -1566,11 +1583,11 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   A counter that is lower than before restarted with its process, so its new value counts as growth, as in `increase()`.
 - The hub samples once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
-**The rules the hub evaluates (33).**
+**The rules the hub evaluates (35).**
 
 | Rules | Input in the hub |
 |---|---|
-| the 30 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
+| the 32 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
 | `agent-runner-hub-disconnected` | the connection of each active platform device |
 | `agent-runner-vm-broken` | the VMs set aside in the newest samples of a device |
 | `agent-runner-vm-memory` | the memory alarms of a VM's newest sample |

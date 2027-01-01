@@ -81,23 +81,32 @@ def unbound() -> Iterator[None]:
 @pytest.fixture
 def watch(monkeypatch: pytest.MonkeyPatch) -> Watch:
     seen = Watch()
-    leave, lock = handlers._again, taskstate.lock_task
+    leave, lock, lock_all = handlers._again, taskstate.lock_task, taskstate.lock_tasks
 
     def again(pushed: Any, trigger: str, sessions: Sequence[UUID]) -> None:
         row = pushed.connection.execute(HELD, (AUDIT_LOCK,)).fetchone()
         seen.pushed.append(bool(row[0]))
         leave(pushed, trigger, sessions)
 
-    def lock_task(connection: Any, task_id: Any) -> Any:
+    def note(connection: Any, tasks: Sequence[Any]) -> None:
         audit, transaction = connection.execute(HELD, (AUDIT_LOCK,)).fetchone()
-        # a row this transaction holds already is locked again for its content only: nobody can be waited for
-        if (transaction, str(task_id)) not in seen.known:
-            seen.known.add((transaction, str(task_id)))
-            seen.locked.append((str(task_id), bool(audit)))
+        for task in sorted(str(task_id) for task_id in tasks):
+            # a row this transaction holds already is locked again for its content only: nobody can be waited for
+            if (transaction, task) not in seen.known:
+                seen.known.add((transaction, task))
+                seen.locked.append((task, bool(audit)))
+
+    def lock_task(connection: Any, task_id: Any) -> Any:
+        note(connection, [task_id])
         return lock(connection, task_id)
+
+    def lock_rows(connection: Any, tasks: Sequence[UUID]) -> Any:
+        note(connection, tasks)
+        return lock_all(connection, tasks)
 
     monkeypatch.setattr(handlers, "_again", again)
     monkeypatch.setattr(access, "lock_task", lock_task)
+    monkeypatch.setattr(access, "lock_rows", lock_rows)
     return seen
 
 

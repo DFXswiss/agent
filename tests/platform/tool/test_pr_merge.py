@@ -618,8 +618,8 @@ def test_a_draft_names_its_step_out_of_draft_and_is_never_asked(
     assert found["remediation"] == [prmerge.ready_remedy(f"{REPO}#42")]
     assert found["own_way"]["command"] == f"agent-platform pr merge {REPO}#42 --own-account"
     assert found["lines"][-2] == (
-        "  > the pull request's task takes it out of draft once both reviews name its head (ADR-1905): "
-        f"agent-platform pr ready {REPO}#42"
+        "  > the pull request's task takes it out of draft once both reviews name its head, or Review 1 alone where"
+        f" Review 2 follows the merge (ADR-1905, ADR-1153): agent-platform pr ready {REPO}#42"
     )
     every = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
     assert [b["code"] for b in every["blocked"][0]["blockers"]] == ["draft"]

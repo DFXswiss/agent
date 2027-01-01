@@ -649,8 +649,8 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     ) == [(ops.device.id,)]
     assert hints(published, ops.scene.other_device, "session.start") == [{"type": "session.start", "session_id": child}]
     assert hints(published, ops.device, "session.start") == []
-    # the parent's device reads its state after the registration, and again once the child's access is decided
-    assert reconciled(published) == [ops.device.id] * 2
+    # the parent's device reads its state once: the registration decided the child's access as well
+    assert reconciled(published) == [ops.device.id]
     # the child's device starts it with the request as its first instruction
     listed = {entry["session_id"]: entry for entry in _state(ops, ops.scene.other_device)["sessions"]}
     params = ops.desk.rows("SELECT params_event_id::text FROM hub.operation WHERE id = %s", operation)[0][0]
@@ -2145,7 +2145,7 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
         response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
         assert response.status_code == 200, response.text
         scheduler_signals.on_workgroup(other)
-    by_wg = [entry[1:] for entry in scheduler_signals._PLACING.pending if entry[1] == scheduler_reschedule.BY_WG]
+    by_wg = [entry[1:] for entry in scheduler_signals._STARTING.pending if entry[1] == scheduler_reschedule.BY_WG]
     assert by_wg == [(scheduler_reschedule.BY_WG, (wg,)), (scheduler_reschedule.BY_WG, (other,))]
     release.set()
     scheduler_signals.wait()
@@ -2154,7 +2154,7 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
         (scheduler_reschedule.BY_WG, (wg,)),
         (scheduler_reschedule.BY_WG, (other,)),
     ]
-    assert not scheduler_signals._PLACING.pending
+    assert not scheduler_signals._STARTING.pending
 
 
 def test_with_the_switch_off_choosing_a_task_device_also_leaves_the_pass_to_the_signal_thread(
@@ -2167,7 +2167,7 @@ def test_with_the_switch_off_choosing_a_task_device_also_leaves_the_pass_to_the_
     _main_waiting(ops)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
     queued: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(scheduler_signals, "_queue", lambda *args: queued.append(args))
+    monkeypatch.setattr(scheduler_signals, "_queue", lambda *args, **_lane: queued.append(args))
     turned = _turns(monkeypatch)
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text

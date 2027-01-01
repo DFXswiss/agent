@@ -14,6 +14,10 @@ repositories"), while the switch `pull_records_outside_hub` acts; off, it reads 
 `records.outside_merge` asks the one merge executor for the merge of those pull requests whose facts the hub built and
 whose assessment passes (`agent_hub.records.outside_merge`), behind the same switch and only while the merge executor
 runs; off, it reads and writes nothing.
+
+`records.outside_follow` ends the holds of those pull requests no link set `off` holds any more and lets who can merge
+the others follow their links and persons (`agent_hub.records.outside_follow`), behind the same switches. Whoever
+changed a link wakes it after the commit.
 """
 
 from __future__ import annotations

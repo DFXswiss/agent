@@ -18,6 +18,7 @@ from agent_platform import account as account_module
 from agent_platform import claude, diagnose, orgs, subscriptions
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
+from agent_platform.diagnose import decisions_late
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from agent_runner.crypto import invite as invite_format
@@ -1152,6 +1153,58 @@ def test_diagnose_a_session_that_does_not_come_back(
     if reason == "session_resume_stuck":
         assert "agent-platform session stop" in found["next"]
         assert document["healthy"] is False
+
+
+def _requested(created: _Ago, device: str | None = "d", **extra: Any) -> dict[str, Any]:
+    row = {"state": "requested", "created_at": created, "device_id": device, "parent_session_id": None, **extra}
+    return {"session": row, "usage": None, "transitions": []}
+
+
+@pytest.mark.parametrize(
+    ("task", "sessions", "reason"),
+    [
+        # a child on an online device whose start nobody decided, while its parent works
+        ({"state": "working"}, [_requested(_at(40), parent_session_id="p")], "session_start_undecided"),
+        ({"state": "working"}, [_requested(_at(10), parent_session_id="p")], "task_running"),
+        # its device is offline: the check of the devices names it
+        ({"state": "working"}, [_requested(_at(40), "gone", parent_session_id="p")], "task_running"),
+        # a child without a device waits for one and names why itself
+        ({"state": "working"}, [_requested(_at(40), None, parent_session_id="p")], "task_running"),
+        # a main session nobody has judged, and one that waits for a named reason or a later attempt
+        ({"state": "scheduling", "state_reason": None}, [_requested(_at(40), None)], "session_start_undecided"),
+        ({"state": "scheduling", "state_reason": None}, [_requested(_at(10), None)], "task_waiting"),
+        ({"state": "scheduling", "state_reason": "keys_pending"}, [_requested(_at(40), None)], "keys_pending"),
+        (
+            {"state": "scheduling", "state_reason": None},
+            [_requested(_at(40), None, recovery_not_before=_at(-60))],
+            "task_waiting",
+        ),
+        ({"state": "closed"}, [_requested(_at(40))], "task_closed"),
+    ],
+)
+def test_diagnose_a_start_without_a_decision(  # noqa: PLR0917 - the fixtures and the case
+    tool: Tool, hub: HubFake, account: User, task: dict[str, Any], sessions: Any, reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    hub.devices[account.id] = [{"device_id": "d", "online": True}, {"device_id": "gone", "online": False}]
+    hub.tasks[task_id] = {"task": task, "sessions": _resolved(sessions), "transitions": []}
+    document = tool.run("diagnose", "--task", task_id)[1]
+    assert document["findings"][-1]["reason"] == reason
+    assert document["healthy"] is False or reason == "task_running"
+
+
+@pytest.mark.parametrize(
+    ("decisions", "late"),
+    [
+        ({"pending": 3, "failed": 0, "oldest_requested_at": _at(90)}, True),
+        ({"pending": 3, "failed": 0, "oldest_requested_at": _at(20)}, False),
+        ({"pending": 2, "failed": 2, "oldest_requested_at": _at(90)}, False),
+        ({"pending": 0, "failed": 0, "oldest_requested_at": None}, False),
+        ("x", False),
+    ],
+)
+def test_the_access_decisions_that_are_late(*, decisions: Any, late: bool) -> None:
+    assert decisions_late({"access_decisions": _resolved(decisions)}, datetime.now(UTC)) is late
 
 
 _IDLE = "01a1ee56-5e00-7242-9e24-f87629ad2979"

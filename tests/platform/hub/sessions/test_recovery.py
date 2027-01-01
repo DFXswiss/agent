@@ -465,7 +465,9 @@ def test_a_person_who_writes_ends_the_wait(desk: Desk) -> None:
     follow = desk.prompt_event(desk.scene.writer, task)
     assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == attempt["id"]
     assert mains(desk, task)[-1]["not_before"] is None
-    assert place(desk) == 1
+    # the scheduler's worker placed it right after the answer (#4724): the job's next run finds nothing to place
+    assert mains(desk, task)[-1]["device_id"] is not None
+    assert place(desk) == 0
     assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)
 
 

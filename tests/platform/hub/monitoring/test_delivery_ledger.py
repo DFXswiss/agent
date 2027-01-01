@@ -26,6 +26,7 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
+from agent_hub.automerge import asked
 from agent_hub.deliveryledger import contents, jobs, ledger, listing, redelivery, sources, store
 from agent_hub.features import (
     FEATURES,
@@ -289,6 +290,22 @@ def test_a_delivery_that_never_comes_is_found_shown_and_closed_once_it_arrives(s
     assert scene.reasons() == []
     assert scene.health()["open_failed"] == 0
     assert ledger.STATS.closed == {(HOOK, "stored"): 1}
+
+
+def test_a_gap_and_its_closing_ask_what_the_pull_request_pages_show(scene: Scene) -> None:
+    """A lost delivery is a sign against the proofs of a head (`agent_hub.automerge.heads`), so the stored answers that
+    rest on them are asked for after the commit (`agent_hub.automerge.asked`); a pass that finds none asks for none."""
+    every = ((asked.EVERY,), frozenset[UUID]())
+    lost = scene.push(drop=True)
+    asked.ASKED.clear()
+    scene.run()
+    assert (asked.ASKED.take(), asked.ASKED.take()) == (every, None)
+    scene.later()
+    assert asked.ASKED.take() is None
+    scene.arrive(lost)
+    asked.ASKED.clear()
+    scene.later()
+    assert (asked.ASKED.take(), asked.ASKED.take()) == (every, None)
 
 
 def test_the_cursor_of_the_stored_deliveries_passes_only_settled_ones(scene: Scene) -> None:
