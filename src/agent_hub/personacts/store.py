@@ -855,7 +855,7 @@ def _still_full(connection: Connection, agent: UUID, person: UUID) -> bool:
     return True
 
 
-def ask(
+def ask(  # noqa: PLR0912 - each reason to write nothing apart
     connection: Connection,
     request: UUID,
     account: int,

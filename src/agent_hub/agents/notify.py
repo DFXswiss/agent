@@ -66,7 +66,7 @@ def account_change(
     return _insert(connection, user, action, now, agent=agent, target=str(target))
 
 
-def agent_act(
+def agent_act(  # noqa: PLR0917 - the parts of one notice
     connection: psycopg.Connection[Any], user: UUID, agent: UUID, act: str, target: str, now: datetime
 ) -> list[Notification]:
     """`agent_act` for the user: its agent took an act that a person proves with a passkey, on its own proof

@@ -12,9 +12,9 @@ One proof is one row of `hub.agent_proof` and goes this way, each step in the tr
 2. `prove`: the agent signs `agent_hub.crypto.agent.act_text` over these fields with its own key. The hub builds the
    statement from its row, never from what the agent sends along, so a changed act, target or content, another agent,
    another person or a later time does not verify. A challenge is used once.
-3. `act_on`: the act itself. It takes the proven row once and marks it acted. An act that follows at once calls it in the
-   same transaction as `prove`; one the hub completes later (an approval that waits for something) calls it then, within
-   `VALID` of the proof.
+3. `act_on`: the act itself. It takes the proven row once and marks it acted. An act that follows at once calls it in
+   the same transaction as `prove`; one the hub completes later (an approval that waits for something) calls it then,
+   within `VALID` of the proof.
 
 Every step asks `agent_hub.agents.fullaccess` first, which locks the agent's row: only the person's active agent with
 full access gets through, and a revocation waits for a step that runs or stops the next one. The revocation also voids
@@ -98,7 +98,9 @@ _VOID = (
 )
 
 
-def _audit(connection: Connection, agent: FullAgent, ident: UUID, ask: Ask, step: str, now: datetime) -> None:
+def _audit(  # noqa: PLR0917 - the parts of one audit row
+    connection: Connection, agent: FullAgent, ident: UUID, ask: Ask, step: str, now: datetime
+) -> None:
     append_audit(
         connection,
         AuditRow(
@@ -148,7 +150,7 @@ def _open(connection: Connection, agent: FullAgent, ident: UUID, ask: Ask) -> tu
     return tuple(row)
 
 
-def prove(
+def prove(  # noqa: PLR0917 - the agent, its challenge, the act and the signature over it
     connection: Connection, principal: Principal, ident: UUID, ask: Ask, signature: str, now: datetime
 ) -> FullAgent:
     """The agent's signature over the statement of the challenge `ident` for `ask` (module docstring, step 2):
@@ -177,7 +179,7 @@ def prove(
     return agent
 
 
-def act_on(
+def act_on(  # noqa: PLR0917 - the agent, its person, its challenge and the act
     connection: Connection, agent_id: UUID, person: UUID, ident: UUID, ask: Ask, now: datetime
 ) -> list[Notification]:
     """The act happens in this transaction on the proof `ident` (module docstring, step 3): once, within `VALID`, and

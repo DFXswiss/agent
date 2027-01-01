@@ -508,7 +508,7 @@ def test_a_stored_pull_status_request_still_ends_and_is_audited(desk: Desk, monk
     assert (response.status_code, response.json()) == (400, {"error": "header_invalid"})
 
 
-# --- a request signed by the person's agent, after its revocation (ADR-4880) -------------------------------------------
+# --- a request signed by the person's agent, after its revocation (ADR-4880) ------------------------------------------
 
 
 def _sent_by_agent(desk: Desk, user: Actor, request_id: str) -> TestAgent:

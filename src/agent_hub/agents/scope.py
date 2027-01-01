@@ -42,8 +42,9 @@ passkey assertion (`needs_confirmation`, `steps_confirmable`, `agent_hub.stepcon
 session that is not the hosted orchestrator keeps the refusal, and an account without a passkey keeps the behaviour
 above. The person's confirmation itself is an entry of `EXCEPTIONS`, so no agent confirms a step.
 
-Since ADR-4749 an agent with full access takes the steps of `SELF_SIGNED` with its own signature instead (`self_signed`):
-the same two kinds of agent, whatever the feature says. An agent of any other session keeps its refusal.
+Since ADR-4749 an agent with full access takes the steps of `SELF_SIGNED` with its own signature instead
+(`self_signed`): the same two kinds of agent, whatever the feature says. An agent of any other session keeps its
+refusal.
 """
 
 from __future__ import annotations

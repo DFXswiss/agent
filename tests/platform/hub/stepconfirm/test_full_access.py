@@ -78,7 +78,8 @@ def certified(hub: HubHarness, access: str | None, *, signer: Identity | None = 
     )
     with hub.pool.connection() as connection:
         connection.execute(
-            "UPDATE hub.agent SET own_identity = true, gen = 1, cert = %s, user_ct = %s, bundle_ct = NULL WHERE id = %s",
+            "UPDATE hub.agent SET own_identity = true, gen = 1, cert = %s, user_ct = %s, bundle_ct = NULL"
+            " WHERE id = %s",
             (b64u_decode(cert), bytes(64), agent.agent_id),
         )
     return agent
@@ -245,9 +246,8 @@ def test_an_agent_proves_an_act_and_the_person_is_told(hub: HubHarness) -> None:
     asked = issued(hub, agent, path)
     prove(hub, agent, asked, ask=path)
     act(hub, agent, asked, path)
-    assert rows(hub, "SELECT count(*) FROM hub.notification WHERE ref = %s", f"agent_act:{agent.agent_id}:{ASK.act}:") == [
-        (1,)
-    ]
+    told = f"agent_act:{agent.agent_id}:{ASK.act}:"
+    assert rows(hub, "SELECT count(*) FROM hub.notification WHERE ref = %s", told) == [(1,)]
 
 
 def test_a_proof_holds_for_exactly_what_was_asked(hub: HubHarness) -> None:

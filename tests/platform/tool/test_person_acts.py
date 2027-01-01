@@ -423,8 +423,8 @@ def test_a_merge_the_hub_does_not_see_yet_is_not_verified(tool: Tool, page: Page
 def test_a_kept_pull_request_goes_past_the_hubs_conditions_only_on_request(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
-    """`--own-account` asks no merge request of the hub. On a release base the hub's page decides, as in the browser. Red
-    on the old state: the tool refused it with `release_pull` although the same person could do it in the browser."""
+    """`--own-account` asks no merge request of the hub. On a release base the hub's page decides, as in the browser.
+    Red on the old state: the tool refused it with `release_pull` although the same person could do it in the browser."""
     connected(hub, account)
     scene = Scene(hub, account)
     scene.keep(row())
@@ -510,15 +510,16 @@ def test_a_page_out_of_form_is_refused(tool: Tool, page: Page) -> None:
 
 
 @pytest.mark.parametrize(
-    ("act", "state", "outcome", "verified"),
-    [("approve", "open", "approved", None), ("close", "open", "closed", True), ("reopen", "closed", "reopened", True)],
+    ("act", "state", "outcome"),
+    [("approve", "open", "approved"), ("close", "open", "closed"), ("reopen", "closed", "reopened")],
 )
 def test_every_act_on_a_pull_request_has_its_command(
-    tool: Tool, page: Page, act: str, state: str, outcome: str, verified: bool | None
+    tool: Tool, page: Page, act: str, state: str, outcome: str
 ) -> None:
     """Red on the old state: these acts had no command. The hub shows no approval, so none is called verified."""
     page.answer.update(state=state, acts=[offer(act, "frozen")])
     found = tool.run("pr", act, PULL)[1]
+    verified = None if act == "approve" else True
     assert (found["outcome"], found["own_account"], found.get("verified")) == (outcome, True, verified)
     body = {"act": act, "repo": OTHERS, "number": 172, "base": "develop", "head_sha": HEAD, "account_id": 42}
     assert page.asked() == [{**body, "passed_over": ["frozen"], "request": None}]

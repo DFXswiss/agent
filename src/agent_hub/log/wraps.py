@@ -87,7 +87,7 @@ def revoked_agents(states: Iterable[OrgState]) -> frozenset[str]:
     )
 
 
-def require_full_agent(
+def require_full_agent(  # noqa: PLR0917 - the log, the agent, its person and the renewal
     state: OrgState, person: str, agent_id: str, renewal: object, now: datetime, others: Iterable[OrgState] = ()
 ) -> Principal:
     """The agent `agent_id` of `person`, when a verifier that does not trust the hub may take its act as one of an agent
