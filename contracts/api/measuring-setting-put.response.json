@@ -32,6 +32,12 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 64
+    },
+    "renew_hours": {
+      "description": "always sent; absent from a hub before this field",
+      "type": "integer",
+      "minimum": 4,
+      "maximum": 48
     }
   },
   "required": [

@@ -94,26 +94,31 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                     awaited.keep(connection, waits.waiting)
                 raise
 
-    outcome = await turns.REGISTRATIONS.run(run)  # it takes the audit lock: no thread and no connection before its turn
+    async def registered() -> dict[str, Any]:
+        # it takes the audit lock: no thread and no connection before its turn
+        outcome = await turns.REGISTRATIONS.run(run)
 
-    def committed() -> None:
-        # ADR-4717: the ticket of the Git mirror, one signature without a statement, a connection or a lock
-        ticket = grant.answer(
-            context.config.git_mirror,
-            context.signer,
-            body.git_mirror,
-            outcome.body,
-            device=device,
-            kind=principal.attributes.get("kind"),
-            operation=body.operation_id,
-            now=now,
-        )
-        outcome.body.update(ticket)
-        outcome.effects.flush()
+        def committed() -> None:
+            # ADR-4717: the ticket of the Git mirror, one signature without a statement, a connection or a lock
+            ticket = grant.answer(
+                context.config.git_mirror,
+                context.signer,
+                body.git_mirror,
+                outcome.body,
+                device=device,
+                kind=principal.attributes.get("kind"),
+                operation=body.operation_id,
+                now=now,
+            )
+            outcome.body.update(ticket)
+            outcome.effects.flush()
 
-    await asyncio.to_thread(committed)
-    await publish_rows_async(context, outcome.notices)  # a milestone's transition (ADR-1049 section 8)
-    return outcome.body
+        await asyncio.to_thread(committed)
+        await publish_rows_async(context, outcome.notices)  # a milestone's transition (ADR-1049 section 8)
+        return outcome.body
+
+    # a request that is cancelled leaves the registration running: its frames and notices go out all the same
+    return await turns.kept(registered())
 
 
 def _task_wg(connection: Any, user: UUID, query: str, key: UUID) -> None:
