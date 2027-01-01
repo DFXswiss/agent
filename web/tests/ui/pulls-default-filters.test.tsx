@@ -475,7 +475,10 @@ describe('the links of the page', () => {
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=${OTHER}&wg=${one}`);
     await allRead(t);
     const everywhere = { person: OTHER, wg: null, form: '3' };
-    expect(asked()).toEqual([{ part: 'open-counts', ...everywhere }]);
+    expect(asked().sort((a, b) => a.part.localeCompare(b.part))).toEqual([
+      { part: 'open-counts', ...everywhere },
+      { part: 'open-history', ...everywhere },
+    ]);
     // the links to every open pull request and to every repository
     const named = { person: OTHER, age: '24h', wg: one };
     const every = await screen.findByTestId('pulls.one.total');
@@ -495,13 +498,15 @@ describe('the links of the page', () => {
     }
     expect(searchOf(await screen.findByTestId('open-pulls.all.link'))).toEqual({ ...named, orepo: 'example-org/app' });
     // for everyone, and for those of no task, no workgroup either
-    for (const [search, part] of [
-      ['person=all', 'open-counts'],
-      ['person=all&otask=none', 'open-all'],
+    for (const [search, parts] of [
+      ['person=all', ['open-counts', 'open-history']],
+      ['person=all&otask=none', ['open-all']],
     ] as const) {
       const from = t.client.calls.length;
       await act(() => router.navigate(`/o/${t.org}/pulls?${search}&wg=${one}`));
-      await waitFor(() => expect(asked(from).map((read) => [read.part, read.wg])).toEqual([[part, null]]));
+      await waitFor(() => expect(asked(from).map((read) => read.part)).toHaveLength(parts.length));
+      expect(new Set(asked(from).map((read) => read.part)), search).toEqual(new Set(parts));
+      expect(asked(from).every((read) => read.wg === null)).toBe(true);
     }
   });
 

@@ -747,6 +747,13 @@ core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid ag
   value:number stored_at:time
 core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code age:code kind:code name:code key:code
   value:number stored_at:time
+pull_life: coveredpulls | repo_id:uuid number:number org_id:uuid created_at:time opened:times closed:times
+  ended_at:time task_id:uuid stored_at:time
+pull_life_repo: coveredpulls | repo_id:uuid org_id:uuid read_at:time due_at:time counted_at:time failure:code
+  failed_at:time github_id:number held_since:time
+pull_course: corepulls | org_id:uuid repos:uuid wgs:uuids reaches:uuids ends_at:time ready:flag built_at:time
+  reads:uuid
+pull_course_line: corepulls | id:number org_id:uuid reach:uuid who:code age:code points:numbers stored_at:time
 core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:code
 core_pull_open_point: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid slot:time open:number
   older_24h:number older_3d:number older_7d:number
@@ -1275,7 +1282,7 @@ wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_
   verdict_profile:code checks_green:flag github_approvals:number separate_duties:flag protected_branches:clear
   published_kind:code published_by:uuid published_at:time disputed_at:time
 wg_merge_constraints_state: corepulls | wg_id:uuid state:code newest_seq:number since:time told_seq:number
-  held_since:time
+  held_since:time newest_ts:time newest_id:uuid
 work_placement: operations | id:uuid work_start:number session_id:uuid task_id:uuid source:uuid target:uuid cpus:number
   memory_mib:number disk_mib:number state:code reason:code created_at:time expires_at:time accepted_at:time
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time scope:code

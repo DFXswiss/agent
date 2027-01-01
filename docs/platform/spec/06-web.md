@@ -403,7 +403,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart, only while `pulls_one_page` is off: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
-    - where the points begin to count another number of repositories (`coverage` of the hub's answer), the slot says "{n} repositories from here" in the tooltip and the data table, and one sentence beside the chart names the newest such slot; no earlier point is changed (`OpenPullHistory.tsx`)
+    - every point counts the repositories that count now (ADR-1516 section 17), as on the overview below (`OpenPullHistory.tsx`)
   - Overview: while the feature `pulls_one_page` is on, `/o/:org/pulls` is an overview of figures without a single pull request instead (ADR-1516 section 15, `OnePullsPage.tsx`)
     - every figure is one value the hub stored and the link to the list it counts, with the page's workgroup, person and age; the page computes none, and "–" stands for one the hub does not hold and leads to its list as well, which says what is missing there
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=feature` or `?kind=release` for one kind), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
@@ -412,7 +412,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the filter "Responsible person" also offers the pull requests without a responsible person (`?person=none`) and those of a workgroup the user does not read (`?person=hidden`), on this page and on the lists of the counted repositories
     - total: one figure of the set filter directly below the filters, whose label names the person and the age
     - main chart: one bar per responsible person with the number at the bar, the largest first (`people` of `open-counts`, `PersonBars.tsx`); the bars add up to the total, and a bar is the link to the list of exactly its pull requests, with the filter set to its person
-    - the course over time stands on no part of this page until its past counts what the filter says
+    - the course over time stands below the bars and lower than they are (ADR-1516 section 17, `OpenPullHistory.tsx`): every point counts what the total counts, for the set person and age, and the last point is the total; its period (24 hours, 7 or 30 days, `?history=`) is its own choice
+    - with a person chosen one sentence beside it says that each pull request counts for the person responsible for it today, also in the past; while the hub counts the past anew the page says so and draws no line
     - workgroup: the tabs stand at the linked ones, which alone depend on a workgroup; a person counts over every workgroup the user reads
     - unknown workgroup: for a `wg` of the address that the organization's log does not show as one the user reads, also a malformed one, no request names it, and the page says that the workgroup was not found and falls back to no other
     - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518), and each further one with an open pull request the platform created, for those pull requests alone (ADR-4675)
@@ -1198,6 +1199,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page shows one list only, the tasks, which reads on while scrolling (§12.3c C3): everything else that waits is a link to its own page.
   The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page while scrolling.
   While the order by title is chosen, the page reads every further page by itself; until the last one is read, also after a failed one, the entries stand in the hub's order and the page says so (`attention.reading`, §12.3c C4).
+  Opened again, the page starts over with its first page, also while a further page of the earlier visit still loads, whose answer is dropped; "Try again" repeats the read that failed.
   An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
   The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
@@ -1989,6 +1991,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
   the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4).
   Both orders are the browser's and hold for every person, so the page reads the hub's pages one after the other by itself; until the last one is read, also after a failed one, the rows stand in the hub's order and the page says so (`home.people.reading`, §12.3c C4).
+  Opened again, the page reads every page it holds again and replaces them at once, so a whole list keeps its order meanwhile.
   Opening a row lists the person's first ten open main agents (`GET /v1/orgs/{org}/main-agents?owner=&limit=10`), and
   with more "Show all {n}" (`agents.overview.show-all`, the hub's number of the row) leads to their list page
   `/o/:org/people/:person` (§12.3c C3; list `home.people.agents`, paged by 50 while scrolling, with a search over the titles and the order by title, `?sort=title`, which reads the whole list); each agent shows: name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
@@ -8194,7 +8197,7 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens).
     Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6).
     The start page `/o/:org` may be higher for the same two charts (ADR-1189 §11).
-    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher on the desktop, because it holds the chart, the figures of the setting's repositories and those of the linked pull requests: up to 1 430 px with the card of the reasons of an unknown state, 1 157 px without it (ADR-1516 section 15); on the phone it keeps the bound.
+    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher on the desktop, because it holds the bars, the course over time, the figures of the setting's repositories and those of the linked pull requests: 1 742 px (ADR-1516 sections 15 to 17); on the phone it keeps the bound.
     The platform overview `/platform/fleet` and the cost overview `/o/:org/costs` may be higher on the desktop, because their charts stand one below the other in the full width (ADR-3757 point 9, 2026-12-28).
 - #: C3
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
@@ -8250,7 +8253,7 @@ A **list page** is a sub-page whose single purpose is one list.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open; the list is a page of its own (§4.0 "My subscriptions", ADR-796 §2 C6 and §13).
     The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions and the chart of the section "GitHub quota" below them on the start page whatever that feature (ADR-1189 §11).
-    It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
+    It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview, and on the one page below its bars (ADR-796 §10, ADR-1516 §8 and §17).
     It holds as well, by the owner's order of 2026-12-26, for the charts "Capacity over time" of the platform overview (`/platform/fleet`): open at load, closable, `?charts=` keeps the choice; the charts on the page of one device stay closed by default (§7.6, ADR-3035).
 - #: C7
   - Criterion: Time for people never shows milliseconds.

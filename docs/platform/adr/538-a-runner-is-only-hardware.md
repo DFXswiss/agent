@@ -452,6 +452,7 @@ Nothing in it decides an access: the hub's access order of
 8. *End.*
    A grant ends when the hub no longer lists its session to the executor, lists a newer grant for it, or the
    session's boot key changed; a request with an ended grant is `401` with the wire's error shape.
+   (Amended 2027-01-01: while the relay has not loaded its grants, after a start or after the device lost its certificate, a token it does not know is `503` instead, 05-runner.md §10.2a.)
    A desired state
    without the list ends nothing.
    A grant that leaks gives model access for one session until then, metered to that

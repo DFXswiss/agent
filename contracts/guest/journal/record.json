@@ -220,7 +220,7 @@
               ]
             },
             "attempt": {
-              "description": "#2335 (guest change WORK-THROUGH-HANDOVER, contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's attempt of the newest registration of this prompt the guest took (session-prompts.request attempt), only for a row registered with one. The runner lets the refusal settle the continuation held only when it names the attempt bound with it, or names none; the refusal of an earlier attempt marks nothing. A guest before the change names none",
+              "description": "#2335 (guest change WORK-THROUGH-HANDOVER, contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's attempt of the newest registration of this prompt the guest took (session-prompts.request attempt), only for a row registered with one. The runner lets the refusal settle the continuation held only when it names the attempt bound with it, or names none; the refusal of an earlier attempt marks nothing. Since the guest change COORDINATOR-ATTEMPT (contracts/changes/COORDINATOR-ATTEMPT.md) also of a prompt registered without turn; of a prompt with the coordinator's jobs that was registered more than once only the refusal that names the newest attempt counts. A guest before the change names none",
               "$ref": "../../common.json#/$defs/uuid"
             },
             "at": {

@@ -2187,9 +2187,10 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
 def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[str] | None) -> int:
     """End the requests whose wait for the base lasted `basetake.HELD_SECONDS` and that no pass claims, since their
     organization is frozen or the writer cannot write for it now (`orgs`, `basetake.OVERDUE`): such a wait is bounded
-    whatever holds the merges. Each is claimed under its base's lock while it still waits the same way, gives its place
-    free and ends as a claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no
-    read or write at GitHub. Without a statement while no request waits, but for a few passes of a new process
+    whatever holds the merges. Each is judged once more under its base's lock (`basetake.OVERDUE_NOW`): one whose wait
+    is over by then stays queued. Else it is claimed, gives its place free and ends with the reason found there as a
+    claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no read or write at
+    GitHub. Without a statement while no request waits, but for a few passes of a new process
     (`basewait.asks`). How many ended."""
     if not basewait.asks():
         return 0
@@ -2206,15 +2207,16 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
     with pool.connection() as connection:
         found = connection.execute(basetake.OVERDUE, keys).fetchall()
     moved = 0
-    for ident, org, repo, base, waits, pull, reason in found:
+    for ident, org, repo, base, *_ in found:
         try:
             with pool.connection() as connection, connection.transaction():
                 if not _lock_base(connection, org, repo, base):
                     continue
-                row = connection.execute(basetake.STILL, (ident, waits)).fetchone()
-                if row is None:
+                row = connection.execute(basetake.STILL, (ident,)).fetchone()
+                still = connection.execute(basetake.OVERDUE_NOW, {**keys, "request": ident}).fetchone()
+                if row is None or still is None:
                     continue
-                now = clock()
+                now, pull, reason = clock(), still[5], still[6]
                 basetake.free(connection, pull, now)
                 claimed = _running(connection, row, now)
                 ended = _conclude(connection, claimed, "refused", str(reason), now)

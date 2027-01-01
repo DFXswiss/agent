@@ -228,7 +228,7 @@ def _settled(context: Any, org: UUID, worked: Collection[UUID]) -> bool:
 def _settle(context: Any, org: UUID, worked: Collection[UUID]) -> None:
     """The end of the pass for one organization (`_settled`), with the frame `pulls` when its figures changed."""
     if _settled(context, org, worked):
-        frames.send([org])
+        frames.counted([org])
 
 
 def settle_between(context: Any, orgs: Collection[UUID]) -> tuple[list[UUID], list[UUID]]:
@@ -270,7 +270,7 @@ def store_now(context: Any, pulls: Mapping[UUID, UUID]) -> None:
     listed = list(pulls.items())
     for start in range(0, len(listed), PAGE):
         found, _worked = _page(context, dict(listed[start : start + PAGE]))
-        frames.send(found.values())
+        frames.counted(found.values())
 
 
 def run_job(context: Any) -> int:
@@ -289,7 +289,7 @@ def run_job(context: Any) -> int:
         for start in range(0, len(listed), PAGE):
             page = dict(listed[start : start + PAGE])
             found, done = _page(context, page, source)
-            frames.send(found.values())
+            frames.counted(found.values())
             noted.note_pulls(keys[pull] for pull in found if pull in keys)
             changed |= set(found)
             for pull in done if source is shown.CORE else ():
@@ -390,7 +390,7 @@ def settle_saved(context: Any) -> int:
             continue  # the next pass of `JOB` settles it
         if moved:
             changed += 1
-            frames.send([org])
+            frames.counted([org])
     if again:
         SAVED.put(again)
         wake(SAVED_JOB, after=PAUSE_SECONDS)

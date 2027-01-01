@@ -690,16 +690,20 @@ async def divide(
     item_kind: str,
     hub_last: int,
     parts_of: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    *,
+    only: int | None = None,
 ) -> int:
     """Give each item of `item_kind` the hub does not have (above `hub_last` and `pushed_origin_seq`) that `parts_of`
     divides into several the body of its first part, and keep the combined one beside it (module docstring). No number
     is given to another item, so a position read before (`head`) still covers what it covered. Caller's transaction,
-    under the outbox lock; returns the number of items divided. `CryptoError` for a stored item that does not open."""
+    under the outbox lock; returns the number of items divided. `CryptoError` for a stored item that does not open.
+    With `only` just that item, whose number the hub holds with another body (`agent_runner.sync.push`)."""
     await _lock(conn)
     floor = max(await pushed_origin_seq(conn) or 0, hub_last)
     cur = await conn.execute(
-        "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s ORDER BY origin_seq",
-        (floor, item_kind),
+        "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s"
+        " AND origin_seq = COALESCE(%s::bigint, origin_seq) ORDER BY origin_seq",
+        (floor, item_kind, only),
     )
     divided = 0
     for seq, blob in await cur.fetchall():

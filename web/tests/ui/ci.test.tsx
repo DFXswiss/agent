@@ -430,6 +430,57 @@ describe('task tab CI', () => {
     expect(screen.getAllByTestId('ci.run.replaced')).toHaveLength(1);
   });
 
+  it.each(['fails', 'is overtaken'])(
+    'takes no run behind the pages for a new one when the second read behind them %s',
+    async (ends) => {
+      const { t } = await logWorld();
+      const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+      const all = Array.from({ length: 75 }, (_, n) =>
+        entry(t, body({ number: n + 1, sha: n.toString(16).padStart(40, '0'), state: 'passed' }), run(n)),
+      );
+      // what the reader opens stands in the store, as in the client
+      t.context.ingest.mockImplementation(async (_org, scope, items, each) => {
+        for (const item of items) {
+          const opened = all.find((found) => found.scopeSeq === item.scope_seq)!;
+          each?.(opened);
+          putEvents(t.store, scope, [opened]);
+        }
+      });
+      const end: (() => void)[] = [];
+      let behind = 0;
+      show(t, '/ci?sort=oldest', (target) => {
+        if (!target.includes('events=1&')) return hubRuns(t, target, all);
+        behind += 1;
+        if (behind !== 2) return hubRuns(t, target, all);
+        return new Promise((resolve, reject) =>
+          end.push(() =>
+            ends === 'fails' ? reject(new HubError('unavailable', 503)) : resolve(hubRuns(t, target, all)),
+          ),
+        );
+      });
+      const pages = () => t.client.of(RUNS).filter((call) => call.target.includes('events=20')).length;
+      await waitFor(() => expect(end).toHaveLength(1));
+      // the first twenty runs behind the page are in the store
+      expect(inStore(t).some((found) => refOf(found) === run(29))).toBe(true);
+      if (ends === 'is overtaken') {
+        readOn('ci.runs.all.rows');
+        await waitFor(() => expect(screen.getByTestId('ci.runs.all.rows')).toHaveAttribute('data-total', '20'));
+        // behind the twentieth run: three reads
+        await waitFor(() => expect(behind).toBe(5));
+      }
+      const [read, asked] = [pages(), behind];
+      await act(async () => end[0]!());
+      await act(async () => undefined);
+      expect([pages(), behind]).toEqual([read, asked]);
+      expect(screen.queryByTestId('ci.failed')).toBeNull();
+      // a run that begins is still news
+      const begun = entry(t, body({ number: 99, sha: 'f'.repeat(40), state: 'running' }), run(90));
+      all.push(begun);
+      act(() => putEvents(t.store, t.wg, [begun]));
+      await waitFor(() => expect(pages()).toBeGreaterThan(read));
+    },
+  );
+
   it('opened at the address of an older run, it also reads the newest runs of the task and says it was replaced', async () => {
     const { t } = await logWorld();
     show(t, `?tab=ci&run=${RUN}`);

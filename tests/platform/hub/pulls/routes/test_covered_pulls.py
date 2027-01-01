@@ -391,6 +391,15 @@ def repository_delivery(
     seed.insert("github_delivery_raw", {**row, **stored, "received_at": desk.hub.clock()})
 
 
+def wakes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The jobs a delivery wakes from now on: `pulls.covered_created` (ADR-4675) and the course of the open pull
+    requests (ADR-1516 section 17)."""
+    woken: list[str] = []
+    monkeypatch.setattr(created, "wake", lambda: woken.append("pulls.covered_created"))
+    monkeypatch.setattr(frames, "wake", woken.append)
+    return woken
+
+
 def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browsers_are_told(
     desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -420,14 +429,13 @@ def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browse
         sent.append((frame, {"body": body, "counts": counts, "states": states_now}))
 
     monkeypatch.setattr(frames, "publish", answered)
-    woken: list[str] = []  # the job `pulls.covered_created` (ADR-4675), woken for a delivery that changed a state
-    monkeypatch.setattr(created, "wake", lambda: woken.append("pulls.covered_created"))
+    woken = wakes(monkeypatch)
 
     repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1)
     assert relay.drain(context) == 1
     # Review 1 of #4657 at `da769804`: the hub reads the repository no more, so the end a device reported of a pull
     # request the platform created there counts from now on, and not only with that job's timed pass
-    assert woken == ["pulls.covered_created"]
+    assert sorted(woken) == [frames.COURSE, "pulls.covered_created"]
     [(frame, read)] = sent
     assert (frame, read["body"]) == ("pulls", {"org_id": org})
     counts, said = read["counts"], read["states"]
@@ -458,7 +466,8 @@ def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browse
     repository_delivery(desk, seed, hook, "example-org/tool", "edited", seq=4)
     assert relay.drain(context) == 2
     assert sent == []
-    assert woken == ["pulls.covered_created"] * 2  # the two that changed a state, and no other
+    # the two that changed a state, and no other
+    assert sorted(woken) == [frames.COURSE] * 2 + ["pulls.covered_created"] * 2
 
 
 def test_a_late_delivery_of_the_repository_that_had_the_name_before_tells_nobody(
@@ -1038,8 +1047,9 @@ def test_a_count_that_fails_waits_longer_each_time(
     context, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
     woken: list[float] = []
     monkeypatch.setattr(readers, "ASKED", readers.Asked())
-    monkeypatch.setattr(readers, "_failed", [0])
     monkeypatch.setattr(readers, "wake", lambda _name, after=0.0: woken.append(after))
+    now = [0.0]
+    monkeypatch.setattr(readers, "monotonic", lambda: now[0])
 
     def fail(*_args: Any) -> int:
         raise ValueError("invented")
@@ -1047,13 +1057,49 @@ def test_a_count_that_fails_waits_longer_each_time(
     readers.ask(org)
     with monkeypatch.context() as patch:
         patch.setattr(shown, "refigure_persons", fail)
-        assert [readers.run_job(context) for _ in range(10)] == [0] * 10
+        for _ in range(10):
+            assert readers.run_job(context) == 0
+            now[0] += woken[-1]
     first = readers.AGAIN_SECONDS
     assert woken[:5] == [0.0, first, 2 * first, 4 * first, 8 * first]
     assert woken[-1] == readers.INTERVAL_SECONDS
     assert readers.ASKED.open(org)
     assert readers.run_job(context) == 1
-    assert (readers._failed, readers.ASKED.open(org), len(woken)) == ([0], False, 11)
+    assert (readers.ASKED.open(org), len(woken)) == (False, 11)
+
+
+def test_a_count_that_fails_keeps_its_wait_while_another_organization_is_held(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The short wait for the writer of one organization never tries a failing other one sooner."""
+    context, failing, held = desk.hub.app.state.hub, UUID(str(desk.scene.org)), UUID(seed.id())
+    tried: list[tuple[UUID, float]] = []
+    woken: list[float] = []
+    now, works = [0.0], [readers.FAILED]
+    monkeypatch.setattr(readers, "ASKED", readers.Asked())
+    monkeypatch.setattr(readers, "AGAIN_SECONDS", 0.25)  # its sums are exact numbers
+    monkeypatch.setattr(readers, "monotonic", lambda: now[0])
+    monkeypatch.setattr(readers, "wake", lambda _name, after=0.0: woken.append(after))
+    monkeypatch.setattr(nextstore, "ORGS", f"SELECT unnest(ARRAY['{failing}', '{held}']::uuid[])")
+
+    def count(_context: Any, org: UUID) -> str:
+        tried.append((org, now[0]))
+        return readers.HELD if org == held else works[0]
+
+    monkeypatch.setattr(readers, "_count", count)
+    readers.ask(failing)
+    readers.ask(held)
+    for _ in range(32):
+        assert readers.run_job(context) == 0
+        now[0] += 0.25
+    assert [at for org, at in tried if org == failing] == [0.0, 0.25, 0.75, 1.75, 3.75, 7.75]
+    assert len([at for org, at in tried if org == held]) == 32
+    assert sorted(set(woken)) == [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0]
+    # a new entry of its log counts it at once, and nothing is left of the failures
+    works[0] = readers.COUNTED
+    readers.ask(failing)
+    assert readers.run_job(context) == 1
+    assert (readers.ASKED.open(failing), readers.ASKED.open(held)) == (False, True)
 
 
 def test_the_safety_net_logs_a_changed_access_whose_event_was_lost(
