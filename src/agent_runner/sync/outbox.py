@@ -690,7 +690,9 @@ async def _set_body(
     """Give the item `(origin_seq, item_kind)` another body, with the combined one it is the first part of."""
     blob = seal_local(storage_key, "outbox", outbox_context(*item), _json(body))
     kept = None if combined is None else Jsonb(dict(combined))
-    await conn.execute("UPDATE runner.outbox SET body_ct = %s, sealed = %s WHERE origin_seq = %s", (blob, kept, item[0]))
+    await conn.execute(
+        "UPDATE runner.outbox SET body_ct = %s, sealed = %s WHERE origin_seq = %s", (blob, kept, item[0])
+    )
 
 
 async def _combined(conn: AsyncConnection[Any], origin_seq: int) -> tuple[str, dict[str, Any]] | None:
