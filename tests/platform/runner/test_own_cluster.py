@@ -1,5 +1,5 @@
-"""The PostgreSQL cluster the runner tests start themselves (`own_cluster` of tests/platform/runner/conftest.py): it never
-waits for the disk, except in a run that measures response times."""
+"""The PostgreSQL cluster the runner tests start themselves (`own_cluster` of tests/platform/runner/conftest.py): it
+never waits for the disk, except in a run that measures response times."""
 
 from __future__ import annotations
 
