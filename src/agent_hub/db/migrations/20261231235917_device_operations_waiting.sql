@@ -1,4 +1,4 @@
--- 20261231183000_device_operations_waiting: the operations that wait for their start, per device, as the pages show them
+-- 20261231235917_device_operations_waiting: the operations that wait for their start, per device, as the pages show them
 -- requires: 20261231005000_device_worked_at
 --
 -- `operations_waiting` holds the figure the device lists show (KONZEPT E-101): `{count, oldest_seconds, limit_seconds,

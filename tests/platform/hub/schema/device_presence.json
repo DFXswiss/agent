@@ -23,7 +23,7 @@
       "migration 20261215141500_device_runner_version: the connection's runner version was judged (E-89)",
       "migration 20261230235500_device_reported_states: the session states of the newest heartbeat (ADR-371)",
       "migration 20261231005000_device_worked_at: when a heartbeat last named each session at work (ADR-371)",
-      "migration 20261231183000_device_operations_waiting: the operations that wait for their start, as shown (E-101)"
+      "migration 20261231235917_device_operations_waiting: the operations that wait for their start, as shown (E-101)"
     ],
     "triggers": [
       "the other triggers: the guard of the kept presence rows before every update and delete, also against the",

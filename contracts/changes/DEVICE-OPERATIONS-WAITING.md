@@ -12,7 +12,7 @@ Task 01a2cba7 (the backlog of 2026-12-31), `agent_hub.operations.waiting`, 03-ap
   It goes to the organizations that list the device and to the people who read the platform overview.
   Of a list and a frame the newer `at` counts; a client that does not know the frame reads past it.
 - No new error code.
-  The job `operations.waiting` counts by the existing partial index `operation_unstarted` and stores the figures (migration `20261231183000_device_operations_waiting`); a request only reads them.
+  The job `operations.waiting` counts by the existing partial index `operation_unstarted` and stores the figures (migration `20261231235917_device_operations_waiting`); a request only reads them.
 - The stored answer of the platform overview gets the form 6 (`fleet_store.FORM`).
 - Fixtures: `fixtures/api/org-devices.response/{valid/operations-waiting.json,invalid/operations-waiting-without-limit.json}` and `fixtures/ws/sse/frame/{valid/device-waiting.json,invalid/device-waiting-without-device.json}`.
 

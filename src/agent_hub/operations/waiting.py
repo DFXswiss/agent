@@ -10,7 +10,7 @@ device that runs it: the central executor it was routed to, else the session's. 
 
 The job `operations.waiting` (`agent_hub.operations.jobs`) counts them in the background and stores the count and the
 age of the oldest in whole minutes per device (`store`, `hub.device_presence.operations_waiting`, migration
-`20261231183000_device_operations_waiting`), in the form the device lists show (KONZEPT E-101): `operations_waiting` of
+`20261231235917_device_operations_waiting`), in the form the device lists show (KONZEPT E-101): `operations_waiting` of
 every row of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` is the stored value (`shown`), and no request
 counts anything.
 
