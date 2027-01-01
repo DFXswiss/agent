@@ -28,7 +28,7 @@ Otherwise the parts of the task decide (`agent_hub.sessions.work`), in this orde
 4. the hub cannot know about a part ⇒ `unknown`: the device that carries it does not answer (`device_silent`, since the
    device went away), or the runner of a test does not report whether it runs (`test_unreported`, since the request);
 5. a part waits ⇒ `pending` with the cause of the oldest wait as its reason, since that wait began; the wait for the
-   continuation of a refused turn (`model_retry`) is listed like every wait and leaves the state to step 7 (below);
+   continuation of a refused turn (`model_retry`) is that reason only when nothing else waits (below);
 6. the main session `failed` ⇒ `failed` with the session's reason (a follow-up prompt creates a new main session, so
    a failed main session is never "retry pending");
 7. else ⇒ `idle`: the turn ended and the task waits for a person.
@@ -52,11 +52,12 @@ the open kinds).
 **A stop by the model provider.** An `idle` task whose live session ended its last turn because the model provider
 refused the request carries that as its reason (`MODEL_STOP_REASONS`, `model_stop_sql`, ADR-4581): the runner
 reports the `idle` transition of such a turn with the reason `model_<class>` (`MODEL_STOPS`), and the stop holds
-until that session works again. The task's `state_at` is the time of the stop. The task keeps that state and that
-reason while the platform continues the turn by itself (ADR-4686): the hub's own continuation, its bounds and its
-notices find the task by them (`agent_hub.sessions.model_wake`). That the turn goes on, and when, is said by the wait
-`model_retry` in `hub.task.waits` and by the attention record `blocked/model_retry`; once nothing continues it the
-record asks a person (`needs_decision/model_refused`, `agent_hub.attention.derive`).
+until that session works again. The task's `state_at` is the time of the stop. While the platform continues the turn by
+itself (ADR-4686) the task waits like any other: `pending` with the reason `model_retry`, since the stop, and the
+attention record `blocked/model_retry` names the time. Once nothing continues it the task is `idle` with the class of
+the stop, and the record asks a person (`needs_decision/model_refused`, `agent_hub.attention.derive`). The hub's own
+continuation, its bounds and its notices take a task that stands still after a stop in both states (`stands_still`,
+`agent_hub.sessions.model_wake`), and read the class of the stop from the session's transitions, never from the task.
 """
 
 from __future__ import annotations
@@ -355,12 +356,21 @@ ACTIVE_TASK_SQL = "('scheduling', 'starting', 'working', 'pending', 'unknown')"
 CONTINUED_TASK_SQL = (
     f"state = '{IDLE}' AND state_reason IN ({_quoted(MODEL_STOP_REASONS - {MODEL_STOPS['billing_error']})})"
 )
-"""SQL over a row of `hub.task`: it stands still after a refusal of the model provider the platform continues after, so
-a wait `model_retry` of it may end without a write of its own. The predicate of the partial index `task_model_stopped`
-(`agent_hub.sessions.model_wake.STOPPED_SQL` reads the same tasks)."""
+"""SQL over a row of `hub.task`: it rests after a refusal of the model provider the platform continues after, and no
+time of a continuation is known. The predicate of the partial index `task_model_stopped`; while a continuation is known
+the task is `RETRYING_TASK_SQL` (`agent_hub.sessions.model_wake.STOPPED_SQL` reads both)."""
+RETRYING_TASK_SQL = f"state = '{PENDING}' AND state_reason = '{work.MODEL_RETRY}'"
+"""SQL over a row of `hub.task`: it waits for nothing but the continuation of a refused turn. Such a task is one of
+`ACTIVE_TASK_SQL` and found by the partial index `task_active`."""
 RESTS = "agent_exited"
 """The failure reason of a main session that may only rest (`MainSession.rests`): the guest found its agent gone. The
 other one is `stalled` after a resume of a resting session (`agent_hub.sessions.taskstate.RESTING_FAILURES`)."""
+
+
+def stands_still(state: str, reason: str | None) -> bool:
+    """Whether a task in this state is one of which nothing but the continuation of a refused turn may be to come: it
+    rests, or it waits for that continuation alone (module docstring, "A stop by the model provider")."""
+    return state == IDLE or (state == PENDING and reason == work.MODEL_RETRY)
 
 
 def step(current: str, new: str) -> str:

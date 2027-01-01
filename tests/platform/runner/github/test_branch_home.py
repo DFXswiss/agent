@@ -744,6 +744,10 @@ async def created(request: Any, client: Any) -> None:
         ({"writer": {"identity": "x", "login": BOT, "installed": True}}, branch_home.BROKEN),
         ({"writer": {"identity": RECORD, "login": "octo-user", "installed": True}}, branch_home.BROKEN),
         ({"writer": {"identity": RECORD, "installed": True}}, branch_home.BROKEN),
+        # Review 2 of #4995: an App the hub did not verify is not taken, nor one it says nothing about
+        ({"writer": {"identity": RECORD, "login": BOT, "installed": False}}, branch_home.UNREAD),
+        ({"writer": {"identity": RECORD, "login": BOT}}, branch_home.BROKEN),
+        ({"writer": {"identity": RECORD, "login": BOT, "installed": "yes"}}, branch_home.BROKEN),
     ],
 )
 def test_an_answer_that_is_none_is_no_account_and_no_fork(

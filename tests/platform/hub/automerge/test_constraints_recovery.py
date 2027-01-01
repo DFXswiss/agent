@@ -9,8 +9,8 @@ Through the hub's own routes, its own pass (`hubdecide.sweep`, `hubdecide.decide
 - so it does with the merges people ordered that were refused for nothing else meanwhile (`agent_hub.merging.resume`),
   and with no other refused one;
 - disputed constraints hold the merges until the next settings event;
-- the organization's admins are told once per settings event, whether a merge waits or not, and never for a normal
-  save.
+- the organization's admins are told once per settings event and cause, whether a merge waits or not, and never for a
+  normal save.
 
 Red on the old state: the agent's publication was `not_settings_author`, nothing named the cause and nobody was told."""
 
@@ -343,10 +343,40 @@ def test_a_publication_of_somebody_else_tells_every_admin_at_once(checkpoints: C
     both = {(f"stale:{seq}", scene.admin.id), (f"stale:{seq}", scene.writer.id)}
     assert set(alarms(checkpoints)) == both
     assert publish(checkpoints, body(seq, event), scene.admin) == NOT_AUTHOR
-    assert len(alarms(checkpoints)) == 2  # once per admin and settings event
+    assert len(alarms(checkpoints)) == 2  # once per admin, settings event and cause
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    assert set(alarms(checkpoints)) == both  # the repair tells nobody
+    other = body(seq, event, separate_duties=True)
+    assert publish(checkpoints, other) == MISMATCH
+    every = sorted(both | {(f"disputed:{seq}", scene.admin.id), (f"disputed:{seq}", scene.writer.id)})
+    assert alarms(checkpoints) == every  # another cause of the same event, which needs another repair
+    assert publish(checkpoints, other) == MISMATCH
+    assert publish(checkpoints, body(seq, event)) == MISMATCH
+    later(checkpoints)
+    sweep(checkpoints)
+    assert alarms(checkpoints) == every  # never twice for the same cause
+
+
+def test_the_pass_tells_of_a_dispute_after_a_stale_notice_when_the_first_telling_was_lost(
+    checkpoints: Checkpoints,
+) -> None:
+    """The hub stopped between the dispute's commit and its telling: its own pass tells of it, once."""
+    seq, event = saved(checkpoints, checkpoints.scene.writer)
+    later(checkpoints)
+    sweep(checkpoints)
+    stale = one_each(checkpoints, f"stale:{seq}", admins=1)
+    assert alarms(checkpoints) == stale
+    notification_signals.bind(None)  # what is queued from here on is lost
     assert publish(checkpoints, body(seq, event))[0] == 200
     assert publish(checkpoints, body(seq, event, separate_duties=True)) == MISMATCH
-    assert len(alarms(checkpoints)) == 2  # another cause of the same event
+    notification_signals.bind(checkpoints.outbox.hub.app.state.hub)
+    assert alarms(checkpoints) == stale
+    later(checkpoints)
+    sweep(checkpoints)
+    both = sorted([*stale, *one_each(checkpoints, f"disputed:{seq}", admins=1)])
+    assert alarms(checkpoints) == both
+    sweep(checkpoints)
+    assert alarms(checkpoints) == both
 
 
 def test_what_no_admin_is_told_of(checkpoints: Checkpoints) -> None:
@@ -594,6 +624,59 @@ def test_a_pass_takes_up_a_bounded_number_and_the_next_one_the_rest(
         assert executor._within(connection, row, hub.clock())
         assert not executor._within(connection, row, hub.clock() + timedelta(seconds=executor.FACTS_WAIT_SECONDS))
     assert set(checkpoints.outbox.desk.rows("SELECT base_since FROM hub.merge_request")) == {(None,)}
+
+
+def test_more_than_a_page_that_ended_at_one_instant_is_taken_up_once_each(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Five refusals of one instant and two later ones, two per pass: every one is looked at exactly once in the order
+    of end and ID, and every one whose pull request did not move is queued again. The first page holds only requests
+    that stay refused, so they lie in front of the next page."""
+    monkeypatch.setattr(resume, "PER_PASS", 2)
+    engine, writer, hub = Judging(checkpoints), Writer(), checkpoints.outbox.hub
+    desk = checkpoints.outbox.desk
+    merging_policy_configure(engine)
+    seq, event = saved(checkpoints, checkpoints.scene.writer)
+    numbers: dict[str, int] = {}
+    for number in range(80, 87):
+        if number > 84:
+            hub.clock.advance(1)
+        pull(checkpoints, number)
+        numbers[ordered(checkpoints, number)] = number
+        executed(checkpoints, engine, writer)
+    made = list(numbers)
+    assert ends(checkpoints) == dict.fromkeys(made, REFUSED)
+    desk.execute(
+        "UPDATE hub.merge_request SET ended_at = (SELECT max(ended_at) FROM hub.merge_request"
+        " WHERE id = ANY(%s::uuid[])) WHERE id = ANY(%s::uuid[])",
+        made[:5],
+        made[:5],
+    )
+    order = [*sorted(made[:5], key=UUID), *made[5:]]
+    moved, eligible = order[:2], order[2:]
+    for request in moved:
+        set_pull(checkpoints, numbers[request], head_sha="d" * 40)
+    looked: list[str] = []
+    resumed = resume._resume
+
+    def looking(connection: Any, ident: UUID, *rest: Any) -> bool:
+        looked.append(str(ident))
+        return resumed(connection, ident, *rest)
+
+    monkeypatch.setattr(resume, "_resume", looking)
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    place = "SELECT held_since, held_id::text FROM hub.wg_merge_constraints_state"
+    passes = []
+    for _ in range(4):
+        taken = resume.take_up(hub.pool, hub.clock)
+        [(since, behind)] = desk.rows(place)
+        assert (since is None) == (behind is None)
+        passes.append((taken, behind))
+    assert passes == [(0, order[1]), (2, order[3]), (2, order[5]), (1, None)]
+    assert resume.take_up(hub.pool, hub.clock) == 0
+    assert looked == order
+    assert ends(checkpoints) == dict.fromkeys(moved, REFUSED) | dict.fromkeys(eligible, ("queued", None))
+    assert [told_of(checkpoints, request).count("requeued") for request in order] == [0, 0, 1, 1, 1, 1, 1]
 
 
 def test_the_index_of_the_refused_merges_holds_what_the_pass_reads() -> None:

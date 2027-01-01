@@ -604,6 +604,32 @@ describe('windows', () => {
     expect(screen.queryByTestId('home.people.intro')).toBeNull();
   });
 
+  it('keep the whole list in its order when the page of the people is opened again, until all of it is read again', async () => {
+    const t = await world();
+    paged(t, 120);
+    mountHome(t, '/people?sort=agents');
+    const total = () => screen.getByTestId('home.people.rows').getAttribute('data-total');
+    const reads = () => t.client.of(`GET /v1/orgs/${t.org}/people/agents`).length;
+    await waitFor(() => expect(total()).toBe('120'));
+    expect(shownOwners()[0]).toBe(owners[119]);
+    cleanup();
+    const release = holdFurther(t);
+    const earlier = reads();
+    mountHome(t, '/people?sort=agents');
+    // the first page has answered, the second one is on its way: nothing of the list has changed
+    await waitFor(() => expect(reads()).toBe(earlier + 2));
+    expect(total()).toBe('120');
+    expect(shownOwners()[0]).toBe(owners[119]);
+    expect(screen.queryByTestId('home.people.reading')).toBeNull();
+    await release('answers');
+    await waitFor(() => expect(reads()).toBe(earlier + 3));
+    expect(total()).toBe('120');
+    await release('answers');
+    expect(total()).toBe('120');
+    expect(shownOwners()[0]).toBe(owners[119]);
+    expect(reads()).toBe(earlier + 3);
+  });
+
   it('wait on the sub-page for the verified log, say "Loading …" and that nobody has an open agent', async () => {
     const t = await world();
     let answer: (value: unknown) => void = () => undefined;

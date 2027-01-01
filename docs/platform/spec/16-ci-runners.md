@@ -50,7 +50,8 @@ permission: nothing of it is set up on a device anew or extended.
   A pull request a
   person opens directly on GitHub does not run on agent.dfx.swiss - except the release pull request a release rule of
   the repository names (extension of D-12 of 2026-12-06, §18.2: from the repository's own branch, exactly a configured
-  head and base branch), which runs under the fixed task without the Review 1 hold.
+  head and base branch), which runs under the fixed task without the Review 1 hold, and except the light checks the hub's
+  own CI controller runs for a pull request no task leads (extension of D-12 of 2027-01-01, §18.1c).
 - Organisations in scope: the DFX organisations on GitHub, each with its own installation of the CI app (§4).
   The
   exact list of organisations, repositories and labels is the inventory of stage 0 (§12) and is kept in [OPS].
@@ -2672,7 +2673,10 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
    It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above the maximum).
    That maximum is the one the endpoint's row names in the list (`max_ms`), else the one the line names (`maximum`), else the default of 500 ms (ADR-4525).
-   A row without such a line has no result, and nothing runs twice.
+   A row without such a line has no result, and no row runs twice.
+   It may also name a command `ready`, which the program runs once after a red test run, for at most 30 seconds (`READY_LIMIT_S`).
+   When that fails, the VM was at fault: the row has no result, and the VM is lost with the reason `setup_failed`, as after a failed `setup`; otherwise the red result stands.
+   A program that does not know a key of the file ignores it, and the hub never reads the file.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
 3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).
@@ -2713,9 +2717,14 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
 
 One rule goes beyond section 18.1 ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), amendment of 2027-01-01): a pull request no task leads gets its light checks too, without a Review 1, because nobody orders one for it.
 
-- No open task is linked to it, and five minutes passed since it was opened (`agent_hub.prflow.unled.IS_ONE`).
+- No open task created it or is named by its title, and five minutes passed since it was opened (`agent_hub.prflow.unled.IS_ONE`).
+  A plan that sees a younger one wakes the next plan for the end of that wait, so no later interval decides when the checks begin ([E-105](../KONZEPT.md#e-105)).
+- No open task is responsible for it otherwise, such as one that took it over: that task has the Review 1 given, so the hold stays (`cicontrol.store.UNLED`).
+- It goes into the default branch of the repository, so the definition of its checks is one that was merged there.
 - Its head is proven to lie in the repository itself, by the kept facts or by the mirror of GitHub (`cicontrol.store.OWN`); a fork's head, or one nobody has proven yet, gets no check.
 - The task it still has bears the checks, also a closed one, else the fixed task of the organization, with the audit basis `repository_task`.
+- The basis is kept with the head when the hub takes it (`hub.ci_head.basis`), so every audit row of the head names the same one, whoever takes the pull request over meanwhile.
+- The hub lets a head it holds go on this ground only while it leads the checks; while a device's controller does, the head waits for its Review 1.
 
 **Security review of that rule.**
 Whoever can push a branch to the repository decides what runs in the CI VM of such a pull request, without a review.

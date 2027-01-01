@@ -1158,6 +1158,21 @@ def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
     assert around(busy, rests=False, reviews=True).live == Live(nextstep.SESSION, MAIN, ago(minutes=20))
 
 
+def test_a_subagent_that_may_be_for_either_of_two_jobs_is_shown_at_both() -> None:
+    """As the machine counts it (`store.Touches.may_fix`). Red before: nothing seemed to work on either."""
+    fixer = session(SUB, "working", main=False, created_at=ago(minutes=55), moved=ago(minutes=30))
+    main = session(moved=ago(minutes=40))
+    newest, other = job("fix_review", ago(hours=1)), {**job("fix_review", ago(minutes=58)), "number": 8}
+
+    def live(number: int, now: datetime) -> Live | None:
+        task = Task(newest, {store.key_of(REPO, 8): other}).with_work([], {MAIN: main, SUB: fixer}, [], [], now)
+        return task.around(store.key_of(REPO, number), True, task.lives(), (False, None)).live
+
+    for number in (7, 8):
+        assert live(number, NOW) == Live(nextstep.SESSION, SUB, ago(minutes=30))
+        assert live(number, NOW + machine.FIX_WAIT) is None  # the hub orders each again then
+
+
 def elsewhere(given: State, *sessions: Session, operations: Any = ()) -> Around:
     """What counts for pull request 7 in the state `given`, where the hub does not lead, of a task whose subagents and
     main session work on pull request 9."""
@@ -1438,7 +1453,8 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             at + machine.CHECKS_WAIT,
         ),
         "unread review beside its running job": (
-            replace(unread, helpers_read=True, helper_busy_since=at),
+            # after the result of Review 1, so it is none of that run
+            replace(unread, review1=cases.clean(1, at - minute), helpers_read=True, helper_busy_since=at),
             second_review,
             10 * minute,
             "review2_unread",

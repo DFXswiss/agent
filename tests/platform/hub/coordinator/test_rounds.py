@@ -287,7 +287,7 @@ def test_the_pause_counts_once_from_the_time_the_head_came() -> None:
     given = step(led(unfit=True), came, 16 * MINUTE)
     assert (order_of(given).reason, given.arrived) == (machine.MIGRATIONS, NOW)
     # the migrations fit again before a session got the job
-    back = step(led(), given, 17 * MINUTE)
+    back = step(led(unfit=False), given, 17 * MINUTE)
     assert (order_of(back).kind, back.since, back.arrived) == ("review_1", NOW + 17 * MINUTE, NOW)
 
 

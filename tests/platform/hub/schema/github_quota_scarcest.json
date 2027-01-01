@@ -15,7 +15,7 @@
   "notes": {
     "columns": [
       "the identity with the smallest current share left (ADR-1914, 20261227150750_github_quota_shares)",
-      "rate_limit to live, the free share of all identities together (ADR-1914, 20261228161000_github_quota_free)"
+      "rate_limit to live, the figures of all identities with a live word: free_percent is the product of their free shares, rate_limit and remaining are plain sums for information (ADR-1914, 20261228161000_github_quota_free)"
     ],
     "primary_key": [
       "ADR-1914"
