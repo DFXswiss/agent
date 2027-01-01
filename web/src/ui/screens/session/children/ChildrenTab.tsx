@@ -38,7 +38,7 @@ function Child({ item }: RowProps<SessionItem>) {
         data-testid="session.child.link"
       >
         <span className="font-medium">{sessionName(t, node, handle)}</span>
-        <SessionState state={row.state} />
+        <SessionState row={row} />
         <SessionFacts node={node} />
       </Link>
       {started !== null && started > 0 && (

@@ -15,6 +15,7 @@ from agent_hub.attention.derive import Attention, Inputs, Operation
 from agent_hub.orchestration.events import kind_of
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_hub.sessions.transitions import SESSION_FAILURE_REASONS
+from agent_hub.sessions.work import CAUSES, CONTINUED_STOPS
 from agent_hub.tasks.pending import FILES_UNKNOWN, FILES_UNSAVED, PULL_MISSING, TERMINAL_OPEN
 from tests.platform.contracts.harness import CONTRACTS
 
@@ -140,14 +141,15 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             ),
             Attention("needs_decision", "question", "operation", OP),
         ),
-        # ... before a refused operation of the last turn and a timed wait
+        # ... before a refused operation of the last turn, also while something of the task waits
         (
             _inputs(
-                "idle",
+                "pending",
+                task_reason="model_retry",
+                wait_until=datetime(2026, 12, 14, 15, 0, tzinfo=UTC),
                 main_state="idle",
                 asked=_op("human.question", "succeeded", op_id=OLDER),
                 last_turn=[_op("github.push", "rejected", "github_not_connected")],
-                retry_until=datetime(2026, 12, 14, 15, 0, tzinfo=UTC),
             ),
             Attention("needs_decision", "question", "operation", OLDER),
         ),
@@ -352,9 +354,9 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
                 ("platform_access_required", Attention("needs_decision", "device_missing")),
                 ("placement_offline", Attention("blocked", "device_unreachable")),
                 ("credit_exhausted", Attention("needs_decision", "credit_empty")),
-                ("wg_vm_limit", Attention("working", "queued")),
-                ("placement_full", Attention("working", "queued")),
-                ("keys_pending", Attention("working", "queued")),
+                ("wg_vm_limit", Attention("pending", "queued")),
+                ("placement_full", Attention("pending", "queued")),
+                ("keys_pending", Attention("pending", "queued")),
             )
         ],
         (
@@ -367,11 +369,34 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         ),
         (
             _inputs("scheduling", main_state="requested", task_reason="capacity_exhausted"),
-            Attention("working", "queued"),
+            Attention("pending", "queued"),
         ),
-        (_inputs("scheduling", main_id=None), Attention("working", "queued")),
+        (_inputs("scheduling", main_id=None), Attention("pending", "queued")),
+        # 3c. what waits, with its known end, and what the hub cannot know (ADR-4759)
+        *[
+            (
+                _inputs("pending", main_state="idle", task_reason=cause, wait_until=WAIT_UNTIL),
+                Attention("pending", cause, wait_until=WAIT_UNTIL),
+            )
+            for cause in derive.GOES_ON
+        ],
+        (_inputs("pending", main_state="idle", task_reason="later_cause"), Attention("pending", "operation")),
+        (_inputs("unknown", main_state="working", task_reason="device_silent"), Attention("unknown", "device_silent")),
+        (
+            _inputs("pending", main_state="idle", task_reason="checks", asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
+        (
+            _inputs(
+                "pending",
+                main_state="idle",
+                task_reason="test_vm",
+                last_turn=[_op("github.push", "rejected", "github_not_connected")],
+            ),
+            Attention("needs_decision", "connection_missing", "operation", OP),
+        ),
         # 5. starting and working
-        (_inputs("starting", main_state="vm_assigning"), Attention("working", "starting")),
+        (_inputs("starting", main_state="vm_assigning"), Attention("pending", "starting")),
         (_inputs("working", main_state="working", main_working=True), Attention("working", "working")),
         (
             _inputs("working", main_state="working", main_working=True, operation_running=True),
@@ -475,7 +500,12 @@ def test_a_main_session_waiting_for_model_quota() -> None:
         "needs_decision", "credit_empty", "session", MAIN
     )
     # a wait time holds any live main session (KOR-50: the item session_wait), an ended one never
-    assert derive.derive(_inputs("working", main_state="working", main_wait_until=until)) == wait
+    assert derive.derive(_inputs("pending", main_state="working", main_wait_until=until)) == wait
+    # while another part of the task works or is unknown the task shows that; the wait stands in its `waits` (ADR-4759)
+    beside = {"main_state": "suspended", "main_wait_until": until}
+    assert derive.derive(_inputs("working", subagent_working=True, **beside)) == Attention("working", "subagents")
+    assert derive.derive(_inputs("unknown", **beside)) == Attention("unknown", "device_silent")
+    assert derive.derive(_inputs("working", main_dfx_choice=True, subagent_working=True, **beside)) == choice
     assert derive.derive(_inputs("starting", main_state="agent_starting", main_wait_until=until)) == wait
     assert derive.derive(_inputs("idle", main_state="stopped", main_wait_until=until)) == Attention("done", "idle")
     assert derive.derive(_inputs("scheduling", main_id=None, task_reason="no_device")) == Attention(
@@ -498,7 +528,11 @@ def test_a_main_session_held_by_the_urgency_rule() -> None:
     # never the choice of DFX access: a hold never crosses to it (section 2 point 7)
     assert derive.derive(_inputs("idle", main_held=True, main_dfx_choice=True, **waiting)) == held
     # held before the runner carried the order out
-    assert derive.derive(_inputs("working", main_state="working", main_held=True)) == held
+    assert derive.derive(_inputs("pending", main_state="working", main_held=True)) == held
+    # another part of the task works: the hold stands beside it (ADR-4759)
+    assert derive.derive(_inputs("working", main_state="working", main_held=True, subagent_working=True)) == Attention(
+        "working", "subagents"
+    )
     # an open question of the task (rule 3a) shows above the hold, as above a quota wait, held idle or suspended;
     # the used-up credit of a held session stays above the question (`BEFORE_ANSWER`)
     asked = _op("human.question", "succeeded")
@@ -544,14 +578,16 @@ WORK_BY_SITUATION = {
     "pull": "noagent",
     "result": "noagent",
     "todo": "noagent",
+    "unknown": "unknown",
+    "pending": "pending",
     "working": "working",
 }
 
 
 def test_every_record_lies_in_exactly_one_task_state_of_dfx_work() -> None:
-    """DFX-WORK-STATES: `merge` is the situation `merge`, `waiting`, `working` and `noagent` the rest of their overview,
-    `done` the closed task - every reason of every category in exactly one state, in the design's order."""
-    assert derive.WORK_STATES == ("merge", "waiting", "working", "noagent", "done")
+    """DFX-WORK-STATES: `merge` is the situation `merge`, `done` the closed task, every other one the rest of its
+    overview - every reason of every category in exactly one state, in the design's order."""
+    assert derive.WORK_STATES == ("merge", "waiting", "working", "pending", "unknown", "noagent", "done")
     contract = CONTRACTS / "api" / "objects.json"
     row = json.loads(contract.read_text(encoding="utf-8"))["$defs"]["attention_row"]["properties"]["work_state"]
     assert tuple(row["anyOf"][0]["enum"]) == derive.WORK_STATES
@@ -565,60 +601,63 @@ def test_every_record_lies_in_exactly_one_task_state_of_dfx_work() -> None:
     assert derive.work_state_of("done", "closed") == "done"
     assert derive.work_state_of("needs_decision", "merge") == "merge"
     assert derive.work_state_of("needs_decision", "question") == "waiting"
-    assert derive.work_state_of("working", "queued") == "working"
+    assert derive.work_state_of("pending", "queued") == "pending"
     assert derive.work_state_of("done", "unstarted") == "noagent"
-    assert derive.work_state_of("unknown", "x") is None
+    assert derive.work_state_of("later", "x") is None
     assert set(WORK_BY_SITUATION) == set(derive.SITUATIONS)
 
 
-def test_an_operation_waiting_for_the_github_quota() -> None:
-    """HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself - "In
-    progress" with the time; a question of the last turn and the model-quota wait come first."""
-    until = datetime(2026, 12, 2, 0, 34, 37, tzinfo=UTC)
-    wait = Attention("working", "github_wait", None, None, until)
-    assert derive.derive(_inputs("working", main_state="working", github_wait_until=until)) == wait
-    assert derive.derive(_inputs("idle", main_state="idle", github_wait_until=until)) == wait
-    model = datetime(2026, 12, 2, 2, 0, tzinfo=UTC)
-    assert derive.derive(_inputs("working", main_state="working", main_wait_until=model, github_wait_until=until)) == (
-        Attention("blocked", "quota_wait", "session", MAIN, model)
-    )
-    assert derive.derive(_inputs("closed", github_wait_until=until)) == Attention("done", "closed")
-    assert derive.derive(_inputs("scheduling", main_id=None, github_wait_until=until)).reason != "github_wait"
-    assert derive.GITHUB_WAIT[1] in derive.CATEGORIES[derive.GITHUB_WAIT[0]][1]
-    assert derive.overview_of(*derive.GITHUB_WAIT) == derive.OVERVIEW_WORKING
+def test_nothing_that_waits_is_shown_as_work() -> None:
+    """ADR-4759 (KONZEPT E-106): no record of a wait or of an unknown state lies in an overview, a situation, a task
+    state of DFX Work or a state word of work, and only records of the category `working` do."""
+    for category, (_order, reasons) in derive.CATEGORIES.items():
+        for reason in reasons:
+            shown = derive.served(category, reason, owner=MAIN, ref_id=None)
+            words = {shown[name] for name in ("agent_state", "since_kind", "overview", "situation", "work_state")}
+            assert (words == {"working"}) is (category == "working"), (category, reason)
+            assert ("working" in words) is (category == "working"), (category, reason)
+    # a record a hub before this rule stored reads as the wait it is until it is derived again
+    for category, reason in derive.BEFORE_4759:
+        assert derive.agent_state(category, reason) != "working"
+        assert reason not in derive.CATEGORIES[category][1]
 
 
-def test_a_continuation_after_a_model_error_is_a_wait_with_its_time_and_never_work() -> None:
-    """Rule 3d (FIX-02 amendment 2026-12-11): the platform continues a turn a model error ended by itself. Until then
-    nothing works, so the task is paused and in no count of the working ones; one part in real work is enough for a
-    task to work (KONZEPT E-106, ADR-4686)."""
-    until = datetime(2026, 12, 11, 10, 0, 37, tzinfo=UTC)
-    retry = Attention("blocked", "model_retry", None, None, until)
-    assert derive.derive(_inputs("idle", main_state="idle", retry_until=until)) == retry
-    works = _inputs("working", main_state="working", main_working=True, retry_until=until)
-    assert derive.derive(works) == Attention("working", "working")
-    helped = _inputs("working", main_state="idle", subagent_working=True, retry_until=until)
-    assert derive.derive(helped) == Attention("working", "subagents")
-    # a quota wait, a question of the last turn and a GitHub wait come first
-    model = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
-    assert derive.derive(_inputs("idle", main_state="idle", main_wait_until=model, retry_until=until)).reason == (
-        "quota_wait"
-    )
-    assert derive.derive(_inputs("idle", main_state="idle", github_wait_until=model, retry_until=until)).reason == (
-        "github_wait"
-    )
-    assert derive.derive(_inputs("closed", retry_until=until)) == Attention("done", "closed")
-    assert derive.derive(_inputs("scheduling", main_id=None, retry_until=until)).reason != "model_retry"
-    assert derive.MODEL_RETRY[1] in derive.CATEGORIES[derive.MODEL_RETRY[0]][1]
-    assert derive.overview_of(*derive.MODEL_RETRY) == derive.OVERVIEW_NO_AGENT
-    assert derive.situation_of(*derive.MODEL_RETRY) == derive.SITUATION_PAUSED
-    assert derive.work_state_of(*derive.MODEL_RETRY) == derive.WORK_NO_AGENT
+def test_the_words_of_a_wait() -> None:
+    words = {cause: derive.agent_state("pending", cause) for cause in derive.GOES_ON}
+    assert {cause for cause, word in words.items() if word == "starting"} == {"queued", "starting"}
+    assert {cause for cause, word in words.items() if word == "paused"} == {"quota_wait", "urgency_hold"}
+    assert set(words.values()) == {"starting", "paused", "waits"}
+    assert derive.agent_state("unknown", "device_silent") == "unknown"
+    assert {"pending", "unknown"}.isdisjoint(derive.OCCASIONS)
 
 
-def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle() -> None:
-    """ADR-4581: an idle task whose reason is a stop by the model provider is `needs_decision/model_refused`, a
-    wait for a person (ADR-4686), before what its pull requests lack; while the platform's continuation is due the
-    record names that time (rule 3d), and a task that works shows its work."""
+def test_a_held_send_waits_for_the_person_who_confirms_it() -> None:
+    """Rule 2b (ADR-4759): `needs_decision/confirmation` names that person and the end of the hold, also beside a part
+    that works or is unknown, before a question and a quota wait, after a decision the main session itself needs."""
+    held = {"confirm_by": PERSON, "confirm_until": WAIT_UNTIL}
+    found = Attention("needs_decision", "confirmation", "user", PERSON, WAIT_UNTIL)
+    # the other cause that is no reason of `pending` is the continuation of a refused turn (`blocked/model_retry`)
+    assert set(CAUSES) - set(derive.GOES_ON) == {"confirmation", "model_retry"}
+    assert derive.derive(_inputs("pending", main_state="idle", task_reason="confirmation", **held)) == found
+    assert derive.derive(_inputs("working", main_state="working", main_working=True, **held)) == found
+    assert derive.derive(_inputs("unknown", main_state="idle", task_reason="device_silent", **held)) == found
+    asked = _op("human.question", "succeeded")
+    assert derive.derive(_inputs("pending", main_state="idle", asked=asked, **held)) == found
+    waiting = {"main_state": "suspended", "main_wait_until": WAIT_UNTIL}
+    assert derive.derive(_inputs("pending", **waiting, **held)) == found
+    assert derive.derive(_inputs("pending", main_state="idle", main_held=True, **held)) == found
+    assert derive.derive(_inputs("pending", main_dfx_choice=True, **waiting, **held)).reason == "quota_choice"
+    assert derive.derive(_inputs("closed", main_state="stopped", **held)) == Attention("done", "closed")
+    # decided between the two reads: the wait is no person's any more, and never work
+    gone = _inputs("pending", main_state="idle", task_reason="confirmation")
+    assert derive.derive(gone) == Attention("pending", "operation")
+    assert derive.agent_state(*derive.CONFIRMATION_ASKED) == "question"
+
+
+def test_a_stop_by_the_model_provider_asks_a_person_and_is_never_a_plain_idle() -> None:
+    """ADR-4581, ADR-4759: an idle task whose reason is a stop by the model provider is `needs_decision/model_refused`,
+    a wait for a person (ADR-4686), before what its pull requests lack; while the platform continues it the task is
+    `pending`."""
     stopped = Attention("needs_decision", "model_refused", "session", MAIN)
     for reason in sorted(MODEL_STOP_REASONS):
         assert derive.derive(_inputs("idle", main_state="idle", task_reason=reason)) == stopped
@@ -628,9 +667,6 @@ def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle()
     assert derive.situation_of(*derive.MODEL_REFUSED) == derive.SITUATION_DECISION
     assert derive.overview_of(*derive.MODEL_REFUSED) == derive.OVERVIEW_WAITING
     assert derive.MODEL_REFUSED[1] in derive.CATEGORIES[derive.MODEL_REFUSED[0]][1]
-    until = datetime(2026, 12, 30, 21, 0, tzinfo=UTC)
-    due = _inputs("idle", main_state="idle", task_reason="model_rate_limit", retry_until=until)
-    assert derive.derive(due) == Attention("blocked", "model_retry", None, None, until)
     # an open question of the task stays the record, as before every record that is not `BEFORE_ANSWER`
     asked = _inputs("idle", main_state="idle", task_reason="model_overloaded", asked=_op("human.question", "succeeded"))
     assert derive.derive(asked) == Attention("needs_decision", "question", "operation", OP)
@@ -646,7 +682,7 @@ def test_a_refused_turn_on_a_silent_device_is_unknown_and_no_wait_for_a_person()
     refused = Attention("needs_decision", "model_refused", "session", MAIN)
     for reason in sorted(MODEL_STOP_REASONS):
         unknown = Attention("blocked", "pulls_unheard", "session", MAIN)
-        expected = unknown if reason in derive.CONTINUED_STOPS else refused
+        expected = unknown if reason in CONTINUED_STOPS else refused
         assert derive.derive(_inputs("idle", **silent, task_reason=reason)) == expected
     limited = _inputs("idle", **silent, task_reason="model_rate_limit", retry_until=WAIT_UNTIL)
     assert derive.derive(limited) == Attention("blocked", "model_retry", None, None, WAIT_UNTIL)
@@ -662,6 +698,11 @@ def test_a_subagent_that_stands_still_without_an_access_is_a_wait_with_its_cause
     missing = Attention("blocked", "model_access_missing", "session", MAIN, since=since)
     for more in ({}, {"task_reason": "model_rate_limit"}, {"retry_until": until}, {"instruction_until": until}):
         assert derive.derive(_inputs("idle", main_state="idle", access_missing_since=since, **more)) == missing
+    # a subagent that waits for its quota is a wait of the task (ADR-4759): the order alone names its time
+    ordered = _inputs("pending", main_state="idle", task_reason="quota_wait", instruction_until=until)
+    assert derive.derive(ordered) == Attention("pending", "quota_wait", wait_until=until)
+    other = _inputs("pending", main_state="idle", task_reason="checks", instruction_until=until)
+    assert derive.derive(other) == Attention("pending", "checks")
     works = _inputs("working", main_state="working", main_working=True, access_missing_since=since)
     assert derive.derive(works) == Attention("working", "working")
     assert derive.derive(_inputs("closed", access_missing_since=since)) == Attention("done", "closed")
@@ -681,8 +722,10 @@ def test_a_turn_that_stopped_early_or_that_nobody_checked_is_no_plain_idle() -> 
     ended session leaves nothing unchecked."""
     early = Attention("blocked", "ended_early", "session", MAIN)
     assert derive.derive(_inputs("idle", main_state="idle", ended_early=True)) == early
-    assert derive.derive(_inputs("idle", main_state="idle", ended_early=True, end_unchecked=True)) == early
     unchecked = Attention("blocked", "end_unchecked", "session", MAIN)
+    # an earlier early stop and a last turn nobody checked: whether that turn finished the work is unknown
+    assert derive.derive(_inputs("idle", main_state="idle", ended_early=True, end_unchecked=True)) == unchecked
+    assert derive.derive(_inputs("idle", main_state="stopped", ended_early=True, end_unchecked=True)) == early
     assert derive.derive(_inputs("idle", main_state="idle", end_unchecked=True)) == unchecked
     assert derive.derive(_inputs("idle", main_state="stopped", end_unchecked=True)) == Attention("done", "idle")
     for field in ("ended_early", "end_unchecked"):
@@ -749,19 +792,11 @@ def test_the_wait_for_a_wake_is_neither_work_nor_an_end() -> None:
         assert kind_of(*outcome) is None
 
 
-def test_a_task_that_works_for_a_subagent_on_its_way_names_its_subagents() -> None:
-    """ADR-4581, rule 5: a task whose main session ended its turn works while a subagent of it works or starts
-    (`subagent_working` counts both) or an operation of it runs."""
-    waiting = _inputs("working", main_state="idle", subagent_working=True)
-    assert derive.derive(waiting) == Attention("working", "subagents")
+def test_a_task_that_works_beside_its_resting_main_session_names_what_works() -> None:
+    """Rule 5: a task whose main session ended its turn works while a turn of a subagent runs or a machine is busy with
+    an operation of it."""
+    helped = _inputs("working", main_state="idle", subagent_working=True)
+    assert derive.derive(helped) == Attention("working", "subagents")
     running = _inputs("working", main_state="idle", operation_running=True)
     assert derive.derive(running) == Attention("working", "operation")
     assert derive.agent_state("working", "subagents") == "working"
-
-
-def test_a_session_that_stands_still_until_its_continuation_is_paused_not_working() -> None:
-    """P1 of 2026-12-22: tasks stopped by a `429` showed `working` while nothing ran until a person pushed them; the
-    task's state word says `paused` while the platform's continuation of the turn is due."""
-    assert derive.agent_state(*derive.MODEL_RETRY) == "paused"
-    assert derive.SINCE_KINDS[derive.agent_state(*derive.MODEL_RETRY)] == "paused"
-    assert derive.agent_state(derive.WORKING, "working") == "working"

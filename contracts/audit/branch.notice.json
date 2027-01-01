@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/branch.notice.json",
+  "title": "audit detail branch.notice",
+  "description": "detail of audit rows with action branch.notice: the hub told people that a listed branch of a core repository turned red or is green again (ADR-4979, agent_hub.pulls.redbranch.notices); actor hub, target core_branch/<its row>. side is the begin (red) or the end (green) of the red phase red_id, each told once. reason: turned_red, cause_joined (the phase had only a cancelled run until another cause joined), checks_green, or undelivered, with the result failed (the last attempt to send the notice to the browsers failed; it stays in the list of each recipient). causes names the kinds of cause joined by commas, recipients counts the people. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "side": {
+      "type": "string",
+      "enum": [
+        "red",
+        "green"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "turned_red",
+        "cause_joined",
+        "checks_green",
+        "undelivered"
+      ]
+    },
+    "red_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "causes": {
+      "type": "string",
+      "pattern": "^[a-z,]{1,64}$"
+    },
+    "recipients": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "side",
+    "reason",
+    "red_id",
+    "causes",
+    "recipients"
+  ],
+  "additionalProperties": false
+}

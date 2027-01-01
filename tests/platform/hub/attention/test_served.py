@@ -98,12 +98,26 @@ BY_RECORD = {
     "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
     "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
     "blocked/wake_unknown": "paused",  # the same while its device is away: never working
-    "working/queued": "starting",
-    "working/starting": "starting",
+    "needs_decision/confirmation": "question",  # ADR-4759: a send waits until a person confirms it
     "working/working": "working",
     "working/operation": "working",
     "working/subagents": "working",
-    "working/github_wait": "working",
+    # what the task waits for by itself, and a device that does not answer (ADR-4759)
+    "pending/queued": "starting",
+    "pending/starting": "starting",
+    "pending/operation": "waits",
+    "pending/test_vm": "waits",
+    "pending/work_vm": "waits",
+    "pending/github_wait": "waits",
+    "pending/checks": "waits",
+    "pending/mail": "waits",
+    "pending/host": "waits",
+    "pending/subagent": "waits",
+    "pending/quota_wait": "paused",
+    "pending/urgency_hold": "paused",
+    "pending/device": "waits",
+    "unknown/device_silent": "unknown",
+    "unknown/test_unreported": "unknown",
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",
@@ -181,6 +195,10 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         # it moves by itself, also with a device chosen by hand (rule E-78 point 6, ADR-087 section 3)
         ("blocked", "device_failed", None),
         ("working", "working", None),
+        ("pending", "queued", None),
+        ("unknown", "device_silent", None),
+        ("needs_decision", "model_refused", None),
+        ("needs_decision", "confirmation", None),
         ("done", "idle", None),
         ("done", "pull_review_missing", None),
     ],
@@ -206,8 +224,9 @@ def test_the_step_of_a_task_that_waits_for_a_place(state: str, reason: str | Non
     assert waiting_action(state, reason) == expected
 
 
-def test_a_record_waits_for_the_owner_or_the_assigned_person() -> None:
+def test_a_record_waits_for_the_owner_or_the_person_it_names() -> None:
     assert waits_for(OWNER, "question", None) == OWNER
+    assert waits_for(OWNER, "confirmation", PERSON) == PERSON
     assert waits_for(OWNER, "assigned", PERSON) == PERSON
     assert waits_for(OWNER, "assigned", None) is None
 

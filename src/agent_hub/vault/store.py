@@ -100,7 +100,8 @@ from agent_hub.events import paging, totals
 from agent_hub.orgs import rights
 from agent_hub.runplace import store as runplace
 from agent_hub.sessions.derive import FINAL
-from agent_hub.vault import telegram
+from agent_hub.sessions.effects import Effects
+from agent_hub.vault import hold, telegram
 from agent_hub.wraps.rules import cred_epoch
 
 Connection = psycopg.Connection[Any]
@@ -869,10 +870,12 @@ def use(
     now: datetime,
     root_key: bytes,
     operation_id: str | None = None,
+    effects: Effects,
 ) -> Use:
     """The item for one use and the reason of a refusal (None: allowed), audited as `vault.use` (module docstring).
     The tool `telegram` names its operation (`request_invalid` without one; `telegram.operation`) and a send gets the
-    hub's own decision on top (`telegram.decide`): a held send is audited once, when the hub starts to hold it."""
+    hub's own decision on top (`telegram.decide`): a held send is audited once, when the hub starts to hold it.
+    `effects`: what a new hold changes of the task, sent after the commit."""
     runs = _runs(connection, item_id, device=device, session_id=session_id, tool=tool, now=now)
     task = session(connection, view, device, session_id, root_key, runs=runs)
     op = None
@@ -897,6 +900,8 @@ def use(
     if new:
         ok = reason is None
         _audit_use(connection, item, task, device=device, session_id=session_id, now=now, detail=detail, ok=ok)
+        if held is not None:
+            hold.waits_changed(connection, task.id, now, effects)
     return Use(item, reason, held)
 
 
