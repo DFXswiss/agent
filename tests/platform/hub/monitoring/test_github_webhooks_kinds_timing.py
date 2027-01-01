@@ -79,7 +79,7 @@ FEED_ROWS = 1_000_000
 CALLS = 50
 ROUTE = "github/webhooks"
 FORGED_BYTES = 1024 * 1024
-"""A forged delivery of the largest body the route reads (`routes.MAX_BODY`)."""
+"""A forged delivery of the largest body the route reads (`intake.MAX_BODY`)."""
 HANDED_ON = (
     # the signs of the default branch's ancestry, kept also when the hand-off fails (`handoff.signs`, #4526)
     "savepoint of the signs",

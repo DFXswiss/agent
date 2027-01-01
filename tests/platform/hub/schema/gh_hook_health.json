@@ -36,7 +36,8 @@
     ["address_state", "text"],
     ["address_at", "timestamp with time zone"],
     ["armed_through", "timestamp with time zone"],
-    ["unlisted_until", "timestamp with time zone"]
+    ["unlisted_until", "timestamp with time zone"],
+    ["signing", "jsonb"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
@@ -45,7 +46,8 @@
       "20261222182000_github_delivery_ledger): keys, times, cursors, flags, codes and counts; since S1c (migration",
       "20261223202833_github_delivery_redelivery) the newest accepted delivery it stored, the hold of its",
       "redeliveries, its address and how far its signature gaps were made due; since",
-      "20261227103500_github_delivery_lost the end of its newest pause beyond GitHub's list"
+      "20261227103500_github_delivery_lost the end of its newest pause beyond GitHub's list; since",
+      "20261231181500_github_hook_signing which hook of the hub verified its accepted deliveries, and when"
     ],
     "writer": [
       "the ledger of GitHub's deliveries replaces a hook's row, never deletes it (E-66, ADR-2032 S1a)"

@@ -2605,6 +2605,7 @@ Deltas of different subscriptions are not merged.
 Where such a request is charged (`access_origin` `operator` or `platform`) and the hub takes them (`subscriptions.usage_parts`), a merged item names the requests it adds up in `parts`, each with its time and delta, at most 100 (`model.merge`).
 So the hub judges each one by the use the subscription had then.
 A hub that went back to a version from before them gets none: what waits is written without them once the device state says so, and an item it refused for them goes once more, as a new one without them (`sync.resync.as_before`).
+A combined `runtime` item such a hub refused for its `ticks` goes once more too, as one new item per measurement (ADR 062 section 3).
 
 ### 6.3 Control, idle, resume, stop
 
@@ -4171,6 +4172,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 
 `{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
 A model entry may also carry `long_context_price` (`above_input_tokens` and the four prices, §10.4).
+The platform list names the models of DFX access: the default, `deepseek/deepseek-v4.1-flash-1214` and `deepseek/deepseek-v4-pro` (`decisions/CTR-02.md` decision 31b).
+A session runs the one its task names; its context window and output limit come from the entry, and no limit is set in the program's environment at or above 1 000 000 and 32 000 tokens (`agent_runner.model.selection.platform_env`).
 An entry under `models` opens no access: Codex's models are listed there with their prices only, and no access allows them (`decisions/CTR-02.md` decision 31a).
 
 ### 10.6 Quotas
@@ -5858,6 +5861,13 @@ Pipeline for every `request_operation`:
    A repository the App is not installed on is `repo_not_accessible` with the next step `install_app`
    (`<web>/apps/<slug>/installations/new`): held in a pre-check like every access refusal, the failure's message in an
    executor.
+   Only a `404` of `GET /repos/{r}/installation` says so (`app.AppTokens.located`): when GitHub refuses the mint for the repository, or no longer knows the installation the record names, the runner asks there first.
+   The one exception is `github.release_review`, which reads nothing at GitHub (`ops.write_client`): a refused mint is its `review_not_connected`.
+   Another installation GitHub names is used; an installation it names but mints no token for, and a lookup that fails for the moment, are failures of the moment (`upstream_error`, held as `github_unavailable` in a pre-check).
+   **A renamed repository.**
+   GitHub answers a former name with a redirect (`301`, a write `307`), which the runner does not follow, since the workgroup's list and the hub's rules go by the name.
+   With every kind of connection the operation is refused at once with `repo_not_accessible` and the request to use the current name (`reach.renamed`): without a next step for a person and never held.
+   A redirect of a request for one issue, branch or commit (which a branch may name) does not count (`client.moved_repo`): GitHub also redirects a transferred issue and a renamed branch, so that stays an ordinary failure.
    The account check of ADR-078 section 4 is `GET /app` with the JWT naming the record's `app_id`, once per record
    version.
    An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's
