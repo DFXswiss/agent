@@ -774,12 +774,13 @@ def test_the_page_hears_at_once_of_a_hold_that_no_setting_ended(ops: Ops, follow
 def test_the_page_hears_at_once_that_an_off_became_this_pull_requests(ops: Ops, followed: list[str], by: str) -> None:
     """Review 1 of #4791: a mark or a record of its task makes the `off` of an unnamed link hold this pull request, so a
     person merges it from then on."""
-    ready(ops, guardless(wording=False))
+    hold = "pr_text" if by == "mark" else "review2"  # the record is the Review 2 that is still missing
+    ready(ops, guardless(wording=by != "mark"), review2=by == "mark")
     stranger, session = ops.session()
     wg, epoch, link_tag = key = another_link(ops, stranger, number=None)
     set_to(ops, key, "off")
-    assert merged(ops) == {"pr_text": 1}
-    assert shown(ops) == ("pr_text", "hub")
+    assert merged(ops) == {hold: 1}
+    assert shown(ops) == (hold, "hub")
     followed.clear()
     if by == "mark":
         _wg, named_epoch, named_tag = created_link(ops)
@@ -787,9 +788,9 @@ def test_the_page_hears_at_once_that_an_off_became_this_pull_requests(ops: Ops, 
         answer = ops.scene.writer.browser.post(f"/v1/workgroups/{wg}/pr-links/same", json={"places": places})
         assert answer.status_code == 200, answer.text
     else:
-        recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=1, findings=[])).json()
+        recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=2, findings=[])).json()
         assert told(recorded) == ACCEPTED
-    assert shown(ops) == ("pr_text", "person")
+    assert shown(ops) == (hold, "person")
     assert followed == [str(ops.desk.org)]
 
 

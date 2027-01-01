@@ -1,11 +1,12 @@
-"""The holds of the pull requests outside the core repositories follow the settings of their links and the roles of their
-persons (docs/platform/pull-request-records.md, "The hub acts outside the core repositories").
+"""The holds of the pull requests outside the core repositories follow the settings of their links and the roles of
+their persons (docs/platform/pull-request-records.md, "The hub acts outside the core repositories").
 
 Who can merge has two parts. What the build or the refused write says stays as it was judged (`merge_by`, `refused_by`).
 Whether a link is set `off` or the pull request is no admin's changes without either (`by_person`, migration
 `20270101014500_pull_record_pull_by_person`): a setting of auto-merge (`agent_hub.automerge.store.set_link`) and another
 admin (`agent_hub.orgs.append.append_batch`) write it again in their own transaction with `FOLLOW`, and announce the
-changed holds after their commit (`agent_hub.records.outside_hold`).
+changed holds after their commit (`agent_hub.records.outside_hold`). A setting that ends holds leaves `FOLLOW` to
+`settle`, so that it stays within its maximum response time.
 
 What else changes it, or ends the hold `held:opt_out` (`agent_hub.merging.requests.RELEASE`) - a name of a link, a mark,
 a task that worked on the pull request, a merged or removed link - is written by `settle` right after: each of these
