@@ -1457,6 +1457,9 @@
   "src/agent_hub/notifications/routes.py": {
    "LIST_MAX": "page"
   },
+  "src/agent_hub/notifications/signals.py": {
+   "LAPS_MAX": "retry"
+  },
   "src/agent_hub/notifications/steps.py": {
    "MAX_ATTEMPTS": "retry",
    "OFFLINE_LIMIT": "time"

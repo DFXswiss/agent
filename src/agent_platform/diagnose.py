@@ -70,9 +70,9 @@ have been open for more than `DECISIONS_SECONDS` (`access_decisions` of `GET /v1
 (`decisions_late`).
 
 A task whose turn the model provider refused stands still and is no `task_running` either (KONZEPT E-106, ADR-4686):
-`task_continues` while the platform continues it, else `task_needs_person`, each with the `cause`. Both follow the
-hub's attention record and the task's stop (`agent_platform.tasks.provider_stop`); the findings above come first. A stop
-behind which the session waits for quota (`quota_wait` with its `wait_until`) is continued at that time.
+`task_continues` while the platform continues it, else `task_needs_person`, each with the `cause`. Which of them, and
+the time, is the one answer `task show` and `task wait` give as well (`agent_platform.tasks.provider_stop`); the
+findings above come first. While nobody knows whether the turn goes on, it is neither: the findings below name that.
 
 A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
 attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
@@ -416,8 +416,6 @@ REFUSED: dict[str, str] = {
         " itself."
     ),
 }
-CREDIT_STOP = "model_billing_error"
-"""The stop no wait for quota ends: a person adds credit."""
 STANDING = frozenset({"pulls_unheard", "pulls_unfinished"}) | UNPROVEN
 """The reasons of the task's attention record that are a finding of the same name (module docstring)."""
 REASONS |= {
@@ -841,35 +839,21 @@ def hub_next(answer: dict[str, Any]) -> object:
 
 def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The finding of a task that stands still because the model provider refused a turn (module docstring), None for
-    any other: `task_continues` with the `retry_at` of the next try, or `task_needs_person`; `cause` is the reason of
-    the stop, of the task or else of the session that reported it (a subagent's; null when none names it)."""
+    any other: `task_continues` with the `retry_at` of the next try, or `task_needs_person`; `cause` is the `reason` of
+    the stop, and whether it goes on by itself its `continues` (`agent_platform.tasks.provider_stop`)."""
     from agent_platform import tasks  # noqa: PLC0415 - it reads the modules that import this one
 
     row = answer["task"]
     stop = tasks.provider_stop(answer)
-    record = answer.get("attention")
-    named = tasks.record_field(row, record, "reason")
+    named = tasks.record_field(row, answer.get("attention"), "reason")
     if named == tasks.ACCESS_MISSING:  # what holds a subagent now, not the refusal before it (ADR-4686)
         missing = tasks.MODEL_ACCESS_STOP
         return {**finding("task", "task_needs_person"), "next": REFUSED[missing], "cause": missing}
-    if named == tasks.MODEL_RETRY and hub_next(answer) == "unknown":
-        return None  # the computer that continues the turn is silent: nobody knows whether it goes on (`STANDS`)
-    if named in STANDING or (stop is None and named not in (tasks.MODEL_RETRY, tasks.MODEL_REFUSED)):
-        return None  # a silent computer: unknown whether the turn goes on (`_recorded`)
-    if stop is not None:
-        cause, retry_at, continues = stop["reason"], stop["retry_at"], stop["continues"]
-        until = cast(dict[str, Any], record).get("wait_until") if named == tasks.QUOTA_WAIT else None
-        if not continues and isinstance(until, str) and cause != CREDIT_STOP:
-            # the session got an access that waits for quota: the turn goes on with it, and no person has to act
-            retry_at, continues = until, True
-    else:  # a subagent's turn was refused: the task's own row names no stop
-        reasons = [session.get("state_reason") for _created, session, _transitions in _listed(answer)]
-        cause = next((reason for reason in reasons if reason in tasks.MODEL_STOPS), None)
-        until = cast(dict[str, Any], record).get("wait_until")
-        retry_at = until if isinstance(until, str) else None
-        continues = named == tasks.MODEL_RETRY
-    if continues:
-        return {**finding("task", "task_continues"), "cause": cause, "retry_at": retry_at}
+    if stop is None or stop["continues"] is None or named in STANDING:
+        return None  # a silent computer: nobody knows whether the turn goes on (`_open`: `STANDING`, `STANDS`)
+    cause = stop["reason"]
+    if stop["continues"]:
+        return {**finding("task", "task_continues"), "cause": cause, "retry_at": stop["retry_at"]}
     step = REFUSED.get(str(cause), REASONS["task_needs_person"])
     return {**finding("task", "task_needs_person"), "next": step, "cause": cause}
 
