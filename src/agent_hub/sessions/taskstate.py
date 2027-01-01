@@ -426,7 +426,7 @@ def refresh_task(
     row = connection.execute(_DERIVE, {"task": task.id}).fetchone()
     assert row is not None  # scalar subqueries: always one row
     derived = _derived(connection, task, row, now, scheduling_reason)
-    task, meant = _store_sent(connection, task, derived, now, actor, effects)
+    task, meant = _store_sent(connection, task, derived, now, actor=actor, effects=effects)
     _session_frames(connection, task, meant(), effects)
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
     attention.refresh(connection, task.id, now, effects)
@@ -434,7 +434,7 @@ def refresh_task(
 
 
 def _store_sent(
-    connection: Connection, task: TaskRow, derived: Derived, now: datetime, actor: Actor, effects: Effects
+    connection: Connection, task: TaskRow, derived: Derived, now: datetime, *, actor: Actor, effects: Effects
 ) -> tuple[TaskRow, Callable[[], dict[str, Meaning]]]:
     """Write a derivation of the locked task: its state with a transition when it changed, its waits, its last activity
     and the meaning of its sessions. The task as it is now, and the sessions whose meaning was written, whose answer
@@ -587,7 +587,9 @@ def settle_all(
         return []
     with connection.pipeline():
         sent = [
-            _store_sent(connection, task, derived, now, actor, effects) for task, derived in found if derived is not None
+            _store_sent(connection, task, derived, now, actor=actor, effects=effects)
+            for task, derived in found
+            if derived is not None
         ]
         frames = rows.tasks_json(connection, [task.id for task, _meant in sent]) if sent else {}
         for task, meant in sent:

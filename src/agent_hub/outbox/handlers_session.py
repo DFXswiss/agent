@@ -24,9 +24,9 @@ ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name 
 room of the next session of a session a move released (`prompts.move_plan`), so the transition only re-reads the
 bookings under its locks.
 
-A transition of a push leaves the derivation of its task to the push (`ItemContext.owes`), which derives the tasks of its
-transitions together (`agent_hub.outbox.process`, rule 3b); one that ends the session, or whose `idle` may ask for a move,
-derives it itself (`apply`, `later`).
+A transition of a push leaves the derivation of its task to the push (`ItemContext.owes`), which derives the tasks of
+its transitions together (`agent_hub.outbox.process`, rule 3b); one that ends the session, or whose `idle` may ask for a
+move, derives it itself (`apply`, `later`).
 """
 
 from __future__ import annotations

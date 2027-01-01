@@ -131,11 +131,12 @@ def states(ops: Ops, task: str) -> list[str]:
 
 
 def records(ops: Ops, *tasks: str) -> list[tuple[Any, ...]]:
-    return ops.desk.rows(
+    found: list[tuple[Any, ...]] = ops.desk.rows(
         "SELECT t.state, a.category, a.reason FROM hub.task t JOIN hub.task_attention a ON a.task_id = t.id"
         " WHERE t.id = ANY(%s::uuid[])",
         list(tasks),
     )
+    return found
 
 
 @pytest.mark.parametrize("events", [True, False])
@@ -193,8 +194,9 @@ def test_a_refused_transition_leaves_no_task(ops: Ops, derived: list[list[str]])
 def test_an_item_that_reads_the_derived_task_finds_it(ops: Ops, derived: list[list[str]]) -> None:
     """The tasks left so far are settled before an item whose handler may read them; a read of the platform reads none
     of them, and neither does a step of an operation."""
-    (task, session), (_other, beside) = ops.session(), ops.session()
+    (task, session), (other, beside) = ops.session(), ops.session()
     operation = ops.decide(beside)[0]
+    derived.clear()
     steps = [
         ops.outbox.transition(1, session, "idle"),
         step(ops, 2, operation, "executing"),
@@ -202,8 +204,7 @@ def test_an_item_that_reads_the_derived_task_finds_it(ops: Ops, derived: list[li
         ops.outbox.transition(4, beside, "idle"),
     ]
     assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
-    assert derived[0] == [task]
-    assert len(derived) == 2
+    assert derived == [[task], [other]]
 
 
 def test_the_end_of_a_session_derives_its_task_at_once(ops: Ops, derived: list[list[str]]) -> None:

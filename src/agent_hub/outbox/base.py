@@ -260,8 +260,8 @@ class ItemContext:
     """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
     items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
     owes: tuple[UUID, str] | None = None
-    """The task the item's session transition left to be derived, with the reported state (`PushContext.owed`); a refused
-    item's is dropped with it."""
+    """The task the item's session transition left to be derived, with the reported state (`PushContext.owed`); a
+    refused item's is dropped with it."""
     taken: bool = False
     """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
     (`agent_hub.outbox.ahead`). It changed nothing now."""

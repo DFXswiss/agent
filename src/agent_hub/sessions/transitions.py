@@ -619,7 +619,8 @@ def apply(
     actor = Actor("device", UUID(str(reported_by))) if reported_by is not None else Actor("hub")
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
-    applied = Applied(changed=True, state=state)
+    owed = later and state not in FINAL and after_turn is None and task.state != CLOSED
+    applied = Applied(changed=True, state=state, owes=task.id if owed else None)
     if cut_prompt is not None:
         prompts.record_cut(connection, session.id, cut_prompt, received_at)
     if state == FAILED:
@@ -635,8 +636,6 @@ def apply(
         if state == FAILED and checked == retry.REASON and attempt is None and plan is None
         else None
     )
-    if later and state not in FINAL and after_turn is None and task.state != CLOSED:
-        applied.owes = task.id
     record(
         connection,
         task,
@@ -648,7 +647,7 @@ def apply(
         actor=actor,
         effects=applied.effects,
         details=details,
-        derive=applied.owes is None and attempt is None and not lost and plan is None and child is None,
+        derive=not owed and attempt is None and not lost and plan is None and child is None,
         wait=wait,
         ahead=ahead,
     )
