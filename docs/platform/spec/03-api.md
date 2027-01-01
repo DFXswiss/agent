@@ -2705,7 +2705,8 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   Within that grace a hub release or a runner rollout ends nothing: the resting session keeps its withheld instruction and takes it in place once its runner reports the minimum.
   Monitor work (an undelivered wake, a due run, a notice or open message to the owner's hosted orchestrator) does not wait for the grace: a resting session with such work moves at once, with `runner_not_updated`.
   After it the sweep ends the sessions there `stopped` with `runner_not_updated` (the device did not fail), their operations `failed` (`device_failed`), and the successor's first transition is `requested` with `runner_not_updated` (`failover_of` set, a reason of `agent_hub.sessions.prompts.RETRY_REASONS`, so it takes over the pending prompts).
-  The successor's session row says `runner_not_updated: true`, and the device state lists no `failovers` entry for it: the session it continues rested and accepted no instruction.
+  The successor's session row says `runner_not_updated: true`.
+  The device state lists a `failovers` entry for it only when it repeats the last instruction of a session that rested for open work (ADR-4685), so that its runner delivers that instruction once more, also on the same device; otherwise the session it continues accepted nothing to hand over.
   The successor pins the task's newest complete checkpoint like every successor, so the sweep moves such a session only once the checkpoint of its last turn is complete (a checkpoint of the session from its newest rest on), or once it has rested for `agent_hub.failover.outdated.CHECKPOINT_WAIT` (10 minutes) without one (`outdated.checkpointed`).
   A session ended `runner_not_updated` before it ever worked is skipped as the previous session like one ended `device_failed` (`agent_hub.sessions.derive.NO_AGENT_REASONS`).
   The successor goes to a device that meets the minimum, or waits with `device_outdated` until the rescheduling places it; a child there whose main session runs elsewhere ends without a successor.
@@ -4375,6 +4376,11 @@ The kind `deploy.attention` (ADR-849 section 7) has the `ref` `deploy:<target>:<
 The kind `workgroup.merge_constraints` (ADR-1316 D-7, to the organization's admins, at most once per workgroup and settings event) has the `ref` `<cause>:<scope_seq>` and the detail `{cause, scope_seq}` (`stale` or `disputed`, the newest settings event), opens the settings of the workgroup (target kind `workgroup_settings`), where the step that repairs it is, and is not pushed.
 
 The kind `measuring.standstill` (ADR-2852) has a measuring run as its `ref` and the detail `{run}`, and opens the page of the organization's measuring runs (target kind `measuring` `{org}`); it is not pushed.
+
+The kinds `branch.red` and `branch.green` (ADR-4979) have the `ref` `<red phase>:<causes>:<owner>/<name>:<branch>` and the detail `{red, causes, repo, branch}`.
+They open the page of everything behind the repository's red branches (target kind `repo_branches` `{org, owner, name}`); they are not pushed.
+A `ref` with a name of another form has no detail and opens the organization's home.
+Their preference `branches` holds whether work management is on or not; `GET /v1/me` answers it and `PUT /v1/me/settings` takes it only while it is on, as every key of `work_notifications`.
 
 Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every
 notification row keeps its content-free `ref` for older clients and carries `detail`, the hub's split of `ref` per
@@ -7483,7 +7489,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Every other link takes the item's outcome as before, and while the switch is off every link does.
     Reconciliation: the hub's job `contexts.pulls_done` (every 60 s) applies the completion again to every open task whose pull requests all ended, on which no session runs or starts, whose attention record is `done` or `blocked`, which nobody reopened since its last outcome and that has no open obligation, so a task closes also when no report arrives after its agent went idle.
     In the same pass it closes the tasks whose result is delivered (`agent_hub.tasks.delivered`, ADR-4681 section 2): those that never opened a pull request and those reopened after their last one ended, 15 minutes after a turn that ended normally with an answer and with nothing of the task open or waiting and no device of it silent (section 6).
-    A task whose last turn stopped early is closed by neither rule of this job; its record says `blocked/ended_early`, or `blocked/end_unchecked` where the guest reported for that turn neither an early stop nor that it checked its end (`session.turn_checked`), which only the second rule takes as a reason to keep it open (ADR-4681 section 7).
+    A task with an early stop nothing settled since is closed by neither rule of this job, and the answer to a mere question settles none; its record says `blocked/ended_early`.
+    It says `blocked/end_unchecked` where the guest reported for the last turn neither an early stop nor that it checked its end (`session.turn_checked`), which without an earlier early stop only the second rule takes as a reason to keep it open (ADR-4681 section 7).
     Neither rule closes a task whose close may lose something: the device must have reported for this rest that git holds every file and that no terminal is attached (`session.rest`), no change may wait for a pull request and no live subagent be left; the record then says `blocked/pull_missing`, `terminal_open`, `files_unsaved` or `files_unknown` (section 8).
     Neither rule closes a task whose agent has not read what its last turn waited for while the wake for it may still come, `blocked/result_unread`: at most 75 minutes after the operation or the subagent ended, and never for one whose end wakes nobody (section 2).
     The state word of these records is `unknown`: they count as stuck, never as a result, and start no notification.
@@ -7792,7 +7799,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Request → Response: → `{version, closing_sentences, question_sentences, patterns}`: the hub's early-stop text rule (its numbers say how many closing sentences are read and in how many a question counts; the guest holds only physical bounds) (`agent_hub.earlystop.rule.RULE`, contracts/guest/objects.json `early_stop_rule`), a constant of the release.
     The device state names its version (`early_stop_rule_version`, only while the switch is on); a runner that holds another version fetches it and hands it to the main sessions it starts on a guest with the change `WORK-THROUGH`, which applies it to the last instruction of a person and the final
     text of each turn without the lines `Other work worth doing: <what>` that park nothing on a person (version 5; a line `Open for a person: ...`, an offered choice and work parked on a person are open) and names only the rule's version and the kind (`session.state idle` `early_stop {rule, cause}`, carried as the outbox audit `session.stopped_early {rule, cause, at, turn?}`, `turn` since #2310).
-    Where it applied the rule and found nothing, the record names `early_stop_checked`, the rule's version, carried as the outbox audit `session.turn_checked {rule}` right after that turn's `idle` transition; a turn with neither report counts as unchecked (ADR-4681 section 7).
+    Where it applied the rule and found nothing, the record names `early_stop_checked`, the rule's version, and `early_stop_scope`, whether that instruction asked for work (`work`) or only for an answer, a plan or a stop (`only`), carried as the outbox audit `session.turn_checked {rule, scope?}` right after that turn's `idle` transition;
+    a turn with neither report counts as unchecked (ADR-4681 section 7).
     The audit's `at` is the device time of that turn end's `idle` transition: the hub binds the case to exactly that transition and stores one case per turn end, and refuses a version of the rule it never wrote (`request_invalid`).
     No statement; read-logged `read.device.early_stop_rule`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
@@ -8802,6 +8810,9 @@ Content is taken
 only from events sealed in the checked workgroup's scope, so a hub naming a wrong workgroup for a task cannot widen a
 read.
 `get_operation` and `list_operations` stay with the own task; credentials stay out of reach.
+An operation of the own task that this device does not know, because an earlier session requested it on another device, `get_operation` answers from the hub's registration and the signed `operation.result` event it names (ADR-4685).
+It also asks the hub about an operation the device still holds as running, each time it would answer `pending`; an end the hub set is answered with its error code.
+One the hub registered as `duplicate` did nothing and is answered `not_found` with that reason, since it never gets a result of its own.
 Writes stay in
 the own workgroup and task; a task owner who lost write access turns `request_operation` into `denied`.
 The audit

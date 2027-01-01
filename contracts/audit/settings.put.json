@@ -71,6 +71,10 @@
     "notify_rule": {
       "type": "boolean",
       "description": "automation.notice, a rule's notice (ADR-906 section 8, WM-14)"
+    },
+    "notify_branches": {
+      "type": "boolean",
+      "description": "branch.red and branch.green, a listed branch turned red or is green again (ADR-4979)"
     }
   },
   "required": [

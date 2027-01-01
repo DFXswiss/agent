@@ -21,7 +21,8 @@ statement without a lock finds those whose stored value differs, and each is wri
 that fails is left to the next pass. A value the sweep corrects although none of its branches changed with it is a
 missed event as well, and it logs that in the same way.
 
-What a pass committed goes to the pages in any case, also where a later part of it fails.
+What a pass committed goes to the pages in any case, also where a later part of it fails. Behind that a pass that changed
+something sends the notices of the phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those left over.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames
-from agent_hub.pulls.redbranch import rules, store, told
+from agent_hub.pulls.redbranch import notices, rules, store, told
 
 LOG = logging.getLogger("agent_hub.pulls")
 SWEEP_SECONDS = 60.0
@@ -64,11 +65,14 @@ class Passes:
     def run(self, context: Any) -> int:
         """One pass (module docstring); the number of branches judged."""
         changed: set[UUID] = set()
+        before = self.swept_at
         try:
             return self._pass(context, changed)
         finally:
             if changed:
                 frames.send(sorted(changed, key=str))
+            if changed or self.swept_at != before:
+                notices.deliver(context.pool, context.clock())
 
     def _pass(self, context: Any, changed: set[UUID]) -> int:
         """`run`, which adds the organizations whose page shows something differently to `changed` as it commits."""

@@ -7,6 +7,7 @@
   The job calls it for a branch with news alone; it reads the branch again under its lock. The same facts judged twice
   write nothing. Every opening, change of the causes and closing is one audit row `branch.red` with its reason.
 - `close_unlisted` ends the red phases of branches the hub no longer follows.
+- `notices` writes in the same transaction whom the hub tells of the begin and the end of a phase (ADR-4979).
 - `block` keeps `hub.core_repo.blocked` as the branches of a repository have it, for the repositories `unsettled` finds.
 - `lights` and `episodes` read what is stored; a request computes nothing. `episodes` is how another part of the hub
   gets the open red phases with their causes.
@@ -30,7 +31,7 @@ from agent_hub.pulls import owner
 from agent_hub.pulls.derive import ROLLUP_KINDS
 from agent_hub.pulls.lists import BRANCHES as LIST_BRANCHES
 from agent_hub.pulls.lists import LISTS
-from agent_hub.pulls.redbranch import origin, rules
+from agent_hub.pulls.redbranch import notices, origin, rules
 from agent_hub.pulls.sync import new_id
 
 AUDIT_ACTION = "branch.red"
@@ -634,6 +635,8 @@ def _close(connection: Any, red: Episode, reason: str, green: str | None, now: d
     connection.execute(
         "UPDATE hub.core_branch_red SET ended_at = %s, green_sha = %s WHERE id = %s", (now, green, red.id)
     )
+    if green is not None:
+        notices.closed(connection, red.id, now)
     _audit(connection, (red.branch_id, red.org_id), red.id, "closed", reason, _words(red.causes), "none", now=now)
 
 
@@ -646,6 +649,7 @@ def _open(connection: Any, one: Standing, verdict: rules.Verdict, now: datetime)
     )
     for cause in verdict.causes:
         _begin(connection, one, red, cause, now)
+    notices.opened(connection, UUID(red), now)
     reason = _opened_by(verdict.causes)
     _audit(connection, (one.id, one.org_id), red, "opened", reason, "none", _words(verdict.causes), now=now)
 
@@ -655,13 +659,24 @@ def _came(cause: Cause) -> set[tuple[str, str]]:
     return {(row["list"], row["entry"]) for row in cause.entries if not row.get("late")}
 
 
+def _aged(one: Standing, cause: Cause) -> bool:
+    """Whether all that is left of what came with this cause of the rows are rows that expired by their age."""
+    came = _came(cause)
+    if not came or cause.entries_total > len(cause.entries):
+        return False
+    if (one.facts.rule or rules.Rule()).unread(cause.held(here=True)):
+        return False
+    return came <= {row.key for row in one.facts.entries if row.expired_at is not None}
+
+
 def _settled(
     connection: Any, one: Standing, red: Episode, stay: list[tuple[Cause, Cause]]
 ) -> list[tuple[Cause, Cause]]:
     """The causes that stay open with their origin looked up again from this head where the stored one no longer holds:
     the way back from a new head does not reach its first commit - a forced push took it from the branch, or the hub
     does not know the way -, the statuses of the lists came after the checks, or the hub reads the rows by which the
-    cause goes on for the first time, which this head may have brought."""
+    cause goes on for the first time, which this head may have brought. Where a commit brought a cause and only rows
+    that expired are left of it (`_aged`), the lookup takes the blame from that commit, or leaves the origin."""
     way = None if red.head_sha == one.head else origin.way(connection, one.id, one.head)
     found = []
     for old, new in stay:
@@ -671,6 +686,10 @@ def _settled(
         read = bool(came) and not came & _came(old)
         if gone or read or old.before_lists != new.before_lists:
             settled = replace(new, came=_origin(connection, one.id, one.head, one.facts, new.held(here=True)))
+        elif first is not None and _aged(one, new):
+            without = new.came.last_good_sha
+            aged = _origin(connection, one.id, one.head, one.facts, new.held(here=True), without=without)
+            settled = replace(new, came=aged) if aged.first_red_sha is None else new
         found.append((old, settled))
     return found
 
@@ -701,6 +720,7 @@ def _change(connection: Any, one: Standing, red: Episode, verdict: rules.Verdict
     before, after = _words(red.causes), _words(causes)
     if before == after and not begun and not gone:  # a new cause may read as the old one of its kind did
         return changed
+    notices.changed(connection, red.id, now)
     _audit(connection, (one.id, one.org_id), red.id, "changed", "causes_changed", before, after, now=now)
     return True
 

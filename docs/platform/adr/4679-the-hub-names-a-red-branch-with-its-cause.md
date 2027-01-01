@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-31), under rule [E-93](../KONZEPT.md#e-93): only the hub's synchronizer reads GitHub, and everything else reads what it stored.
 It builds on the branches and checks of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md).
+Amended by [ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md): the hub tells the responsible people of a red phase and of its end.
 
 - [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -93,6 +94,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    | their list was not read and its check did not pass | goes on with them, and the head proves nothing about any other row |
    | the check of their list passed, and for an expired row on a head seen after it expired (point 5) | is over |
    | the check of their list has no result, and the list was read | is over once none of them fails there |
+   | a broken one is renewed, and only rows that expired by their age are left | goes on; the origin is looked up again and blames no commit, unless a row had expired before the last good one |
    | none of them is left, and a late row may still fail | is over; the late row begins a cause of its own |
    | no commit brought them, and a row fails beside them that did not expire | is over, because a commit brought that one |
    | the check of a list named it, and the hub knows no row of that list | goes on until this check passes, also when the rows of the other list are renewed |
@@ -119,7 +121,8 @@ The orders for open pull requests start from pull requests alone, and the note a
     Of the checks, rows and pull requests a page shows ten each with their number; `evidence=all` answers all of them for the list page `/o/:org/repos/:owner/:name/branches`.
     That list page also names each red branch with since when and its causes, so a branch red without any check, row or pull request shows why as well.
     `blocked` and the numbers of the checks and pull requests are stored with the verdict (hub migration `20270101073000_core_branch_stored_figures`), so no request works out a verdict or one of them.
-11. **What it does not do:** it orders nothing, tells nobody and holds no merge.
+11. **What it does not do:** it orders nothing and holds no merge.
+    Whom the hub tells is the matter of [ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md).
     It reads no setting of a workgroup and no working mode.
     `store.episodes` is the read a later change starts from.
 
@@ -137,6 +140,9 @@ The orders for open pull requests start from pull requests alone, and the note a
 - The hub keeps the rows of the newest head alone.
   A row that failed later beside an open cause therefore names every pull request since the last commit on which the check of its list passed, once that cause is over.
   A row that expired and that a later pull request then enters as failed counts as the same row.
+  A list the hub reads first on a later head counts its rows as having come with the cause, although a commit in between may have brought one of them.
+  The first head says only that the check of the list failed, so nothing stored tells the rows apart; the cause names every pull request since the last good commit instead.
+  Telling them apart would take the lists of every head, read from GitHub and kept: more reads and a further table for a case that needs a failed read of the list.
 - The heads before this release have no recorded order, so a branch that is red at the first pass has no last good commit.
 - A pushed head that merged several pull requests at once names only the one whose merge commit it is.
 - No route changes `hub.core_branch_rule` yet; a repository with other check names needs a migration until there is one.

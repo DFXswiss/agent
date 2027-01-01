@@ -533,8 +533,9 @@ def restored_line(restored: Restored, *, where: str, stale: bool, failover: Fail
     """The one sentence about what changed (`restore.note` of the create request); `where` is `same_vm`, `other_vm`,
     `golden` (the session's VM was switched to a newer golden, ADR-093) or `other_device`; `failover` gives the
     variant after a device failure (ADR-087 sections 3.5 and 3.7: another device, or this one after its restart;
-    nothing was waited for, so it is never `stale`); a failover with `cut` the variant after a turn cut for a move
-    (ADR-631 section 6 step 4: its final checkpoint was waited for)."""
+    nothing was waited for, so it is never `stale`), which also names the other cause of such an entry, a runner below
+    the minimum version (`agent_hub.failover.device_state`; the entry does not tell them apart); a failover with `cut`
+    the variant after a turn cut for a move (ADR-631 section 6 step 4: its final checkpoint was waited for)."""
     if failover is not None and failover.cut:
         moved = (
             "on a VM of another device because the device it ran on had no room for its work VM"
@@ -548,9 +549,9 @@ def restored_line(restored: Restored, *, where: str, stale: bool, failover: Fail
         )
     if failover is not None:
         moved = (
-            "on a VM of another device because the device it ran on failed"
+            "on a VM of another device because the device it ran on failed or its runner was too old"
             if where == "other_device"
-            else "on this device after it was restarted following a failure"
+            else "on this device after it was restarted following a failure or its runner was updated"
         )
         return (
             f"This is your own earlier conversation of this task, continued {moved}, from its checkpoint of"

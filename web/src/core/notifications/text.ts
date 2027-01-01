@@ -53,8 +53,9 @@
 // | `measuring.standstill` | "A measuring run of X makes no progress – its page says since when and why" (ADR-2852; the
 //   target is the page of the measuring runs) | `{run}` |
 // | the kinds of the hub's registry of notification kinds (`task.assigned`, `task.status`, `task.changed`,
-//   `task.mentioned`, `task.due`, `sprint.state`, `pr.conflict_unfixable`; ADR-906 section 9) | the sentence of the
-//   kind's entry in `core/notifications/work-kinds.ts`, the extension point a later package adds its kind to | |
+//   `task.mentioned`, `task.due`, `sprint.state`, `pr.conflict_unfixable`; ADR-906 section 9; `branch.red`,
+//   `branch.green`, whose target is the page of the repository's branches; ADR-4979) | the sentence of the kind's entry
+//   in `core/notifications/work-kinds.ts`, the extension point a later package adds its kind to | |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -136,7 +137,8 @@ export interface Message {
   readonly switched?: ModelSwitched;
   /** Unix ms of the release a `model.access_none` names, which the UI formats as `time`. */
   readonly until?: number;
-  /** Message keys of the changed fields of a `task.changed`, which the UI translates and joins as `fields`. */
+  /** Message keys of the changed fields of a `task.changed` or the causes of a red branch, which the UI translates and
+   *  joins as `fields`. */
   readonly fields?: readonly string[];
 }
 
@@ -414,6 +416,11 @@ export function notificationTarget(row: NotificationRow, member = true): string 
     case 'measuring':
       // the page of the measuring runs (ADR-2852); no quote inside the template, so the one-place check reads the path
       return `/o/${encodeURIComponent(target.org!)}/repos/measuring`;
+    case 'repo_branches': {
+      // everything behind the red branches of a repository (ADR-4979); no quote inside the template, as above
+      const repo = `${encodeURIComponent(target.owner!)}/${encodeURIComponent(target.name!)}`;
+      return `/o/${encodeURIComponent(target.org!)}/repos/${repo}/branches`;
+    }
     default:
       return `/o/${id('org')}`;
   }
