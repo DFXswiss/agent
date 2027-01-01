@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["branch_id", "uuid"],
+    ["org_id", "uuid"],
+    ["head_sha", "text"],
+    ["before_sha", "text"],
+    ["seen_at", "timestamp with time zone"],
+    ["kinds", "ARRAY"],
+    ["green_at", "timestamp with time zone"],
+    ["unsure", "ARRAY"]
+  ],
+  "primary_key": ["branch_id", "head_sha"],
+  "plaintext_allowed": [
+    "branch_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "one head of a listed branch with the one a plain push named before it and the kinds of cause its last verdict named",
+      "(ADR-4679, migration 20261231070500_core_branch_red)"
+    ],
+    "plaintext_allowed": [
+      "the ID of the row of `hub.core_branch`, no text"
+    ]
+  }
+}
