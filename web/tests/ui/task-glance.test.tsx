@@ -555,6 +555,18 @@ describe('the pull requests (the cards of their full list)', () => {
     expect(glanceOf(answer({ kind: 'all_checks' }))).toBeNull();
   });
 
+  it('keeps the condition as its reader gives it: a count as the text the sentence takes', () => {
+    const glance = fixture('pulls');
+    const [first, second] = glance.pulls as Json[];
+    const { merge_hold: _before, ...older } = second as Json; // a hub from before the field
+    const hold = { kind: 'review1_blockers', found: { code: 'blockers', values: { count: 2 } } };
+    const found = glanceOf({ ...glance, pulls: [{ ...first, merge_hold: hold }, older] });
+    expect(found!.pulls.map((pull) => pull.merge_hold)).toStrictEqual([
+      { kind: 'review1_blockers', found: { code: 'blockers', values: { count: '2' } } },
+      null,
+    ]);
+  });
+
   it('shows several pull requests with their stages, the open release, an unknown reason and the revert', async () => {
     await glancePage({ all: true, glance: (_w, row) => ({ ...fixture('pulls'), task: row }) });
     await cards();

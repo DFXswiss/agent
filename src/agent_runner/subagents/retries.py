@@ -93,6 +93,8 @@ CAUSE_FAILED_CAPACITY = "The subagent could not start: the device had no {what} 
 CAUSE_ALONE = " No other device of the workgroup can take it, so the platform does not try it again."
 RESTING = frozenset({"idle", "suspended"})
 """The states of a live child between two turns."""
+STARTS_S = 60.0
+"""How long after its time a next try still counts as starting (the hub's `derive.RETRY_STARTS_S`)."""
 LOGIN = "authentication_failed"
 CAUSE_REFUSED = (
     "The model provider refused the subagent's last request ({code}), so it waits since {since}; the platform continues"
@@ -265,19 +267,24 @@ async def explained(
 
 
 async def turn_refused(
-    conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession, order: Order | None
+    conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession, order: Order | None, *, now: float
 ) -> dict[str, Any]:
     """`answer` about a live child between two turns: when the model provider refused its last one and the platform
     still continues it (`model.retry`), the child waits and does not work, so the answer says `idle` and names what it
     waits for since when (ADR-4686, KONZEPT E-106). It has no `final_text`: the instruction is not done. The same for
     a suspended child whose next instruction waits because its access order `order` names no access
     (`turns.Turns._hand_over`), and a child whose order waits for an access that does not exist waits for that one, not
-    for a next try."""
+    for a next try. The time of the next try is the one the hub hears too (`model.retry`): the end of a hold behind the
+    answer of another session once the turn's own time came, and none once that passed `STARTS_S` before `now`, as the
+    hub names none to a parent on another device then (`agent_hub.sessions.child_wait.wait_of`)."""
     cursor = await conn.execute(
-        "SELECT stop_error, failed_at, due_at FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL",
+        "SELECT stop_error, failed_at, GREATEST(due_at, held_until) FROM runner.turn_retry WHERE session_id = %s"
+        " AND continued_at IS NULL",
         (child.id,),
     )
     row = await cursor.fetchone()
+    if row is not None and row[2].timestamp() + STARTS_S <= now:
+        row = (*row[:2], None)
     unserved = order is not None and order.unserved
     if row is None and not (unserved and child.state == "suspended"):
         return dict(answer)
@@ -290,15 +297,17 @@ async def turn_refused(
 
 
 def _waits_for(row: Any, order: Order | None) -> str | None:
-    """What a child between two turns waits for (`turn_refused`): `row` its refused turn (error, failure, next try),
-    `order` its order when that names no access; None when an older hub names no beginning of a wait without a refused
-    turn."""
+    """What a child between two turns waits for (`turn_refused`): `row` its refused turn (error, failure, next try or
+    None), `order` its order when that names no access; None when an older hub names no beginning of a wait without a
+    refused turn."""
     refused = None if row is None else time_text(row[1].timestamp())
     began = refused if order is None or order.since is None else time_text(order.since)
     if row is not None and row[0] == LOGIN:
         return CAUSE_LOGIN.format(code=row[0], since=refused)
     if order is not None and began is not None and order.missing:
         return CAUSE_MISSING.format(code=order.reason, since=began)
+    if row is not None and row[2] is None:
+        return CAUSE_REFUSED_OPEN.format(code=row[0], since=refused)
     if row is not None:
         return CAUSE_REFUSED.format(code=row[0], since=refused, due=time_text(row[2].timestamp()))
     return None if order is None or began is None else CAUSE_USED_UP.format(code=order.reason, since=began)

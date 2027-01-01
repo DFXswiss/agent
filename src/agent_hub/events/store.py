@@ -961,11 +961,14 @@ def append_events(
     created_tasks: Mapping[str, str] | None = None,
     routed: bool = False,
     audits: bool = False,
+    before_audit: Callable[[], None] | None = None,
 ) -> list[StoredEvent]:
     """Check and store `events` of `author` atomically in the caller's transaction (module docstring).
 
     `audits`: the caller takes the audit lock later in the transaction, so a call that stores an event takes it before
-    the scope heads also when no event of its own gets an audit row (`BATCHED_KINDS`).
+    the scope heads also when no event of its own gets an audit row (`BATCHED_KINDS`). `before_audit` runs in a call
+    that stores an event behind the org rows and right before the place of that lock: a caller of `audits` that must not
+    wait for it takes it there without waiting or raises (`agent_hub.outbox.process`, rule 2d).
 
     `routed`: the caller is the one route of the kinds of `ROUTED_KINDS` and has checked the finer right the kind
     matrix cannot express; every other caller - `POST /v1/events`, the events beside an org log batch, a device outbox
@@ -995,6 +998,8 @@ def append_events(
             created_tasks=created_tasks,
             routed=routed,
         )
+        if ready.checked and before_audit is not None:
+            before_audit()
         stored = _store(connection, ready.checked, ready.prepared, now=now, audits=audits) if ready.checked else {}
     except CryptoError as error:
         raise hub_error(error) from None

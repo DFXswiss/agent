@@ -92,9 +92,14 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     A subagent that a review starts for itself is a part of that review and no review of its own (`store.Subagent.lane`).
     The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._of_run`), also when it read the pull request and its subagent still runs.
     A review job says that a review of the same run and head that still works is its answer, and that the job replaces only one that failed, stalled or began more than three and a half hours before the job (`texts.OWN_REVIEW`, `texts.REVIEW_HANGS`).
-    Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its creation.
+    Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its first turn (`store.Subagent.unread_until`).
+    It cannot read one while it waits for a device, so it holds them then too and keeps its place in the queue, for at most four hours (`REVIEW_WAIT`) after its creation.
+    Between the device and its first turn it holds them for 15 minutes after its newest change of state, never past those four hours.
+    After that the hub orders its own review, whose text says that it replaces the one that waits.
     A review that works from a bundle and records no read of the pull request is not replaced for that: the job that comes after the 15 minutes is answered by it.
     One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own, whose text says that it replaces the review that hangs.
+    These four hours count from the start of that review and not from the start of the head's step (`machine._held_from`): from its creation, or from its first turn when it waited for a device.
+    A Review 1 that runs on after its result also keeps no delivered Review 2 job waiting: when the subagent of Review 2 ended without a result, the job comes again after 15 minutes (`machine._run_ended`).
 
 ## Amendment of 2026-12-31: three waits instead of three useless jobs
 

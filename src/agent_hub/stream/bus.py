@@ -13,6 +13,8 @@ Every hub process runs one `Bus` with one dedicated autocommit connection that l
   `NOTIFY_LIMIT` bytes (PostgreSQL allows 8000) travels as `{"i", "a", "f", "w", "r": true}` instead (without the
   data): the other processes send `resync {buffer_overflow}` to the browsers of that audience that would have
   received the frame (same filter: workgroup, monitoring flag) or `reconcile` to the device, and the receivers pull.
+  A rare frame that must not be lost is sent by the transaction of its change (`tell`), with an empty `i`: every
+  process delivers it, the sending one included.
 - `hub_job_wake` (`JOB_CHANNEL`): the name of a wakeable job, whose next pass begins in every process
   (`agent_hub.jobs.wake`). A command, a process of its own without a bus, sends it inside its transaction (`wake_job`).
   A channel of its own, so a hub process of a release before it does not listen to it and receives nothing.
@@ -73,6 +75,8 @@ DELIVERY = "stored"
 """The one message of `DELIVERY_CHANNEL`: a webhook delivery is committed. It names none: the relay has its position."""
 RELAY_JOB = "webhooks.relay"
 """The job a message of `DELIVERY_CHANNEL` wakes in every hub process (`agent_hub.webhooks.jobs`)."""
+NO_INSTANCE = ""
+"""The sender of a frame a transaction sends (`tell`): no process delivered it itself, so none skips it."""
 NOTIFY_LIMIT = 7900
 POLL_SECONDS = 0.25
 RECONNECT_MIN_SECONDS = 0.2
@@ -157,6 +161,16 @@ def wake_job(connection: psycopg.Connection[Any], job: str) -> None:
     for a command, a process of its own without a bus, that changes what the job works on (ADR-4753). The notification
     is part of the transaction, so it is never sent without the change nor the change made without it."""
     connection.execute("SELECT pg_notify(%s, %s)", (JOB_CHANNEL, job))
+
+
+def tell(connection: psycopg.Connection[Any], item: Published) -> None:
+    """Send a frame to the receivers of every hub process, this one included, when the running transaction is committed,
+    never on a rollback: for a rare change whose frame must not be lost when the process stops right after the commit.
+    The notification is part of the transaction, as in `wake_job`; a process that does not listen at that moment resyncs
+    its receivers once it listens again (`on_gap`). The commit holds the server's one lock of notifying commits, also
+    while it goes to the disk, so nothing a request writes often may use this (ADR-1191)."""
+    check(item)
+    connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, encode(NO_INSTANCE, item)))
 
 
 Connect = Callable[..., psycopg.Connection[Any]]

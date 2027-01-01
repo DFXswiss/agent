@@ -886,7 +886,7 @@ def test_a_dispute_told_only_as_stale_is_to_be_told_after_the_migration(hub_db: 
             )
             if kind.endswith("disputed"):
                 kept_for(owner.execute, wg, 1, 2, disputed=3)
-        assert told(owner)["stale_then_disputed"] == ("disputed", 1)  # the defect: nobody is to be told
+        assert told(owner)["stale_then_disputed"] == ("disputed", 1)  # on the schema before: still the stale notice
     assert migrated(through=True) == 0
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         later = wgs["later"]

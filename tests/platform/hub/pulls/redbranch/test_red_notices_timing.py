@@ -117,13 +117,21 @@ def test_the_statements_of_a_notice_are_measured_at_production_volume(
 
         about = {"red": red, "every": False}
         claim = {"now": now, "before": now - notices.AGAIN, "last": notices.ATTEMPTS + 1}
+        claim |= {"since": now, "left": now - notices.OWN, "going": []}
+        mine = (red, notices.RED, 1, now)
+        connection.execute(
+            "UPDATE hub.core_branch_notice SET attempts = 1, tried_at = %s WHERE red_id = %s", (now, red)
+        )
+        held = _slowest(connection, lambda: connection.execute(notices._MINE, mine).fetchall(), "_MINE")
+        connection.execute("UPDATE hub.core_branch_notice SET attempts = 0, tried_at = NULL WHERE red_id = %s", (red,))
         people = {"org": org, "repo": repo, "red": red}
         found = {
             "_ABOUT": _slowest(connection, asked(notices._ABOUT, about), "_ABOUT"),
             "every": _slowest(connection, asked(notices._ABOUT, about | {"every": True}), "_ABOUT with every cause"),
             "_RESPONSIBLE": _slowest(connection, asked(notices._RESPONSIBLE, people), "_RESPONSIBLE"),
             "_CLAIM": _slowest(connection, asked(notices._CLAIM, claim), "_CLAIM"),
+            "_MINE": held,
             "rows": _slowest(connection, lambda: rules.branch_rows(connection, BRANCH_RED, ref), "branch_rows"),
         }
     told = ADMINS + 1
-    assert found == {"_ABOUT": 1, "every": 1, "_RESPONSIBLE": told, "_CLAIM": 1, "rows": told}
+    assert found == {"_ABOUT": 1, "every": 1, "_RESPONSIBLE": told, "_CLAIM": 1, "_MINE": 1, "rows": told}

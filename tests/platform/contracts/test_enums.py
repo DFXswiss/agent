@@ -360,6 +360,7 @@ RULE_SWITCH_AUDIT = "rule.switch"
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 SUPERVISION_AUDIT = "task.supervision"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
+STANDSTILL_AUDIT = "task.standstill"  # contracts/changes/ADR-4783.md: a task with open work stands still
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
 MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
 MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
@@ -969,9 +970,10 @@ def test_attention_categories(contracts: Contracts) -> None:
     assert [row["category"] for row in rows] == list(SPEC_ATTENTION)
     assert common_enum(contracts, "attention_category") == list(SPEC_ATTENTION)
     row_schema = contracts.schemas["api/objects.json"]["$defs"]["attention_row"]
-    # every field is required except `wait_until` (ADR-081 section 5: only quota records carry it, KOR-50) and
-    # `work_state` (DFX-WORK-STATES: additive, absent from an older hub)
-    optional = {"wait_until", "work_state"}
+    # every field is required except `wait_until` (ADR-4783: only a record that stores a time carries it), `work_state`
+    # (DFX-WORK-STATES), `hub_next` and `stands_since` (ADR-4783), all additive and absent from an older hub, and
+    # `pulls_unfinished` (ADR-1517 section 10: only the record of a failed task whose wakes are used up carries it)
+    optional = {"wait_until", "work_state", "hub_next", "stands_since", "pulls_unfinished"}
     assert row_schema["required"] == [name for name in row_schema["properties"] if name not in optional]
     for row in rows:
         for reason in row["reasons"]:

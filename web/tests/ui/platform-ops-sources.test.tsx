@@ -128,6 +128,47 @@ describe('the operations sources', () => {
     expect(w.client.of(READ)).toHaveLength(1);
   });
 
+  it('shows the failed tests below their result and the passed ones on demand, grey once out of date', async () => {
+    const w = await world();
+    const single = (name: string, duration_ms: number) => ({ name, group: 'pages', duration_ms });
+    const live = (name: string, value: object) =>
+      source(name, [item('live_tests', 'failed', 'red', { passed: 2, failed: 1, ...value })]);
+    w.client.on(READ, () =>
+      answer(
+        live('live-a', {
+          failed_tests: [single('opens the start page', 1234)],
+          passed_tests: [single('same name', 40), single('same name', 5000)],
+        }),
+        live('live-b', {}),
+      ),
+    );
+    mount(w, at, PATH);
+    await settle();
+    const tests = () => screen.queryAllByTestId('platform-ops-sources.test');
+    const colours = () => tests().map((row) => row.dataset.colour);
+    expect(rows()).toHaveLength(2);
+    expect(tests()).toHaveLength(1);
+    expect(tests()[0]).toHaveTextContent('live-a · pages · opens the start page');
+    expect(tests()[0]).toHaveTextContent('Failed');
+    expect(tests()[0]).toHaveTextContent('took 1.23 s');
+    expect(within(tests()[0]!).queryByTestId('platform-ops-sources.item.measured')).toBeNull();
+    // only the source whose report named passed tests offers them
+    const button = () => screen.getByTestId('platform-ops-sources.item.tests');
+    expect(button()).toHaveTextContent(/^Passed tests$/);
+    expect(button()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button());
+    expect(button()).toHaveAttribute('aria-expanded', 'true');
+    expect(colours()).toEqual(['red', 'green', 'green']);
+    expect(tests()[1]).toHaveTextContent('took 0.04 s');
+    expect(tests()[2]).toHaveTextContent('took 5 s');
+    await pass(3 * MINUTE);
+    expect(colours()).toEqual(['grey', 'grey', 'grey']);
+    expect(tests()[0]).toHaveTextContent('Out of date');
+    fireEvent.click(button());
+    expect(tests()).toHaveLength(1);
+    expect(w.client.of(READ)).toHaveLength(1);
+  });
+
   it('says in a sentence that a command registers and retires a source, and links the guide', async () => {
     const w = await world();
     w.client.on(READ, () => answer());

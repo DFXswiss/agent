@@ -136,8 +136,8 @@ RETRIES = (0.1, 0.2, 0.4, 0.8)
 """The seconds after which that job looks again for a row another transaction held, one entry per try, the last one for
 every later try: the row follows within a second after that transaction ended."""
 WAKE_SECONDS = 2.0
-"""How long after a timed pass its next one may begin and still be the work of a wake that belongs to what the timed one
-corrected: a writer wakes the job right after its commit, and the pass begins at once (`_lost`)."""
+"""How long after a timed pass its next one may begin and still be the work of a wake that may belong to what the timed
+one corrected: a writer wakes the job right after its commit, and the pass begins at once (`_lost`)."""
 AGAIN_ROWS = 10
 """The most rows one transaction of `judge_again` judges, each with `ROW` and one write."""
 LIMIT = 20
@@ -861,16 +861,22 @@ LOST = (
 )
 """The log line of a hold only the timed pass let follow (KONZEPT E-105, CONTRIBUTING.md, the hard rule of events,
 point 6)."""
+IN_DOUBT = (
+    "records.outside_follow row=%s corrected by the timed pass: a wake came right after it, of this change or of"
+    " another one (a defect of the event path, if of another one)"
+)
+"""The log line of such a hold when a wake followed within `WAKE_SECONDS`: a wake does not say what changed, so it may
+be the one of this hold, whose change had just committed, or hide that there was none."""
 
 
 def _lost(told: bool) -> None:
-    """Log each row the timed pass before corrected without a wake (`WATCH.late`). `told`: a wake came since that pass
-    began. It explains the rows only when it came at once, as of a change that had committed right before its wake
-    (`WAKE_SECONDS`); a later one is of another change, and the event of these rows was lost."""
+    """Log each row the timed pass before corrected (`WATCH.late`). `told`: a wake came since that pass began. One that
+    came at once (`WAKE_SECONDS`) may be of the change that corrected the row, or of another one (`IN_DOUBT`); a later
+    one is of another change, and the event of these rows was lost (`LOST`). So no wake hides a lost event."""
     late, WATCH.late = WATCH.late, []
-    explained = told and monotonic() - WATCH.ended <= WAKE_SECONDS
-    for row in () if explained else late:
-        LOG.warning(LOST, row)
+    line = IN_DOUBT if told and monotonic() - WATCH.ended <= WAKE_SECONDS else LOST
+    for row in late:
+        LOG.warning(line, row)
 
 
 def follow(context: Any) -> int:
