@@ -41,9 +41,9 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
   What the new task doubles or loses itself counts as everywhere, and rows of two tasks by turns are no hand-over.
   Only a question that names both tasks shows a hand-over; without the new task a job left behind stays `lost`, unless the other task wrote a further step within the 2 hours.
 - A task has the mode when the mode is on now or the audit holds a row of the coordinator for it in the period.
-- A row of the coordinator that names neither a pull request nor a head means the task's own pull request at that time.
-  That is the one of the task's last row with a head and without a number, until one with a higher number comes; a delivery always belongs to that row.
-  Before such a row it is the one with the highest number, as the driver takes it.
+- A row of the coordinator that names neither a pull request nor a head means the one with the highest number at that time, as the driver takes it.
+  A delivery without them belongs to the last job the task ordered without a number, because that job names its head.
+  Any other such row of a task that handed the pull request with its highest number over still counts for that one, because nothing in the row tells them apart.
 - Two repositories may each have a pull request of the same number in one task: a row of the coordinator then belongs to the one that had the head the row names.
   A head none of the pull requests in the period had is of the one that is older than the period, if there is one.
   A row that still may mean several, such as one without a head or with a head that several of them had, also one older than the period, belongs to none: `waits`, `doubled`, `repeated`, `lost` and `jobs_at_once` are `not_stored`, `left_out` says how many pull requests that concerns, and `items` names none of these findings for them.

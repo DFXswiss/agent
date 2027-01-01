@@ -695,13 +695,15 @@ def test_a_row_without_number_and_head_means_the_highest_number_as_the_driver_do
     [
         # the task handed number 50 over and goes on with 41, whose rows name no number from then on
         (1, Step(at(12), "review_1", delivery=True), []),
-        (1, Step(at(12), "checks"), []),
-        # a newer pull request is the task's own one, but a delivery is still of the job ordered before it
+        # 50 came after the job was ordered
         (11, Step(at(12), "review_1", delivery=True), []),
+        # a row that is no delivery is of the highest number: 50 was closed, or the task took it over just now
+        (1, Step(at(12), machine.CLOSED), [41]),
+        (1, Step(at(12), "checks"), [41]),
         (11, Step(at(12), "checks"), [41]),
     ],
 )
-def test_a_row_without_number_and_head_goes_on_with_the_pull_request_of_the_row_before(
+def test_a_delivery_without_a_number_belongs_to_the_job_before_and_no_other_row_does(
     created: int, follows: Step, lost: list[int]
 ) -> None:
     known: dict[str, Any] = {"merged": None, "closed": None, "changes": (), "reviews": (), "checks": ()}
