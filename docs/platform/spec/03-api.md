@@ -2802,6 +2802,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   start, §4.6.2 point 8, without counting as a start failure).
   Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a
   prompt of a person ends the wait.
+  The job `scheduler.reschedule` places it when that time comes, not only with its next pass of every 15 s.
   After three attempts in a row since the last session a person caused or the last
   session that finished a turn and went on with the next (`working`, an `idle` that is no cut, a later `working`):
   audit `session.recovery_exhausted`,
@@ -5356,6 +5357,7 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
   - `kind` is `hub_env`, which needs `origin` (`https`, a lower-case host name with a dot, an optional port, nothing else), or `live_tests`, which has none (`400 request_invalid` otherwise).
   - `log_store` (only `hub_env`, default true) says whether the environment has a log store; without one the source has no item `log_access`.
   - `interval_seconds` (only `live_tests`, 60 to 86400, default a day) says how often the tests run; a run counts for three intervals, at most 26 hours.
+  - An optional field is left out or has a value; a null is `400 request_invalid`.
   - `name` has lower-case letters, digits and hyphens, at most 63; a name a live source has is `409 conflict`, a 21st live source `413 quota_exceeded`.
   - `token` is the report token, answered only here.
 - `GET /v1/platform/ops-sources` (browser, `platform:admin`, read resource `platform.ops_sources`): `{sources:[{id, kind, name, origin, log_store, interval_seconds, created_at, retired_at, items}], truncated}`, live sources first, at most 100.
@@ -5369,7 +5371,7 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
   - `{kind:"host", at, cpu_ratio, mem_used_bytes, mem_total_bytes, disk_used_bytes, disk_total_bytes}` from a `hub_env`; `cpu_ratio` is the busy share of all cores from 0 to 1.
   - `{kind:"log_access", at, ok}` from a `hub_env` with a log store.
   - `{kind:"live_tests", environment, started_at, ended_at, exit_code, passed, failed, tests?}` from a `live_tests` source.
-    `tests` names at most 200 single tests `{name, group, result, duration_ms}`, `name` at most 120 and `group` at most 60 characters without a control character, `result` `passed` or `failed`; more of a result than the run counted are refused.
+    `tests` names at most 200 single tests `{name, group, result, duration_ms}`, `name` at most 120 and `group` at most 60 characters without a control character (U+0000 to U+001F, U+007F to U+009F), `result` `passed` or `failed`; more of a result than the run counted are refused.
   - A missing, unknown or retired token and a kind the source may not send are all `401 unauthorized` without a detail.
   - A body that is none of the three, more used than there is, a run that ended before it started and a time more than 5 minutes ahead are `400 request_invalid` without a detail, a larger body `413 size_exceeded`.
   - The route has the rate class of anonymous requests (§12), and its success is the generic audit row `request.write`.
@@ -6114,7 +6116,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Default `24h`; another `range` or `sort` and an `after` that is no `next_after` are `400 request_invalid`.
 - Method and path: `GET /v1/platform/alerts` **(new, ADR-4754)**
   - Auth, right: browser, `platform:admin`
-  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the jobs `alerts.evaluate` and `alerts.connections` stored it last, at most 1428 rows (read resource `platform.alerts`).
+  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the jobs `alerts.evaluate` and `alerts.connections` stored it last, at most 1449 rows (read resource `platform.alerts`).
     A rule has one row, or one per series that is not in order; the rows stand in the stored order: firing critical, firing warning, pending, no data, in order.
     `state` is `firing`, `pending`, `no_data` or `ok`; `no_data` names its `reason`, and the reason `more_series` says that a rule has more series that are not in order than the list shows.
     From `stale_at` on a reader shows the state as unknown, also an `ok`.
@@ -6350,7 +6352,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `counted_at` is when the hub last checked the figures against its rows after it worked out every pull request of the organization, null before the first time; every value of the answer is stored by the job `coordinator.next_steps` (`hub.core_pull_counted`, `hub.core_pull_figure`).
   - Query `wg` and `person` (optional, IDs): every count and figure holds only the open pull requests whose responsible task lies in that workgroup, and with `person` whose responsible person is that person; a malformed ID is `400 request_invalid` at its name.
     `person` needs `form`, here, in `open-list`, `open-all` and `open-history`: without it a client from before, which means that person's pull requests of every workgroup, gets `409 client_outdated`.
-  - With `form=3` (ADR-1516 section 16, contracts/changes/PULLS-PERSON-BARS.md), here, in `open-list` and in `open-all`, `person` without `wg` is that person in every workgroup the caller reads.
+  - With `form=3` (ADR-1516 section 16, contracts/changes/PULLS-PERSON-BARS.md), here, in `open-list`, in `open-all` and in `open-history`, `person` without `wg` is that person in every workgroup the caller reads.
     It may also be `none` (without a responsible task) or `hidden` (the responsible task lies in a workgroup the caller does not read), neither with `wg` (`400 request_invalid` at `/person`).
     With `form=2` a person without `wg` is that person in the default workgroup.
   - `people` (`[{person, open}]` or null) are the open pull requests per responsible person, the largest first, `person` an ID, `none` or `hidden`; they add up to `total`.
@@ -6448,6 +6450,15 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Also in the answer since ADR-4518: `coverage`, `[{slot, repos}]`, how many repositories the points count.
     The first entry holds for the start of the window, each later one for the slot from which another number of repositories counts; it is empty while the hub settled no window with it.
     So a step of the line at such a slot comes from the repositories; a repository counts from its first complete read on, and no earlier slot is counted again.
+  - With `form=3` (ADR-1516 section 17, contracts/changes/PULLS-COURSE.md) the answer is another one: `{slot_seconds, days, counts, state, counted_at, failed_since, held_since, points}`, each point `{at, open}`.
+    - Query: `days` and `age` as above; `person` means what it means in `open-counts` with `form=3`, also `none` and `hidden`; `wg` is `400 request_invalid`.
+    - Every point counts the repositories `open-counts` counts now, for that person and age, at the start of its slot of 1800 seconds; a pull request counts for the person responsible for it today.
+      The last point is the `total` of `open-counts` for the same filter, from the same snapshot of the database.
+    - `state` is `ready`; `building` while the hub counts the past for the present repositories and the workgroups the caller reads; `none` while `total` is null.
+      `points` is empty in the last two, and holds up to 1,441 entries in the first.
+    - `failed_since` is the time since which the hub's read of a past the course waits for fails, null while none does and unless `state` is `building`; the hub tries again every five minutes.
+      `held_since` is the time since which the hub's budget of requests to GitHub holds such a read, null while it holds none and unless `state` is `building`; the read goes on by itself.
+    - The job `pulls.course` stores the lines (`hub.pull_course_line`), from the times the job `pulls.lives` reads from GitHub; the request reads one line and adds up nothing.
 - Method and path: `GET /v1/orgs/{org}/pulls/states` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
   - Auth, right: browser, `org:member`; for a program that follows pull requests, such as `agent-platform pr list`, and for the state of a linked pull request in the web client.
   - Query: `after` (optional), the `next` of the page before, which is the `id` of its last pull request.

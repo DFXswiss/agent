@@ -41,6 +41,8 @@ pytestmark = needs_git
 SIGNER = HubSigner.from_seed_hex("hub-test", kit.SIGNING_KEY.hex())
 DEVICE = UUID("01a2cb43-0000-7000-8000-0000000000d1")
 FORK = "other-user/hello-fork"
+HIDDEN = "octo-org/hidden"
+"""A repository of the test world the session's account does not reach."""
 Ticket = dict[str, Any]
 
 
@@ -344,3 +346,29 @@ def test_without_a_valid_ticket_the_mirror_gives_nothing(store_dsn: str, start_g
 
     with mirrored(github, tmp_path) as bench:
         run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_denied_checkout_asks_the_mirror_for_nothing(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """A review of #4717: the check before execution decides on the session's own access at GitHub, also while the hub
+    offers a mirror. A checkout GitHub denies the session ends there: the mirror is not asked, nothing is imported."""
+    github = start_github(world=world())
+    main = sha(github, "main")
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        hub(r, bench, repo=HIDDEN)  # the hub would even sign a ticket for it
+        denied = await r.run(sid, "github.checkout", {"repo": HIDDEN})
+        assert (denied.state, denied.held_reason) == ("received", "github_access")
+        assert r.guest.imports == []
+        assert attempts(r) == {}
+        metrics = bench.service.metrics
+        for result in ("hit", "fetched", "miss"):
+            assert metrics.value("gitmirror_requests_total", repo=HIDDEN, result=result) == 0, result
+            assert requests(bench, result) == 0, result
+        for reason in ("ticket_missing", "ticket_expired", "ticket_repo", "ticket_invalid"):
+            assert metrics.value("gitmirror_tickets_refused_total", reason=reason) == 0, reason
+        hub(r, bench)
+        assert await checkout(r, sid, github, main) == ("mirror", None)  # the mirror was on offer all the time
+
+    with mirrored(github, tmp_path) as bench:
+        run10(store_dsn, github, tmp_path, body, allowed=(REPO, HIDDEN))
