@@ -60,9 +60,9 @@ the same instant may differ from their commit order. Each row carries its own re
 attributed to another. The route then declares its audit deferred (`agent_hub.audit.recorder.deferred`), so the write
 log adds no row of its own.
 
-So do the two routes that release one pull request or one task to merge after Review 1 (`MERGE_RELEASE_ROUTES`,
-migration `20261230231200_merge_release`, ADR-1153, amendment of 2026-12-30) with `pr.merge_release` and
-`task.merge_release`; the lock that orders them is the row of the one pull request or task.
+So do the two routes that release one pull request or one task to merge after Review 1 (`MERGE_RELEASE_ROUTES`, the
+check widened in migration `20261231233800_merge_after_stored`, ADR-1153, amendment of 2026-12-30) with
+`pr.merge_release` and `task.merge_release`; the lock that orders them is the row of the one pull request or task.
 
 The write log's first row of a key (`request.write` of an unchanged save, `request.refused` of a refused one) of the
 same routes takes the way of a read's first row (`deferrable_write`): exactly the method and route template of one of
@@ -215,7 +215,7 @@ MERGE_RELEASE_ROUTES = (
     ("PUT", "/v1/tasks/{task}/merge-release"),
 )
 """The routes of `pr.merge_release` and `task.merge_release` (ADR-1153, amendment of 2026-12-30, migration
-`20261230231200_merge_release`), which take the same way as `ROUTE`."""
+`20261231233800_merge_after_stored`), which take the same way as `ROUTE`."""
 TARGETED = ("device.launcher_order", "pr.release_approval")
 """The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03; of the
 release approvals only the rows of `agent_hub.release.update`, ADR-1821 section 14)."""

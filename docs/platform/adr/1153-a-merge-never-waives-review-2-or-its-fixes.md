@@ -348,6 +348,7 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   A reader who may not read the workgroup of the released task sees the release without the task's ID.
 - **Kept.**
   Each change is the audit row `pr.merge_release` or `task.merge_release` with the person and the values before and after, the replaced row stays in `hub.row_history` (E-66), and the same value again changes nothing.
+  No change waits for the audit lock: while another transaction holds it, the row waits in `hub.audit_read_wait`, whose check admits it since migration `20261231233800_merge_after_stored`.
 - **No feature switch.**
   Without a release nothing changes.
 - Contract: `contracts/changes/MERGE-RELEASES.md`.
