@@ -521,13 +521,14 @@ APPOINTING = ("invite", "admit", "role")
 
 
 class Appointment:
-    """The scene's admin makes an admin with an entry of `kind`; `body` is the request, sent byte for byte again."""
+    """The scene's admin makes an admin with an entry of `kind`; `body` is the request, sent byte for byte again. `by`:
+    the admin's agent with an identity of its own, which signs the entry itself (kinds `invite` and `role`)."""
 
-    def __init__(self, checkpoints: Checkpoints, kind: str, role: str = "admin") -> None:
+    def __init__(self, checkpoints: Checkpoints, kind: str, role: str = "admin", *, by: Actor | None = None) -> None:
         scene = checkpoints.scene
-        admin, draft = scene.admin, scene.draft
+        admin, draft = by or scene.admin, scene.draft
         self.draft, self.kind = draft, kind
-        self.owner = Person(checkpoints.outbox.hub, admin.id, admin.browser)
+        self.owner = Person(checkpoints.outbox.hub, scene.admin.id, scene.admin.browser)
         self.path = f"/v1/orgs/{draft.id}/{'invites' if kind == 'invite' else 'log'}"
         self.account: str | None = None
         if kind == "invite":

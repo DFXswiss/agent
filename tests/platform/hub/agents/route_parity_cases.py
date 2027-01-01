@@ -24,7 +24,6 @@ from tests.platform.hub.automation import support as automation
 from tests.platform.hub.cistart import support as checks
 from tests.platform.hub.community.conftest import Member
 from tests.platform.hub.directmessages.conftest import Scene as Messages
-from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.invites.support import create_invitation, revoke_invitation
 from tests.platform.hub.merging import support as merging
 from tests.platform.hub.merging import test_merge_constraints as merge_constraints_suite
@@ -257,9 +256,8 @@ def orchestration(stage: Stage) -> None:
 @case("writer", session_refused=True)
 def laptop_release(stage: Stage) -> None:
     """The person's laptop released to a workgroup of the person's private organization and taken back."""
-    private = stored_org(stage.world, stage.person, private=True)
     for enabled in (True, False):
-        stage.actor.browser.put(f"/v1/workgroups/{private.default_wg}/host", json={"enabled": enabled})
+        stage.actor.browser.put(f"/v1/workgroups/{stage.private.default_wg}/host", json={"enabled": enabled})
 
 
 @case("writer")

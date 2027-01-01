@@ -69,11 +69,19 @@ LAPTOP = frozenset({"PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/hos
 """The routes the person's program on the laptop calls: no browser serves them, so the person acts there through the
 agent the person connected, and the hosted orchestrator is compared with that one."""
 
+CLAIM = "POST /v1/me/orchestration/claim"
+NAMED_CLAIM = f"{CLAIM} by an orchestrator"
+"""The claim on the passes belongs to one of the person's orchestrators, so a browser holds none. A connected agent is
+one of them only when its session gives its name (`agent_hub.orchestration.holder`), the hosted orchestrator always. So
+the connected agent sends the request twice: without a name it is compared with the person, and with one (`NAMED_CLAIM`)
+it is what the hosted orchestrator is compared with."""
+
 Refusal = tuple[int, str]
 """The status and the error code of a refusal."""
 FORBIDDEN: Refusal = (403, "forbidden")
 UNCONFIRMED: Refusal = (403, "confirmation_required")
 CONFLICT: Refusal = (409, "conflict")
+NOT_FOUND: Refusal = (404, "not_found")
 
 
 @dataclass(frozen=True)
@@ -193,7 +201,14 @@ KEPT: tuple[Kept, ...] = (
     ),
     Kept("B3", "deploy_target", ("POST /v1/workgroups/{wg}/deploy-targets",), CONFIRM, UNCONFIRMED),
     Kept("B4", "deploy_sign", ("POST /v1/deploy-targets/{id}/signatures",), CONFIRM, UNCONFIRMED),
-    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", FORBIDDEN, whole=()),
+    Kept(
+        "B5",
+        "release_approve",
+        ("POST /v1/tasks",),
+        "the canary needs the approval of B1, whose first one stores the release request",
+        NOT_FOUND,
+        whole=(),
+    ),
     # C: acts on GitHub with the person's own account
     Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM, UNCONFIRMED),
     # D: screens, bridges, secrets and what acts between two agents
