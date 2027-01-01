@@ -702,8 +702,8 @@ def _over(head: Head, now: datetime) -> bool:
     (`plan._light`), or did not within `SPARE` of when it could. A person's hold keeps it from planning, so nothing is
     over then. The planner records a recovery only on fresh facts of the head: while they are out of date for longer
     than the wait, the entry is an `error` although the recovery may still come, and that start sets it back to
-    `pending`. A start that was never sent is planned again, so it is over only once the planner gave up
-    (`Start.last`)."""
+    `pending`. So does the recovery where retries are a person's, which waits for a proof (`plan.NO_RUN`). A start that
+    was never sent is planned again, so it is over only once the planner gave up (`Start.last`)."""
     start = head.start
     if start is None or head.held:
         return False
