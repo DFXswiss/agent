@@ -3080,6 +3080,10 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
   (`runner.context_pr_involvement` keeps the state of each operation).
+  A pull request registered as `adopted` and decided to be the session's creation goes out again as `created` at once,
+  also when it was decided while the registration as `adopted` failed or waited for its answer.
+  A hub that does not change the role of a stored row yet refuses it with `id_conflict`; the runner then asks again with
+  the same backoff until the hub is updated.
   Target of
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): the links and
   the involvement rows need the workgroup key, which a runner device of the platform no longer holds from P7; who

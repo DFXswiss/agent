@@ -2952,14 +2952,20 @@ before its `POST` makes no pull request the session's own.
 Its link is then sealed as created; a pull
 request of the same account opened outside every such span stays an adoption.
 The account does not tell two sessions apart, so such a find is undecided while a `POST` of another session of this
-device for the same repository, head and base may have opened the pull request (`operations.creations`): one that is
+device for the same repository and head may have opened the pull request (`operations.creations`): one that is
 `sent` and whose span holds GitHub's `created_at`.
+The base of that `POST` does not count, because the base of an open pull request can be changed.
 The undecided result is `existing` to everybody, and this device's `result` column alone names those rows
 (`undecided_by`).
 `creations.settle` takes both away once each of them is known to have opened nothing or another pull request: the row is
 then an ordinary creation, its link is sealed as created and its involvement (ADR-650) is `created`.
 It runs when an operation or a `POST` of the repository ends, and the registrations then go out at once, not at their
 next poll; it runs as well before every round of registrations and before the controller's question (after a restart).
+Whichever of them decides starts both registrations (`creations.told`), so a reader that comes first delays none.
+A find decided while its registration as `adopted` is on its way is due again at once, whatever the hub answered to that
+one: no backoff of the adoption holds the creation back.
+A hub that does not change the role of a stored row yet answers `id_conflict`; the creation is then asked again with
+backoff until the hub is updated.
 Until then the involvement is registered as `adopted` at once (below), and the link waits at most `ADOPTED_WAIT_S`
 (below) and says adopted after that; what was registered so is registered again as the creation once it is decided.
 Where both sessions lost an answer nobody is the creator.

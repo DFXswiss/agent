@@ -633,6 +633,131 @@ def test_the_end_of_an_operation_tells_the_hub_who_opened_a_pull_request_without
     run(rig, body)
 
 
+@pytest.mark.parametrize("kind", ["involvement", "link"])
+@pytest.mark.parametrize("answer", ["lost", "refused"])
+def test_a_find_decided_while_its_registration_fails_is_due_at_once(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, kind: str, answer: str
+) -> None:
+    """The decision falls while the registration as adopted is on its way, and the hub does not take that one: what the
+    adoption would have waited, or that it was refused, does not hold back the creation, which goes out at once."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        step, wake = (
+            (involvement.round, ck.contexts.involved) if kind == "involvement" else (prlinks.round, ck.contexts.wake)
+        )
+        send = prlinks.send
+
+        async def meanwhile(_contexts: ContextEnv, _target: str, _sent: dict[str, object]) -> None:
+            monkeypatch.setattr(prlinks, "send", send)
+            async with env.pool.connection() as conn:
+                await creations.end(conn, post, "refused")
+                await creations.settle(conn)
+            raise transport_error() if answer == "lost" else HubRefusal(403, "forbidden")
+
+        monkeypatch.setattr(prlinks, "send", meanwhile)
+        assert await step(ck.contexts) == 1
+        assert wake.is_set()
+        assert await step(ck.contexts) == 1  # no backoff
+        if kind == "involvement":
+            assert ck.store.involved[mine]["role"] == "created"
+        else:
+            assert not sealed_as(ck, "owner/repo", None)
+        assert await step(ck.contexts) == 0
+
+    run(rig, body)
+
+
+def test_a_find_decided_while_its_round_reads_the_store_is_no_second_creation(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The decision falls after the round read the find as an adoption and before it asks whether its session has the
+    creation already: the creation it finds then is the find itself, which is registered as created."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        asked = store.own_creation
+
+        async def meanwhile(conn: Any, operation_id: str) -> bool:
+            monkeypatch.setattr(store, "own_creation", asked)
+            async with env.pool.connection() as other:
+                await creations.end(other, post, "refused")
+                await creations.settle(other)
+            return await asked(conn, operation_id)
+
+        monkeypatch.setattr(store, "own_creation", meanwhile)
+        assert await involvement.round(ck.contexts) == 1
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.store.involved[mine]["role"] == "created"
+        assert await involvement.round(ck.contexts) == 0
+
+    run(rig, body)
+
+
+def test_a_hub_that_does_not_change_a_role_yet_is_asked_again_for_the_creation(rig: Rig) -> None:
+    """A hub from before the change of role refuses the creation an adoption turned out to be with `id_conflict`: it is
+    due again after the backoff, and the updated hub has it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        assert await involvement.round(ck.contexts) == 1
+        async with env.pool.connection() as conn:
+            await creations.end(conn, post, "refused")
+        ck.store.refuse["involve"] = (409, "id_conflict")
+        assert await involvement.round(ck.contexts) == 1
+        assert await involvement.round(ck.contexts) == 0  # waits for its backoff
+        assert ck.store.involved[mine]["role"] == "adopted"
+        del ck.store.refuse["involve"]
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.store.involved[mine]["role"] == "created"
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("first", ["involvement", "link"])
+def test_whichever_round_decides_a_find_first_starts_the_other(rig: Rig, first: str) -> None:
+    """Both loops sleep for an hour between their polls. One of them settles the find before the end of the other
+    session's `POST` is told: the caller told of it then finds nothing to decide, and the hub still has the involvement
+    and the link of the creation at once."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True, age_s=60.0)
+        post = await undecided(env, mine)
+        env.context.pool = env.pool
+        stopping = asyncio.Event()
+        running = asyncio.create_task(tasks.loop(ck.contexts, stopping, poll=3600.0, outcome_poll=3600.0))
+
+        async def until(done: Any) -> None:
+            while not done():
+                await asyncio.sleep(0.01)
+
+        try:
+            await asyncio.wait_for(until(lambda: mine in ck.store.involved), 10)
+            await asyncio.wait_for(until(lambda: not ck.contexts.wake.is_set()), 10)
+            await asyncio.sleep(0.2)  # both loops wait for their next poll
+            assert ck.store.links == []  # the link of an adoption waits
+            async with env.pool.connection() as conn:
+                await creations.end(conn, post, "refused")
+            (ck.contexts.involved if first == "involvement" else ck.contexts.wake).set()
+            await asyncio.wait_for(until(lambda: ck.store.involved[mine]["role"] == "created"), 10)
+            await asyncio.wait_for(until(lambda: ck.store.links), 10)
+            assert not sealed_as(ck, "owner/repo", None)
+        finally:
+            stopping.set()
+            await asyncio.wait_for(running, 10)
+
+    run(rig, body)
+
+
 def test_an_older_hub_gets_the_registration_without_the_sealed_body(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)

@@ -363,7 +363,10 @@ def test_an_undecided_find_counts_once_the_other_session_is_excluded(world: Worl
                     " VALUES (%s, %s, %s, %s, 'example-org:feature', 'develop', %s)",
                     (posts[repo], uuid7(), OTHER_OWNER.session_id, repo.lower(), START),
                 )
+        told: list[str] = []
+        area.decided = lambda: told.append("told")
         assert await owner(REPO) is None
+        assert told == []
         async with area.db.connection() as conn:
             await creations.end(conn, posts[REPO], "refused")
             await creations.end(conn, posts["example-org/lost"], "sent")
@@ -372,6 +375,7 @@ def test_an_undecided_find_counts_once_the_other_session_is_excluded(world: Worl
         assert await owner(REPO) == OWNER  # settled once, and stays
         assert await owner("example-org/lost") is None
         assert await owner("example-org/theirs") is None
+        assert told == ["told"]  # once, by the question that decided it: the hub learns it at once
 
     _run(world, body)
 

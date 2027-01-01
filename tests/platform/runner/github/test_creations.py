@@ -356,7 +356,7 @@ def test_two_undecided_finds_of_one_session_become_one_creation(store_dsn: str, 
 
 def test_which_posts_of_another_session_may_have_opened_a_pull_request(store_dsn: str) -> None:
     """One whose answer is missing, or an operation from before the table, unless it ended before GitHub's time or named
-    another head or base. One that opened this pull request decides the find at once: an adoption."""
+    another head; its base does not count. One that opened this pull request decides the find at once: an adoption."""
 
     async def main() -> None:
         async with world(store_dsn) as w:
@@ -376,7 +376,10 @@ def test_which_posts_of_another_session_may_have_opened_a_pull_request(store_dsn
                 ({"outcome": "refused"}, "own"),
                 ({"head": "o:other"}, "own"),
                 ({"head": "fork:h"}, "own"),
-                ({"base": "other"}, "own"),
+                ({"base": "other"}, "undecided"),  # the base of an open pull request can be changed
+                ({"base": "other", "outcome": "opened", "pull_id": 70}, "adopted"),
+                ({"base": "other", "outcome": "opened", "pull_id": 71}, "own"),
+                ({"base": "other", "outcome": "refused"}, "own"),
                 ({"sent_at": start - hours, "ended_at": start - hours + minute}, "own"),
                 ({"sent_at": start + hours, "ended_at": start + hours + minute}, "own"),
             ]

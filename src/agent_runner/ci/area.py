@@ -773,6 +773,9 @@ class Area:
     releases: Callable[[Owner, tuple[str, int], str], Awaitable[str | None]] | None = None
     """Registers a release pull request at the hub (`release`), None once done, else why it waits; None while the device
     is not enrolled."""
+    decided: Callable[[], None] | None = None
+    """Starts the rounds that tell the hub who opened a pull request, when `pull` decided it
+    (`operations.creations.told`); None: they learn it at their next poll."""
     keep: runkeep.Folder | None = None
     """Where the area keeps its checks over a restart of the runner (`ci.keep`, `take_up`); None: a restart ends them
     (the areas of the central builds and the measuring runs)."""
@@ -920,7 +923,7 @@ class Area:
         if pull_id is not None and (type(pull_id) is not int or not 0 < pull_id <= PULL_ID_MAX):
             raise LinkRefused("request_invalid")
         async with self.db.connection() as conn:
-            await creations.settle(conn, repo)
+            decided = await creations.settle(conn, repo)
             cursor = conn.cursor(row_factory=dict_row)
             await cursor.execute(
                 "SELECT org_id::text, wg_id::text, task_id::text, session_id::text,"
@@ -934,6 +937,8 @@ class Area:
                 (pull_id, pull_id, repo, number, PULL_ROWS),
             )
             rows = await cursor.fetchall()
+        if decided and self.decided is not None:
+            self.decided()  # after the commit: the rounds that tell the hub find it
         row = next((row for row in rows if not row["other"]), None)
         if row is not None:
             return {"owner": Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]).body()}
