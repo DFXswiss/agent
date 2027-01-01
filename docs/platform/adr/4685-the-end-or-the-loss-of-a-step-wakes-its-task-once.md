@@ -109,6 +109,7 @@ What the three tasks show:
 - The runner derives the ID of its own ping from the instruction, which the hub cannot read either, so the hub's ping of the same end has another ID.
   The device recognizes both as one end (`agent_runner.pings.same_end`): it keeps one ping, wakes once and acknowledges both IDs, at once when the session saw the end before.
   An older runner keeps two pings, so there the same end can cost a second turn.
+  It also reports no delivery for an accepted wake alone, so a wake that worked can still show as `wake_undelivered` there when the guest did not hold the ping.
 
 ### 6. No mode and no setting
 

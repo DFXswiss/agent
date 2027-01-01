@@ -10,7 +10,8 @@ in every single run at a volume beyond production's, and neither reads a table t
 The rows of the response times alone judge the figures (ADR-3753). The volume: `MAINS` resting main sessions, one every
 `EVERY` seconds back from now, each with `CHILDREN` subagents whose ends it was told; every 50th reported its rest late.
 `LOST` further ones rested before their subagent ended, on another device, and reported it hours later: their subagents
-are what the search finds. `PINGS` pings are over, one in a hundred given up.
+are what the search finds. Every second of those subagents was stopped after its parent had stopped `STOPS` others, so
+the search reads all these stops before it finds it. `PINGS` pings are over, one in a hundred given up.
 
 The rows are written by the database's superuser with `session_replication_role = replica`, so no trigger runs for
 them (history, not writes of the hub), as `test_task_state_timing.py` seeds its rows."""
@@ -46,13 +47,22 @@ EVERY = 100
 CHILDREN = 5
 LOST = steps.BATCH
 """Main sessions whose late report makes the search find their subagent: a full batch."""
+STOPS = 500
+"""Stops a lost main session carried out before its own subagent was stopped by something else."""
 PINGS = 200_000
 WAKES = 1_000
 """Undelivered pings of one resting main session, every second given up: far more than one task ever waited for."""
 TASKS = 50
 """Tasks of one refresh of many records."""
 OUTAGE = timedelta(hours=12)
-SEEDED = ("hub.task", "hub.session", "hub.session_transition", "hub.session_ping")
+SEEDED = (
+    "hub.task",
+    "hub.session",
+    "hub.session_transition",
+    "hub.session_ping",
+    "hub.operation",
+    "hub.operation_transition",
+)
 SCANNED = ("Seq Scan on session_transition", "Seq Scan on session_ping")
 """What the plans never hold: a scan of a table that grows with the hub's history."""
 
@@ -92,16 +102,32 @@ _CHILDREN = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
     " created_at, active_at, agent_path)"
     " SELECT md5('child-' || n || '-' || k)::uuid, md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, %(other)s,"
-    f" md5('main-' || n)::uuid, 1, 'idle', {_RESTED} - interval '1 day',"
+    " md5('main-' || n)::uuid, 1, CASE WHEN n > %(mains)s AND n %% 2 = 0 THEN 'stopped' ELSE 'idle' END,"
+    f" {_RESTED} - interval '1 day',"
     f" {_RESTED} - make_interval(secs => CASE WHEN n <= %(mains)s THEN 200 - k ELSE 7200 END), k::text"
     " FROM generate_series(1, %(all)s) AS n CROSS JOIN generate_series(1, %(children)s) AS k"
     " WHERE n <= %(mains)s OR k = 1"
 )
 _CHILD_TURNS = (
     "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
-    " SELECT c.id, v.seq, v.state, c.active_at - make_interval(secs => v.before),"
-    " c.active_at - make_interval(secs => v.before), c.device_id FROM hub.session c CROSS JOIN"
-    " (VALUES (1, 'working', 250), (2, 'idle', 0)) AS v (seq, state, before) WHERE c.parent_session_id IS NOT NULL"
+    " SELECT c.id, v.seq, CASE WHEN v.seq = 1 THEN 'working' ELSE c.state END,"
+    " c.active_at - make_interval(secs => v.before), c.active_at - make_interval(secs => v.before), c.device_id"
+    " FROM hub.session c CROSS JOIN (VALUES (1, 250), (2, 0)) AS v (seq, before) WHERE c.parent_session_id IS NOT NULL"
+)
+_STOPS = (
+    "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
+    " decided_at)"
+    " SELECT md5('stop-' || n || '-' || k)::uuid, md5('task-' || n)::uuid, md5('main-' || n)::uuid, %(org)s, %(wg)s,"
+    f" %(device)s, %(owner)s, 'subagent.stop', 'succeeded', {_RESTED} - make_interval(secs => 10800 + k * 5),"
+    f" {_RESTED} - make_interval(secs => 10800 + k * 5)"
+    " FROM generate_series(%(mains)s + 1, %(all)s) AS n CROSS JOIN generate_series(1, %(stops)s) AS k"
+)
+"""The stops of a lost main session, all from its last turn and over hours before its subagent was stopped."""
+_STOP_TURNS = (
+    "INSERT INTO hub.operation_transition (operation_id, seq, state, at)"
+    " SELECT o.id, v.seq, v.state, o.created_at + make_interval(secs => v.after) FROM hub.operation o CROSS JOIN"
+    " (VALUES (1, 'received', 0), (2, 'accepted', 0), (3, 'executing', 1), (4, 'succeeded', 3))"
+    " AS v (seq, state, after) WHERE o.type = 'subagent.stop'"
 )
 _PINGS = (
     "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at, delivered_at,"
@@ -146,6 +172,7 @@ def _seed(database: HubDatabase) -> None:
         "all": MAINS + LOST,
         "every": EVERY,
         "children": CHILDREN,
+        "stops": STOPS,
         "pings": PINGS,
         "wakes": WAKES,
     }
@@ -157,7 +184,8 @@ def _seed(database: HubDatabase) -> None:
             (org, wg, owner, FIXED_NOW),
         )
         admin.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", (wg, org))
-        for insert in (_TASKS, _MAINS, _MAIN_TURNS, _LOST_TURNS, _CHILDREN, _CHILD_TURNS, _PINGS, _WAKES):
+        sessions = (_TASKS, _MAINS, _MAIN_TURNS, _LOST_TURNS, _CHILDREN, _CHILD_TURNS)
+        for insert in (*sessions, _STOPS, _STOP_TURNS, _PINGS, _WAKES):
             admin.execute(insert, values)
 
 
