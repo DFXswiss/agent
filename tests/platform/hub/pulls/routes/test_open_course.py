@@ -18,7 +18,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.http import limits
-from agent_hub.pulls import course, frames, history, lives, persons
+from agent_hub.pulls import course, frames, history, lives, persons, shown
 from agent_hub.pulls.jobs import JOBS
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.github_double import FakeRepo
@@ -132,7 +132,7 @@ def test_the_past_of_a_pull_request_counts_for_the_person_responsible_today(stor
     for task in story.tasks.values():
         story.seed.run("UPDATE hub.task SET assignee_id = %(admin)s WHERE id = %(id)s", {"admin": admin, "id": task})
     assert story.count() == 1  # with the figures, and not only once the count is `COUNT_SECONDS` old
-    story.later(course.COUNT_SECONDS)
+    story.later(shown.AGE_SECONDS + 1)
     story.count()  # the covered ones, whose rows are worked out again after `shown.AGE_SECONDS`
     everyone, theirs = (points(read(story, story.desk.scene.admin, who)) for who in (None, admin))
     nobody = points(read(story, story.desk.scene.admin, persons.NOBODY))
@@ -234,6 +234,20 @@ def test_a_course_that_stands_still_or_was_never_counted_is_no_line(story: Story
     assert read(story)["state"] == "ready"
 
 
+def test_after_a_longer_standstill_of_the_hub_every_past_is_read_again(story: Story, desk: Desk) -> None:
+    """Nobody noted that the repositories count for longer than `lives.AWAY`, so the hub may have missed an end."""
+    story.complete()
+    noted = "SELECT max(counted_at) FROM hub.pull_life_repo"
+    [(before,)] = desk.fleet.rows(noted)
+    story.later(lives.AWAY.total_seconds() + lives.NOTE_SECONDS)
+    story.seed.run("UPDATE hub.pull_life_repo SET counted_at = %(before)s", {"before": before})
+    story.count()
+    assert read(story)["state"] == "building"
+    assert story.read() == 2
+    story.count()
+    assert read(story)["state"] == "ready"
+
+
 def test_a_page_without_a_repository_and_a_refused_query(desk: Desk) -> None:
     answer = ask(desk, "open-history", days="7")
     assert answer == {
@@ -277,6 +291,7 @@ def test_an_event_begins_each_pass_and_not_only_the_interval(story: Story, monke
     woken: list[str] = []
     for module in (course, frames, lives):
         monkeypatch.setattr(module, "wake", woken.append)
+    story.add(CORE, (2,))
     count(story.desk)
     assert set(woken) == {frames.COURSE}
     woken.clear()

@@ -192,11 +192,21 @@ class Story:
     # --- the jobs
 
     def later(self, seconds: float) -> None:
-        """The hub's clock moves on, and its readers read every repository again."""
+        """The hub's clock moves on. Meanwhile its readers read every repository again, and the passes of the course
+        noted each one that counts (`lives.NOTE`)."""
         self.desk.hub.clock.advance(seconds)
-        now = self.desk.hub.clock()
+        now = self._now(self.desk.hub.clock())
         for table in ("core_repo", "covered_repo"):
-            self.seed.run(f"UPDATE hub.{table} SET read_at = %(now)s WHERE org_id = %(org)s", self._now(now))
+            self.seed.run(
+                f"UPDATE hub.{table} SET read_at = %(now)s, reconciled_at = CASE WHEN reconciled_at IS NOT NULL"
+                " THEN %(now)s END WHERE org_id = %(org)s",
+                now,
+            )
+        self.seed.run(
+            "UPDATE hub.pull_life_repo SET counted_at = %(now)s WHERE org_id = %(org)s AND repo_id NOT IN"
+            " (SELECT r.id FROM hub.covered_repo r WHERE r.org_id = %(org)s AND r.state <> 'covered')",
+            now,
+        )
 
     def _now(self, now: datetime) -> dict[str, Any]:
         return {"now": now, "org": self.seed.org}
