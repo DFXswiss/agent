@@ -79,12 +79,12 @@ def _operation(ops: Ops, session: str, kind: str, state: str, *, at: datetime, e
 
 def _in_a_turn(ops: Ops, *, conflict: bool = False) -> tuple[str, str, datetime]:
     """A task whose head has a Review 1 with defects while the turn of its session, begun at the returned time, runs:
-    the fix is not ordered before the end of that turn, and the job of a `conflict` waits for it."""
+    the fix is not ordered before the end of that turn, and the job of a `conflict` waits for it. The session pushed
+    the head when the turn began, so the turn works on this pull request (`store.Touches.on`)."""
     task, session = _on(ops)
     now = _now(ops)
-    # the link is of the hub's clock: one of the database's time, which is later, would be a sign of work
+    # both links are of the hub's clock: one of the database's time, which is later, would be a sign of work
     repo = _pull(ops, task, repo=_tied(ops, task, now), **({"mergeable": "conflict"} if conflict else {}))
-    # the session pushed the head then: its turn is one on this pull request (`store.Touches.on`), else no job is parked
     _wrote(ops, task, session, repo, number=NUMBER, at=now)
     _review(ops, repo, 1, "defects", comment=None, at=now, record=(task, session))
     _ended(ops, session, "working", now)

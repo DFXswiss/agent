@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -199,6 +200,36 @@ def test_an_unreadable_state_of_the_newest_pull_request_moves_as_it_is(ops: Ops)
     assert (newest["number"], newest["step"]) == (NEWER, "review_1")
     assert newest[store.OTHERS] == {OLDER_KEY: broken}
     assert _counts(ops, task) == {OLDER_KEY: (2, "KeyError")}
+
+
+def test_a_state_without_its_number_passes_nothing_to_another_pull_request_of_the_same_head(ops: Ops) -> None:
+    """Two pull requests of the task with one head: the state of the first has lost its number, so it cannot move to
+    the others when the second becomes the task's newest, and is given up there. Red before: the second one went on with
+    the scope, the carried Review 1 and the closing comment of the first."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    at = store.in_ms(now)
+    first = replace(
+        _state(ops, task),
+        scope=machine.Scope(machine.FULL, "b" * 40, 301, at, reason="wide"),
+        carry=(machine.Carry(1, machine.CARRIED, "b" * 40, 302, at, "tree", "c" * 40),),
+        writes=(machine.Write(UUID(int=3), machine.CLOSING_COMMENT, HEAD, at),),
+    )
+    broken = {key: item for key, item in first.json(at).items() if key != "number"}
+    _keep(ops, task, broken)
+    _another(ops, task, _second_repo(ops), NEWER, HEAD)
+    _sweep(ops, now + MINUTE)
+    beside = (failing.FAILED, store.OTHERS)
+    assert {key: item for key, item in _driver(ops, task).items() if key not in beside} == broken
+    assert _counts(ops, task) == {NEWER_KEY: (1, "KeyError")}
+    _sweep(ops, now + 2 * MINUTE + failing.UNREAD_WAIT)
+    newest = _state(ops, task)
+    assert (store.key_of(str(newest.repo), newest.number or 0), newest.head) == (NEWER_KEY, HEAD)
+    assert (newest.scope, newest.carry, newest.writes) == (None, (), ())
+    assert _counts(ops, task) == {}
 
 
 def test_a_hand_back_that_fails_stops_no_pull_request_of_the_machine(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

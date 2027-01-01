@@ -1687,7 +1687,14 @@ _REBUILT_OF_HEAD = (
     "heavy_rested",
     "base_used",
 )
-"""What `rebuilt` takes over for the head the unreadable state names."""
+"""What `rebuilt` takes over for the head the unreadable state names, of the same pull request alone."""
+
+
+def _names_another(value: Mapping[str, Any], facts: Facts) -> bool:
+    """The unreadable state `value` names another pull request than `facts`; one without a repository or a number that
+    reads may still be of this one."""
+    repo, number = value.get("repo"), value.get("number")
+    return (isinstance(repo, str) and repo != facts.repo) or (type(number) is int and number != facts.number)
 
 
 def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> State:
@@ -1696,14 +1703,25 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     knows which job the session got, so a review of the head may be running. The state is therefore the wait for that
     review, as after its delivered job: a result the hub holds moves it on at once, and only a run that has ended
     without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
-    fact tells. The job `closing` no session got is lost with the state, so the head counts as not closed and the job
-    comes again (as `_withdrawn`), but not where the hub writes the closing comment and its write does not read: a
-    second one could follow it. A head without a change is observed: no review is ordered for it (`_without_change`),
-    so none is waited for. So is a head other than the one `value` names while its changed files are not counted: no
-    job was given for it. Without facts it is the start."""
+    fact tells, and what belongs to the head (`_REBUILT_OF_HEAD`) only where the state names exactly this repository,
+    number and head: two pull requests may have one head, and a state without its number may be of the other one.
+
+    The job `closing` no session got is lost with the state, so the head counts as not closed and the job comes again
+    (as `_withdrawn`). Where the hub writes the closing comment, it comes again only when that write of this head was
+    taken over, which keeps the hub from a second one (`_recorded`); without it - unreadable, empty or missing - the
+    head stays closed. So does one whose state does not say which pull request it is of, unless the hub's closing record
+    alone counts (`Facts.records_decide`): then no comment can come twice.
+
+    A head without a change is observed: no review is ordered for it (`_without_change`), so none is waited for. So is
+    a head other than the one `value` names, or one it names for another pull request, while its changed files are not
+    counted: no job was given for it. A state that does not say which pull request it is of may be of this one, so a
+    review of its head may run. Without facts it is the start."""
     if facts is None:
         return State()
-    same = value.get("head") == facts.head
+    head = value.get("head") == facts.head
+    same = head and (value.get("repo"), value.get("number")) == (facts.repo, facts.number)
+    maybe = head and not _names_another(value, facts)  # `same`, or a state that does not say of which one it is
+    closes = same or (maybe and not facts.records_decide)
     empty = State(repo=facts.repo, number=facts.number, head=facts.head, since=now).json(now)
     kept: dict[str, Any] = {}
     for key in (*_REBUILT, *(_REBUILT_OF_HEAD if same else ())):
@@ -1720,17 +1738,22 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     if isinstance(order, Mapping) and order.get("delivered_at") is None:
         ungiven = order
     unnamed = bool(ungiven.get("light"))
-    lost = ungiven.get("kind") == CLOSING and (ungiven.get("hub") is not True or "writes" in kept)
+    taken = State.of({**empty, **kept})
+    written = taken.write_of(CLOSING_COMMENT)
+    # a job names `hub` only where the hub writes the comment (`Order.json`), whatever stands there now
+    lost = ungiven.get("kind") == CLOSING and (
+        "hub" not in ungiven or (written is not None and written.head == facts.head)
+    )
     state = replace(
-        State.of({**empty, **kept}),
+        taken,
         rounds=rounds,
         total=total if type(total) is int else rounds,
-        closed_head=same and value.get("closed_head") is True and not lost,
+        closed_head=closes and value.get("closed_head") is True and not lost,
         ready_open=same and value.get("ready_open") is True,
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,
     )
-    if facts.unchanged or not (same or facts.change_read):
+    if facts.unchanged or not (maybe or facts.change_read):
         return replace(state, step=OBSERVE, tries=0)
     first = _carried(facts, state, 1)
     if first is None or first.result != NO_DEFECT:
@@ -1739,7 +1762,7 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     # or was awaited then, though one runs again now. A review older than the result of the Review 1 the head counts, a
     # carried one too, is that run itself
     runs = _of_run(replace(facts, review1=first), 2, facts.reviewing_since) is not None
-    given = runs or (same and _second_given(value))
+    given = runs or (maybe and _second_given(value))
     second = given or not _light_open(facts, state, {1: first, 2: None})
     return replace(state, step=REVIEW_2 if second else REVIEW_1)
 
@@ -3255,7 +3278,11 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         if facts.records_decide:  # the hub's closing record alone counts: no comment (`Facts.records_decide`)
             closing = _order(state, now, make_id, CLOSING, recorded=True, **named)
             return replace(closing, closed_head=True)
-        hub = facts.hub_writes  # the hub posts the closing comment itself (module docstring, "The hub's own writes")
+        # the hub posts the closing comment itself (module docstring, "The hub's own writes"); one it recorded for this
+        # head before stays its own also while it cannot write, or the session would post a second one: a write it
+        # cannot make goes back to the session by itself (`_given_back`)
+        written = state.write_of(CLOSING_COMMENT)
+        hub = facts.hub_writes or (written is not None and written.outcome != STALE_WRITE)
         closing = _order(state, now, make_id, CLOSING, hub=hub, **named)
         if hub:
             closing = _recorded(closing, CLOSING_COMMENT, now, make_id, **named)
