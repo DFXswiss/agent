@@ -245,16 +245,17 @@ def end_blocks(connection: Connection, owner: UUID, kind: str, now: datetime, st
     sessions that ran on through them get their row (`_renewed`). Whether a block is there to end is looked up without a
     lock first: most logins end none, and such a one takes neither the lock of the audit chain nor a task row, however
     many live sessions its owner has (#4724)."""
-    if kind != SUBSCRIPTION and kind not in PROGRAM_SUBSCRIPTIONS:
+    family = SUBSCRIPTION if kind == SUBSCRIPTION else PROGRAM_SUBSCRIPTIONS.get(kind)
+    if family is None:
         return
     # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
     # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first program's
-    family = PROGRAM_SUBSCRIPTIONS.get(kind)
-    if not limits.renews(connection, owner, family, stored=stored):
+    further = None if family == SUBSCRIPTION else family
+    if not limits.renews(connection, owner, further, stored=stored):
         return
     # the lock of the audit chain and then every task row, in one order, before the first row `renewed` is written
     access.lock_tasks(connection, _sessions(connection, _OF_OWNER, owner))
-    _renewed(connection, owner, now, family, stored)
+    _renewed(connection, owner, now, further, stored)
 
 
 _STORED = (

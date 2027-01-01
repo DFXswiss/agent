@@ -3649,6 +3649,9 @@
    "sealed[:20]": "size",
    "sealed[:32]": "size"
   },
+  "src/agent_hub/db/lockwatch.py": {
+   "holder.name[:256]": "size"
+  },
   "src/agent_hub/http/readlog.py": {
    "hashlib.sha256(urlencode(pairs).encode('latin-1')).hexdigest()[:32]": "size"
   },
