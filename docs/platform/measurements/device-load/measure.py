@@ -136,7 +136,9 @@ def longest_statements(timing: Any) -> None:
 
     What the hub counts as one statement is not always one: every wait of a connection while a pipeline is on counts
     under the fixed shape `timing.PIPELINE_SHAPE` and may cover several statements (a report runs its statements in
-    pipelines). So the longest such wait is kept apart and never named a statement."""
+    pipelines). So the longest such wait is kept apart and never named a statement. A statement sent in a pipeline
+    counts only its send under its own shape; the server's time of it is in that wait. The longest single statement
+    is therefore the longest among those timed singly."""
     record = timing.TIMINGS.statement
 
     def recorded(name: str, shape: Any, seconds: float) -> None:
@@ -443,8 +445,10 @@ def report(title: str, phase: str, found: Json) -> None:
     print("\n(thread, connection, db and rest: the mean in ms. Longest thread and connection: the longest wait of one")
     print("request for a worker thread and for a connection. Longest db: the largest sum of the statements of one")
     print("request, no wait and not one statement. Longest statement: the longest single statement or transaction")
-    print("command. Longest pipeline wait: the longest wait of a connection while a pipeline was on, which may cover")
-    print("several statements. Each maximum is of whichever request had it.)")
+    print("command among those timed singly; of a statement sent in a pipeline only its send is timed under its own")
+    print("shape. Longest pipeline wait: the longest wait of a connection while a pipeline was on, which holds the")
+    print("server's time of the statements sent in it and may cover several. Each maximum is of whichever request")
+    print("had it.)")
     if shapes:
         print("\nThe longest single statement of each call:\n")
         for name, (longest_ms, shape) in shapes.items():

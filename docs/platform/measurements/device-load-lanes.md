@@ -86,6 +86,8 @@ All times are in ms.
 
 Since #4919 the script also tells the longest single statement of a request with its shape (`Longest statement`) and, apart from it, the longest wait of a pipeline (`Longest pipeline wait`); before, it had only the sum per request.
 The hub counts a wait of a connection while a pipeline is on as one statement (`agent_hub.http.timing.PIPELINE_SHAPE`), though it may cover several, and a report runs its statements in pipelines.
+Of a statement sent in a pipeline only the send is timed under its own shape; the server's time of it is in the wait of the pipeline.
+So `Longest statement` is the longest among the statements timed singly, and for a report the two values belong together.
 Six later runs of the script, each in another 8-core test VM, were much slower than the run above: at phase 1 the hub used 99 % to 124 % of a core against 45 %, and the median of all requests was 32.9 ms to 343.2 ms against 7.6 ms.
 The hub's code and the script are not the reason: the unchanged develop 1952a17 used 124 % of a core at phase 1 in such a VM (run tr-a35b4c056109).
 The script with and without the new values used about as much of a core in one such VM (run tr-b72fb56a3aa9: 124 % and 116 % with the first of them, 120 % without).
@@ -114,7 +116,7 @@ Run tr-cc4289e4b7d3 at dabfed4, all requests and the three calls with the longes
 
 - The hub used 99 % of a core at phase 1 with the lanes and 119 % with one lane, 122 % and 126 % at phase 2.
   The run with the lanes came first in the VM, so the difference at phase 1 may be the VM's as well as the variant's.
-- The longest single statement of a report was its `COMMIT` in every phase and variant: 64.3 ms and 25.7 ms at phase 1, 126.9 ms and 101.8 ms at phase 2.
+- Among the statements of a report that are timed singly the longest was its `COMMIT` in every phase and variant: 64.3 ms and 25.7 ms at phase 1, 126.9 ms and 101.8 ms at phase 2.
   The longest wait of a pipeline of a report was 101.0 ms and 145.5 ms at phase 1, 179.8 ms and 226.3 ms at phase 2.
   Besides the reports only the state call had waits of a pipeline (up to 60.3 ms).
 - The longest single statement of a work start was a `COMMIT` of up to 128.6 ms, or at phase 1 with one lane the read of its task (`SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task`, 30.8 ms).
@@ -130,7 +132,9 @@ Run tr-cc4289e4b7d3 at dabfed4, all requests and the three calls with the longes
 
 - At the rate of production, on a machine where the process has room, the lanes change nothing that this measurement can tell apart: the longest wait is 8.6 ms for a thread and 3.7 ms for a connection in either variant.
 - Where the process has no room, at twice that rate or on a slower machine, the lanes keep reports and work starts from waiting behind other device requests for a thread (longest 25.1 ms against 623.6 ms for a report at phase 2 of the last run), and pay for it with waits for a connection.
-  The medians of all requests went both ways between the runs, so no repeatable difference of the answers as a whole is shown.
+  In the last run the other calls also waited longer for a thread with the lanes at phase 2 (all requests up to 1221.3 ms against 623.6 ms, the GitHub budgets up to 1145.1 ms against 507.7 ms).
+  At phase 2 both runs kept in full have the higher median of all requests with the lanes (133.6 ms against 107.9 ms, 376.1 ms against 286.0 ms); at phase 1 of the last run it is the other way (32.9 ms against 136.0 ms), where the order of the two in the VM may be the reason.
+  Two runs in different VMs show no repeatable difference of the answers as a whole.
 - A first run of the same two commands on the same day (run tr-efacdbc33614) gave other figures for `one-lane` at phase 2: median 272.2 ms, p99 928.2 ms, slowest 1373.3 ms, longest wait for a thread 723.6 ms, 309 reports refused with 409 and 11 with 429 of 2332, while the hub with the lanes accepted all 2332.
   Only the end of that run's output was kept, so its other figures are not here.
 - The figures spread widely from run to run and from VM to VM, so they compare two variants only within one run, and these runs do not decide which variant answers faster under overload.

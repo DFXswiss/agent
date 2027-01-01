@@ -191,9 +191,9 @@ def test_the_table_tells_the_longest_single_statement(load: ModuleType, capsys: 
     assert "- `GET /v1/device/pull`: 2.0 ms, `SELECT 1`\n" in told
     load.report("hub", "1", {**found, "requests": [request[:6] for request in requests]})
     told = capsys.readouterr().out
-    rows = [line for line in told.splitlines() if line.startswith("| `")]
-    assert len(rows) == 3
-    assert all(line.endswith("| - | - |") for line in rows)
+    dashed = [line for line in told.splitlines() if line.startswith("| `")]
+    assert len(dashed) == 3
+    assert all(line.endswith("| - | - |") for line in dashed)
     assert "The longest single statement of each call" not in told
 
 
