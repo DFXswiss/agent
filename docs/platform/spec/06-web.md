@@ -1185,6 +1185,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   For the same tile it holds the link "Production deploys waiting for your approval ({n})" (`home.situation.deploys`) to `/o/:org/deploys`, with the hub's number, while one waits.
   The page shows one list only, the tasks, which reads on while scrolling (§12.3c C3): everything else that waits is a link to its own page.
   The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page while scrolling.
+  While the order by title is chosen, the page reads every further page by itself; until the last one is read, also after a failed one, the entries stand in the hub's order and the page says so (`attention.reading`, §12.3c C4).
   An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
   The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
@@ -1954,13 +1955,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The start page shows no person's row (ADR-3861).
   The sub-page shows one row per person (`GET /v1/orgs/{org}/people/agents`,
   paged by 50): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
-  for a decision, stuck, running, active subagents – the user's own row first ("You"), the others of the loaded pages
-  sorted by name.
+  for a decision, stuck, running, active subagents – the user's own row first ("You"), the others sorted by name.
   It lists every person in the
   sub-page shell (`FullListPage`, C4): the way back "Situations" to `/o/:org/situation`, a search over the names (sealed, so
   the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
-  the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4), which
-  reads the hub's next page while scrolling.
+  the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4).
+  Both orders are the browser's and hold for every person, so the page reads the hub's pages one after the other by itself; until the last one is read, also after a failed one, the rows stand in the hub's order and the page says so (`home.people.reading`, §12.3c C4).
   Opening a row lists the person's first ten open main agents (`GET /v1/orgs/{org}/main-agents?owner=&limit=10`), and
   with more "Show all {n}" (`agents.overview.show-all`, the hub's number of the row) leads to their list page
   `/o/:org/people/:person` (§12.3c C3; list `home.people.agents`, paged by 50 while scrolling, with a search over the titles and the order by title, `?sort=title`, which reads the whole list); each agent shows: name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
@@ -4362,6 +4362,9 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - **Volume** (ADR-086): the tab reads and shows the newest ten runs, and "Show all {n}" with the hub's number ("Show all, more than 1,000" beyond what it counts) leads to their list page (§12.3c C3), the windowed list `task.ci` (at most 50 rendered).
   The link stands also when none of the ten newest runs can be opened here: older ones may (`ci.unreadable`).
   That page reads ten runs at a time by the hub's cursor while scrolling, newest first or oldest first by the hub, with a search over the runs read so far.
+  With the oldest first the run that replaced a shown one may stand behind the pages read so far: the page reads the newest event of at most the next 80 runs behind the last page it has loaded, and of none behind an earlier page.
+  A run whose successor stands farther away shows its last state without a note of a newer run, until the page that holds the successor is read or the live channel names it.
+  When only this read fails, the runs of the page stay as they are, without such a note and without an error.
   The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
   volume gate measures the tab and its three list pages (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
@@ -8128,6 +8131,7 @@ A **list page** is a sub-page whose single purpose is one list.
     A failed read of the first page says so with "Try again".
     The lists of the costs are ordered by the hub as well, by the head of a column instead of the control.
     A name the hub holds only sealed is ordered by the browser over the whole list (KONZEPT E-58): mailboxes, vault items, organizations with a KAS login or with held tasks, workgroups to be released again, the addresses of the counted subscriptions, the titles of the open steps of the start page, and the names of a task's watchers, of the persons of its work logs and of its rules.
+    So it does for the conversations of an organization, the tasks of a situation by title, the people with their agents, the invitations of an organization by the heads of their table, and the own and an organization's subscriptions by name.
     Such an order applies only once every page of the list is read.
     Until then, also after a page that could not be read, the rows stand in the hub's order and the page says that the chosen one applies once the whole list is loaded.
     These lists have the hub's one order of their stored values and no other, because the hub offers no other and an order made in the browser would be computed while the page asks (KONZEPT E-101):
