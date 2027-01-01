@@ -32,7 +32,7 @@ Rules for every package:
    So "in person" means the person or their agent with full access, and "never a session" means an agent that acts as a session without it.
 6. There is no feature switch.
    Each package is active wherever it is deployed.
-7. Nothing is deleted: a removed assignment, a decided request and a changed rule stay readable (E-66, ADR-111).
+7. Nothing is deleted: a removed assignment, a decided request and a changed rule stay readable (ADR-111; a choice of this design where a person removes something, not a demand of E-66).
 8. A removed assignment, a removed membership and a removed admin role end the access from the commit of the removal; no prepared row can prolong it (section 3.5).
 9. No figure, total, count, chart or state a page shows is computed while a request is answered (E-101); section 2.17 says where each one is stored.
 

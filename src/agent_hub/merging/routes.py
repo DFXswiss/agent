@@ -43,7 +43,7 @@ from agent_hub.features import HUB_PR_ORCHESTRATION, MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.jobs import wake
-from agent_hub.merging import conditions, freeze, grants, managers, pages, requests
+from agent_hub.merging import basewait, conditions, freeze, grants, managers, pages, requests
 from agent_hub.merging.models import FreezeRequest, GrantRequest, ManagerRequest, MergeRequestBody
 from agent_hub.modes.choice import session_agent
 from agent_hub.prflow import view
@@ -219,6 +219,9 @@ def _cancel(context: HubContext, principal: Principal, wg: UUID, request: UUID) 
         )
     if answer["state"] == "cancelled":
         requests.note_ended(context.pool, request)
+    elif requests.stopped(answer):  # after the commit: the facts may be there already, or come from now on
+        basewait.waits()
+        basewait.moved()
     return answer
 
 

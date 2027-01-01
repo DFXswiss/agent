@@ -1641,12 +1641,18 @@ def _marks_only(row: tuple[Any, ...]) -> bool:
 
 _STOP_TRIED = (
     "UPDATE hub.merge_request SET cancel_requested = true, reason = 'merge_unconfirmed',"
-    " unconfirmed_at = coalesce(unconfirmed_at, %s), updated_at = %s WHERE id = %s"
+    " unconfirmed_at = coalesce(unconfirmed_at, %s), updated_at = %s, looked_at = NULL WHERE id = %s"
     f" RETURNING {COLUMNS}"
 )
 """Stop a queued request of the executor an earlier write of which may have merged (`_tried`): it waits for the hub's
 facts as one a cancel stopped after a refusal that may hide a merge (`executor.WAITING`, `_STOPPED_WAITING`), so it
-ends `merged` with them, else `cancelled` after `executor.CONFIRM_SECONDS`, also without a writer; the primary key."""
+ends `merged` with them, else `cancelled` after `executor.CONFIRM_SECONDS`, also without a writer; the primary key.
+`looked_at` was the time of the unclear answer: kept, the pass an event begins would leave the request out."""
+
+
+def stopped(answer: dict[str, Any]) -> bool:
+    """Whether the request a cancel answered (`cancel`) waits for the hub's facts now."""
+    return answer["state"] == "queued" and answer["reason"] in UNCONFIRMED_WAITING
 
 
 def _tried(row: tuple[Any, ...]) -> bool:
@@ -1703,7 +1709,6 @@ def cancel(
         return view(row)
     written = connection.execute(_WRITTEN, (request,)).fetchone() is not None
     if _tried(row):  # an earlier write may have merged: the cancel stops it, the hub's facts settle it
-        basewait.waits()  # from now on an event that may bring the facts begins a pass
         changed = connection.execute(_STOP_TRIED, (now, now, request)).fetchone()
     elif not _marks_only(row) and not written:
         changed = connection.execute(

@@ -1124,6 +1124,45 @@ def test_the_checks_begin_at_the_end_of_the_wait_and_not_at_a_later_pass(
     assert len(woken) == 1  # a device's controller leads
 
 
+def test_a_plan_beside_the_reports_at_the_end_of_the_wait_looks_again_right_after(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reports hold the lock of the heads on their own connection when the wait ends: the plan opens, lets go and
+    queues nothing then, and the next one begins by a wake, not by the interval (KONZEPT E-105)."""
+    woken: list[tuple[str, float]] = []
+    monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: woken.append((name, after)))
+    again = (PLAN_JOB, jobs.TAKEN_S)
+    nobody_leads(scene)
+    scene.set(created_at=datetime.now(UTC) - unled.SETTLE + timedelta(seconds=60))
+    jobs.plan(scene.context)
+    assert scene.checks() == {}
+    assert again not in woken
+    scene.set(created_at=datetime.now(UTC) - unled.SETTLE - timedelta(seconds=1))  # the moment came
+    holds, go_on, follow = threading.Event(), threading.Event(), store.follow
+
+    def slow(*args: Any) -> Any:
+        holds.set()
+        assert go_on.wait(30)
+        return follow(*args)
+
+    monkeypatch.setattr(store, "follow", slow)
+    reports = threading.Thread(target=jobs.follow, args=(scene.context,))
+    reports.start()
+    try:
+        assert holds.wait(30)
+        woken.clear()
+        jobs.plan(scene.context)
+        assert scene.checks() == {}
+        assert woken == [again]
+    finally:
+        go_on.set()
+        reports.join(30)
+    woken.clear()
+    jobs.plan(scene.context)
+    assert set(scene.checks()) == {"checks", "format"}
+    assert again not in woken
+
+
 @pytest.mark.parametrize("taken_over", [True, False])
 def test_every_audit_row_of_a_head_names_the_ground_it_was_taken_on(scene: Scene, *, taken_over: bool) -> None:
     """Who is responsible for the pull request changes while its checks run."""
