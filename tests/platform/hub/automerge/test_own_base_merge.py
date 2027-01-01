@@ -19,9 +19,11 @@ from agent_hub.automerge.reads import READ_REASONS
 from agent_hub.automerge.rules import checks, database_notice
 from agent_hub.coordinator import light as platform_light
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import CHECKS_UNREAD
 from agent_hub.merging import policy
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.automerge import test_hubfacts_backend as backend
+from tests.platform.hub.automerge.support import hub_key
 from tests.platform.hub.automerge.test_decision import (
     HEAD,
     NEW_HEAD,
@@ -269,8 +271,14 @@ def shows(checkpoints: Checkpoints, read: Any, *, running: bool, **more: Any) ->
     return seen, tells_held(checkpoints, seen, running=running, **more)
 
 
+def announce(checkpoints: Checkpoints, *tokens: str) -> None:
+    """The device that reports the link announced the features `tokens`."""
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", list(tokens))
+
+
 def tells_held(checkpoints: Checkpoints, seen: dict[str, Any], *, running: bool, **more: Any) -> list[Any]:
-    """What two reports tell of the new head, held by the facts `seen` of a build."""
+    """What two reports of a runner of this release tell of the new head, held by the facts `seen` of a build."""
+    announce(checkpoints, CHECKS_UNREAD)
     assert seen.get(checks.RUNNING, False) is running
     said = {name: seen[name] for name in TOLD_BY if name in seen}
     # the gate holds the head until its checks end, which makes `checks` `failure` (`hubfacts._gate_holds`)
@@ -300,9 +308,9 @@ def tells_held(checkpoints: Checkpoints, seen: dict[str, Any], *, running: bool,
 def test_an_unread_result_leaves_the_notice_to_the_real_failure(
     checkpoints: Checkpoints, rules: Rules, lifecycle: dict[str, Any], lost: str, conclusion: str, *, running: bool
 ) -> None:
-    """From GitHub's answers to the session, at one head: reads that fail again and again, one that works, and a check
-    that really fails. Red on the old state (#5360): the failed read was told as a red check, once per head and reason,
-    so the task heard nothing of the failure."""
+    """From GitHub's answers to the session, at one head: reads that fail again and again, told once as what they are,
+    one that works, and a check that really fails. Red on the old state (#5360): the failed read was told as a red
+    check, once per head and reason, so the task heard nothing of the failure."""
     rules.config = {**CONFIG, "lifecycle": lifecycle}
     moved(checkpoints, handed(checkpoints))
 
@@ -312,12 +320,12 @@ def test_an_unread_result_leaves_the_notice_to_the_real_failure(
             read.answers[LIGHT]["check_runs"].pop()
         return read
 
-    for _ in range(3):
+    for first in (told(checks.UNREAD), None, None):
         read = answers()
         read.answers[lost] = GitHubAppError("unavailable", 502)
         seen, tells = shows(checkpoints, read, running=running)
         assert (seen["checks"], seen.get(checks.WORKFLOW_RED, False), seen[checks.UNREAD]) == ("failure", False, True)
-        assert tells == [None, None]
+        assert tells == [first, None]
     # the gate has not ended yet, else the head without a running check would be merged
     seen, tells = shows(checkpoints, answers(), running=running, **({} if running else {"guard": "pending"}))
     assert checks.UNREAD not in seen
@@ -366,7 +374,7 @@ def test_a_failed_database_notice_is_told_beside_unread_runs(
 
     unread = seen(f"Summary\n\n{database_notice.MARKER}")
     assert (unread["checks"], unread["red_checks"], unread[checks.UNREAD]) == ("failure", False, True)
-    assert tells_held(checkpoints, unread, running=running) == [None, None]
+    assert tells_held(checkpoints, unread, running=running) == [told(checks.UNREAD), None]
     failed = seen("Summary")
     assert (failed["checks"], failed["red_checks"], checks.UNREAD in failed) == ("failure", True, False)
     assert tells_held(checkpoints, failed, running=running) == [told("checks"), None]
@@ -391,7 +399,7 @@ def test_an_invalid_ignore_is_told_beside_unread_runs(checkpoints: Checkpoints, 
 
     unread = with_row(ignores.UNREAD)
     assert (unread["checks"], unread["red_checks"], unread[checks.UNREAD]) == ("failure", False, True)
-    assert tells_held(checkpoints, unread, running=running) == [None, None]
+    assert tells_held(checkpoints, unread, running=running) == [told(checks.UNREAD), None]
     refused = with_row(ignores.OWN)
     assert (refused["checks"], refused["red_checks"], checks.UNREAD in refused) == ("failure", True, False)
     assert tells_held(checkpoints, refused, running=running) == [told("checks"), None]
@@ -422,7 +430,7 @@ def test_a_check_without_a_result_is_told_where_only_one_list_reads(
     rules.config = {**CONFIG, "lifecycle": lifecycle}
     moved(checkpoints, handed(checkpoints))
     seen, tells = shows(checkpoints, half_read(lost, run_(name)), running=False)
-    assert (seen["checks"], seen[checks.UNREAD], tells) == ("failure", True, [None, None])
+    assert (seen["checks"], seen[checks.UNREAD], tells) == ("failure", True, [told(checks.UNREAD), None])
     failed = half_read(lost, run_(name, conclusion, ident=13))
     seen, tells = shows(checkpoints, failed, running=False)
     assert (seen["checks"], checks.UNREAD in seen, tells) == ("failure", False, [told("checks"), None])
@@ -439,7 +447,7 @@ def test_a_check_without_a_result_is_told_where_only_one_list_reads(
     ],
     ids=["placeholder", "canceller", "maybe ignored"],
 )
-def test_a_documented_skip_stays_untold_where_only_one_list_reads(
+def test_a_documented_skip_is_no_failure_where_only_one_list_reads(
     checkpoints: Checkpoints, rules: Rules, *, name: str, suite: int | None, lifecycle: dict[str, Any], lost: str
 ) -> None:
     """The skip takes nothing from the failure of a required check that comes beside it."""
@@ -447,7 +455,7 @@ def test_a_documented_skip_stays_untold_where_only_one_list_reads(
     moved(checkpoints, handed(checkpoints))
     skip = run_(name, "skipped", suite=suite, ident=13)
     seen, tells = shows(checkpoints, half_read(lost, run_("check"), skip), running=False)
-    assert (seen["checks"], seen[checks.UNREAD], tells) == ("failure", True, [None, None])
+    assert (seen["checks"], seen[checks.UNREAD], tells) == ("failure", True, [told(checks.UNREAD), None])
     _, tells = shows(checkpoints, half_read(lost, run_("check", "skipped"), skip), running=False)
     assert tells == [told("checks"), None]
 
@@ -462,15 +470,93 @@ def test_the_status_of_the_rows_is_a_failure_only_where_no_runs_verdict_is_owed(
     assert (seen["checks"], seen["red_checks"], seen.get(checks.UNREAD, False)) == ("failure", True, asked)
 
 
-@pytest.mark.parametrize("reason", HELD)
-def test_the_gates_verdict_on_an_unread_head_is_no_failure_either(checkpoints: Checkpoints, reason: str) -> None:
-    """The gate cannot pass what it cannot read: its verdict is told only once something really holds the head."""
+@pytest.mark.usefixtures("rules")
+def test_a_failed_workflow_is_not_lost_while_the_runs_of_the_merge_commit_do_not_read(checkpoints: Checkpoints) -> None:
+    """A required workflow of the head failed without a red job (#5308). Red on the old state (#5397): without the runs
+    of the merge commit nobody judged it, and the task was told nothing."""
     moved(checkpoints, handed(checkpoints))
-    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, workflow_red=False, **HELD[reason])
-    finished(checkpoints, {**found, checks.UNREAD: True})
-    assert [reported(checkpoints)["tell"] for _ in range(2)] == [None, None]
-    finished(checkpoints, found)
-    assert [reported(checkpoints)["tell"] for _ in range(2)] == [told(reason), None]
+
+    def answers() -> Any:
+        read = passed()
+        read.answers[RUNS]["workflow_runs"][0]["conclusion"] = "failure"
+        return read
+
+    lost = answers()
+    items = lost.items
+
+    async def half(path: str, *, params: Any = None, **named: Any) -> Any:
+        if path == RUNS and params == {"head_sha": MERGE}:
+            raise GitHubAppError("unavailable", 502)
+        return await items(path, params=params, **named)
+
+    lost.items = half
+    seen, tells = shows(checkpoints, lost, running=True)
+    assert (seen[checks.UNREAD], tells) == (True, [told(checks.UNREAD), None])
+    seen, tells = shows(checkpoints, answers(), running=True)
+    assert (checks.UNREAD in seen, tells) == (False, [told("checks"), None])
+
+
+@pytest.mark.usefixtures("rules")
+def test_a_failed_check_is_not_lost_while_the_statuses_of_its_commit_do_not_read(checkpoints: Checkpoints) -> None:
+    """Red on the old state (#5397): a commit's checks and statuses read together or not at all, so the red check that
+    did read was dropped with the statuses and the task was told nothing."""
+    moved(checkpoints, handed(checkpoints))
+    red = passed(run_("lint", "failure", ident=13))
+    statuses = red.answers[STATUSES]
+    red.answers[STATUSES] = GitHubAppError("unavailable", 502)
+    seen, tells = shows(checkpoints, red, running=False)
+    assert (seen[checks.UNREAD], tells) == (True, [told(checks.UNREAD), None])
+    red.answers[STATUSES] = statuses
+    seen, tells = shows(checkpoints, red, running=True)
+    assert (checks.UNREAD in seen, tells) == (False, [told("checks"), None])
+
+
+BLIND = {checks.WORKFLOW_RED: False, checks.UNREAD: True}
+TURNS: dict[str, dict[str, Any]] = {
+    "unread": {**HELD["checks"], **BLIND},
+    "unread guard": {**HELD["guard"], **BLIND},
+    "unread, running": {**HELD["checks"], **BLIND, checks.RUNNING: True},
+    "red": {**HELD["checks"], "red_checks": True},
+    # the gate refuses the head for a reason of its own, for example one several open pull requests share
+    "red guard": {"guard": "failure", "guard_source": "approval"},
+    "migrations": {"migrations": "failure"},
+}
+"""What a build finds of one head, by a name."""
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["this runner", "older runner"])
+@pytest.mark.parametrize(
+    ("turns", "tells", "key"),
+    [
+        (["unread"] * 3, ["checks_unread", None, None], "checks_unread"),
+        (["unread, running", "unread"], ["checks_unread", None], "checks_unread"),
+        (["unread", "red", "unread", "red"], ["checks_unread", "checks", None, None], "checks"),
+        (["red", "unread", "red"], ["checks", None, None], "checks"),
+        (["unread", "unread guard"], ["checks_unread", None], "checks_unread"),
+        (["unread guard", "red guard", "unread guard"], ["checks_unread", "guard", None], "guard"),
+        (["red guard", "unread"], ["guard", None], "guard"),
+        # the key names the last reason alone: another one in between does not bring the unread notice back
+        (["unread", "migrations", "unread"], ["checks_unread", "migrations", None], "migrations_checks_unread"),
+        (["red", "migrations", "unread"], ["checks", "migrations", None], "migrations_checks_unread"),
+        (["unread", "migrations", "red"], ["checks_unread", "migrations", "checks"], "checks"),
+    ],
+)
+def test_an_unread_head_is_told_once_and_takes_no_notice_from_a_failure(
+    checkpoints: Checkpoints, *, turns: list[str], tells: list[str | None], key: str, older: bool
+) -> None:
+    """At one head, two reports after each build. Red on the old state (#5397): what did not read was told nothing, and
+    with it a red verdict of the gate that has a reason of its own. A runner without a text for `checks_unread` is told
+    the reason the link shows, as before, under the key of the unread notice: the failure is told there as well."""
+    announce(checkpoints, *([] if older else [CHECKS_UNREAD]))
+    moved(checkpoints, handed(checkpoints))
+    for turn, reason in zip(turns, tells, strict=True):
+        finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, **TURNS[turn]))
+        answers = [reported(checkpoints) for _ in range(2)]
+        shown = "migrations" if turn == "migrations" else "guard" if turn.endswith("guard") else "checks"
+        assert {(answer["state"], answer["reason"]) for answer in answers} == {("waiting", shown)}
+        named = shown if older and reason == checks.UNREAD else reason
+        assert [answer["tell"] for answer in answers] == [None if named is None else told(named), None], turn
+    assert state_of(checkpoints)[6] == f"{hub_key(NEW_HEAD)} {key}"
 
 
 PATH = ".github/workflows/check.yml"

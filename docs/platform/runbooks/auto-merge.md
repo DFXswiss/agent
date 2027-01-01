@@ -244,7 +244,10 @@ The hub's answer tells the device what to tell the task's live session, and the 
 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
 - `refused` with GitHub's code, and `stopped` after three refusals of one head (a refusal for the missing permission `workflows` counts none: the head is ordered again once a newer verification shows the grant);
-- the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, mixed or unreleased rules documents, or no allowed merge method.
+- the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, mixed or unreleased rules documents, or no allowed merge method;
+- `checks_unread` in place of a red check or the gate's red verdict while the hub could not read all checks or workflow runs of the head and nothing it did read is a failure: it does not know whether a check is red, reads again by itself, and the session looks at the checks.
+  It is told at most once per head and never after a red check or guard was told for it; a failure found later is still told.
+  The link shows `checks` or `guard` meanwhile, and a runner without `notice.checks_unread` is told these;
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
   it cannot write for the organization by the order of before to a runner of version 7 or later without `ready.hub`
   (a runner below 7 or of an unknown version gets no `ready` order, ADR-1932 amendment of 2026-12-22 point 3) -, and

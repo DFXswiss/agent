@@ -398,9 +398,9 @@ it: nobody knows."""
 UNREAD = "checks_unread"
 """The kept fact, only ever `True`, of a build whose lists of checks or workflow runs did not read while no check,
 workflow or judgement of the hub that did read is a failure: `checks` stays `failure`, which holds the merge, and the
-task is told nothing of it (`agent_hub.automerge.store._told`). `hubfacts._check_facts` sets it once every list is
-judged, and each failure found later takes it away (`add_failure`). It says nothing of other reads: a gate, a verdict of
-it, migrations or an ignored row that did not read never set it."""
+task is told that nobody knows whether a check is red (`agent_hub.automerge.store.UNREAD`). `hubfacts._check_facts` sets
+it once every list is judged, and each failure found later takes it away (`add_failure`). It says nothing of other
+reads: a gate, a verdict of it, migrations or an ignored row that did not read never set it."""
 
 
 def add_failure(facts: dict[str, Any]) -> None:

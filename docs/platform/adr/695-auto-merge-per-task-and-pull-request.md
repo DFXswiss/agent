@@ -645,15 +645,20 @@ Then the hub orders the merge at once, with the head and the method in the attem
    While a check of the head still runs and none failed (`checks_running`, `red_checks` and `workflow_red` false), the gate holds the head, so `checks` and the gate's verdict are `failure` although nothing is red: neither is told then.
    A required workflow that ended red counts as failed also without a red check of its own (`workflow_red`), and facts of a build that does not say so are told.
    So does a check that ended skipped or neutral without being a documented skip: `checks` stays `failure` there whatever the running checks bring.
-   Lists of checks or workflow runs that did not read are no failure: while nothing that did read is one (`checks_unread`), the head stays held and the link shows the reason, but neither `checks` nor the gate's verdict is told, whether a check runs or not.
-   A failure that did read is told at once beside them: a check of the head or of the merge commit alone, a failed judgement of the database change notice, or a row the pull request may not ignore.
+   Lists of checks or workflow runs that did not read are no failure, but nobody knows whether a check is red there.
+   While nothing that did read is a failure (the fact `checks_unread`), `checks` or the gate's verdict is told under a reason of its own, `checks_unread`: the hub could not read everything, the merge stays held, the hub reads again by itself, and the session looks at the checks and repairs a red one.
+   It is a reason of the notice alone; the link goes on showing `checks` or `guard`.
+   It is told once per head for both, and not after `checks` or `guard` was told for that head; it has a key of its own in `told_key`, so a failure found later at the same head is still told once.
+   This gives at most one notice more per head than without it.
+   Like every notice it is handed to an idle session as a prompt and starts a turn of the model.
+   A runner that did not announce `notice.checks_unread` has no text for it and is told `checks` or `guard`, and a failure found later once more.
+   A failure that did read is told at once as what it is: a check of the head or of the merge commit alone, a failed judgement of the database change notice, or a row the pull request may not ignore.
    A check that ended skipped or neutral counts there as well, unless it is not required and the lifecycle ignores workflows whose runs did not read: nobody knows then whether it is one of them.
-   Three limits remain.
    A failed read of the gate, of its verdict, of the migrations or of an ignored row sets no `checks_unread` and is told like a failure.
    A skipped check of a workflow the base deleted may count as failed while the workflow runs did not read.
    Facts kept by a build before `checks_unread` are judged without it.
    This changes only the notice, no merge condition.
-   No time bounds the silence: while a check never ends or a read always fails, the task is told nothing of `checks` and the gate's verdict.
+   No time bounds the silence of a running check: while it never ends, the task is told nothing of `checks` and the gate's verdict.
    A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**

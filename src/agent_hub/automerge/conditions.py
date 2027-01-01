@@ -349,7 +349,7 @@ class Facts:
     in the facts of a build that does not name it, which counts as red there."""
     checks_unread: bool = False
     """Checks or workflow runs did not read, and nothing that did is a failure (`rules.checks.UNREAD`): asked only by
-    whether the task is told of a reason (`store._told`), by no condition; false in the facts of a build that does not
+    what the task is told (`store._told`, `store._blind`), by no condition; false in the facts of a build that does not
     name it."""
     conflict: bool = False
     """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
