@@ -12,6 +12,7 @@ import psycopg
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus
+from agent_hub.pulls.lists import mark
 from agent_hub.pulls.redbranch import store
 from agent_hub.pulls.sync import new_id
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock
@@ -197,7 +198,7 @@ class World:
             "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
             " VALUES (%s, %s, %s, %s, 'list.csv', %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, branch, list) DO UPDATE SET failed_at = NULL",
-            (ORG, self.repo, self.branch, name, "7" * 40, now, "7" * 40, now),
+            (ORG, self.repo, self.branch, name, "7" * 40, now, mark("7" * 40), now),
         )
         for entry, age in ages.items():
             self.writer.execute(
@@ -260,6 +261,13 @@ class World:
         """The state of every row of the judge: a row written again has another `xmin`."""
         return [
             row
-            for table in ("core_branch", "core_branch_head", "core_branch_red", "core_branch_red_cause", "audit")
+            for table in (
+                "core_branch",
+                "core_branch_head",
+                "core_branch_red",
+                "core_branch_red_cause",
+                "core_branch_notice",
+                "audit",
+            )
             for row in self.rows(f"SELECT '{table}', ctid::text, xmin::text FROM hub.{table} ORDER BY 2")
         ]

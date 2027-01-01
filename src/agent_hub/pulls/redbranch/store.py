@@ -7,6 +7,7 @@
   The job calls it for a branch with news alone; it reads the branch again under its lock. The same facts judged twice
   write nothing. Every opening, change of the causes and closing is one audit row `branch.red` with its reason.
 - `close_unlisted` ends the red phases of branches the hub no longer follows.
+- `notices` writes in the same transaction whom the hub tells of the begin and the end of a phase (ADR-4979).
 - `lights` and `episodes` read what is stored; a request computes nothing. `episodes` is how another part of the hub
   gets the open red phases with their causes.
 """
@@ -28,8 +29,8 @@ from agent_hub.http import maximum
 from agent_hub.pulls import owner
 from agent_hub.pulls.derive import ROLLUP_KINDS
 from agent_hub.pulls.lists import BRANCHES as LIST_BRANCHES
-from agent_hub.pulls.lists import LISTS
-from agent_hub.pulls.redbranch import origin, rules
+from agent_hub.pulls.lists import LISTS, mark
+from agent_hub.pulls.redbranch import notices, origin, rules
 from agent_hub.pulls.sync import new_id
 
 AUDIT_ACTION = "branch.red"
@@ -73,23 +74,26 @@ RUNS: LiteralString = (
 check says that it goes on. Only the mirror rows of the repository's own GitHub owner count (`agent_hub.ghmirror.store`,
 "The binding"). GitHub gives a later attempt the creation time of the first, so its last change stands for its begin."""
 KNOWN: LiteralString = (
-    "SELECT b.id, f.list FROM hub.core_branch b JOIN hub.core_list f ON f.repo_id = b.repo_id AND f.branch = b.name"
+    "SELECT b.id, f.list, f.seen_sha, f.blob_sha FROM hub.core_branch b"
+    " JOIN hub.core_list f ON f.repo_id = b.repo_id AND f.branch = b.name"
     " WHERE b.id = ANY(%s::uuid[]) AND b.lists_sha = b.head_sha AND f.failed_at IS NULL AND f.seen_at IS NOT NULL"
-    " AND (f.seen_sha IS NULL OR f.seen_sha = f.blob_sha)"
+    " AND (f.seen_sha IS NULL OR f.blob_sha IS NOT NULL)"
 )
-"""The lists the hub took over as this very head has them, or knows the head to be without."""
+"""The lists of this very head with the ID of the file there, None for a head without it, and the mark of the one the
+hub took over last: it knows the list when that is the mark of this file (`lists.mark`)."""
 ENTRIES: LiteralString = (
     "WITH listed AS MATERIALIZED (SELECT r.* FROM hub.core_repo r WHERE r.id = ANY(%(repos)s::uuid[])), "
     + owner.JUDGED.replace(
         "{where}",
         "AND b.id = ANY(%(ids)s::uuid[]) AND b.lists_sha = b.head_sha AND EXISTS (SELECT 1 FROM hub.core_list f"
-        " WHERE f.repo_id = e.repo_id AND f.branch = e.branch AND f.list = e.list AND f.seen_sha = f.blob_sha"
-        " AND f.failed_at IS NULL)",
+        " WHERE f.repo_id = e.repo_id AND f.branch = e.branch AND f.list = e.list AND f.failed_at IS NULL"
+        " AND (f.seen_sha, f.blob_sha) IN (SELECT * FROM unnest(%(files)s::text[], %(marks)s::text[])))",
     )
     + " SELECT repo_id, branch, list, entry, reason, at, ignored_until FROM judged"
     " WHERE verdict IN ('red', 'due') OR invalid ORDER BY repo_id, branch, list, entry"
 )
-"""The rows of the lists that do not pass now, only of a list the hub took over as this head has it."""
+"""The rows of the lists that do not pass now, only of a list the hub took over as this head has it: one of `files` with
+its mark of `marks` (`KNOWN`)."""
 
 
 # --- what is stored ---
@@ -292,9 +296,14 @@ def _failing(
     ids = [row[0] for row in branches]
     if not ids:
         return known, entries
-    for branch, name in connection.execute(KNOWN, (ids,)).fetchall():
+    marks: dict[str, str] = {}
+    for branch, name, seen, blob in connection.execute(KNOWN, (ids,)).fetchall():
+        if seen is not None and mark(seen) != blob:
+            continue
         known.setdefault(branch, set()).add(str(name))
-    params = judging(branches, now)
+        if seen is not None:
+            marks[seen] = blob
+    params = judging(branches, now) | {"files": list(marks), "marks": list(marks.values())}
     for repo, name, listed, entry, reason, at, ignored in connection.execute(ENTRIES, params).fetchall():
         found = rules.Entry(listed, entry, _expired_at(reason, at, ignored, now))
         entries.setdefault((repo, name), []).append(found)
@@ -594,6 +603,8 @@ def _close(connection: Any, red: Episode, reason: str, green: str | None, now: d
     connection.execute(
         "UPDATE hub.core_branch_red SET ended_at = %s, green_sha = %s WHERE id = %s", (now, green, red.id)
     )
+    if green is not None:
+        notices.closed(connection, red.id, now)
     _audit(connection, (red.branch_id, red.org_id), red.id, "closed", reason, _words(red.causes), "none", now=now)
 
 
@@ -606,6 +617,7 @@ def _open(connection: Any, one: Standing, verdict: rules.Verdict, now: datetime)
     )
     for cause in verdict.causes:
         _begin(connection, one, red, cause, now)
+    notices.opened(connection, UUID(red), now)
     reason = _opened_by(verdict.causes)
     _audit(connection, (one.id, one.org_id), red, "opened", reason, "none", _words(verdict.causes), now=now)
 
@@ -615,13 +627,24 @@ def _came(cause: Cause) -> set[tuple[str, str]]:
     return {(row["list"], row["entry"]) for row in cause.entries if not row.get("late")}
 
 
+def _aged(one: Standing, cause: Cause) -> bool:
+    """Whether all that is left of what came with this cause of the rows are rows that expired by their age."""
+    came = _came(cause)
+    if not came or cause.entries_total > len(cause.entries):
+        return False
+    if (one.facts.rule or rules.Rule()).unread(cause.held(here=True)):
+        return False
+    return came <= {row.key for row in one.facts.entries if row.expired_at is not None}
+
+
 def _settled(
     connection: Any, one: Standing, red: Episode, stay: list[tuple[Cause, Cause]]
 ) -> list[tuple[Cause, Cause]]:
     """The causes that stay open with their origin looked up again from this head where the stored one no longer holds:
     the way back from a new head does not reach its first commit - a forced push took it from the branch, or the hub
     does not know the way -, the statuses of the lists came after the checks, or the hub reads the rows by which the
-    cause goes on for the first time, which this head may have brought."""
+    cause goes on for the first time, which this head may have brought. Where a commit brought a cause and only rows
+    that expired are left of it (`_aged`), the lookup takes the blame from that commit, or leaves the origin."""
     way = None if red.head_sha == one.head else origin.way(connection, one.id, one.head)
     found = []
     for old, new in stay:
@@ -631,6 +654,10 @@ def _settled(
         read = bool(came) and not came & _came(old)
         if gone or read or old.before_lists != new.before_lists:
             settled = replace(new, came=_origin(connection, one.id, one.head, one.facts, new.held(here=True)))
+        elif first is not None and _aged(one, new):
+            without = new.came.last_good_sha
+            aged = _origin(connection, one.id, one.head, one.facts, new.held(here=True), without=without)
+            settled = replace(new, came=aged) if aged.first_red_sha is None else new
         found.append((old, settled))
     return found
 
@@ -661,6 +688,7 @@ def _change(connection: Any, one: Standing, red: Episode, verdict: rules.Verdict
     before, after = _words(red.causes), _words(causes)
     if before == after and not begun and not gone:  # a new cause may read as the old one of its kind did
         return changed
+    notices.changed(connection, red.id, now)
     _audit(connection, (one.id, one.org_id), red.id, "changed", "causes_changed", before, after, now=now)
     return True
 

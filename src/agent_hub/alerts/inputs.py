@@ -12,7 +12,8 @@
   kept as long as the longest window that reads it, and removed then (`KEPT_MARGIN`, at most `PRUNED` rows per metric
   and pass). They are working values of the rules, not a history: the operator's monitoring holds that.
 - **The devices**: the connection of each active platform device (the other end of the connection its runner reports),
-  and the newest samples not older than `STALE_SECONDS` of the VMs.
+  and the newest samples not older than `STALE_SECONDS` of the VMs. The connections alone (`presences`) are the input
+  of the job `alerts.connections` as well, which begins with the event of their change.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from __future__ import annotations
 import json
 import tempfile
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -37,8 +38,8 @@ MIRROR_TIMESTAMP = "agent_hub_mirror_textfile_timestamp_seconds"
 MIRROR_RUNS = labels_of({"holder": "mirror"})
 KEPT_MARGIN = 120
 PRUNED = 5000
-CONNECTED = (
-    "SELECT d.id::text, coalesce(p.disconnected_at IS NULL AND p.last_heartbeat_at > %s, false)"
+PRESENCES = (
+    "SELECT d.id::text, p.last_heartbeat_at, p.disconnected_at"
     " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
     " WHERE d.kind = 'platform' AND d.state = 'active'"
 )
@@ -115,9 +116,39 @@ def with_mirror(own: Figures, text: str, now: datetime) -> Figures:
     return replace(own, series={**own.series, **joined})
 
 
-def devices(connection: Any, now: datetime, online_seconds: int) -> rules.Devices:
-    """What the devices reported (module docstring)."""
-    connected = dict(connection.execute(CONNECTED, (now - timedelta(seconds=online_seconds),)).fetchall())
+@dataclass(frozen=True)
+class Presence:
+    """The newest connection of a device: its last sign of life (a connect is one) and when it ended. Both are None
+    before the first one."""
+
+    heard_at: datetime | None
+    ended_at: datetime | None
+
+    def silent(self, at: datetime, online_seconds: int) -> bool:
+        return self.heard_at is None or self.heard_at <= at - timedelta(seconds=online_seconds)
+
+    def stands(self, now: datetime, online_seconds: int) -> bool:
+        """Whether the device is connected."""
+        return self.ended_at is None and not self.silent(now, online_seconds)
+
+    def stood(self, at: datetime, online_seconds: int) -> bool:
+        """Whether the device was connected at the past time `at` or has connected since, lost again or not."""
+        return not self.silent(at, online_seconds) and (self.ended_at is None or self.ended_at > at)
+
+
+def presences(connection: Any) -> dict[str, Presence]:
+    """The newest connection of each active platform device, in one statement: a pass takes the state and the past of a
+    connection from this one read, so a change committed meanwhile is either in both or in none."""
+    return {device: Presence(*times) for device, *times in connection.execute(PRESENCES).fetchall()}
+
+
+def connected(found: Mapping[str, Presence], now: datetime, online_seconds: int) -> dict[str, bool]:
+    """Each of these devices with whether its connection stands."""
+    return {device: presence.stands(now, online_seconds) for device, presence in found.items()}
+
+
+def devices(connection: Any, now: datetime, connections: Mapping[str, bool]) -> rules.Devices:
+    """What the devices reported, with their `connections` (module docstring)."""
     since = now - timedelta(seconds=STALE_SECONDS)
     set_aside = {device: 0 for (device,) in connection.execute(DEVICES, (since,)).fetchall()}
     memory = {}
@@ -126,7 +157,7 @@ def devices(connection: Any, now: datetime, online_seconds: int) -> rules.Device
             set_aside[device] += 1
         if alarm is not None:
             memory[(device, vm, KINDS[entity])] = alarm
-    return rules.Devices(connected, set_aside, memory)
+    return rules.Devices(connections, set_aside, memory)
 
 
 def keep(connection: Any, figures: Figures) -> None:
@@ -153,9 +184,10 @@ def past(connection: Any) -> Mapping[str, Mapping[Labels, Samples]]:
     return found
 
 
-def read(connection: Any, now: datetime, config: Any) -> rules.Inputs:
-    """All a pass judges the rules with; keeps the values of a fresh measurement."""
+def read(connection: Any, now: datetime, config: Any, connections: Mapping[str, bool]) -> rules.Inputs:
+    """All a pass judges the rules with, the `connections` of the devices as it read them before; keeps the values of a
+    fresh measurement."""
     figures = fresh(now, config.textfile_dir)
     if figures is not None:
         keep(connection, figures)
-    return rules.Inputs(figures, past(connection), devices(connection, now, config.device_online_seconds))
+    return rules.Inputs(figures, past(connection), devices(connection, now, connections))

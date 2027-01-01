@@ -20,8 +20,16 @@ operation, a review, a merge in the queue, or a result the next step itself wait
 light checks, their results, the hub's judgement of its rows, GitHub's merge state. A session can do nothing about the
 first, and is not disturbed for the second (KONZEPT E-106: a wait is no work). What runs longer than
 `store.REPEAT_AFTER` counts as lost (`began`). The merge of a finished head may be held by a condition the row names
-(`hub.core_pull_shown.merge_hold`): one the hub meets by itself (`HUB_HOLDS`) runs as well, and every other one is the
-session's, whose notice names it (`agent_hub.notices.pull`).
+(`hub.core_pull_shown.merge_hold`): one the hub meets by itself (`HUB_HOLDS`) runs as well, one only a person ends
+(`PERSON_HOLDS`) is the person's, and every other one is the session's, whose notice names it
+(`agent_hub.notices.pull`).
+
+**Before it is handed** (`offer`). A device may take a notice long after it was ordered. So the same judgement is asked
+again when the notice is listed (`agent_hub.notices.pull.listed`, which writes nothing: `look`) and by every pass of the
+guard (`store`, "Retired"). The order no longer holds (`OBSOLETE`) once another step is open than the one it names, a
+person has the next step, or something runs for it. It is only kept back for the moment (`WITHHELD`) while the stored
+step is outdated (`unread`), and while the end of the work waits again for an order of that end (`_END`): every push to
+the base brings that wait, and the same step follows it. Where the hub knows no present step, the order stands.
 
 **Since when it runs** (`seen`). A check run says when it began. Every other wait is dated by the guard itself: the row
 `hub.core_pull_wait` of the pull request keeps the head, what is awaited there (`awaited`) and when a pass first saw
@@ -57,8 +65,9 @@ with the step nobody took. While that is the newest order of the pull request, t
 no `limit`: the guard records the order `unheard` once per silence, with the time the silence began (`silent_since`),
 and the attention record is `blocked/pulls_unheard` since that time: whether the agent still works is unknown. The
 silence begins with the latest of the first notice it did not take since it last took one (`untaken_since`, over every
-head: a head somebody else moves does not make the device less silent), the end of the session's own wait and the end of
-its last turn (`turn_ended`), and never before the hub stopped leading the pull request (`store._lead_ended`). It is
+head: a head somebody else moves does not make the device less silent), the end of the session's own wait, the end of
+its last turn (`turn_ended`) and the last time the pull request was opened again (`reopened`): while it is closed, its
+notice is not on offer; and never before the hub stopped leading the pull request (`store._lead_ended`). It is
 recorded only once the notice of the present head was on offer for `store.GUARD_AFTER`, so a device that is back takes
 that one first. It ends once the session works again or the notice was handed; a device that is silent again after such
 a turn is recorded again. The record shows only an order of the present head.
@@ -68,9 +77,9 @@ This module imports nothing of the guard, since the attention record reads `limi
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -81,6 +90,12 @@ from agent_hub.dfx_app import display
 from agent_hub.pulls.unchanged import unchanged
 
 Connection = psycopg.Connection[Any]
+GUARD_AFTER = timedelta(minutes=10)
+"""How long a main session's turn or the session itself may have ended before the hub acts (`store`, rule 4), and how
+long an outdated next step holds an order back (`unread`)."""
+REPEAT_AFTER = timedelta(hours=1)
+"""How long after the newest notice or start of a head the guard orders the next one (`store`, "Again"), and how long
+something may run before it counts as lost (`runs`)."""
 MAX_WAKES = 2
 """The wakes of one state (module docstring), as many as the supervision's (`agent_hub.supervision.rules.MAX_WAKES`)."""
 MAX_TOTAL = 6
@@ -126,6 +141,8 @@ order of this rule (module docstring, "How often")."""
 HUB_HOLDS = ("same_commit", "fresh_facts", "assessor", "same_policy", "base_idle")
 """The conditions of the merge the hub meets by itself (the entries of `agent_hub.mergepolicy.tree.PLACES`): it has yet
 to judge the head, to read or assess it again, or carries out another merge into the base."""
+PERSON_HOLDS = ("no_freeze",)
+"""The conditions of the merge only a person ends: the merge freeze of the base."""
 BEFORE_REVIEW2 = frozenset(STEPS[: STEPS.index(_REVIEW2)])
 """The steps that come before Review 2, so a notice that asks for a new one names them first."""
 _RUNNING = ("running", "ordered", "waiting")
@@ -191,10 +208,10 @@ _KNOWN = (
     " s.work -> 'by' ->> 'id', s.changed_at = coalesce(p.changed_at, p.read_at), p.org_id, p.head_sha,"
     " w.head_sha, w.awaited, w.since, w.outdated_since, s.merge_hold ->> 'kind',"
     " EXISTS (SELECT 1 FROM hub.core_pull_change h WHERE h.repo_id = p.repo_id AND h.number = p.number"
-    " AND h.kind = 'reopened' AND h.at > LEAST(w.since, w.outdated_since))"
+    " AND h.kind = 'reopened' AND h.at > LEAST(w.since, w.outdated_since)), s.pull_id"
     " FROM hub.core_pull_shown s JOIN hub.core_pull p ON p.id = s.pull_id"
     " LEFT JOIN hub.core_pull_facts k ON k.repo_id = p.repo_id AND k.number = p.number AND k.head_sha = p.head_sha"
-    " LEFT JOIN hub.core_pull_wait w ON w.pull_id = p.id WHERE s.pull_id = %s"
+    " LEFT JOIN hub.core_pull_wait w ON w.pull_id = p.id WHERE s.pull_id = ANY(%s)"
 )
 """By the primary keys of the four rows, the unique key of `hub.core_check` for the check runs of the head
 (`agent_hub.coordinator.store.CHECK_RUNS` says which of them run), and the index `core_pull_change_cycle` for whether
@@ -208,14 +225,10 @@ Kept = tuple[str, str | None, datetime | None, datetime | None]
 """The head, what is awaited there, since when, and since when no present row was seen (`hub.core_pull_wait`)."""
 
 
-def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
-    """The stored next step of the pull request with the facts beside it, None without one; and what it waits for, or
-    that its row is outdated, dated by the first pass that saw it (module docstring, "Since when it runs"). Only a pass
-    that sees something else than the one before writes. An outdated row says nothing of the wait, so the wait keeps its
-    time. What was kept before the pull request was opened again counts no more."""
-    row = connection.execute(_KNOWN, (pull_id,)).fetchone()
-    if row is None:
-        return None
+def _dated(row: Sequence[Any], now: datetime) -> tuple[Known, Kept, Kept]:
+    """What a row of `_KNOWN` says at `now`, the wait to keep of it, and the one that is stored. An outdated row says
+    nothing of the wait, so the wait keeps its time. What was kept before the pull request was opened again counts no
+    more."""
     # a head whose kept facts nobody judged by the present rule says nothing of its rows
     rows = None if row[4] is None else checks.rows_state({checks.ROWS: row[4]})
     found = Known(
@@ -229,7 +242,7 @@ def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
         by=row[7],
         hold=row[15],
     )
-    org, head = row[9], str(row[10])
+    head = str(row[10])
     nothing: Kept = (head, None, None, None)
     stored: Kept = nothing if row[11] is None else (row[11], row[12], row[13], row[14])
     before = nothing if row[16] is True else stored
@@ -239,9 +252,30 @@ def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
         kept: Kept = (head, what, None if what is None else before[2] if same else now, None)
     else:
         kept = (*before[:3], before[3] or now)
+    return replace(found, waited=kept[2] if kept[3] is None else None, outdated=kept[3]), kept, stored
+
+
+def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
+    """The stored next step of the pull request with the facts beside it, None without one; and what it waits for, or
+    that its row is outdated, dated by the first pass that saw it (module docstring, "Since when it runs"). Only a pass
+    that sees something else than the one before writes. The caller holds the pull request's turn (`store.step`), so no
+    older pass writes after a newer one."""
+    row = connection.execute(_KNOWN, ([pull_id],)).fetchone()
+    if row is None:
+        return None
+    found, kept, stored = _dated(row, now)
     if kept[1:] != stored[1:] or (kept[1] is not None and kept[0] != stored[0]):
-        connection.execute(_KEEP, (pull_id, org, *kept))
-    return replace(found, waited=kept[2] if kept[3] is None else None, outdated=kept[3])
+        connection.execute(_KEEP, (pull_id, row[9], *kept))
+    return found
+
+
+def look(connection: Connection, pulls: Mapping[UUID, datetime]) -> dict[UUID, Known]:
+    """What `seen` would answer for the pull requests, each at its time, in one statement and without a write; a wait
+    no pass saw yet begins at that time. None of them without a stored next step is in the answer."""
+    if not pulls:
+        return {}
+    rows = connection.execute(_KNOWN, (list(pulls),)).fetchall()
+    return {row[17]: _dated(row, pulls[row[17]])[0] for row in rows}
 
 
 def step(found: Known | None) -> str | None:
@@ -260,6 +294,8 @@ def holder(found: Known | None) -> str | None:
     if found.actor == PERSON or found.kind == "owner":
         return PERSON
     word = step(found)
+    if word in HELD and found.hold in PERSON_HOLDS:
+        return PERSON
     awaited = (
         word in _AWAITED
         or (word == HEAVY_ROWS and found.rows == "pending")
@@ -293,6 +329,42 @@ def began(found: Known | None) -> datetime | None:
     return found.waited
 
 
+def unread(found: Known | None, now: datetime) -> datetime | None:
+    """Until when an order waits for the stored next step, None when it does not. While that step is outdated since less
+    than `GUARD_AFTER` the hub works it out again within seconds, so an order now would name no step, or wake a session
+    for one that a person has or that runs. One that stays outdated holds no order back any longer."""
+    since = None if found is None else found.outdated
+    return since + GUARD_AFTER if since is not None and since > now - GUARD_AFTER else None
+
+
+def runs(found: Known | None, now: datetime) -> datetime | None:
+    """Until when something that has the next step holds an order back, `REPEAT_AFTER` after it began (`began`); None
+    when nothing does."""
+    since = began(found)
+    if since is None or holder(found) != RUNS or since <= now - REPEAT_AFTER:
+        return None
+    return since + REPEAT_AFTER
+
+
+STANDS, WITHHELD, OBSOLETE = "stands", "withheld", "obsolete"
+"""What `offer` says of an order nobody took yet."""
+
+
+def offer(found: Known | None, word: str, now: datetime) -> str:
+    """Whether the order of the step `word` that no device took yet still holds (module docstring, "Before it is
+    handed"). `found` has `again` for an order that names a model for Review 2."""
+    if found is None:
+        return STANDS
+    if found.outdated is not None:
+        return STANDS if unread(found, now) is None else WITHHELD
+    if holder(found) == PERSON:
+        return OBSOLETE
+    present = step(found)
+    if runs(found, now) is not None:
+        return WITHHELD if word in _END and present in _END else OBSOLETE
+    return STANDS if word in (UNKNOWN, present) else OBSOLETE
+
+
 def _names(roles: Sequence[str]) -> str:
     return ", ".join(f"'{role}'" for role in roles)
 
@@ -318,12 +390,21 @@ def _progress(repo: str, number: str, task: str) -> str:
 
 _WOKE = "(o.next_step IS NOT NULL AND (o.kind = 'start' OR o.delivered_at IS NOT NULL))"
 """The order is one of this rule and started a turn: a new session, or a notice its session got."""
+
+
+def gone(order: str) -> str:
+    """The SQL condition that the order `order` (an alias of `hub.core_pull_order`) is a notice the guard retired before
+    a device took it (`store`, "Retired"): it woke nobody and is on offer no more, so it counts nowhere."""
+    return f"({order}.kind = 'notice' AND {order}.retired_at IS NOT NULL AND {order}.delivered_at IS NULL)"
+
+
 _GIVEN = (
     f"SELECT count(*) FILTER (WHERE {_WOKE} AND o.next_step = %(step)s),"
     f" count(*) FILTER (WHERE {_WOKE}), (array_agg(o.kind ORDER BY o.ordered_at DESC, o.id DESC))[1] = 'limit'"
     " FROM hub.core_pull_order o"
     " WHERE o.repo_id = %(repo)s AND o.number = %(number)s AND o.task_id = %(task)s"
-    " AND o.kind IN ('notice', 'start', 'limit') AND o.ordered_at > COALESCE(GREATEST({person}, "
+    f" AND o.kind IN ('notice', 'start', 'limit') AND NOT {gone('o')}"
+    " AND o.ordered_at > COALESCE(GREATEST({person}, "
     + _progress("%(repo)s", "%(number)s", "%(task)s")
     + "), '-infinity'::timestamptz)"
 )
@@ -354,7 +435,8 @@ def limited(task: str, person: str) -> str:
         f" AND lp.number = l.number AND lp.state = 'open' WHERE l.task_id = {task} AND l.kind = 'limit'"
         f" AND l.ordered_at > COALESCE({person}, '-infinity'::timestamptz)"
         " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order n WHERE n.repo_id = l.repo_id AND n.number = l.number"
-        " AND n.task_id = l.task_id AND n.kind IN ('notice', 'start', 'limit') AND n.ordered_at > l.ordered_at)"
+        " AND n.task_id = l.task_id AND n.kind IN ('notice', 'start', 'limit') AND n.ordered_at > l.ordered_at"
+        f" AND NOT {gone('n')})"
         f" AND NOT COALESCE({_progress('l.repo_id', 'l.number', 'l.task_id')} > l.ordered_at, false)"
         " ORDER BY l.ordered_at DESC LIMIT 1) IS NOT NULL"
     )
@@ -384,11 +466,18 @@ _SILENT = "SELECT " + silent("%(task)s", "%(session)s", present=False)
 _TAKEN = "FROM hub.core_pull_order {o} WHERE {o}.repo_id = %(repo)s AND {o}.number = %(number)s"
 _UNTAKEN = (
     f"SELECT min(o.ordered_at) {_TAKEN.format(o='o')} AND o.session_id = %(session)s"
-    " AND o.kind IN ('notice', 'start') AND o.delivered_at IS NULL AND o.ordered_at > coalesce("
+    " AND o.kind IN ('notice', 'start') AND o.delivered_at IS NULL"
+    f" AND (o.retired_at IS NULL OR o.retired_at >= o.ordered_at + interval '{int(GUARD_AFTER.total_seconds())} s')"
+    " AND o.ordered_at > coalesce("
     f"(SELECT max(d.delivered_at) {_TAKEN.format(o='d')} AND d.session_id = %(session)s"
     " AND d.kind IN ('notice', 'start')), '-infinity'::timestamptz)"
 )
-"""By the index `core_pull_order_head` on repository and number."""
+"""By the index `core_pull_order_head` on repository and number. A retired order says something of the device only when
+it was on offer for `GUARD_AFTER` before (`store`, "Retired")."""
+_REOPENED = (
+    "SELECT h.at FROM hub.core_pull_change h WHERE h.repo_id = %s AND h.number = %s AND h.kind = 'reopened'"
+    " ORDER BY h.at DESC LIMIT 1"
+)
 _TURN_ENDED = (
     "SELECT e.received_at FROM hub.session_transition e WHERE e.session_id = %(session)s AND e.seq > (SELECT w.seq"
     " FROM hub.session_transition w WHERE w.session_id = %(session)s AND w.state = 'working' ORDER BY w.seq DESC"
@@ -404,6 +493,13 @@ def untaken_since(connection: Connection, repo_id: UUID, number: int, session_id
     named = {"repo": repo_id, "number": number, "session": session_id}
     row = connection.execute(_UNTAKEN, named).fetchone()
     return None if row is None else cast(datetime | None, row[0])
+
+
+def reopened(connection: Connection, repo_id: UUID, number: int) -> datetime | None:
+    """When the hub last saw the pull request opened again, None when it never was; by the index
+    `core_pull_change_cycle`."""
+    row = connection.execute(_REOPENED, (repo_id, number)).fetchone()
+    return None if row is None else cast(datetime, row[0])
 
 
 def turn_ended(connection: Connection, session_id: UUID) -> datetime | None:

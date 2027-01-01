@@ -28,7 +28,7 @@ from agent_hub.models import limits
 from agent_hub.outbox import process, routes
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox
 from tests.platform.hub.outbox.test_early_items import Runtime, held, latest, metrics
 
 EVENTS = "SELECT id::text, scope_seq FROM hub.event WHERE scope_id = %s ORDER BY scope_seq"
@@ -325,6 +325,56 @@ def test_a_part_without_events_never_waits_for_the_audit_lock_behind_a_shared_ro
     assert outbox.position() == 2
 
 
+def test_a_refused_item_before_a_shared_row_never_waits_for_the_audit_lock_behind_that_row(
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refused item stands before the one that writes the limit of an access, so its audit row is the first thing
+    behind that row that needs the lock: the part runs again with the lock before its first item."""
+    session = outbox.session()[1]
+    held_at: list[bool] = []
+
+    def worked(connection: Any, *_args: Any, **_kwargs: Any) -> str:
+        held_at.append(connection.execute(AUDIT_HELD, (AUDIT_LOCK,)).fetchone()[0])
+        return new_id()  # it ended the block of an access
+
+    monkeypatch.setattr(limits, "worked", worked)
+    refused = outbox.audit(1, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
+    refused["body"]["more"] = 1  # no body of its kind
+    used = outbox.usage(2, session)
+    used["body"]["at"] = outbox.now()
+    answers: list[Any] = []
+    push = threading.Thread(target=lambda: answers.append(outbox.push(refused, used, extensions=NOT_CONTRACT)))
+    with outbox.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        push.start()
+        _waits_for_a_lock(outbox)
+        waiting = list(held_at)
+    push.join(30)
+    assert [result["status"] for result in answers[0].json()["results"]] == ["rejected", "ok"], answers[0].text
+    assert waiting == [False]
+    assert held_at == [False, True]  # the second run wrote the row behind the lock
+    assert runs.last == [True, True]
+
+
+def test_a_refused_event_waits_for_the_row_of_the_organization_without_the_audit_lock(outbox: Outbox) -> None:
+    """A writer of the organization's log holds its row and then takes the audit lock. A push without a turn that tries
+    the lock for the audit row of a refused event has the organization's row by then (rule 2d)."""
+    session = outbox.session()[1]
+    refused = outbox.output(1, session)
+    refused["body"]["more"] = 1  # no body of its kind: refused before the events are checked together
+    items = [refused, outbox.output(2, session)]
+    answers: list[Any] = []
+    push = threading.Thread(target=lambda: answers.append(outbox.push(*items, extensions=NOT_CONTRACT)))
+    with outbox.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (outbox.desk.org,))
+        push.start()
+        _waits_for_a_lock(outbox)
+        free = writer.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
+    push.join(30)
+    assert free == (True,), "the push holds the audit lock while it waits for the organization's row"
+    assert [result["status"] for result in answers[0].json()["results"]] == ["rejected", "ok"], answers[0].text
+
+
 def test_a_part_that_has_the_audit_lock_from_an_earlier_item_runs_once(
     outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -339,6 +389,26 @@ def test_a_part_that_has_the_audit_lock_from_an_earlier_item_runs_once(
     between["body"]["at"] = outbox.now()
     assert {status for _seq, status, _error in outbox.statuses(first, between, last)} == {"ok"}
     assert runs.last == [True]
+
+
+@pytest.mark.parametrize("apart", [True, False])
+def test_a_rerun_with_the_audit_lock_first_that_holds_only_events_takes_no_audit_lock_behind_the_heads(
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch, apart: bool
+) -> None:
+    """Another push of the device stored the items between the two runs, so the rerun (rule 2c) finds only the events
+    behind them: these have no audit row, and a part that holds a head never waits for the audit lock."""
+    session = outbox.session()[1]
+    original = vars(routes)["process"]  # the one of `runs`
+
+    def again(*args: Any, **kwargs: Any) -> Any:
+        return original(*args, **{**kwargs, "apart": apart, "audited": True})
+
+    monkeypatch.setattr(routes, "process", again)
+    outbox.ok(*(outbox.event(seq, event) for seq, event in enumerate(_events(outbox, session, 2), start=1)))
+    assert any("hub.scope_head" in text for text in runs.all)
+    assert not any("pg_advisory_xact_lock" in text for text in runs.all)
+    outbox.ok(outbox.usage(3, session))  # with an item the lock comes before it
+    assert any("pg_advisory_xact_lock" in text for text in runs.all)
 
 
 def test_an_item_with_locks_of_its_own_begins_a_part_and_a_report_takes_the_audit_lock_before_the_heads(

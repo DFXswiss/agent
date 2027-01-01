@@ -1,7 +1,8 @@
 """The situation view of the agent tool (KOR-39, ADR-076 section 7; twin of the web client's home, 06-web.md section
-4.0): `status --attention [--org ORG]`, `task list --org ORG --state needs-decision|blocked|working|done|waiting|
-no-agent [--mine] [--limit N]` and `status --overview [--org ORG]` (the start page's three numbers of the open tasks:
-working, waiting for a person, no agent; contracts/changes/HOME-COUNTS.md - with its tiles, the situations, and
+4.0): `status --attention [--org ORG]`, `task list --org ORG --state needs-decision|blocked|working|pending|unknown|
+done|waiting|no-agent [--mine] [--limit N]` and `status --overview [--org ORG]` (the start page's numbers of the open
+tasks: working, waiting for something other than a person, on a silent device, waiting for a person, no agent;
+contracts/changes/HOME-COUNTS.md, contracts/changes/TASK-WAITS.md - with its tiles, the situations, and
 `open_total`, summed over the user's orgs by the hub, `GET /v1/me/attention/summary`, contracts/changes/HOME-TOTALS.md),
 and `status --steps` (the tasks assigned to the user over all their orgs, contracts/changes/OPEN-STEPS.md).
 
@@ -12,7 +13,7 @@ owner names (the verified profile events) and, for the reasons `question` and `a
 &ref=`), opened only after the reader checks (device author, kind rule, signature) and only when its body names that
 operation and the asking type. Items that do not fit the API shape are left out and counted (`unverified`). An entry
 carries the hub's `wait_until` (ADR-081 section 5: `blocked/quota_wait`, `needs_decision/quota_choice` and, FIX-02
-amendment 2026-12-11, `blocked/model_retry` continue by themselves at that time; HOT-52, `working/github_wait` is
+amendment 2026-12-11, `blocked/model_retry` continue by themselves at that time; HOT-52, `pending/github_wait` is
 checked again at that time, when it goes on by itself or is held again, ADR-1051 addendum of 2026-12-21; null
 otherwise, and from a hub of an older release). An entry names the task's main agent (`agent`: `<name>
 #<number>`, KOR-52, `agentnames`) and what the hub derives of the
@@ -37,18 +38,45 @@ from agent_platform.tasks import open_verified
 from agent_platform.weblinks import task_url
 from agent_runner.crypto.ids import is_uuid7
 
-CATEGORIES = {"needs-decision": "needs_decision", "blocked": "blocked", "working": "working", "done": "done"}
+CATEGORIES = {
+    "needs-decision": "needs_decision",
+    "blocked": "blocked",
+    "working": "working",
+    "pending": "pending",
+    "unknown": "unknown",
+    "done": "done",
+}
 """Command-line state -> API category."""
 OVERVIEWS = {"waiting": "waiting", "no-agent": "no_agent"}
-"""Command-line state -> API overview of the open tasks (`working` is the category with the same tasks)."""
-OVERVIEW_KEYS = ("open_working", "open_waiting", "open_no_agent")
+"""Command-line state -> API overview of the open tasks (`working`, `pending` and `unknown` are the categories with the
+same tasks)."""
+OVERVIEW_NAMES = {
+    "open_working": "working",
+    "open_pending": "pending",
+    "open_unknown": "unknown",
+    "open_waiting": "waiting",
+    "open_no_agent": "no_agent",
+}
 """The summary counts of the overview and their names in the answer of `task overview`."""
-OVERVIEW_NAMES = {"open_working": "working", "open_waiting": "waiting", "open_no_agent": "no_agent"}
-SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "pull", "result", "todo", "working")
+SITUATIONS = (
+    "answer",
+    "person",
+    "merge",
+    "decision",
+    "stuck",
+    "paused",
+    "pull",
+    "result",
+    "todo",
+    "unknown",
+    "pending",
+    "working",
+)
 """The situations of the open tasks, the start page's tiles (HOT-53, `agent_hub.attention.derive.SITUATIONS`); the
 summary counts them as `open_<situation>`."""
-LATER = "pull"
-"""The situation a hub of an older release does not count: its number is left out of that hub's answer."""
+LATER = frozenset({"open_pull", "open_pending", "open_unknown"})
+"""The counts a hub of an older release does not name (the situation `pull`; the waits of ADR-4759): each is left out of
+that hub's answer."""
 ASKING = {"question": "human.question", "approval": "human.approval"}
 """Reason -> the operation type whose `operation.params` holds the question; no session asks a new one (ADR-2911), a
 question asked before stays readable until it is answered."""
@@ -193,6 +221,8 @@ class Reader:
             **agent_fields(self.of(wg).agents, task),
             **self.keys.of(self.org, task),
             **{key: attention.get(key) for key in ATTENTION_KEYS},
+            # only of a failed task whose wakes for an open pull request are used up (ADR-1517 section 10)
+            **({"pulls_unfinished": True} if attention.get("pulls_unfinished") is True else {}),
         }
         if question and attention.get("reason") in ASKING:
             found["question"] = self.question(wg, task_id, attention)
@@ -206,25 +236,32 @@ class Reader:
         return answer
 
 
+def _named(answer: dict[str, Any]) -> list[str]:
+    """The summary counts of the overview the hub names (`LATER`: an older hub leaves some out)."""
+    return [key for key in OVERVIEW_NAMES if key not in LATER or key in answer]
+
+
 def _overview(answer: dict[str, Any]) -> dict[str, int] | None:
-    """The three numbers of the open tasks of a summary, None from a hub of an older release."""
-    if not all(type(answer.get(key)) is int for key in OVERVIEW_KEYS):
+    """The numbers of the open tasks of a summary, None from a hub of an older release without any."""
+    keys = _named(answer)
+    if not all(type(answer.get(key)) is int for key in keys):
         return None
-    return {OVERVIEW_NAMES[key]: answer[key] for key in OVERVIEW_KEYS}
+    return {OVERVIEW_NAMES[key]: answer[key] for key in keys}
 
 
 def _numbers(answer: object) -> dict[str, Any]:
-    """The start page's numbers of one summary of the hub: the three of the overview, the situations (HOT-53) and
-    `open_total`, every open task (HOME-TOTALS) - shown as the hub counted them, never added up here. `LATER` is left
-    out when the hub does not name it."""
+    """The start page's numbers of one summary of the hub: those of the overview, the situations (HOT-53) and
+    `open_total`, every open task (HOME-TOTALS) - shown as the hub counted them, never added up here. A count of `LATER`
+    is left out when the hub does not name it."""
     if not isinstance(answer, dict):
         raise PlatformError("hub_refused", reason="response_invalid")
-    situations = [name for name in SITUATIONS if name != LATER or f"open_{LATER}" in answer]
-    keys = (*OVERVIEW_KEYS, *(f"open_{name}" for name in situations), "open_total")
+    named = _named(answer)
+    situations = [name for name in SITUATIONS if f"open_{name}" not in LATER or f"open_{name}" in answer]
+    keys = (*named, *(f"open_{name}" for name in situations), "open_total")
     if not all(type(answer.get(key)) is int for key in keys):
         raise PlatformError("hub_refused", reason="response_invalid")
     return {
-        **{OVERVIEW_NAMES[key]: answer[key] for key in OVERVIEW_KEYS},
+        **{OVERVIEW_NAMES[key]: answer[key] for key in named},
         "situations": {name: answer[f"open_{name}"] for name in situations},
         "open_total": answer["open_total"],
     }
@@ -279,10 +316,10 @@ def _across(account: Account) -> tuple[object, list[tuple[str, object]]]:
 
 
 def overview(account: Account, org: str | None) -> dict[str, Any]:
-    """The start page's three numbers of the open tasks (`working`, `waiting`, `no_agent`), its tiles, the situations
-    (HOT-53), and `open_total`, every open task: over every org of the user as the hub sums them (or of one org), with
-    the numbers of each org. The hub assigns every open task to exactly one of the three and one situation and computes
-    every sum (rule E-58); the tool prints them."""
+    """The start page's numbers of the open tasks (`working`, `pending`, `unknown`, `waiting`, `no_agent`), its tiles,
+    the situations (HOT-53), and `open_total`, every open task: over every org of the user as the hub sums them (or of
+    one org), with the numbers of each org. The hub assigns every open task to one of them and one situation and
+    computes every sum (rule E-58); the tool prints them."""
     total: object
     if org is not None:
         found = _org(account, org)
@@ -293,7 +330,7 @@ def overview(account: Account, org: str | None) -> dict[str, Any]:
     numbers = _numbers(total)
     each = [{"org_id": found, "name": account.names(found).org, **_numbers(summary)} for found, summary in orgs]
     return {
-        "overview": {name: numbers[name] for name in OVERVIEW_NAMES.values()},
+        "overview": {name: numbers[name] for name in OVERVIEW_NAMES.values() if name in numbers},
         "situations": numbers["situations"],
         "open_total": numbers["open_total"],
         "orgs": each,

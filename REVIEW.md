@@ -685,6 +685,7 @@ This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), ADR-
 Every endpoint has its own maximum response time, 500 ms by default, and every single request stays within it.
 A database statement stays within the default or, behind an endpoint with a higher maximum, within that maximum.
 The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
+A WebSocket is timed to its accept and a stream to the start of its answer.
 What a pull request that touches a call must show is stated in ADR-1191 section 6; every call has the full duty stated there.
 Each of these is a defect of a change:
 
@@ -695,11 +696,12 @@ Each of these is a defect of a change:
 - The change adds or changes a statement that reads a large table without an index that fits its filter and order, or that computes per request a figure that grows with the data.
 - The change makes a call wait for another system (GitHub, the log store, a mail server, any outside service) inside the request.
 - The change makes a call repeat per request work whose result is the same for every caller, or lets the same expensive work run several times side by side.
-- The change measures something narrower (only the handler, only the time to the first byte, a percentile), drops or stops storing data to be faster (E-66), or hides the repair behind a feature switch.
+- The change measures something narrower (only the handler, only the time to the first byte of an answer that is no stream, a percentile), drops or stops storing data to be faster (E-66), or hides the repair behind a feature switch.
 - The change adds an exemption: a list of exempt calls, a route left out of a check, or a text that grants a call more time beside the list of the response times.
 - The change repairs a call over its maximum without its figures before and after, or together with other work in the same pull request.
 
-No defect of a change: a maximum below the default without a reason.
+No defect of a change: setting a maximum below the default without a reason.
+Raising an existing maximum is another matter: it needs a written reason that holds, also where the raised maximum stays at or below the default, and without one it is a defect of the change.
 
 ## Local agents and the hosted orchestrator are equal (E-91)
 

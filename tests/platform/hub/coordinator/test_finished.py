@@ -774,23 +774,24 @@ WIDE = list(range(NUMBER + 1, NUMBER + WIDTH + 1))
 """The earlier ones the text of the finished pull request names in a wide ring (`wide_ring`)."""
 
 
-def wide_ring(ops: Ops, repo: str, size: int) -> None:
+def wide_ring(ops: Ops, owner: psycopg.Connection[Any], repo: str, size: int) -> None:
     """The other `size - 1` open pull requests of a ring as wide as the texts allow: each names the next
     `WIDTH` no text named yet, as the finished one does (`WIDE`), and the last ones name the finished one.
-    So a page leaves many more unread numbers than it read."""
-    ops.desk.execute(
+    So a page leaves many more unread numbers than it read. The `owner` connection writes them, since so many rows
+    take longer than a statement of the hub may."""
+    owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
         " SELECT gen_random_uuid(), %s, %s, %s + n, 'Earlier change', 'dev-one', false, 'open', 'develop', 'earlier',"
         " %s, now(), now(), 'draft', true, false, false, now(), 'reconcile' FROM generate_series(1, %s) n",
-        *(ops.desk.org, repo, NUMBER, "e" * 40, size - 1),
+        (ops.desk.org, repo, NUMBER, "e" * 40, size - 1),
     )
-    ops.desk.execute(
+    owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) SELECT %s, %s + n, %s, %s, 'develop', jsonb_build_object('after_pulls', COALESCE((SELECT"
         " jsonb_agg(%s + m) FROM generate_series(%s * n + 1, least(%s * (n + 1), %s)) m),"
         " jsonb_build_array(%s::integer))), true, now(), now() FROM generate_series(1, %s) n",
-        *(repo, NUMBER, ops.desk.org, "e" * 40, NUMBER, WIDTH, WIDTH, size - 1, NUMBER, size - 1),
+        (repo, NUMBER, ops.desk.org, "e" * 40, NUMBER, WIDTH, WIDTH, size - 1, NUMBER, size - 1),
     )
 
 
@@ -811,12 +812,12 @@ class Pages:
         return answer
 
 
-def test_the_pages_of_a_wide_ring_send_lists_as_short_as_a_page(ops: Ops) -> None:
+def test_the_pages_of_a_wide_ring_send_lists_as_short_as_a_page(ops: Ops, owner: psycopg.Connection[Any]) -> None:
     """Review 2 of #4844. Red before: only the rows were bounded, and each page sent every number read or left so far.
     Every open one is still found, and one that is not open ends no read."""
     size = 5 * finish.RING_MAX
     _task, _session_id, repo = finished(ops, after_pulls=WIDE)
-    wide_ring(ops, repo, size + 1)
+    wide_ring(ops, owner, repo, size + 1)
     ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE number = %s", NUMBER + size)
     with transaction(ops.hub.pool) as connection:
         pages = Pages(connection)

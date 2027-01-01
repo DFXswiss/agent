@@ -127,7 +127,9 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
         assert kept.columns() <= {column for column, _, _ in _columns(owner, table)}, table
         for sel_kind, _ in kept.sel:
             assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
-            assert sel_kind != "none", table  # `none` is the trigger's own result, never a table's choice
+            # `none` is the trigger's own result, and the choice of the one table of the platform alone whose rows go
+            # into no export (ADR-4754)
+            assert sel_kind != "none" or table == "alert_state", table
     # `hub` only where a table names it: the hub-wide tables (the community, ADR-069; the images of the VMs, ML-05; who
     # leads the CI controller, ADR-1316 P11a)
     hub_wide = {table for table, found in HISTORY.items() for kept in found for kind, _ in kept.sel if kind == "hub"}
@@ -1135,6 +1137,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1137 section 4: a re-read that changes nothing but its time and source (20261214110324_core_pulls)
         "core_repo",
         "core_branch",
+        # HOT-33: a push to a branch that is there moves only its times (20270101060000_core_branch_place)
+        "core_branch_place",
         "core_pull",
         "core_check",
         "core_review",

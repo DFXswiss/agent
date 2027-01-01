@@ -95,6 +95,7 @@ LATER_STEPS = frozenset(
     {
         "session_asked",
         "review_waits_device",
+        "review_refused",
         "parked",
         "session_busy",
         "session_paused",

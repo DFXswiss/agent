@@ -356,10 +356,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
-    # the heads of a branch, its red phases and then their causes (ADR-4679)
+    TableRule("core_branch_place", ORG_ROWS),
+    # the heads of a branch, its red phases and then their causes (ADR-4679) and notices (ADR-4979)
     TableRule("core_branch_head", ORG_ROWS),
     TableRule("core_branch_red", ORG_ROWS),
     TableRule("core_branch_red_cause", ORG_ROWS),
+    TableRule("core_branch_notice", ORG_ROWS),
     # its lists of test runs and response times, the file before its rows (ADR-2784)
     TableRule("core_list", ORG_ROWS),
     TableRule("core_list_row", ORG_ROWS),
@@ -1372,7 +1374,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "alert_state": (
         "the states of the platform's alert rules (ADR-4754), derived from the hub's own figures and the devices'"
-        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute"
+        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute; the periods in"
+        " which a rule fired are the platform's alone and name its devices, so no organization's export carries them"
     ),
     "alert_input": (
         "the measured values the windows of the alert rules read (ADR-4754): a restored hub measures again, and a rule"

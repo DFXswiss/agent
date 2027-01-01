@@ -12,9 +12,12 @@ result a colour.
 | `subscriptions` | `agent_hub.health.subscriptions.STATES` | `ok` | `waiting` | - | `unknown`, `not_measured` |
 | `log_access` | one query at the log store (`log_access`) | `ok` | - | `failed` | `not_measured` |
 
-`not_measured` is a source the hub is not configured for. A database that does not answer stores nothing: the rows of
-the last pass then expire and are grey. The devices are those of the platform overview (`agent_hub.platform.fleet`),
-with its state of a device, so a guest or a VM never changes a device's state or colour (08-monitoring.md section 1.2).
+The backup and the subscriptions come from the memory of the process that runs the pass, and the log access from a query
+before its turn: each is marked (`Item.outside`), so a process that read earlier than another one, or not at all yet,
+never replaces the newer state. `not_measured` is a source the hub is not configured for. A database that does not
+answer stores nothing: the rows of the last pass then expire and are grey. The devices are those of the platform
+overview (`agent_hub.platform.fleet`), with its state of a device, so a guest or a VM never changes a device's state or
+colour (08-monitoring.md section 1.2).
 """
 
 from __future__ import annotations
@@ -74,9 +77,11 @@ def _measured(
     value: dict[str, Any] | None = None,
     *,
     fresh: int = FRESH_SECONDS,
+    outside: bool = False,
 ) -> Item:
     """The one item of `kind`, measured at `now` and valid for `fresh` seconds."""
-    return Item(kind, kind, state, colour, value=value or {}, measured_at=now, stale_at=now + timedelta(seconds=fresh))
+    end = now + timedelta(seconds=fresh)
+    return Item(kind, kind, state, colour, value=value or {}, measured_at=now, stale_at=end, outside=outside)
 
 
 def device_items(connection: Connection, now: datetime, online_seconds: int) -> list[Item]:
@@ -132,11 +137,11 @@ def backup_item(directory: Path | None, now: datetime) -> Item:
         return not_measured("backup")
     served = backup.STATES.served(directory, now)
     if served.read_at is None:
-        return Item("backup", "backup", UNKNOWN, GREY)
+        return Item("backup", "backup", UNKNOWN, GREY, outside=True)
     state, last = served.state.status, served.state.last_success_at
     value = {} if last is None else {"last_success_at": format_time(last)}
     colour = BACKUP_COLOURS.get(state, GREY)
-    return _measured("backup", state, colour, served.read_at, value, fresh=backup.CACHE_SECONDS)
+    return _measured("backup", state, colour, served.read_at, value, fresh=backup.CACHE_SECONDS, outside=True)
 
 
 def subscriptions_item(org: str | None, now: datetime) -> Item:
@@ -146,7 +151,7 @@ def subscriptions_item(org: str | None, now: datetime) -> Item:
         return not_measured("subscriptions")
     state = subscriptions.STATES.served(org, now).state
     if state.checked_at is None:
-        return Item("subscriptions", "subscriptions", UNKNOWN, GREY)
+        return Item("subscriptions", "subscriptions", UNKNOWN, GREY, outside=True)
     return Item(
         "subscriptions",
         "subscriptions",
@@ -155,6 +160,7 @@ def subscriptions_item(org: str | None, now: datetime) -> Item:
         value={"waiting": len(state.waiting)},
         measured_at=state.checked_at,
         stale_at=state.checked_at + timedelta(seconds=subscriptions.CACHE_SECONDS),
+        outside=True,
     )
 
 
@@ -184,5 +190,5 @@ def log_access_item(login: LokiLogin | None, now: datetime) -> Item:
     try:
         client.read(*asyncio.run(client.fetch(login, params)))
     except (client.Refused, client.TooLarge, httpx.HTTPError, TimeoutError):
-        return _measured(LOG_ACCESS, FAILED, RED, now, fresh=LOG_ACCESS_FRESH_SECONDS)
-    return _measured(LOG_ACCESS, OK, GREEN, now, fresh=LOG_ACCESS_FRESH_SECONDS)
+        return _measured(LOG_ACCESS, FAILED, RED, now, fresh=LOG_ACCESS_FRESH_SECONDS, outside=True)
+    return _measured(LOG_ACCESS, OK, GREEN, now, fresh=LOG_ACCESS_FRESH_SECONDS, outside=True)
