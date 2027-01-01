@@ -416,15 +416,22 @@ _RENEWING = (
 The end counts from the commit of the login, for every reader and without a lock, so no request writes it: the end goes
 with a task row and an audit row per session that ran on through the block (#4724). A block kept after the login holds.
 The worker ends the blocks in a transaction before the one that closes the row, so a block never holds in between."""
-_ACTIVE = (
-    "SELECT l.access_key, l.kind, l.at, l.until, l.model, l.device_id,"
-    " CASE WHEN l.kind = 'runner_refused' AND l.reason = '" + MODEL_NOT_SERVED + "' THEN l.session_id END"
+_HOLDING = (
     " FROM hub.access_limit l"
     " LEFT JOIN hub.credential c ON c.id = CASE WHEN l.access_key ~ %(record)s THEN l.access_key::uuid END"
     " WHERE l.access_key = ANY(%(keys)b) AND l.ended_at IS NULL AND l.at <= %(now)s"
     " AND (l.until IS NULL OR l.until > %(now)s)"
     " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text)"
-    " AND NOT (" + _RENEWING + ") ORDER BY l.access_key, l.at, l.id"
+    " AND NOT (" + _RENEWING + ")"
+)
+"""SQL: the limits `l` of some keys that hold at a time."""
+_ACTIVE = (
+    "SELECT l.access_key, l.kind, l.at, l.until, l.model, l.device_id,"
+    " CASE WHEN l.kind = 'runner_refused' AND l.reason = '"
+    + MODEL_NOT_SERVED
+    + "' THEN l.session_id END"
+    + _HOLDING
+    + " ORDER BY l.access_key, l.at, l.id"
 )
 """The limits that hold for some keys. The keys go in psycopg's binary format (`%b`), here and in the other statements
 the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `assigned.COUNT`,
@@ -1340,9 +1347,10 @@ _DOUBTED = (
 def doubted(
     connection: Connection, keys: Sequence[str], record: UUID, login: datetime, *, at: datetime, later: bool
 ) -> bool:
-    """A readable reading at `at` does not show that the login of `record`, written at `login`, works: a block of the
-    record under `keys` since then, ended or not, is confirmed (`_CONFIRMED`) - a later one that is not proves nothing
-    else - or, with `later`, one was made after the reading. Without `later` the blocks after it are left out."""
+    """A fact at `at` - a readable reading, or the end of a block by one or by an answered request - does not show that
+    the login of `record`, written at `login`, works: a block of the record under `keys` since then, ended or not, is
+    confirmed (`_CONFIRMED`) - a later one that is not proves nothing else - or, with `later`, one was made after the
+    fact. Without `later` the blocks after it are left out."""
     values = {
         "keys": list(keys),
         "record": str(record),
@@ -1353,6 +1361,22 @@ def doubted(
     }
     row = connection.execute(_DOUBTED, values).fetchone()
     return row is not None and bool(row[0])
+
+
+_BLOCKS_RECORD = (
+    "SELECT 1"
+    + _HOLDING
+    + " AND l.kind = 'blocked' AND (l.identity IS NULL OR "
+    + OF_RECORD.format(limit="l", record="%(holder)s::text")
+    + ") LIMIT 1"
+)
+
+
+def blocks_record(connection: Connection, keys: Iterable[str], record: UUID, now: datetime) -> bool:
+    """A `blocked` limit of `record` holds under `keys`, the keys it is limited under now: never one of another record
+    its owner had marked before (`OF_RECORD`); one that names no record counts as one of the key."""
+    values = {"keys": sorted(set(keys)), "now": now, "record": RECORD_RE.pattern, "holder": str(record)}
+    return connection.execute(_BLOCKS_RECORD, values).fetchone() is not None
 
 
 _IN_EFFECT = (

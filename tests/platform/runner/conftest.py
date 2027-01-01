@@ -128,9 +128,9 @@ def _cluster_programs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None
 
 @contextlib.contextmanager
 def own_cluster(data: Path, *, measuring: bool) -> Iterator[str]:
-    """Admin DSN of a cluster in `data` that ends with the block. It never waits for the disk, as the throwaway servers
-    of the CI (`scripts/ci_postgres_throwaway.sql`), except in a `measuring` run of the response times, whose times
-    contain those waits as in production."""
+    """Admin DSN of a cluster in `data` that ends with the block. Its `fsync` and `full_page_writes` are off, as in the
+    throwaway servers of the CI (`scripts/ci_postgres_throwaway.sql`), except in a `measuring` run of the response
+    times, whose times contain the waits for the disk as in production."""
     dsn = ensure_cluster(data)
     try:
         if not measuring:
@@ -143,14 +143,22 @@ def own_cluster(data: Path, *, measuring: bool) -> Iterator[str]:
         stop_cluster(data)
 
 
-@pytest.fixture(scope="session")
-def runner_pg_admin(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    """Admin DSN of the test PostgreSQL server: the one `TEST_PG_ENV` names, else a cluster of this session's own."""
+@contextlib.contextmanager
+def pg_admin(config: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """Admin DSN of the test PostgreSQL server: the one `TEST_PG_ENV` names, else a cluster of this run's own, set up
+    for what the run of `config` is (`own_cluster`)."""
     configured = os.environ.get(TEST_PG_ENV)
     if configured:
         yield configured
         return
-    with own_cluster(tmp_path_factory.mktemp("runner-pg"), measuring=timing_guard.measuring(pytestconfig)) as dsn:
+    with own_cluster(tmp_path_factory.mktemp("runner-pg"), measuring=timing_guard.measuring(config)) as dsn:
+        yield dsn
+
+
+@pytest.fixture(scope="session")
+def runner_pg_admin(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """Admin DSN of the test PostgreSQL server of this session (`pg_admin`)."""
+    with pg_admin(pytestconfig, tmp_path_factory) as dsn:
         yield dsn
 
 

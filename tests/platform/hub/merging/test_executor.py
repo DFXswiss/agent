@@ -1156,6 +1156,34 @@ def test_a_push_during_the_wait_for_the_hubs_facts_ends_the_request_at_once(
     assert (status, body.get("state")) == (200, "queued"), body
 
 
+@pytest.mark.parametrize("cancelled", [False, True], ids=["kept", "cancelled"])
+def test_a_late_delivery_of_an_earlier_push_ends_no_waiting_request(checkpoints: Checkpoints, cancelled: bool) -> None:
+    """Review 2 of #5251: two pushes carry the same GitHub time, and the delivery of the first one comes last, so the
+    hub's row names the head before the pinned one while the request waits. GitHub merged the pinned head, and the
+    facts show it a moment later: the request waits until then and ends `merged`. Red before: that row ended it
+    `refused` with `stale_head`, after a cancel `cancelled`."""
+    engine, writer = Engine(), Gone()
+    ident = enqueued(checkpoints, 100, engine, writer)
+    desk, clock = checkpoints.outbox.desk, checkpoints.outbox.hub.clock
+    engine.version_now = "policy-v2"  # a check stops it, and its entry is gone
+    run(checkpoints, engine, writer)
+    if cancelled:
+        path = f"{requests_path(checkpoints)}/{ident}/cancel"
+        assert error(checkpoints.scene.writer.browser.post(path, json={}))[0] == 200
+    # both pushes came before the request, which the hub's clock times (the scene's row carries the database's time)
+    [(pushed, pinned)] = desk.rows("SELECT created_at, head_sha FROM hub.merge_request WHERE id = %s", ident)
+    set_pull(checkpoints, 100, head_sha="d" * 40, updated_at=pushed)
+    clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0, None)
+    set_pull(checkpoints, 100, head_sha=pinned, updated_at=pushed)
+    merged_in_facts(checkpoints, 100)
+    clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
+    assert (len(writer.calls), writer.late) == (1, [])  # the enqueue alone
+
+
 def test_the_head_of_a_row_outside_the_core_repositories_ends_no_doubt() -> None:
     """Follow-up of #5209: the head of such a row may be a push a session registered, not one the hub read at GitHub.
     It says nothing of the pinned head, so no statement runs (there is no connection here) and the request waits for

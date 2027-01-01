@@ -30,6 +30,7 @@ from agent_hub.health.backup import (
     LAST_RUN_TIMESTAMP,
     LAST_SUCCESS_TIMESTAMP,
     MAX_STATUS_BYTES,
+    MAX_STATUS_OPENS,
     NEXT_DUMP_BYTES,
     NEXT_FULL_BYTES,
     PRUNABLE_BYTES,
@@ -544,6 +545,26 @@ def test_read_status_closes_every_descriptor(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setattr(backup, "os", fake_os)
     for _ in range(20):
         assert read_status(failing) is None
+    assert open_descriptors() == before
+
+
+@pytest.mark.parametrize("replaced", [MAX_STATUS_OPENS - 1, MAX_STATUS_OPENS])
+def test_read_status_of_a_file_replaced_again_and_again(tmp_path: Path, replaced: int) -> None:
+    """A replaced file is read again, each time with one open descriptor; at the bound nothing is read (`unknown`)."""
+    write_status(tmp_path, gauges())
+    before = open_descriptors()
+    seen: list[int] = []
+
+    def opened() -> None:
+        seen.append(open_descriptors() - before)
+        if len(seen) <= replaced:
+            new = tmp_path / "new"
+            new.write_text(status_text(gauges(free=len(seen))), encoding="utf-8")
+            new.replace(tmp_path / STATUS_FILE)
+
+    found = read_status(tmp_path, opened)
+    assert found == (gauges(free=replaced) if replaced < MAX_STATUS_OPENS else None)
+    assert seen == [1] * MAX_STATUS_OPENS
     assert open_descriptors() == before
 
 

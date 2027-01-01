@@ -44,9 +44,13 @@ has had no turn; its worker holds a prompt until the program listed an imported 
 ``_orchestrator_listed``) and a resume or restore: the thread ID the program answered is the session's
 ``claude_session_id`` (``_codex_thread``), its rollout is the conversation of a checkpoint (``contexts``),
 and a start with ``resume`` continues that thread (``thread/resume``) and hands the pending session notice to the
-model with the first prompt (``_codex_turn``). Its own subagents, command execution and sandbox stay off
-(``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does not run yet
-(``further_limit``).
+model with the first prompt (``_codex_turn``). It is suspended like the first program's (``suspend_piped``), and a turn
+the program itself ended as failed leaves the session ``idle`` with the error's class (``stop_error``), so the platform
+waits, moves the session or continues it as for the first program; only a program that ended or broke its protocol
+fails the session. Each completed or failed turn is journaled as ``session.hook`` ``Stop`` or ``StopFailure``, the
+records of the first program's hooks the runner reads a subagent's turn end from. Its own subagents, command execution
+and sandbox stay off (``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does not run
+yet (``further_limit``).
 The piped programs get the platform tools from the guest's MCP server like Claude Code, and the worker delivers no
 prompt before the program listed them with its run's token (``_piped_tools``, HOT-09; else ``guest.error
 tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests and the
@@ -660,6 +664,12 @@ def _drain_and_end(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> list
     return waiting
 
 
+def _typed_waits(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> bool:
+    """Whether what a person asked for in the terminal still waits in the queue."""
+    with prompts.mutex:
+        return any(isinstance(prompt, Typed) for prompt in prompts.queue)
+
+
 @dataclass
 class _CodexRunning:
     """One trusted pipe-mode unit and its serialized protocol worker."""
@@ -680,6 +690,11 @@ class _CodexRunning:
     """How often in a row the pane could not be opened or served, at most ``PANE_DOUBLINGS`` (``_terminal_pass``)."""
     prompts: queue.Queue[tuple[str, str] | Typed | None] = field(default_factory=queue.Queue)
     queued: set[str] = field(default_factory=set)
+    """The registered prompts handed to this worker that are not decided yet (``_codex_turn``)."""
+    settle_until: float | None = None
+    """(Under the manager's lock, ``monotonic``.) A control ``interrupt`` was sent: the next registered prompt is held
+    until then, counted from the end of the interrupted turn (``_settle``), because a credit or model pause interrupts
+    and then suspends the session. None without one, and again once a prompt was accepted."""
     begin: threading.Event = field(default_factory=threading.Event)
     stop: threading.Event = field(default_factory=threading.Event)
     unit_process: codex_runtime.RunningProcess | None = None
@@ -1513,7 +1528,7 @@ class SessionManager:
             # one that cannot be served now is tried again with the looks at its pane (`_terminal_pass`)
             running.terminal.serve(protocol, tap, str(opened.thread_id))
         if running.interrupted is not None:
-            self._codex_run(session_id, protocol, f"again-{secrets.token_hex(16)}", running.interrupted)
+            self._codex_run(session_id, protocol, f"again-{secrets.token_hex(16)}", running.interrupted, running)
         with self._lock:
             if running.stop.is_set():
                 return False  # the next worker takes the initial prompt
@@ -1546,6 +1561,7 @@ class SessionManager:
                     if isinstance(prompt, Typed):
                         self._typed(session_id, protocol, prompt, running)
                     else:
+                        self._settle(running)
                         self._codex_turn(session_id, protocol, prompt, running)
             finally:
                 if isinstance(prompt, tuple):
@@ -1574,10 +1590,29 @@ class SessionManager:
                 return running.stop.is_set()
         return True
 
+    def _settle(self, running: _CodexRunning) -> None:
+        """Hold a taken registered prompt while an ``interrupt`` settles (``settle_until``), as ``delivery`` holds it
+        for the first program: a suspend that follows withdraws it (``suspend_piped``) and tells this worker to stop,
+        which ends the wait. The wait holds no lock."""
+        while True:
+            with self._lock:
+                left = 0.0 if running.settle_until is None else running.settle_until - self.monotonic()
+            if left <= 0 or running.stop.wait(min(left, self.watch_interval)):
+                return
+
+    def _settled_at(self) -> float:
+        """Until when an ``interrupt`` that ends a turn now holds the next registered prompt: as long as the first
+        program's (``delivery``)."""
+        from agent_guest import delivery  # noqa: PLC0415 - delivery imports this module
+
+        return self.monotonic() + delivery.INTERRUPT_SETTLE_SECONDS
+
     def _typed(self, session_id: str, protocol: PipedSession, typed: Typed, running: _CodexRunning) -> None:
         """What a person asked for in the terminal of the second program: a text runs as a turn like the first
         program's typed one (``_codex_turn``), a shorter or a new conversation as the program's own exchange between
-        two turns. ``typed.done`` is always called unless the session ends with it."""
+        two turns. ``typed.done`` is always called unless the session ends with it. A conversation that was shortened is
+        journaled as the first program's hooks journal it: the hub then leaves a session alone whose last turn was
+        refused as too long (``agent_hub.sessions.overflow``)."""
         if typed.kind == "prompt":
             self._codex_turn(session_id, protocol, (f"typed-{secrets.token_hex(16)}", typed.text), running, typed)
             return
@@ -1585,9 +1620,11 @@ class SessionManager:
             typed.done(None)
             return
         if typed.kind == "compact":
+            self._hooked(session_id, "PreCompact")
             result = protocol.compact(f"compact-{secrets.token_hex(16)}", typed.done)
             code = None if result.failure is None else result.failure.code
             if code is None:
+                self._hooked(session_id, "PostCompact")
                 self.compacted(session_id)
             elif code == FailureCode.RESPONSE_FAILED and result.turn_id is None:
                 typed.done(None)  # refused; with a turn it was answered already, and the failure ended the protocol
@@ -1601,6 +1638,11 @@ class SessionManager:
         if running.terminal is not None:
             running.terminal.follow(opened.thread_id)
         typed.done(protocol.opened)
+
+    def _hooked(self, session_id: str, event: str) -> None:
+        """Journal an event of the second program, which has no hooks, as the first program's hook does."""
+        with contextlib.suppress(JournalError):
+            self.context.journal.append("session.hook", {"event": event, "decision": "none"}, session_id)
 
     def _piped_end(self, session_id: str, running: _CodexRunning) -> _End:
         """``_how_ended`` of a piped program that ended or broke its protocol. The end of its output comes a moment
@@ -1745,6 +1787,10 @@ class SessionManager:
                 )
             except StateError:
                 accepted, speaker = False, None
+            if running is not None:
+                running.queued.discard(prompt_id)  # decided: it waits no more (`suspend_piped`)
+                if accepted:
+                    running.settle_until = None
             kept = self._deferred_file_read(session_id)
             if kept is not None and kept[0] == prompt_id:
                 Path(self._deferred_file(session_id)).unlink(missing_ok=True)  # decided: no later process runs it
@@ -1757,22 +1803,32 @@ class SessionManager:
         # the scope of a person's instruction for the early-stop rule, as the first program's hook sets it (#2194)
         turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
         submitted = self._with_notice(session_id, _with_sender(text, speaker), running)
-        self._codex_run(session_id, protocol, prompt_id, submitted, typed)
+        self._codex_run(session_id, protocol, prompt_id, submitted, running, typed=typed)
 
     def _codex_run(
-        self, session_id: str, protocol: PipedSession, prompt_id: str, submitted: str, typed: Typed | None = None
+        self,
+        session_id: str,
+        protocol: PipedSession,
+        prompt_id: str,
+        submitted: str,
+        running: _CodexRunning | None = None,
+        *,
+        typed: Typed | None = None,
     ) -> None:
         """Run ``submitted``, a text the session accepted, as a turn and report its end. The turn file names it until
         then, with the length of the conversation before it (``_unrecorded_turn``). The turn's output and the end of the
         turn are journaled together: a restart finds a turn that still runs or one that is over, never its output with
-        a session that is still ``working``."""
+        a session that is still ``working``. A failure that names its error class (``ProtocolFailure.stop_error``) is
+        the end of a turn the program can follow with the next one; every other failure but an interrupt ends the
+        session."""
         if isinstance(protocol, CodexStdioSession):
             session = self.context.state.session(session_id)
             self._turn_file_write(session_id, submitted, None if session is None else contexts.rollout_length(session))
             result = protocol.turn(prompt_id, submitted, on_started=None if typed is None else typed.done)
         else:
             result = protocol.turn(prompt_id, submitted)
-        if result.failure is not None and result.failure.code != FailureCode.INTERRUPTED:
+        stop_error = None if result.failure is None else result.failure.stop_error
+        if result.failure is not None and stop_error is None and result.failure.code != FailureCode.INTERRUPTED:
             if result.record is not None:
                 self.context.journal.append(result.record.kind, result.record.body, session_id)
             # the worker's end says how the program ended (`_finish_codex_worker`)
@@ -1780,16 +1836,23 @@ class SessionManager:
         moved: int | None = None
         early: dict[str, Any] | None = None
         checked: tuple[int, str] | None = None
-        if result.failure is None:  # an interrupted turn has no final text to read
+        if result.failure is None:  # an interrupted or failed turn has no final text to read
             # a successful turn's final text against the hub's rules, as the first program's `Stop` reads it, only for
             # a session whose start carried the early-stop rule: without it the turn ends as before #2194
             meta, final = self._meta(session_id), _final_text(result)
             moved, early = turn_rules.piped_turn_ended(self.context, meta, session_id, final)
             checked = turn_rules.checked(self.context, meta, session_id, final, (moved, early))
+        ended: str | None = None
         if isinstance(protocol, CodexStdioSession):
             self._codex_used(session_id, completed=result.failure is None)
+            if result.failure is None or stop_error is not None:  # an interrupt ends a turn without a hook
+                ended = "Stop" if stop_error is None else "StopFailure"
         with self._lock:  # a next worker starts after both: it never loses its own turn file here
-            self._codex_idle(session_id, moved, early, checked=checked, record=result.record)
+            if running is not None and running.settle_until is not None:
+                running.settle_until = self._settled_at()  # counted from the turn's end
+            self._codex_idle(
+                session_id, moved, early, checked=checked, record=result.record, ended=ended, stop_error=stop_error
+            )
             with contextlib.suppress(OSError):  # the state says that no turn runs: nothing reads it any more
                 Path(self._turn_file(session_id)).unlink(missing_ok=True)
 
@@ -1824,20 +1887,27 @@ class SessionManager:
         *,
         checked: tuple[int, str] | None = None,
         record: Record | None = None,
+        ended: str | None = None,
+        stop_error: str | None = None,
     ) -> None:
         """``working`` -> ``idle`` after a turn of a piped program, with the version of the moved-target rule its final
-        text matched (``moved_target``), the early stop it ended with (``early_stop``) and the version of the rule that
-        found none with the turn's scope (``early_stop_checked``, ``early_stop_scope``), as ``control.mark_idle`` names
-        them for the first program. ``record``: the turn's output, journaled in the same transaction, also when the
+        text matched (``moved_target``), the early stop it ended with (``early_stop``), the version of the rule that
+        found none with the turn's scope (``early_stop_checked``, ``early_stop_scope``) and the error class of a failed
+        turn (``stop_error``), as ``control.mark_idle`` names them for the first program. ``record``: the turn's output,
+        and ``ended``: the event of its turn end (``session.hook``), journaled in the same transaction, also when the
         session is no longer ``working``."""
         with self.context.journal.transaction() as db:
             if record is not None:
                 self.context.journal.insert(db, record.kind, record.body, session_id)
+            if ended is not None:
+                self.context.journal.insert(db, "session.hook", {"event": ended, "decision": "none"}, session_id)
             session = self.context.state.session(session_id)
             if session is None or session.state != "working":
                 return
             self.context.state.save_session(_with_state(session, "idle"), db)
             body = self._codex_state_body(session, "idle")
+            if stop_error is not None:
+                body["stop_error"] = stop_error
             if moved is not None:
                 body["moved_target"] = moved
             if early is not None:
@@ -1849,12 +1919,14 @@ class SessionManager:
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
         """Queue one already-registered prompt for the selected Codex session. While a reload replaces the worker, the
         prompt waits with the old one behind those it left (``handed``) and goes to the next one with them; a session
-        that is being stopped meanwhile gets no next worker and refuses it."""
+        that is being stopped or suspended refuses it: its worker takes none any more."""
         with self._lock:
             if self.agent_kind(session_id) == "claude":
                 return False
+            if session_id in self._stopping:
+                raise SessionError("state_conflict")
             running = self._codex.get(session_id)
-            replaced = running is None and session_id not in self._stopping
+            replaced = running is None
             session = self.context.state.session(session_id)
             if replaced:
                 running = self._reloading.get(session_id)
@@ -1872,11 +1944,53 @@ class SessionManager:
             return True
 
     def interrupt_codex(self, session_id: str) -> None:
+        """End the running turn of a piped program. The worker of one that can be suspended (``suspend_piped``) then
+        holds the next registered prompt for a moment (``_settle``), noted before the program is asked because the turn
+        may end at once; the third program's goes on at once, as no suspend can follow."""
         with self._lock:
             running = self._codex.get(session_id)
-            protocol = None if running is None else running.protocol
-        if protocol is None or protocol.interrupt().failure is not None:
+            if running is None or running.protocol is None:
+                raise SessionError("state_conflict")
+            protocol, before = running.protocol, running.settle_until
+            if self.agent_kind(session_id) in PANE_RUNTIMES:
+                running.settle_until = self._settled_at()
+        if protocol.interrupt().failure is not None:
+            with self._lock:
+                running.settle_until = before
             raise SessionError("state_conflict")
+
+    def suspend_piped(self, session_id: str) -> None:
+        """``suspend`` of the second program (``control_routes/control.py``): from ``idle`` or ``prompt_delivering``, by
+        a worker of this process; everything else is ``state_conflict``, and so is the third program, which cannot
+        continue a conversation. The check and the begin of the stop are one step under the lock the worker accepts
+        (``_codex_turn``) and the routes queue (``submit_codex``) a prompt under, so no turn begins in between.
+
+        A prompt that waits with the worker becomes the next turn, so the suspend is refused; a reload, a stop and an
+        initial prompt nobody decided yet (the runner hands that one over only once) refuse it as well. Only while an
+        ``interrupt`` settles (``settle_until``: a credit or model pause) the pause comes first, as for the first
+        program: each waiting registration is dropped (``prompts.drop``) and the runner hands it over again with the
+        resume; a text typed in the terminal goes with it."""
+        with self._lock:
+            session = self.context.state.session(session_id)
+            running = self._codex.get(session_id)
+            if (
+                session is None
+                or session.state not in ("idle", "prompt_delivering")
+                or self.agent_kind(session_id) not in PANE_RUNTIMES
+                or running is None
+                or session_id in self._stopping
+                or session_id in self._deferred
+                or self._deferred_file_read(session_id) is not None
+            ):
+                raise SessionError("state_conflict")
+            settling = running.settle_until is not None and self.monotonic() < running.settle_until
+            if not settling and (running.queued or _typed_waits(running.prompts)):
+                raise SessionError("state_conflict")
+            for prompt_id in sorted(running.queued):
+                prompts.drop(self.context.journal, session_id, prompt_id)
+            prepared = self._prepare_stop(session_id, "suspended")
+        if prepared is not None:
+            self._finish_stop(session_id, "suspended", *prepared)
 
     def _launch(self, session: Session, start: _Start, *, first: bool) -> bool:
         """Write the launch file, open the tmux session and watch the run (under the lock); the first launch of a start
@@ -2436,9 +2550,11 @@ class SessionManager:
         if final not in ("stopped", "suspended"):
             raise ValueError(final)
         prepared = self._prepare_stop(session_id, final)
-        if prepared is None:
-            return
-        session, codex = prepared
+        if prepared is not None:
+            self._finish_stop(session_id, final, *prepared)
+
+    def _finish_stop(self, session_id: str, final: str, session: Session, codex: _CodexRunning | None) -> None:
+        """The system's part of a stop ``_prepare_stop`` began, outside the lock, and the session's end."""
         try:
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
             if self.agent_kind(session_id) in PANE_RUNTIMES:
