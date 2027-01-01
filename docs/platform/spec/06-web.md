@@ -1926,7 +1926,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
 
   "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the page's period, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
   Below its two charts a platform admin also sees the section "GitHub quota" (`GitHubQuotaChart.tsx`, the owner's orders of 2026-12-27 and 2026-12-28), from `GET /v1/platform/github-quota`; every figure in it is a free share, never a used one.
-  At its top left stands the large figure of "Model availability" (`FreeShare`): "34.9% free", the share of the hourly requests of all identities together that is free now (`free.percent`), with its bar.
+  At its top left stands the large figure of "Model availability" (`FreeShare`): "36.4% free", the product of the free shares of all identities with a live window (`free.percent`, ADR-1914 section 2), with its bar.
+  So one identity that is used up makes it 0 %, and the figure follows from the rows below it.
   Beside it stand how many of the identities with a live window are usable, when the scarcest one is full again and how many requests were held back in the period; the (i) of the heading says what counts.
   While no identity has a live window (`kept.state` `none`) the sentence `subscriptions.github.none` stands in place of the figure, never 0 %.
   Where the kept figure is not the current one, a sentence of its own says so in that place: `subscriptions.github.renewing` while the hub works it out again (`renewing`; the section then reads again after ten seconds) and `subscriptions.github.behind` with the time of the last pass when its job stands still (`behind`).
