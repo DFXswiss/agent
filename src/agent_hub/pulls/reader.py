@@ -987,12 +987,13 @@ class Reader:
             )
             outdated: frozenset[int] = frozenset()
             refused: set[str] = set()
+            relisted = False
             store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
-                wrote, moved, older = store.write_branch(
+                wrote, moved, older, listed = store.write_branch(
                     connection, repo, branch, now, written=context.clock(), known=tips
                 )
-                changed, outdated = wrote or changed, outdated | moved
+                changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
                 if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
                     refused.add(branch.name)
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
@@ -1022,7 +1023,7 @@ class Reader:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
-        if changed or seen:
+        if changed or seen or relisted:  # also where a pushed head has the lists of the one before
             red_told.announce([repo.id])
         return changed or seen, outdated, default_branch, bool(refused)
 

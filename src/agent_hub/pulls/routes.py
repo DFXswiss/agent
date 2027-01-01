@@ -261,6 +261,7 @@ async def get_summary(
         lambda connection, org_id, user: read.summary(
             connection, org_id, user, now=now, records=decides, choice=choice
         ),
+        one_state=True,  # the head of a branch and the verdict on it come from two statements
     )
 
 
