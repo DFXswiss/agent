@@ -89,6 +89,9 @@ class FakeHub:
     device_state: dict[str, Any] | None = None
     # the most new items one push stores (the hub runs only some parts of a push), None: all of them
     stores: int | None = None
+    # False: a hub from before `needs` and `ticks`, which refuses a push with an unknown field as a whole and a body with
+    # one as a single item, as its strict models do
+    takes_ticks: bool = True
     # observation and fault injection
     requests: list[Received] = field(default_factory=list)
     violations: list[str] = field(default_factory=list)
@@ -259,6 +262,8 @@ class FakeHub:
         self.check("api/device-outbox.request.json", body)
         if len(canonical(body)) > 4 * 1024 * 1024:
             return 413, {"error": "size_exceeded"}
+        if not self.takes_ticks and "needs" in body:
+            return 400, {"error": "request_invalid"}
         staged: dict[int, bytes] = {}
         results: list[dict[str, Any]] = []
         last = self.last
@@ -280,7 +285,8 @@ class FakeHub:
                 if header["epoch"] != current:
                     results.append({"origin_seq": seq, "status": "reseal"})
                     break
-            error = self.reject(item)
+            unread = not self.takes_ticks and "ticks" in item["body"]
+            error = "request_invalid" if unread else self.reject(item)
             if error is None:
                 results.append({"origin_seq": seq, "status": "ok"})
             else:

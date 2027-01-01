@@ -1,0 +1,35 @@
+# A push names what its items need (ADR-062 section 3, 2027-01-01)
+
+The decision is [ADR-062](../../docs/platform/adr/062-prepaid-credit-and-usage-billing.md), section 3.
+
+ADR-027 section 2 (additive, behind the billing interface version).
+A hub that goes back to a version from before [`ticks`](ADR-062-ticks-of-a-runtime-item.md) refused a combined `runtime` item alone, with a receipt.
+When that answer was lost, the same item was answered `replayed`, which an item that was charged is answered as well.
+The runner could not tell the two apart, and the runtime of the item was never charged.
+From now on such a hub refuses the whole push, and no receipt of the item exists.
+
+## Added
+
+- Contract: `api/device-outbox.request.json`
+  - Added: `needs`, optional, never null: what a hub must take to read the items, today only `ticks`.
+- No other field changes, and `needs` is no part of an item: the same item with and without it is the same item.
+
+## Hub
+
+- `agent_hub.outbox.bodies.OutboxRequest.needs`.
+- A name the hub does not know refuses the push with `400 request_invalid`, before anything is stored.
+  A hub from before the field refuses it in the same way, because its request model takes no unknown field.
+
+## Runner
+
+- `agent_runner.sync.push` names `ticks` on a push that holds a combined `runtime` item.
+- After a `400 request_invalid` to such a push it asks for the hub's position (`GET /v1/device/state`).
+  - A combined item at or below the position was stored by the hub that took it: it goes again without `needs` and is answered `replayed`.
+  - A combined item above it was never stored: `agent_runner.sync.outbox.divide` replaces it by an item per measurement.
+    The first keeps the number, the others follow behind the last item, so no other item changes its number.
+
+## Compatibility
+
+- An older runner with this hub: it sends no `needs`, and its items are taken as before.
+- This runner with a hub that takes `ticks` but not `needs`, a state between two changes that was never released: it refuses the push and has no receipt, so the runner sends the measurements alone.
+- Hub and runner may be updated in any order.

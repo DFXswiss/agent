@@ -650,9 +650,15 @@ Steps (each idempotent):
   unconfirmed position is retried.
   Every other conflict is real – two devices with one identity (it comes after
   answered pushes, or again), a store restored from an old backup (far behind) – and fatal: stop the `sync` task,
-  keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far` and
+  keep sessions running, log `runner.sync conflict_fatal reason=after_answer|divided|not_contiguous|hub_behind|too_far` and
   `runner.alert origin_seq_conflict`, set the metric (`agent_runner_device_sync_fatal 1`), require operator action
   (`agent-runner doctor` explains).
+  A push with a combined `runtime` item names `needs: ["ticks"]` (`03-api.md` §6.1, ADR-062 section 3).
+  A hub from before `ticks` refuses it as a whole (`400 request_invalid`) and has no receipt of it.
+  The runner then reads the hub's position (`GET /v1/device/state`, `active`; unconfirmed → retried).
+  A combined item up to that position is pushed again without `needs` and answered `replayed`, because the hub that stored it had charged it.
+  One above it is divided (`sync.outbox.divide`, log `runner.sync runtime_divided hub=… items=…`): the first measurement keeps the number, the others follow behind the last item, and no other item is renumbered.
+  A conflict at such a number (`reason=divided`) is never repaired, because the measurements would be charged twice.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
@@ -2634,7 +2640,7 @@ Deltas of different subscriptions are not merged.
 Where such a request is charged (`access_origin` `operator` or `platform`) and the hub takes them (`subscriptions.usage_parts`), a merged item names the requests it adds up in `parts`, each with its time and delta, at most 100 (`model.merge`).
 So the hub judges each one by the use the subscription had then.
 A hub that went back to a version from before them gets none: what waits is written without them once the device state says so, and an item it refused for them goes once more, as a new one without them (`sync.resync.as_before`).
-A combined `runtime` item such a hub refused for its `ticks` goes once more too, as one new item per measurement (ADR 062 section 3).
+A combined `runtime` item is never refused alone by a hub from before `ticks`: the push names what it needs and is refused as a whole, and the item is divided into one per measurement (section 2.3, ADR-062 section 3).
 
 ### 6.3 Control, idle, resume, stop
 

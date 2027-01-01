@@ -57,6 +57,13 @@ Answer handling:
   takes follows once more without it, a combined `runtime` item as one item per measurement (`resync.as_before`), behind
   the items already written. The exception is a live state without a null whose
   refusal is lost and that is sent again: the hub keeps its state until the session's next change of state.
+- A push that holds a combined `runtime` item says so (`needs`, `resync.NEEDS`). A hub gone back to one that takes no
+  such item does not know the field either and refuses the whole push (`400 request_invalid`) without a receipt: no
+  item was refused alone, so no lost answer leaves open whether it was charged. The runner then asks for the hub's
+  position (`GET /v1/device/state`). A combined item at or below it was stored by the hub that took it, and is sent
+  without `needs` from then on, to be answered `replayed`; one above it was never stored and is divided into an item
+  per measurement (`outbox.divide`, `_divide`). Were such an item stored after all, by a push that arrived behind that
+  position, its number has another body now: that conflict is fatal, never repaired, or its runtime would count twice.
 - The answer to a session's `vm_ready` releases or ends the start that waits for it (`sync.confirm`, ADR-2928).
 - `409 origin_seq_gap` rewinds to `detail.expected` and resends from there. When the outbox no longer holds
   `expected` (a hub restored from an export older than the retention of acknowledged items, KOR-10) and the hub's
@@ -148,7 +155,7 @@ last moments, not the hours of an old backup."""
 STATUSES = frozenset({"ok", "replayed", "rejected", "reseal"})
 AGAIN_NAMES = ("session_id", "placement_id", "vm_id")
 """The ID the log line of a repeated item names (`resync.as_before`): the first of these its body has."""
-_ENVELOPE_BYTES = len(b'{"items":[]}')
+_ENVELOPE_BYTES = len(encode_body({"items": [], "needs": [resync.NEEDS]}))
 
 
 class SyncFatal(Exception):
@@ -239,6 +246,10 @@ class Pusher:
         self.conflict_repairable = True
         # after a conflict on a batch of several items: push single items until one meets it (module docstring)
         self.probe = False
+        # the position of a hub that refused `needs`: it has every item up to it (`_divide`)
+        self._hub_has = 0
+        # the lowest number whose item `_divide` may have given another body
+        self._divided_from: int | None = None
         self.wake = asyncio.Event()
         self.lock = asyncio.Lock()
         self._last_start: float | None = None
@@ -455,7 +466,40 @@ class Pusher:
         self.log.flush()
         return SyncFatal(code)
 
+    def _body(self, batch: _Batch) -> dict[str, Any]:
+        """The request body of a batch, with `needs` when it holds a combined item the hub may not have yet."""
+        needs = any(
+            entry["origin_seq"] > self._hub_has and resync.combined(entry["item_kind"], entry["body"])
+            for entry in batch.wire
+        )
+        return {"items": batch.wire} | ({"needs": [resync.NEEDS]} if needs else {})
+
+    async def _divide(self, pushed: int) -> PushOutcome:
+        """The hub takes no combined item and stored nothing of the push (module docstring): divide those it does not
+        have. Its own position says which; unconfirmed, the push is retried."""
+        state = await self.client.request("GET", STATE_TARGET)
+        last = _int(state.get("last_origin_seq"))
+        if state.get("state") != "active" or last is None:
+            self.line("divide_unconfirmed")
+            raise HubTransportError("position_unconfirmed")
+        # before the store is changed: also when only the confirmation of the commit is lost
+        self._divided_from = max(pushed, last) + 1
+        async with self.pool.connection() as conn:
+            try:
+                divided = await outbox.divide(conn, self.storage_key, resync.RUNTIME, last, resync.per_tick)
+            except CryptoError:
+                await conn.rollback()
+                corrupt = True
+            else:
+                corrupt = False
+        if corrupt:
+            raise await self._fail(CORRUPT)
+        self._hub_has = last
+        self.line(f"runtime_divided hub={last} items={divided}")
+        return PushOutcome(more=True)
+
     async def _gap(self, refusal: HubRefusal, pushed: int) -> PushOutcome:
+        self._hub_has = 0  # the hub was restored from before it: what it had then it may not have now
         expected = _int(refusal.detail.get("expected"))
         missing: int | None = None
         async with self.pool.connection() as conn:
@@ -533,6 +577,8 @@ class Pusher:
         """Why the conflict cannot be a lost tail (None when it may be) and the hub's confirmed position."""
         if not self.conflict_repairable:
             return "after_answer", 0
+        if self._divided_from is not None and first >= self._divided_from:
+            return "divided", 0
         if first != pushed + 1:
             return "not_contiguous", 0
         state = await self.client.request("GET", STATE_TARGET)
@@ -564,9 +610,12 @@ class Pusher:
         if not batch.wire:
             return PushOutcome(waiting=batch.waiting)
         self._last_start = self.clock()
+        body = self._body(batch)
         try:
-            answer = await self._post({"items": batch.wire})
+            answer = await self._post(body)
         except HubRefusal as refusal:
+            if "needs" in body and (refusal.status, refusal.code) == (400, resync.SCHEMA_REFUSAL):
+                return await self._divide(pushed)
             if refusal.code == CONFLICT:
                 return await self._conflict(pushed, batch)
             if refusal.code == GAP:

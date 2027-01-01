@@ -98,8 +98,13 @@ device can therefore neither cause nor avoid a charge.
   The CHF equivalent of a charge, which is shown and never debited, is still rounded once per stored charge, so it may differ by a few micro-CHF from that of separate items.
   Only a hub of `billing.api` 5 takes `ticks`.
   Towards an older one the runner combines nothing: it sends one item per tick, as before, and divides what it had already combined into its ticks.
-  A combined item already in the outbox when the hub goes back to an older one is refused there and charged nothing; what it measured follows as new items, one per tick, behind the items already written.
-  Only when the answer with that refusal is lost does nothing follow: the hub then answers `replayed`, as it does for an item it took, and a repeat could charge twice.
+  A combined item may already be in the outbox when the hub goes back to an older one.
+  That hub must not refuse it alone: a resent item is answered `replayed` whether it was refused or charged, so after a lost answer nobody could tell whether the runtime still has to be sent.
+  A push that holds a combined item therefore names what it needs (`needs`), and an older hub refuses the whole push without a receipt.
+  The runner then asks for the hub's position.
+  A combined item up to it was charged by the hub that took it, and is not sent in another form.
+  One above it was never stored and is divided: its first tick keeps the number, the others follow behind the last item.
+  Should the hub hold another body under that number after all, the push stops (`origin_seq_conflict`) instead of charging the item twice.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
   The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
   The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.
@@ -108,6 +113,7 @@ device can therefore neither cause nor avoid a charge.
   The first intervals of Macs count among the 10 but never wait.
   The kept items, the written ones and the meter rows are one transaction.
   The order of the outbox is unchanged: an item takes its number when it is written, and no numbered item is combined, moved or passed, since the hub may already hold it and refuses another body under its number (`origin_seq_conflict`).
+  The one exception is the division above, and it too gives no other item a new number.
   A backlog queued before the update therefore drains as it is.
   The hub learns of runtime up to about two minutes later than before, longer only while more than 10 items per tick are due; the stop of an organization without credit follows that much later.
   Measuring

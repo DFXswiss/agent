@@ -51,6 +51,9 @@ that item on. While a scope has a queue, `enqueue` appends its new items (and tr
 queue without a number, so the order within a scope is kept. `release` gives the queue its numbers after the current
 last item once the first item can be sealed; `discard` drops a queue whose scope the device may read no more (the
 caller writes the audit, `sync.reconcile`). Every change of the queues runs under the outbox lock.
+
+An item with a number keeps its body, with one exception: a combined item that a hub gone back to an older version
+cannot read is divided (`divide`), and only one that hub confirmed it does not have.
 """
 
 from __future__ import annotations
@@ -58,7 +61,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -639,6 +642,38 @@ async def adopt_after_loss(conn: AsyncConnection[Any], storage_key: bytes, hub_l
     }
     await enqueue(conn, storage_key, "audit", alert)
     return shift
+
+
+async def divide(
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    item_kind: str,
+    hub_last: int,
+    parts_of: Callable[[dict[str, Any]], list[dict[str, Any]]],
+) -> int:
+    """Replace each item of `item_kind` the hub never stored (above `hub_last` and `pushed_origin_seq`) that `parts_of`
+    divides into several by these parts: the first takes the item's number, the others follow behind the last item, in
+    their order. No number is given to another item, so a position read before (`head`) still covers what it covered.
+    Caller's transaction, under the outbox lock; returns the number of items divided. `CryptoError` for a stored item
+    that does not open."""
+    await _lock(conn)
+    floor = max(await pushed_origin_seq(conn) or 0, hub_last)
+    cur = await conn.execute(
+        "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s ORDER BY origin_seq",
+        (floor, item_kind),
+    )
+    divided, behind = 0, list[tuple[str, dict[str, Any], bytes]]()
+    for seq, blob in await cur.fetchall():
+        parts = [check_item(item_kind, part) for part in parts_of(open_item(storage_key, seq, item_kind, bytes(blob)))]
+        if len(parts) < 2:
+            continue
+        first = seal_local(storage_key, "outbox", outbox_context(seq, item_kind), _json(parts[0]))
+        await conn.execute("UPDATE runner.outbox SET body_ct = %s WHERE origin_seq = %s", (first, seq))
+        behind += [(item_kind, part, _json(part)) for part in parts[1:]]
+        divided += 1
+    if behind:
+        await write(conn, storage_key, behind)
+    return divided
 
 
 async def stored(conn: AsyncConnection[Any], origin_seq: int) -> bool:
