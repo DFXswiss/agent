@@ -132,15 +132,20 @@ export function rowHeldOn(view: View, key: string, now: (key: string) => number 
 export const settling = new WeakSet<Element | Window>();
 
 /** Watches the marks of the ends until the returned function is called. `onNear` says whether it did something: after
- *  that nothing more is reported, the list watches anew once the change is on screen. */
-export function watchEnds(marks: ReadonlyMap<EndName, Element>, onNear: (end: EndName) => boolean): () => void {
+ *  that nothing more is reported, the list watches anew once the change is on screen. `onAway`: an end is not near. */
+export function watchEnds(
+  marks: ReadonlyMap<EndName, Element>,
+  onNear: (end: EndName) => boolean,
+  onAway: (end: EndName) => void,
+): () => void {
   if (typeof IntersectionObserver === 'undefined') return () => undefined;
   let done = false;
   const observers = [...marks].map(([name, mark]) => {
     const box = scrollParent(mark);
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!done && entries.some((entry) => entry.isIntersecting)) done = onNear(name);
+        if (!entries.some((entry) => entry.isIntersecting)) onAway(name);
+        else if (!done) done = onNear(name);
       },
       { root: box === window ? null : (box as Element), rootMargin: NEAR_END_MARGIN },
     );

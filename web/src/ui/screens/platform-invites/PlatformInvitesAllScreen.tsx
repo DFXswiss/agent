@@ -16,7 +16,7 @@ import { inviteAttributes, inviteKey, PlatformInviteNotes, usePlatformInvites } 
 import { PLATFORM_INVITES_PATH } from './paths';
 import { useInviter } from './useInviter';
 
-/** The most invitations rendered. A row is heavy (its ID with the copy control, its state, its time, its menu: about 29
+/** The most invitations in the window (one that has the focus stays beside it). A row is heavy (its ID with the copy control, its state, its time, its menu: about 29
  *  elements), so the list sets its window from that weight, below the 200 of a table (ADR-086 section 1, "Weight, not
  *  only rows"; 06-web.md: heavy rows fewer): 200 rows measured 6 001 elements, over the page budget of 6 000 (KOR-35).
  *  With the 200 of a table it held 175 or 200 rows after a few moves, depending on when its end came into view. */

@@ -103,9 +103,9 @@ function laidOut(): { scrolled: number; end?: number } {
   return place;
 }
 
-/** A capped table: its rows scroll in a frame of their own, and its button turns their order around, of which the list
- *  hears nothing. */
-function Capped({ items }: { readonly items: readonly Item[] }) {
+/** A capped table: its rows scroll in a frame of their own (`open`: with the page, as on a phone), and its button turns
+ *  their order around, of which the list hears nothing. */
+function Capped({ items, open = false }: { readonly items: readonly Item[]; readonly open?: boolean }) {
   const [turned, setTurned] = useState(false);
   const frame = useCallback((node: HTMLElement | null) => {
     if (node === null) return;
@@ -113,7 +113,7 @@ function Capped({ items }: { readonly items: readonly Item[] }) {
     Object.defineProperty(node, 'clientHeight', { value: 100 });
   }, []);
   return (
-    <div ref={frame} style={{ overflowY: 'auto' }}>
+    <div ref={frame} style={{ overflowY: open ? 'visible' : 'auto' }}>
       <button type="button" data-testid="turn" onClick={() => setTurned(!turned)}>
         turn
       </button>
@@ -125,15 +125,16 @@ function Capped({ items }: { readonly items: readonly Item[] }) {
     </div>
   );
 }
-const capped = (items: readonly Item[]) => view({ items, renderWindow: (rows) => <Capped items={rows} /> });
+const capped = (items: readonly Item[], props: Partial<Props> = {}) =>
+  view({ items, renderWindow: (rows) => <Capped items={rows} />, reorders: true, ...props });
 
-/** The reader comes near the first or last row in the frame; whether that very row is watched. */
-function edge(at: 0 | -1): boolean {
+/** The reader comes near the first or last row in the frame, or leaves it; whether that very row is watched. */
+function edge(at: 0 | -1, near = true): boolean {
   const row = [...document.querySelectorAll('[data-key]')].at(at)!;
   const found = watching.find(({ targets }) => targets.has(row));
   if (found === undefined) return false;
   act(() =>
-    found.report([{ target: row, isIntersecting: true } as unknown as IntersectionObserverEntry], null as never),
+    found.report([{ target: row, isIntersecting: near } as unknown as IntersectionObserverEntry], null as never),
   );
   return true;
 }
@@ -171,6 +172,62 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
     place.scrolled = 500;
     edge(-1);
     expect(shown()).toEqual(span(2, 8));
+  });
+
+  it.each([
+    { where: 'in its frame', open: false, come: (near?: boolean) => edge(-1, near) },
+    { where: 'on a phone', open: true, come: (near?: boolean) => end('older', near) },
+  ])('moves on once a visit and never grows while it has an order of its own, $where', async ({ open, come }) => {
+    const place = laidOut();
+    render(capped(make(14), { renderWindow: (rows) => <Capped items={rows} open={open} /> }));
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    place.scrolled = 300;
+    come();
+    expect(shown()).toEqual(span(0, 6).reverse());
+    place.scrolled = 500;
+    for (const from of [2, 4, 6]) {
+      come();
+      expect(shown()).toEqual(span(from, from + 6).reverse());
+      // the older rows came in above the view: the reader still stands at the end, and it is watched on
+      expect(come()).toBe(true);
+      expect(shown()).toEqual(span(from, from + 6).reverse());
+      come(false);
+    }
+    // in the order of the list a reader who stands at the end goes on at once
+    come();
+    expect(shown()).toEqual(span(8, 14).reverse());
+  });
+
+  it('goes on at once at an end it stood at when the table comes back to the order of the list', async () => {
+    const place = laidOut();
+    render(capped(make(14)));
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    place.scrolled = 300;
+    edge(-1);
+    place.scrolled = 500;
+    edge(-1);
+    edge(-1);
+    expect(shown()).toEqual(span(2, 8).reverse());
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    edge(-1);
+    expect(shown()).toEqual(span(4, 10));
+  });
+
+  it('brings the page for the focus that waits below the frame, which is scrolled to its top', () => {
+    const place = laidOut();
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const list = render(capped(make(6), paging));
+    place.scrolled = 300;
+    edge(-1);
+    expect(shown()).toEqual(span(0, 6));
+    place.scrolled = 0;
+    place.end = 50;
+    act(() => screen.getByTestId('list.older').focus());
+    expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
+    list.rerender(capped(make(6), { ...paging, loading: true }));
+    list.rerender(capped(make(8), paging));
+    expect(shown()).toEqual(span(0, 8));
+    expect(document.activeElement).toHaveTextContent('r6');
   });
 });
 
@@ -279,6 +336,48 @@ describe('a list that brings rows while scrolling', () => {
       act(() => screen.getAllByTestId('row').at(-1)!.focus());
       expect(shown()).toEqual(span(0, count));
     }
+  });
+
+  it('brings the page that the focus on its last row asked for where the end stands far below that row', () => {
+    const place = laidOut();
+    place.end = 5000;
+    window.innerHeight = 1000;
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const list = render(view({ items: make(6), ...paging }));
+    act(() => screen.getAllByTestId('row').at(-1)!.focus());
+    act(() => screen.getAllByTestId('row').at(-1)!.focus());
+    expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
+    list.rerender(view({ items: make(6), ...paging, loading: true }));
+    list.rerender(view({ items: make(8), ...paging }));
+    expect(shown()).toEqual(span(0, 8));
+  });
+
+  it('leaves a page hidden for the focus on a row above the last one', () => {
+    const place = laidOut();
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const list = render(view({ items: make(6), ...paging }));
+    place.scrolled = 300;
+    end('older');
+    end('older');
+    place.scrolled = 0;
+    act(() => screen.getAllByTestId('row')[1]!.focus());
+    list.rerender(view({ items: make(6), ...paging, loading: true }));
+    list.rerender(view({ items: make(8), ...paging }));
+    expect(shown()).toEqual(span(0, 6));
+  });
+
+  it('moves on for a late page when no row near the reader goes', () => {
+    const place = laidOut();
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false };
+    const list = render(view({ items: make(6), ...paging }));
+    place.scrolled = 300;
+    end('older');
+    place.scrolled = 500;
+    end('older');
+    list.rerender(view({ items: make(6), ...paging, loading: true }));
+    place.scrolled = 300;
+    list.rerender(view({ items: make(8), ...paging }));
+    expect(shown()).toEqual(span(2, 8));
   });
 
   it('says a failed read at its end, keeps the rows and reads again on request only', () => {
