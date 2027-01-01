@@ -97,6 +97,7 @@ from agent_hub.sessions import (
 from agent_hub.sessions.derive import (
     ALLOWED,
     CLOSED,
+    CUT_REASONS,
     FAILED,
     FINAL,
     IDLE,
@@ -455,11 +456,18 @@ def record_all(
     if derive:
         last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
         closed = [found.task.id for found in last.values() if found.task.state == CLOSED]
+        turns = frozenset(each.session.id for each in steps if _turn_ends(each))
         for found in last.values():
             if found.task.state != CLOSED:
-                refresh_task(connection, found.task, found.received_at, actor, effects)
+                refresh_task(connection, found.task, found.received_at, actor, effects, turns_ended=turns)
         if closed:
             attention.refresh_all(connection, closed, steps[-1].received_at, effects)
+
+
+def _turn_ends(found: Step) -> bool:
+    """Whether the step is the end of a turn itself: the session worked and is idle now. A turn the platform cut off
+    (`CUT_REASONS`) did not end, and a later step of a resting session, such as its suspension, ends none."""
+    return found.session.state == WORKING and found.state == IDLE and found.reason not in CUT_REASONS
 
 
 def _rested(steps: Sequence[Step], effects: Effects) -> None:
