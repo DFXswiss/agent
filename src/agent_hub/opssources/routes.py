@@ -61,7 +61,10 @@ class SourceRequest(BaseModel):
     interval_seconds: Annotated[int, Field(ge=store.MIN_INTERVAL, le=store.DAY)] | None = None
 
     def registered(self) -> tuple[bool | None, int | None]:
-        """`(log_store, interval_seconds)` as the row holds them: each set exactly for its kind."""
+        """`(log_store, interval_seconds)` as the row holds them: each set exactly for its kind. A field is left out or
+        has a value: the schema refuses a null."""
+        if any(getattr(self, field) is None for field in self.model_fields_set):
+            raise HubError("request_invalid")
         if self.kind == store.HUB_ENV:  # it has an address and maybe a log store
             if self.origin is None or self.interval_seconds is not None:
                 raise HubError("request_invalid")

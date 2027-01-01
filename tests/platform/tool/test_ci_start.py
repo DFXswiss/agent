@@ -169,7 +169,7 @@ STEPS = {
     "ci_start_no_task": ("takes it over", "--rerun --check <check> --wg <wg_id>"),
     "ci_start_other_workgroup": ("--wg", "wg list --org <org_id>"),
     "ci_start_not_open": ("Reopen it",),
-    "ci_start_not_the_head": ("pr show <pull>", "again in a few minutes"),
+    "ci_start_not_the_head": ("pr show <pull>", "again in a few minutes", "half an hour", "review.verdict"),
     "ci_start_review1_missing": ("review.verdict", "--past-review"),
     "ci_start_unknown_check": ("--check", "kind light", "heavy runs"),
     "ci_start_duplicate": ("pr ci-starts <pull> --wg <wg_id>", "Where this answer has a `wg_id`", "run again"),

@@ -12,8 +12,8 @@ decisions (`agent_hub.notifications.signals.LANES`), which decides the open rows
 1. one short transaction finds the sessions of a row (`asked`): the owner's or the task's live sessions, the session
    a device reported on, the live sessions without an access that a read access may serve (`occasions.unserved`), or
    the sessions of a stored or removed record - a stored one, but none that was removed or logged out, also ends the
-   blocks a renewed own subscription ends (`occasions.end_blocks`: only where one is there to end, the task rows
-   locked before the first audit row);
+   blocks a renewed own subscription ends (`occasions.end_blocks`: only where one is there to end, the task rows of the
+   sessions that made them locked before the first audit row);
 2. each session is looked at without a lock (`access.changes`, as in the periodic review), and only when its order
    would change one short transaction decides it again (`access.decide_again` of that session alone, with the row's
    trigger, `after_answer`: the hold by urgency begins and ends here, as in the periodic review), and its frames,
@@ -28,9 +28,9 @@ ones, and a failed row after those of its wait. Each decision reads the facts as
 **The queue keeps up** (#4724). A report on an access opens the rows of all its sessions again, so rows are opened again
 faster than a drain gets through them:
 
-- a drain reads its list once and decides each row of it at the version the row has when its turn comes, claimed so that
-  no other drain decides it as well (`agent_hub.models.pending_claim`). Every row that was open at the start gets its
-  turn, and the drain ends;
+- a drain reads its list once, all pages of it in one snapshot (`_list`), and decides each row of it at the version the
+  row has when its turn comes, claimed so that no other drain decides it as well (`agent_hub.models.pending_claim`).
+  Every row that was open at the start gets its turn, and the drain ends;
 - a row takes its turn for `PIECE_SECONDS` at most. A subscription stored again names every live session of its owner,
   and on 2026-12-31 such a row held up every other one for 11 to 18 minutes. What is left of its sessions is kept
   (`Part`) for the next drain, which the worker runs right after and which takes the rows not begun yet first. So a row
@@ -58,10 +58,11 @@ faster than a drain gets through them:
 
 No start of a session waits here (#4724): the registration of a `subagent.request` decides the access of the child it
 places in its own transaction (`agent_hub.operations.children.create_child`). One open row does change what a child
-finds: a stored own login ends the blocks of the former one in its own row. So whoever decides a child for the first
-time ends those blocks before it looks for a program, a device and an access (`occasions.end_stored`); the row stays
-open for the sessions it names. A row with the trigger `child`, which the hub before #4724 left for a child on another
-device than its parent's, is carried out by `agent_hub.sessions.first_start` alone, beside every other row.
+finds: a stored own login ends the blocks of the former one. Every reader of the limits leaves those blocks out from the
+commit of the login on (`limits._RENEWING`), whoever decides the child and on whichever path. Only the worker writes
+their end, with the task rows and audit rows that go with it; the row stays open until then. A row with the trigger
+`child`, which the hub before #4724 left for a child on another device than its parent's, is carried out by
+`agent_hub.sessions.first_start` alone, beside every other row.
 
 A failure to find the sessions or to decide one of them is logged and stops no other session; the row then stays open
 with one more failed attempt (`attempts`) and the time of its next try (`retry_at`, `RETRY_SECONDS` doubled per
@@ -170,6 +171,8 @@ _OPEN = (
 )
 """The open rows whose next try is due, in the order they were opened, up to a time or all of them (null), by
 `access_pending_open`. A row that holds the start of a child (trigger `child`, module docstring) is none of them."""
+_SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+"""One state of the queue for every page of a list (`_list`)."""
 _VERSIONS = "SELECT pos FROM hub.access_pending WHERE decided_at IS NULL AND trigger <> 'child'"
 """The versions that are open now, by `access_pending_open` (`Reading`)."""
 _DECIDED = "UPDATE hub.access_pending SET decided_at = %s WHERE pos = %s AND decided_at IS NULL"
@@ -230,7 +233,8 @@ class Part:
 
 _PART: dict[tuple[str, str, str], Part] = {}
 """The begun rows (`Pending.key`). Only the drain that holds the claim of a row reads or writes its part, and a restart
-begins the row anew."""
+begins the row anew. A part goes with its row: when this process closes it, or when a turn finds it closed by another
+one."""
 
 
 def announce(effects: Effects) -> None:
@@ -607,10 +611,12 @@ def _turn(
     """One turn of a row of the list at its version of now (`agent_hub.models.pending_claim`), going on where the last
     turn of that version ended (`_PART`); how it ended (`_judged`). A version the drain does not know yet begins a new
     `Reading` for every row that is open now."""
-    with claimed(connection, listed.key, context.clock()) as found:
-        if found is None:
+    with claimed(connection, listed.key, context.clock()) as claim:
+        if claim.closed:
+            _PART.pop(listed.key, None)
+        if claim.row is None:
             return DONE
-        row = Pending(*found)
+        row = Pending(*claim.row)
         if row.pos not in work.read.versions:
             with connection.transaction():
                 versions = [int(pos) for (pos,) in connection.execute(_VERSIONS).fetchall()]
@@ -635,14 +641,17 @@ def _turn(
 
 
 def _list(connection: Connection, upto: datetime | None, now: datetime) -> list[Pending]:
-    """The whole list of a drain (`open_rows`), `BATCH` rows per statement."""
+    """The whole list of a drain (`open_rows`), `BATCH` rows per statement, all of them in one snapshot: the rows that
+    were open at the first statement. A row opened again between two statements would otherwise move behind the last
+    page read, so while rows are opened as fast as they are read the list would never end and nothing be claimed."""
     found: list[Pending] = []
-    while True:
-        with connection.transaction():
+    with connection.transaction():
+        connection.execute(_SNAPSHOT)
+        while True:
             rows = open_rows(connection, upto, now, after=found[-1].pos if found else 0)
-        found.extend(rows)
-        if len(rows) < BATCH:
-            return found
+            found.extend(rows)
+            if len(rows) < BATCH:
+                return found
 
 
 def _drained(  # noqa: PLR0917 - the figures of one line

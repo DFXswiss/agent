@@ -867,6 +867,10 @@ class Work:
     """Until when that work counts once it ended; None while it runs, and without any."""
     untied: bool = False
     """What runs of `operating`, `helping` and `busy_since` is only work the hub can tie to no pull request."""
+    lost: bool = False
+    """The delivered job of the pull request was lost with its session (`_lost`)."""
+    lost_at: datetime | None = None
+    """From when it counts as lost while nothing changes; None while something may still answer it."""
 
 
 CHECK_WAITS = ("test.run", "github.get_checks")
@@ -1221,10 +1225,11 @@ def attributed(
     return Working(items, touches, now, _taken(stored))
 
 
-def work_on(working: Working, pull: str, main: Newest = None) -> Work:
+def work_on(working: Working, pull: str, main: Newest = None, worked: datetime | None = None) -> Work:
     """The work of the task that can still change the head of `pull` (`key_of`) or reviews it; `main` the task's newest
-    main session. Work the hub can tie to no pull request - also the running turn of a session it can tie to none - only
-    keeps a job a session has from counting as ended or left (`operating`, `helping`, `busy_since`, `quiet_since`); it
+    main session, `worked` when that one first worked (`first_worked`). Work the hub can tie to no pull request
+    - also the running turn of a session it can tie to none - only keeps a job a session has from counting as ended or
+    left (`operating`, `helping`, `busy_since`, `quiet_since`), while its session was not lost (`_lost`); it
     never holds the first job of a head (`writing`, `reviewing_since`: only work tied to `pull`; ADR-3486), but for a
     review the session just started itself (`own_review_since`), nor, once it is all that runs (`untied`), the repeat of
     a delivered fix, conflict or ask job, whose growing time the changes of such a subagent do not begin again either
@@ -1246,6 +1251,7 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
             moved.append(main[3])
             rested.append(main[3])
     may_work, may_until = _may_work(working, pull, main)
+    lost_at = _lost(working, pull, main, worked)
     tied = [cast(Subagent, item.subagent) for item in running if item.reviews]
     review = max(
         [helper for helper in tied if not helper.lane]
@@ -1286,7 +1292,75 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         rested_since=max((at for at in rested if at is not None), default=None),
         may_work=may_work,
         may_until=may_until,
+        lost=lost_at is not None and working.now > lost_at,
+        lost_at=lost_at,
     )
+
+
+_FIRST_WORKED = "SELECT first_working_at FROM hub.session WHERE id = %s"
+"""When a session first worked, by its key (`first_worked`)."""
+
+
+def first_worked(connection: Connection, session: UUID) -> datetime | None:
+    """When the hub received the first `working` of the session; None while it never worked."""
+    row = connection.execute(_FIRST_WORKED, (session,)).fetchone()
+    return None if row is None else cast(datetime | None, row[0])
+
+
+def _worked(connection: Connection, working: Working, main: Newest, once: Once) -> datetime | None:
+    """`first_worked` of the newest main session, read only where a job went to a session before it (`_lost`)."""
+    if main is None or all(job.session in (None, main[0]) for job in working.touches.jobs):
+        return None
+    return once(first_worked, connection, main[0])
+
+
+def _lost(working: Working, pull: str, main: Newest, worked: datetime | None) -> datetime | None:
+    """From when the delivered job of `pull` counts as lost with its session (ADR-4700 point 10): it went to a main
+    session `main` took the place of since. `main` may go on with what it took over, so the job is left to it for
+    `DELIVERY_BOUND` of its first turn (`worked`; of its rest, where it never had one), and so it is to what may answer
+    the job (`_answers`) while that runs and as long after it. None for every other job, while such work runs, while
+    `main` still starts, and for a job that writes the head while a turn of `main` may be on it. Other work of the task
+    counts for nothing here: in a task where something always runs a lost review came again only after
+    `machine.REVIEW_WAIT`."""
+    job = next((touch for touch in reversed(working.touches.jobs) if touch.pull == pull), None)
+    if job is None or job.session is None or main is None or main[0] == job.session:
+        return None
+    rests = main[1] in QUIET
+    began = worked or (main[3] if rests else None)
+    if began is None:
+        return None
+    until = max(job.at, began) + DELIVERY_BOUND
+    if not job.asks and not rests:
+        on = working.touches.on(main[0], None)
+        if on == pull or (on is None and main[3] is not None and main[3] <= until):
+            return None
+    ends: list[datetime | None] = []
+    for item in working.items:
+        if not _answers(working, item, job, pull, until):
+            continue
+        helper = item.subagent
+        if item.began is None and helper is not None:
+            runs, end = helper.runs, helper.moved
+        else:
+            runs, end = item.ended is None, item.ended
+        if runs:
+            return None
+        ends.append(end)
+    return max([until, *(at + DELIVERY_BOUND for at in ends if at is not None)])
+
+
+def _answers(working: Working, item: Item, job: Touch, pull: str, until: datetime) -> bool:
+    """Whether `item` may bring the result of the job `job` of `pull` its session no longer can (`_lost`). A review job:
+    a review, or an operation of one, that the hub ties to `pull`, or that it can tie to none and that was created until
+    `until` - a later one is for a job the session of today got. Any other job: all work the hub ties to `pull`, but the
+    operations of the session that ended, and a subagent started for the job (`Touches.fixes`)."""
+    if item.subagent is None:
+        return not job.asks and item.pull == pull and item.session != job.session
+    if job.asks:
+        if not working.touches.reviews(cast(UUID, item.session)):
+            return False
+        return item.pull == pull or (item.pull is None and item.subagent.at <= until)
+    return item.pull == pull or working.touches.fixes(item.session, pull)
 
 
 def _may_work(working: Working, pull: str, main: Newest) -> tuple[bool, datetime | None]:
@@ -1541,7 +1615,7 @@ def _facts_of(
     rested = now if hangs else newest[3] if newest is not None and turn_ended else None
     if leads:
         working = once(working_of, connection, task_id, now)
-        work = work_on(working, key_of(repo, number), newest)
+        work = work_on(working, key_of(repo, number), newest, _worked(connection, working, newest, once))
         mixed = not turn_ended and working.mixed(cast(Any, newest)[0], key_of(repo, number))
         # a turn on another pull request, or one the hub ties to none, holds this one no longer (ADR-3486)
         turn_ended = turn_ended or working.touches.on(cast(Any, newest)[0], None) != key_of(repo, number)
@@ -1757,6 +1831,7 @@ def _led(
         "rested_since": work.rested_since,
         "may_work": work.may_work,
         "untied": work.untied,
+        "lost": work.lost,
         "held": personwaits.waits(connection, pull[0]),
         "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), failed),
     }
