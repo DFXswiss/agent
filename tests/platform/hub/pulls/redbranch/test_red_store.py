@@ -1109,7 +1109,7 @@ def test_the_length_of_each_list_is_kept_when_it_is_written(world: World) -> Non
     assert world.rows(pulls.format("pulls = '{12,13,14}'")) == [(3,)]
     light = world.light()
     assert light is not None
-    shown = store.shown(light)["red"]
+    shown = store.shown(light, {})["red"]
     assert (shown["checks_total"], shown["causes"][0]["pulls_total"]) == (1, 3)
     assert world.rows(pulls.format("pulls = NULL")) == [(None,)]
 

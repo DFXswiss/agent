@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
+from agent_hub import redrepair
 from agent_hub.notifications import rules
 from agent_hub.pulls import sync
 from agent_hub.pulls.core_repos import CoreRepo
@@ -416,7 +417,8 @@ def test_an_announced_repository_is_told_at_once_between_two_sweeps(
 def test_a_notice_goes_out_although_the_pass_fails_behind_its_phase(
     world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The figure `blocked` is stored behind the verdicts; its failing holds back no notice of a committed phase."""
+    """The figure `blocked` is stored behind the verdicts; its failing holds back no notice of a committed phase, nor
+    the wake of the job that orders the repairs (ADR-4983)."""
 
     def fails(_connection: Any, _repos: Any) -> Any:
         raise RuntimeError("invented")
@@ -430,10 +432,12 @@ def test_a_notice_goes_out_although_the_pass_fails_behind_its_phase(
     world.clock.advance(1)
     told.announce([world.repo])
     monkeypatch.setattr(store, "unsettled", fails)
+    redrepair.taken()  # what was announced before
     with pytest.raises(RuntimeError, match="invented"):
         passes.run(context)
     assert sent(frames) == [(BRANCH_RED, admin)]
     assert states(world) == [("red", "sent", 1)]
+    assert redrepair.taken()
 
 
 @pytest.mark.parametrize("fails", [False, True])

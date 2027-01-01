@@ -1495,6 +1495,8 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
       const page = mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches${query}`);
       await screen.findAllByTestId(expected.length > 0 ? 'repos.verdict' : 'repos.evidence.all.none');
       expect(seen()).toEqual(expected);
+      // one repair for each cause named there, and none of a cause the filters leave out
+      expect(screen.queryAllByTestId('repos.repair')).toHaveLength(seen().flat().length - seen().length);
       page.unmount();
     }
   });
