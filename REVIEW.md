@@ -428,16 +428,19 @@ Not a defect:
 - a chart that a change does not touch, until the implementation pull request of ADR-3757 has brought the web client into line;
 - a missing feature switch.
 
-## The hub does not delete (E-66)
+## The software does not delete of its own accord (E-66)
 
-This is a general rule of the owner ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)), in the owner's words: „der hub darf
-nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben
-ein vollständiges löschverbot!“
-The hub must not delete.
-All data
-the hub receives that is informative or useful in any way is under a complete deletion ban.
-A change that makes the hub
-delete such data is a defect.
+This is a general rule of the owner ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)).
+It binds the software we build and operate: the hub, the runner, jobs, scripts and agents.
+People may delete: users their own data, and administrators within their rights.
+
+A change is a defect when it makes the software delete, of its own accord, data the hub received that is informative or useful in any way.
+A deletion that a schedule, a limit, an age or a state sets off is one of the software's own accord.
+
+Not a defect:
+
+- a deletion that a person expressly triggers and the software carries out, when it reaches only that person's own data or data within their rights as an administrator;
+- an exception that E-66 or [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) records.
 
 ## The hub stores no copies of code (E-67)
 
@@ -463,7 +466,7 @@ exactly two lists per core repository, its test runs and its response times, nev
 the conversation a checkpoint carries - the transcript with
 its tool results and tool inputs, and the session metadata: by the owner's decision a checkpoint holds what the hub
 needs to continue a session, and this is the only place where file contents the session read or wrote remain; reading
-a checkpoint that was stored before the rule (rule E-66 forbids deleting it); plaintext the runner holds only in its
+a checkpoint that was stored before the rule (rule E-66 forbids the software to delete it of its own accord); plaintext the runner holds only in its
 scratch directory while it checks and strips an archive.
 
 ## Text only (E-46)

@@ -227,10 +227,13 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The test VM of `test.run` is no work VM of this rule and may have more cores: counting it in was a wrong reading of the owner's words, corrected on 2026-12-24.
   Never offer, document, declare or round to a larger work VM in a text, schema, example or error message: the work-VM offer is `work_vm` of `contracts/vm/packages.json`, and this rule does not touch the session VM of a workgroup, a CI VM or history.
   Never let a device decide the cap: the hub names it and refuses a larger work start while the switch `work_vm_one_core_all` is on.
-- **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): the hub does not delete, as a general rule.
-  All data the hub receives that is informative or useful in any way is under a complete deletion ban.
-  Never build anything that makes the hub delete such data.
-  Where the hub deletes today, the place is an open deviation ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)) that waits for the owner's decision.
+- **The software does not delete of its own accord; people may delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)):
+  The ban binds the software we build and operate: the hub, the runner, jobs, scripts and agents.
+  Never build anything that makes it delete, of its own accord, data the hub received that is informative or useful in any way.
+  Users may delete their own data, and administrators may delete within their rights.
+  The software carries out such a deletion when a person expressly triggers it, and building that is allowed.
+  A schedule, a limit, an age or a state is no person: what it sets off is a deletion of the software's own accord.
+  The exceptions E-66 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) record stay as they are; any further place where the software deletes of its own accord is an open deviation and is recorded there.
 - **The hub stores no copies of code** ([KONZEPT E-67](docs/platform/KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](docs/platform/adr/072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)): the hub stores no copies of code; git does that.
   Git (GitHub) holds the code.
   Never build anything that makes the hub store a copy of code or of a repository's files in any form, also not encrypted, also not in part:
