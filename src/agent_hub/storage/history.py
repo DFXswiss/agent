@@ -938,7 +938,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
         "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
-        # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once
+        # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once, and
+        # before that retired at most once (20270101090000_core_pull_order_retired)
         "core_pull_order": (Kept(ORG, ("id",)),),
         # the intents of the shadow of the hub's pull request orchestration (ADR-1661, 20261218175158_pr_flow_intent):
         # the writer only inserts; a change of the owner is kept
