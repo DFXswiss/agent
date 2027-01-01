@@ -783,6 +783,20 @@ def test_a_release_in_the_merge_queue_waits_for_its_missing_facts(
     assert len(writer.calls) == 2
 
 
+def test_a_stale_release_whose_entry_is_gone_from_the_merge_queue_waits_for_the_hubs_facts(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review of #5035, to-do 248: the merge queue merged the release, which moves `main` and so makes the
+    release stale, while GitHub's read of the pull request lags behind. The writer no longer finds the entry, so the
+    request waits for the hub's facts. Red before: it ended `refused` with `release_stale` although it was merged."""
+    release = Release(checkpoints)
+    engine, writer = _enqueued(release, gate.REQUIRED)
+    writer.gone = True
+    facts(checkpoints, main="1" * 40)
+    assert release.run(engine, writer) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    assert (len(writer.dequeued), len(writer.calls)) == (1, 1)
+
+
 @UNSEEN
 def test_a_release_in_the_merge_queue_ends_when_its_facts_never_come(
     checkpoints: Checkpoints, required: int, why: str

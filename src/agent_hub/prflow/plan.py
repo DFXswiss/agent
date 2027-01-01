@@ -99,10 +99,11 @@ them:
   follows a row the pull request may not ignore (`Assessment.ignores_refused`, ADR-3374), never a re-run. While
   nobody judged those rows (`Assessment.heavy_rows_unjudged`), the light checks count as `pending`, so nothing follows.
   An unreadable light state records the question `light_unreadable` (`ask`).
-- None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
-  platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
-  `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
-  the platform is fixed (`fix_checks`), never re-run on GitHub.
+- None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost`, `ci_rerun` and `ci_approve` for a repository whose light
+  checks the platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own
+  checks of `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, so an
+  approval would only release runs that never start (Review 2 of #2494), and a red check of the platform is fixed
+  (`fix_checks`), never re-run on GitHub.
 - `ready`: a draft whose assessment allows Ready (ADR-1298) and holds nothing. It is only ever a record
   (`store.record_new`): the hub marks a pull request ready through `prflow.ready` alone.
 - `merge_request`: a Ready pull request whose assessment allows the merge, handed to the single merge executor, which
@@ -564,7 +565,9 @@ def plan(
         return _bounded(wanted, budget, explanation)
     if step.kind != "off_route" and assessment is not None and assessment.head_sha == view.head_sha:
         _transitions(view, assessment, step, done=done, now=now, want=want)
-        if view.fork and step.kind == "ordinary" and assessment.fork_approval_allowed and not assessment.holds:
+        # not where the platform runs the light checks itself: no runner takes the GitHub runs an approval releases
+        approvable = view.fork and step.kind == "ordinary" and not light.platform_runs(view.repo)
+        if approvable and assessment.fork_approval_allowed and not assessment.holds:
             want("ci_approve", attempt=cycle, cycle=str(view.cycle))
     if _status_wanted(explanation, done):
         want("status", attempt=f"{done.status_writes}:{explanation}", description=explanation)

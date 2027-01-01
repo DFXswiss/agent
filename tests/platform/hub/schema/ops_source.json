@@ -7,7 +7,9 @@
     ["token_sha256", "bytea"],
     ["created_by", "uuid"],
     ["created_at", "timestamp with time zone"],
-    ["retired_at", "timestamp with time zone"]
+    ["retired_at", "timestamp with time zone"],
+    ["log_store", "boolean"],
+    ["interval_seconds", "integer"]
   ],
   "plaintext_allowed": ["token_sha256"],
   "writer": ["SELECT", "INSERT", "UPDATE"],

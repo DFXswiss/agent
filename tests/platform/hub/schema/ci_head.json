@@ -18,7 +18,11 @@
     ["post_after", "timestamp with time zone"],
     ["settled_at", "timestamp with time zone"],
     ["created_at", "timestamp with time zone"],
-    ["ended_at", "timestamp with time zone"]
+    ["ended_at", "timestamp with time zone"],
+    ["basis", "text"]
+  ],
+  "indexes": [
+    "(task_id) WHERE (state = 'open'::text)"
   ],
   "plaintext_allowed": [
     "base",
@@ -30,6 +34,9 @@
   "notes": {
     "columns": [
       "hub migration 20261230133000_hub_ci_controller: a pull request head the hub checks (ADR-1316 P11a); posted is what GitHub took of agent/ci"
+    ],
+    "indexes": [
+      "the open heads of a task, for its checks that wait for a device (migration 20270101145500_ci_head_open_task)"
     ],
     "writer": [
       "never deleted (E-66, migration 20261230133000_hub_ci_controller)"

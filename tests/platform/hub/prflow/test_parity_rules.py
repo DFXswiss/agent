@@ -312,7 +312,7 @@ def test_a_start_of_the_records_leaves_out_the_workflow_that_ran_before(records:
     assert found[-1][0] == expected  # the case before it is the start of the workflow that ran first
 
 
-SECOND: dict[str, tuple[tuple[Run, ...], tuple[str, str]]] = {
+SECOND_STARTS: dict[str, tuple[tuple[Run, ...], tuple[str, str]]] = {
     "it passed": ((_run(50, ONE, -20, -10),), ("agree", "own_write")),
     "it passed after a red run": (
         (_run(49, ONE, -40, -30, "failure"), _run(50, ONE, -20, -10)),
@@ -349,12 +349,12 @@ SECOND: dict[str, tuple[tuple[Run, ...], tuple[str, str]]] = {
 }
 
 
-@pytest.mark.parametrize("name", SECOND)
+@pytest.mark.parametrize("name", SECOND_STARTS)
 def test_a_second_start_after_a_time_limit_is_whole_without_what_had_passed_or_still_ran(name: str) -> None:
     """`live._kept_going`: the start repeats only a run that ended without passing. Red before: the comparison expected
     every other workflow of it, so one that left out a running workflow was `partly_followed`. One that sends all of
     them stays whole."""
-    before, expected = SECOND[name]
+    before, expected = SECOND_STARTS[name]
     detail = {"cycle": "0", "records": "true", "reason": "time_limit"}
     start = Intent("ci_recover", A, AT, "live", detail, frozenset({"done"}))
     only = _run(61, TWO, 1, 5, dispatched=True)

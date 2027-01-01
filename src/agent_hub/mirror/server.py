@@ -16,7 +16,8 @@ It serves no request of the Agent API; without it the hub runs the same jobs its
 - **Its own work**: it verifies the one App (`keep_verified`), writes what its GitHub clients measured
   (`github_budgets.jobs.flush_hub_meter`), and writes `agent_hub_mirror.prom` (`write_textfile`) beside the hub's file,
   the last one only while it has the duty of the reconciliation (`FILE_DUTY`): two processes overlap at a release, and
-  the one on standby would replace the counters of the one that works.
+  the one on standby would replace the counters of the one that works. Each write proves that duty at the database
+  under the lock `WRITER`, so a process that lost it replaces nothing of the next holder (`Mirror.textfile`).
 - **Its end**: SIGTERM and SIGINT halt the lanes, wait up to `STOP_SECONDS` for the running passes and give the duties
   back; the exit code is 0. A pass beyond its bound cannot be ended from outside its thread, so the process ends itself
   with `EXIT_STUCK`: its locks fall free, the hub or a second mirror process takes over, and the container's restart
@@ -42,7 +43,7 @@ from agent_hub.app import configure_registries
 from agent_hub.cli import EXIT_CONFIG, EXIT_START_FAILED, SWITCH_INTERVAL_S, log_config
 from agent_hub.clock import system_clock
 from agent_hub.config import ConfigError, HubConfig, load_config
-from agent_hub.db.pool import HubPool
+from agent_hub.db.pool import HubPool, transaction
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import boundary, shared, socket_key
 from agent_hub.dfx_app import jobs as app_jobs
@@ -94,6 +95,16 @@ database it goes on, since a request to GitHub is then the smaller harm than a p
 FILE_NAME = "agent_hub_mirror.prom"
 FILE_DUTY = reconciler.NAME
 """The job whose duty makes a process the writer of the file: the lane that sends most requests to GitHub."""
+WRITER = 999
+"""The key, in the class of `duty.LOCK_CLASS`, a process holds while it writes the file; no key of a job is as high."""
+WRITES = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s, %s)"
+"""Take the lock of a class and a key until the transaction ends, without waiting; whether it was free."""
+HOLDS = (
+    "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.classid = %s"
+    " AND l.objid = %s AND l.objsubid = 2 AND l.granted AND l.mode = 'ExclusiveLock' AND l.pid = %s"
+    " AND l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database()))"
+)
+"""Whether the session of a backend holds the lock of a class and a key of this database now."""
 REQUESTS = "agent_hub_request"
 """The start of the names of every series about requests (`timing.prom_lines`)."""
 
@@ -218,8 +229,28 @@ class Mirror:
 
     def textfile(self, context: Any) -> bool:
         """`write_textfile` while this process has the duty `FILE_DUTY`; whether it wrote. One session of the database
-        holds that duty at a time, so a standby never replaces the counters of the process that works."""
-        return FILE_DUTY in self.duty.held and write_textfile(context)
+        holds that duty at a time, so a standby never replaces the counters of the process that works.
+
+        What this process remembers of its duty (`Duty.held`) may be older than the database, and the duty may pass
+        while the file is written. So the write runs inside a transaction that holds the lock `WRITER` and has asked the
+        database whether the session of this process's duty holds `FILE_DUTY` now. Two writes never overlap, and each
+        was proven inside its own turn, so the writes follow each other as the holders did: a process that lost the
+        duty ends its write before the next holder begins one, and begins none after it. A taken lock is not waited
+        for: the other process is writing, and this one writes at its next pass.
+
+        The backend is named by its number, which the server gives to another session once this one ended; that a
+        session of the other process's duty gets the same number before this process has seen its loss is not ruled
+        out and not expected."""
+        pid = self.duty.pid  # before `held`: a new session of the duty has another number, and the database says no
+        if pid is None or FILE_DUTY not in self.duty.held:
+            return False
+        with transaction(context.pool) as connection:
+            proven = (WRITES, (duty.LOCK_CLASS, WRITER)), (HOLDS, (duty.LOCK_CLASS, duty.key_of(FILE_DUTY), pid))
+            for statement, values in proven:  # in this order: the duty is asked for under the lock
+                row = connection.execute(statement, values).fetchone()
+                if row is None or not row[0]:
+                    return False
+            return write_textfile(context)
 
     def start(self) -> None:
         settings.bind(self.config)

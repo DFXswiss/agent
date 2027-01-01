@@ -23,9 +23,10 @@ from agent_runner.terminal import attached
 from ..reconcile.rig import Rig
 from ..sessions.kit import PLATFORM
 from ..settle import until
-from .kit import SKit, run
+from .kit import SKit, knows_retry, run
 from .test_restart import instructed
-from .test_turns import controls, failed_at, full_child, guest, result, settle_turn, setup, turn_ends
+from .test_turns import controls, failed_at, full_child, guest, result, settle_turn, turn_ends
+from .test_turns import setup as turns_setup
 
 HOUR = 3600.0
 SCHEDULE = {
@@ -34,6 +35,13 @@ SCHEDULE = {
     "worked_s": 900,
     "pace": {"answer_s": 60, "refused_s": 300},
 }
+
+
+async def setup(env: Any) -> SKit:
+    """The kit with a parent whose guest may read what its waiting child waits for."""
+    found = await turns_setup(env)
+    await knows_retry(found)
+    return found
 
 
 class Scene:
@@ -77,7 +85,7 @@ class Scene:
             self.env, found.service, tools=TOOLS, sleep=found.env.clock.sleep, wall=self.env.wall
         )
         install(found.env.context, found.controller)
-        for name in (retry.LOGIN_WAITS, retry.REPORTED, retry.PROVIDER_WAITS):
+        for name in (retry.LOGIN_WAITS, retry.OWN_TIMES, retry.REPORTED, retry.PROVIDER_WAITS):
             vars(self.env).pop(name, None)
         access.provisions(self.env.context).stamps.clear()
 
@@ -305,6 +313,58 @@ def test_a_child_without_a_credential_names_no_next_try(
         assert await named() == [first_time, None, time_text(until_)]
         answer = await result(found, parent, child)
         assert answer["cause"].startswith("The model provider refused the subagent's last request (rate_limit)")
+
+    run(rig, body)
+
+
+def test_the_parent_reads_the_same_next_try_as_the_hub_while_the_child_is_held(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another session on the child's access was refused after it, so the child's due try waits for that answer. Its own
+    time has passed then: the parent on this device reads the end of the hold, as the hub hears it for a parent on
+    another one, and no time at all once that passed without a try."""
+
+    async def one_access(_env: Any, _session: str) -> str:
+        return "operator:x"
+
+    monkeypatch.setattr(retry, "_access_key", one_access)
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        scene = Scene(found)
+        parent, child, first = await full_child(found)
+        refused = scene.now = float(int(scene.now))
+        await scene.refused(child, "rate_limit")
+
+        async def answers(due: float) -> None:
+            cause = retries.CAUSE_REFUSED.format(code="rate_limit", since=time_text(refused), due=time_text(due))
+            assert await result(found, parent, child) == {
+                "session_id": child,
+                "state": "idle",
+                "instruction_id": first,
+                "cause": cause,
+            }
+            waits = await found.ops.kit.of_kind("session_wait")
+            named = [item["wait_until"] for item in waits if item["session_id"] == child]
+            assert named[-1] == time_text(due)
+
+        await answers(refused + 10)
+        async with found.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at, attempts)"
+                " VALUES (%s, 'rate_limit', %s, %s, 0)",
+                (parent, datetime.fromtimestamp(refused + 5, UTC), datetime.fromtimestamp(refused + HOUR, UTC)),
+            )
+        scene.now = refused + 11
+        await scene.pass_()
+        assert prompts(found) == []
+        assert await scene.due(child) == pytest.approx(refused + 10)  # the longest hold counts from it
+        for later in (11, 200, 305 + retries.STARTS_S - 1):
+            scene.now = refused + later
+            await answers(refused + 305)
+        scene.now = refused + 305 + retries.STARTS_S
+        answer = await result(found, parent, child)
+        assert answer["cause"] == retries.CAUSE_REFUSED_OPEN.format(code="rate_limit", since=time_text(refused))
 
     run(rig, body)
 

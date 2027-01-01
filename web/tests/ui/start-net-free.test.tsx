@@ -1331,11 +1331,12 @@ const EMPTY_INSTALLATION = quotaLine('installation:31', [40, 0], {
   held: 1234,
 });
 const HALF_ACCOUNT = quotaLine('account:7', [null, 50], { account: 'Example-User' });
-/** The hub's free share of all identities together: 6,450 of 18,500 requests, one of three identities usable. */
+/** The hub's free share of all identities, one of three usable. Neither the sums beside it nor the rows give this share:
+ *  a browser that worked one out would show another (E-101). */
 const FREE_QUOTA = {
   limit: 18_500,
   remaining: 6450,
-  percent: 34.9,
+  percent: 36.4,
   usable: 1,
   live: 3,
   reset_at: iso(NOW + 20 * 60_000),
@@ -1409,10 +1410,10 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
     start(t, 'de');
     const part = await screen.findByTestId('subscriptions.github');
     const figure = await within(part).findByTestId('subscriptions.github.free');
-    expect(figure).toHaveTextContent(/^34,9\s%\sfrei$/);
+    expect(figure).toHaveTextContent(/^36,4\s%\sfrei$/);
     // the same look as the figure of the card, and its bar beside it with the free share as its width
     expect(figure.className).toBe((await screen.findByTestId('home.availability.free')).className);
-    expect(figure.nextElementSibling!.firstElementChild).toHaveStyle({ width: '34.9%' });
+    expect(figure.nextElementSibling!.firstElementChild).toHaveStyle({ width: '36.4%' });
     expect(within(part).getByRole('heading', { name: 'GitHub-Kontingent' })).toBeInTheDocument();
     expect(within(part).getByTestId('subscriptions.github.usable')).toHaveTextContent(
       /^1 von 3 GitHub-Zugängen nutzbar$/,
@@ -1429,7 +1430,9 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
     expect(rows.compareDocumentPosition(chart)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     // the (i) says what counts, and nothing in the section names a used share
     fireEvent.click(within(part).getByTestId('subscriptions.github.info'));
-    expect(await screen.findByText(/^Wie viel aller GitHub-Anfragen dieser Stunde jetzt noch frei ist/)).toBeVisible();
+    const info = await screen.findByText(/^Die freien Anteile aller GitHub-Zugänge .*multipliziert/);
+    expect(info).toBeVisible();
+    expect(info).not.toHaveTextContent(/gemeinsam|zusammen/);
     expect(part).not.toHaveTextContent(/verbraucht|Auslastung|belegt/);
   });
 
@@ -1518,7 +1521,7 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
     const reads = t.client.of(QUOTA).length;
     state = 'current';
     await act(async () => (again![0] as () => void)());
-    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34.9% free$/);
+    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^36.4% free$/);
     expect(t.client.of(QUOTA)).toHaveLength(reads + 1);
     // once they are the current ones, the next read is the one of every minute
     expect(timeouts.mock.calls.filter(([, delay]) => delay === RENEW_MS)).toHaveLength(1);
@@ -1559,7 +1562,7 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
     expect(t.client.of(QUOTA)).toHaveLength(reads + 2);
     until = NOW + 90_000;
     await act(async () => release());
-    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34.9% free$/);
+    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^36.4% free$/);
     expect(screen.queryByTestId('subscriptions.github.outdated')).toBeNull();
     timeouts.mockRestore();
   });
@@ -1603,7 +1606,7 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
     // and the answer that comes later stands in its place
     answer = { state: 'current', asOf: iso(NOW + left), until: iso(NOW + 90_000), then: 'behind' };
     await act(async () => release());
-    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34,9\s%\sfrei$/);
+    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^36,4\s%\sfrei$/);
     expect(screen.queryByTestId('subscriptions.github.outdated')).toBeNull();
     timeouts.mockRestore();
   });
@@ -1662,7 +1665,7 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
       expect(screen.queryByTestId('subscriptions.github.free')).toBeNull();
       expect(waiting).toHaveLength(2);
       await act(async () => waiting[1]!());
-      expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34.9% free$/);
+      expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^36.4% free$/);
       expect(screen.getByTestId('subscriptions.github.held')).toHaveTextContent(/: 2$/);
       const timer = timeouts.mock.results[timeouts.mock.calls.findIndex(([, wait]) => wait === 60_004)]!.value;
       await act(async () => waiting[0]!());
@@ -1776,7 +1779,7 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
       return quotaOf([EMPTY_INSTALLATION], 'installation:31');
     });
     start(t);
-    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34.9% free$/);
+    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^36.4% free$/);
     denied = true;
     const refreshes = intervals.mock.calls.filter(([, delay]) => delay === REFRESH_MS);
     intervals.mockRestore();
@@ -1787,7 +1790,7 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
     expect(within(screen.getByTestId('subscriptions.github')).queryByTestId('uplot')).toBeNull();
     denied = false;
     fireEvent.click(screen.getByTestId('subscriptions.github.reload'));
-    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34.9% free$/);
+    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^36.4% free$/);
   });
 
   it('gives more than four identities a colour each', async () => {

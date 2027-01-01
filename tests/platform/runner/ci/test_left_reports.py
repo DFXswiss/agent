@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agent_hub.ghmirror import cireports
-from agent_runner.ci.controller import LEDGER, LEFTOVER_MAX, NEWER_HEAD, NO_HEAVY, NOT_CHECKED, Leftover
+from agent_runner.ci.controller import LEDGER, LEFTOVER_MAX, NEW_DEFINITION, NEWER_HEAD, NOT_CHECKED, Leftover
 from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown
 
@@ -239,6 +239,24 @@ def test_a_status_the_repository_no_longer_names_gets_its_end(tmp_path: Path, st
     left.decide()
     left.ticks(3)
     _said(left, "statuses")
+
+
+@pytest.mark.parametrize("statuses", ["checks", "aggregate"])
+def test_a_left_decision_ends_on_the_statuses_the_repository_names_and_on_no_other(
+    tmp_path: Path, statuses: str
+) -> None:
+    """Review 2 of #4562: `statuses` names one kind of status and stays so across the restarts. The decision waited
+    with that one alone, so its end goes there and nothing is ever posted on the other context."""
+    left = Left(tmp_path, "statuses", statuses=statuses)
+    scene = left.scene
+    named, other = (LINT, ALL) if statuses == "checks" else (ALL, LINT)
+    assert (scene.statuses(named)[-1], scene.statuses(other)) == ("pending", [])
+    left.restart("statuses", statuses=statuses)
+    left.ticks(1)
+    left.restart("statuses", statuses=statuses)
+    left.decide()
+    left.ticks(3)
+    assert (scene.statuses(named)[-1], scene.statuses(other), left.waiting()) == ("error", [], [])
 
 
 @pytest.mark.parametrize("attempts", [3, 1], ids=["runs again", "stays ended"])
@@ -613,7 +631,7 @@ UNIT_ONLY = json.dumps(
 
 
 @pytest.mark.parametrize(
-    ("how", "note"), [("definition", NO_HEAVY), ("new head", NEWER_HEAD), ("refused", NOT_CHECKED)]
+    ("how", "note"), [("definition", NEW_DEFINITION), ("new head", NEWER_HEAD), ("refused", NOT_CHECKED)]
 )
 @pytest.mark.parametrize("mode", ["statuses", "both"])
 def test_an_ordinary_waiting_decision_ends_as_before_beside_another_pull_request(
@@ -622,7 +640,8 @@ def test_an_ordinary_waiting_decision_ends_as_before_beside_another_pull_request
     """Review 1 of #4658 at `ca20539a`: no start of ADR-4463 is in this course. The decision of `lint` waits, 8 closed,
     and the definition drops the check while the controller is down. 7 goes on without it, so nobody else ever reports
     the name; its end was left out because 8 had reported on the commit. The rule of a left decision is not its rule.
-    A followed head gives a check its definition does not name the text of `_end_heavy`, as before."""
+    A followed head tells a check its definition no longer names that the definition changed (`NEW_DEFINITION`), not
+    that heavy checks never run."""
     scene, link = Scene(tmp_path, mode), StartsLink(Hub())
     scene.link = scene.control.link = link
     scene.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
@@ -980,15 +999,17 @@ def test_a_ledger_that_does_not_say_who_reported_lets_the_statuses_stand(tmp_pat
     assert json.loads(path.read_text(encoding="utf-8"))["parties"] == []
 
 
+@pytest.mark.parametrize("resumed", [True, False], ids=["after it went on", "with the same restart"])
 @pytest.mark.parametrize("beside", [True, False], ids=["beside another pull request", "alone"])
 @pytest.mark.parametrize("mode", MODES)
 def test_a_status_a_head_only_went_on_with_ends_nowhere_over_another_pull_request(
-    tmp_path: Path, mode: str, beside: bool
+    tmp_path: Path, mode: str, beside: bool, resumed: bool
 ) -> None:
     """Review 2 of #4658 at `0028e7a9`: the check of 7 ran while 8 passed on the commit and closed, and `statuses`
     changed from `both` to `aggregate` with a restart. 7 went on with its own status and rightly said nothing there
     beside 8. After one more restart 7 had another head, and "superseded" stood over the success of 8, which nobody
-    would post again. Alone on the commit, 7 gets that last word as before."""
+    would post again. Alone on the commit, 7 gets that last word as before. The same holds where 7 has its other head
+    already when `statuses` changes: its entry of the ledger then names no status it only went on with."""
     scene, link = Scene(tmp_path, mode), StartsLink(Hub())
     scene.link, scene.record.delay = link, 0.0
 
@@ -1014,10 +1035,11 @@ def test_a_status_a_head_only_went_on_with_ends_nowhere_over_another_pull_reques
         scene.open = [Pull(7, SHA, "develop")]
         ticks(1)
         assert {*shown()[0][-1:], *(how for how, _text in shown()[1][-1:])} == {"success"}
-    begin("aggregate")
-    ticks(2)
-    [entry] = json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8"))["heads"]
-    assert (KEY in scene.control.heads, entry["own"], entry["carried"]) == (True, ["lint"], ["lint"])
+    if resumed:
+        begin("aggregate")
+        ticks(2)
+        [entry] = json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8"))["heads"]
+        assert (KEY in scene.control.heads, entry["own"], entry["carried"]) == (True, ["lint"], ["lint"])
     stood = shown()
     scene.open = [Pull(7, NEW, "develop")]
     begin("aggregate")

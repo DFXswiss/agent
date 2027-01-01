@@ -42,7 +42,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditHeld, try_audit_lock
+from agent_hub.audit.chain import AuditHeld, try_audit_lock, wait_audit_lock
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import row as device_rows
@@ -74,7 +74,14 @@ class EventsFirst(Exception):
 class AuditFirst(Exception):
     """A part without events holds a row other pushes write (`PushContext.took_shared_row`) and would now wait for the
     audit lock, which another transaction holds that may wait for the row. The caller rolls the part back and runs it
-    again with the audit lock before its first item (`process(..., audited=True)`)."""
+    again with the audit lock before its first item (`process(..., audited=True)`), shorter when it holds an item whose
+    own row comes before that lock (`agent_hub.outbox.process.own_rows`)."""
+
+
+class SavepointsFirst(Exception):
+    """A part that runs its items without a savepoint each (`PushContext.bare`) met an item that is refused for its
+    content: what the item wrote before its refusal cannot be undone alone. The caller rolls the part back and runs it
+    again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item."""
 
 
 class TurnFirst(Exception):
@@ -134,14 +141,32 @@ class PushContext:
     """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
     audited: bool = False
     """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
-    and 2c) or without waiting behind a shared row (`behind_shared_row`)."""
+    and 2c) or without waiting, behind a shared row (`behind_shared_row`) or for the audit row of a refused item
+    (`before_refusal`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
+    reports: bool = False
+    """Whether the part holds events and items that take locks behind the audit lock (`agent_hub.outbox.process`,
+    `REPORTS`, rule 2a): it takes that lock before the first item that may need it (`before_report`)."""
+    bare: bool = False
+    """Whether the part runs its items without a savepoint each (`agent_hub.outbox.process`, rule 3): a savepoint costs
+    two statements per item while the part holds the audit lock the pushes of all devices wait for, and it is needed
+    only for an item that is refused, which ends such a part (`SavepointsFirst`)."""
     turn: bool = True
     """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
     the lock only without waiting (`before_refusal`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
+
+    def before_report(self) -> None:
+        """What comes next may need the audit lock in a part with events that takes it for its `REPORTS` (`reports`):
+        the part takes it here, waiting, unless it has it. So the measurements ahead of the first such item - `metrics`,
+        `job_memory`, `usage`, the `runtime` of a VM - run before the lock, which the whole hub waits for: they hold
+        nothing but rows of the pushing device, which no holder of the audit lock waits for (`_free`), so the order of
+        the locks stays organization rows, audit lock, rows of the reports, scope heads."""
+        if self.reports and not self.audited:
+            wait_audit_lock(self.connection)
+            self.audited = True
 
     def took_shared_row(self) -> None:
         """A handler wrote a row that pushes of other devices write as well, before the end of the push: a part that

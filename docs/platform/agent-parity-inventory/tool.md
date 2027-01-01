@@ -173,8 +173,8 @@ These raise with what was already done: `credkey.py:595`, `vault.py:514`, `ident
 
 - Members, roles, removal, devices: `equal`; tool and web client send the same log batch, and the rotation follows in the tool at once and in the web client as a job.
 - `device assign`: `equal`; both wrap the credential key of the acting user afterwards as a best effort.
-- `wg settings`: `equal` in requests; the web client's `publishConstraints` (`web/src/core/wg-settings/settings.ts:462`) also returns false that `saveSettings` drops.
-  The gap of U10 therefore exists in the web client too.
+- `wg settings`: `equal` in requests; the web client had the gap of U10 too, because `saveSettings` (`web/src/core/wg-settings/settings.ts`) dropped the `false` of `publishConstraints`.
+  Since #4743 `saveSettings` hands on the publication with the reason of a refusal, and the settings page shows it and can publish again.
 - `pr fix-conflicts`: `equal`; both send the instruction and record who asked; the tool names a refused record in `refused`.
 - `task create`: `equal` in the default modes; the web client shows them ticked before the send, the tool names them in the request.
   A dropped mode is visible to the person before sending, and the agent finds it in `refused`.

@@ -79,6 +79,20 @@ def test_work_the_hub_ties_to_no_pull_request_holds_no_review_1() -> None:
     assert (here.order, here.wait_reason) == (None, "review_running")
 
 
+def test_only_a_refused_review_beside_which_nothing_works_is_named_so() -> None:
+    """ADR-4700 point 4: while work that may be the review goes on, the job waits for its result."""
+    review = delivered(step(led(), State()))
+    refused = {"helpers_read": True, "review_refused": NOW}
+    waits = step(led(**refused), review, MINUTE)
+    assert (waits.wait_reason, waits.wait_until) == ("review_refused", NOW + machine.REVIEW_IDLE)
+    assert State.of(waits.json(NOW)) == waits
+    again = step(led(**refused), waits, machine.REVIEW_IDLE + MINUTE)
+    assert (order_of(again).kind, order_of(again).rested, again.tries, again.wait_reason) == ("review_1", 1, 1, None)
+    for work in ({"operating": True}, {"helper_busy_since": NOW}):
+        assert step(led(**refused, **work), review, MINUTE).wait_reason == "review_running"
+    assert step(led(**{**refused, "review_refused": NOW - MINUTE}), review, MINUTE).wait_reason == "review_running"
+
+
 def test_only_a_job_that_writes_the_head_waits_for_the_turn_on_it() -> None:
     """`Order.parked`: two would write one branch; a review reads."""
     review = step(led(), State())

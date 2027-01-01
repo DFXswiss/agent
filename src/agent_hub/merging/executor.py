@@ -123,7 +123,10 @@
   freeze (whose organization's enqueued requests are still looked at, and claimed only to take them out), lost
   authority, a moved head, a
   new policy - the writer first takes it out of the merge queue, and it is settled only once GitHub no longer holds it
-  there and has not merged it; while that is not known it stays enqueued. Missing facts of a release
+  there and has not merged it; while that is not known it stays enqueued. Where GitHub no longer held it before the
+  writer took it out (`policy.GONE`), its queue may have merged it: the request waits for the hub's facts as above
+  ("One write"), whichever check stopped it, without an attempt and without a further read at GitHub, unless the pull
+  request has another head by then, which ends that doubt (`_head_moved`). Missing facts of a release
   (`release_gate.FACTS_MISSING`) take it out as well, since nothing may be written without them, but refuse nothing
   before their limit (`_facts_limit`): out of the queue it waits for them as above (`facts_pending`).
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
@@ -138,10 +141,11 @@ What stays open between the second check and the write (a revoke, a freeze or a 
 is not honoured but for what the write rests on, asked again right before every send (`_proof`), nor is a push of the
 base the hub has not heard of when the write is sent, nor one while the request waits in GitHub's merge queue; GitHub's
 expected head still refuses a moved head. A cancel in that moment is honoured where a check still follows: for a request
-of the hub's own paths in the core repositories the check of the base reads it, and nothing is written (`_based`). The
-check right before the send (`_proof`) does not read it; where that check stops the write for another reason, the send
-never goes out, and the cancel ends the request, or after an attempt leaves it to the hub's facts (`_settle`). One that
-comes after the last of these checks is not honoured for that write. Nothing here
+of the hub's own paths in the core repositories, and not into a release base (`basetake.applies`), the check of the
+base reads it, and nothing is written (`_based`); every other request has no such check. The check right before the send
+(`_proof`) does not read it; where that check stops the write for another reason, the send never goes out, and the
+cancel ends the request, or after an attempt leaves it to the hub's facts (`_settle`). One that comes after the last of
+these checks is not honoured for that write. Nothing here
 runs inside a request; every statement is keyed by an index (`20261218170000_merge_requests`).
 """
 
@@ -252,7 +256,8 @@ MERGED_BY_QUEUE = frozenset({"not_open"})
 """The checks a look at an enqueued request fails when GitHub's merge queue merged it (`_look`, `_out_of_queue`): the
 reader's row of the pull request is no longer open. GitHub's read of the pull request may lag behind its queue's merge,
 so after a sent enqueue such a refusal may hide a merge even without an attempt, and the hub's facts settle it
-(ADR-1660 section 4; Review 1 of #4418, to-do 1). Before, the first enqueue ended `refused` `not_open`."""
+(ADR-1660 section 4; Review 1 of #4418, to-do 1). Before, the first enqueue ended `refused` `not_open`. An entry the
+writer found gone waits for the facts after every check (`policy.GONE`, `_out_of_queue`)."""
 _MERGED_KNOWN = (
     "SELECT p.state = 'merged' AND p.head_sha = %(head)s, g.merge_sha FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
@@ -712,13 +717,26 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
     return None if covered else "grant_revoked"
 
 
-def _facts(connection: Connection, row: tuple[Any, ...]) -> str | None:
-    """The first difference between the pinned pull request and the hub reader's facts of it, None when they agree."""
+def _pull(connection: Connection, row: tuple[Any, ...]) -> requests.Pull | None:
+    """The hub reader's facts of the request's pull request (`requests.pull`)."""
     outside = row[ORIGIN] == requests.OUTSIDE  # a pull request outside the core repositories: its own row
     owner = row[ORIGIN] == requests.OWNER  # an owner's pull request no task links: the default workgroup's
-    found = requests.pull(
+    return requests.pull(
         connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER], outside=outside, owner=owner
     )
+
+
+def _head_moved(connection: Connection, row: tuple[Any, ...]) -> bool:
+    """Whether the hub reader's row names another head than the pinned one, so the pinned head was not merged and never
+    will be: a request is created only for the head that row names, GitHub keeps the head of a merged pull request as it
+    was, and a push takes the pull request out of the merge queue."""
+    found = _pull(connection, row)
+    return found is not None and found.head_sha != row[HEAD]
+
+
+def _facts(connection: Connection, row: tuple[Any, ...]) -> str | None:
+    """The first difference between the pinned pull request and the hub reader's facts of it, None when they agree."""
+    found = _pull(connection, row)
     if found is None or not found.linked:
         return "pull_unknown"
     for reason, differs in (
@@ -1145,7 +1163,7 @@ def _rules(connection: Connection, row: tuple[Any, ...], now: datetime) -> str |
 
 def _head_held(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
     """What the hub's own rows of the pinned head hold its write for, whatever the assessment said, as the blocker the
-    request ends with: `BLOCKED` (`_blocked`) or one of `rulesrelease.REASONS` (`_rules`)."""
+    request ends with: `BLOCKED` (`_blocked`) or one of `rulesrelease.HELD` (`_rules`)."""
     return BLOCKED if _blocked(connection, row) else _rules(connection, row, now)
 
 
@@ -1544,12 +1562,18 @@ def _out_of_queue(
     """Settle an enqueued request a check stopped (`reason`), once GitHub no longer holds it in the merge queue and has
     not merged it (`_look`); `FAILED` names what the head is held for (`held`, `_head_held`). A release whose facts are
     missing waits for them within `_facts_limit`, as one never enqueued does (`_release_held`), and is assessed and
-    written again once they are kept."""
+    written again once they are kept. Where GitHub no longer held it and this call did not take it out (`policy.GONE`),
+    the queue dropped it or merged it, and GitHub's read of the pull request may not show that merge yet. So nothing is
+    read there any more (KONZEPT E-93): whichever check stopped it, also a freeze or one that would only put it back, it
+    waits for the hub's facts (`_unsettled_end`), written before anything else can fail. Only where the hub's row
+    names another head by then is that doubt over (`_head_moved`): it is settled as one the writer took out, so the new
+    head is not held back by it (follow-up of #5144)."""
     request = pinned(row)
     try:
-        if not writer.dequeue(request):
+        left = writer.dequeue(request)
+        if left is None:
             return _wait_in_queue(pool, clock, row)  # not known to be out: never settled while GitHub may merge it
-        sha = writer.merged_at(request)
+        sha = None if left == policy.GONE else writer.merged_at(request)
     except WriterError as error:
         if error.code == SCOPE_REFUSED:  # outside the organization's known scope: ended, never held (ADR-1778)
             return _scope_end(pool, clock, row)
@@ -1562,7 +1586,9 @@ def _out_of_queue(
             return "lost"
         out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL", ()))
         now = clock()
-        if (
+        if left == policy.GONE and not _head_moved(connection, out):
+            reason = _unsettled_end(connection, out, now, MERGE_UNCONFIRMED, begins=True)
+        elif (
             reason == release_gate.FACTS_MISSING
             and not out[CANCEL]  # a cancel that came after the look ends it (`_settle`)
             and cast(datetime, out[CREATED]) > now - timedelta(seconds=_facts_limit(connection, out))
@@ -1858,12 +1884,12 @@ def _proof_lost(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...],
     """Settle a request whose check right before the send failed (`_proof`), as `_cleared` does: back to `queued`
     without an attempt, for `RECHECKED` also without what it rested on (`_settle`), for facts that moved to wait for
     the next build of them (`_facts_gone`); refused for a link set `off` (`OPT_OUT`), and refused `FAILED` with the
-    condition on rules documents that holds it (`rulesrelease.REASONS`)."""
+    condition on rules documents that holds it (`rulesrelease.HELD`)."""
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        if reason in rulesrelease.REASONS:
+        if reason in rulesrelease.HELD:
             return _settle(connection, fresh, FAILED, clock(), (reason,))
         return _settle(connection, fresh, reason, clock())
 
@@ -1924,10 +1950,10 @@ def _released(row: tuple[Any, ...]) -> bool:
 def _hides(row: tuple[Any, ...], code: str | None = None, *, sent: bool = False) -> bool:
     """Whether a refusal of the request may hide a merge (module docstring, "One write"): an earlier write of it may
     still have merged (an attempt before, `attempts`: an unclear answer, a lease that ran out, an enqueue GitHub
-    dropped), it waits for the hub's facts already (`UNCONFIRMED_WAITING`), the answer to the enqueue it just sent
-    was unclear and the writer's read no longer found the entry (`UNSETTLED_CODES`), or its enqueue was sent and the
-    check that stopped it is one GitHub's merge of that entry causes itself (`sent`, `MERGED_BY_QUEUE`). The first
-    write's definite refusal, and a refusal before any write, hide none."""
+    dropped), it waits for the hub's facts already (`UNCONFIRMED_WAITING`, also after `_out_of_queue`), the answer to
+    the enqueue it just sent was unclear and the writer's read no longer found the entry (`UNSETTLED_CODES`), or its
+    enqueue was sent and the check that stopped it is one GitHub's merge of that entry causes itself (`sent`,
+    `MERGED_BY_QUEUE`). The first write's definite refusal, and a refusal before any write, hide none."""
     return sent or int(row[ATTEMPTS]) > 0 or row[REASON] in UNCONFIRMED_WAITING or code in UNSETTLED_CODES
 
 
@@ -2177,9 +2203,10 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
 def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[str] | None) -> int:
     """End the requests whose wait for the base lasted `basetake.HELD_SECONDS` and that no pass claims, since their
     organization is frozen or the writer cannot write for it now (`orgs`, `basetake.OVERDUE`): such a wait is bounded
-    whatever holds the merges. Each is claimed under its base's lock while it still waits the same way, gives its place
-    free and ends as a claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no
-    read or write at GitHub. Without a statement while no request waits, but for a few passes of a new process
+    whatever holds the merges. Each is judged once more under its base's lock (`basetake.OVERDUE_NOW`): one whose wait
+    is over by then stays queued. Else it is claimed, gives its place free and ends with the reason found there as a
+    claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no read or write at
+    GitHub. Without a statement while no request waits, but for a few passes of a new process
     (`basewait.asks`). How many ended."""
     if not basewait.asks():
         return 0
@@ -2196,15 +2223,16 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
     with pool.connection() as connection:
         found = connection.execute(basetake.OVERDUE, keys).fetchall()
     moved = 0
-    for ident, org, repo, base, waits, pull, reason in found:
+    for ident, org, repo, base, *_ in found:
         try:
             with pool.connection() as connection, connection.transaction():
                 if not _lock_base(connection, org, repo, base):
                     continue
-                row = connection.execute(basetake.STILL, (ident, waits)).fetchone()
-                if row is None:
+                row = connection.execute(basetake.STILL, (ident,)).fetchone()
+                still = connection.execute(basetake.OVERDUE_NOW, {**keys, "request": ident}).fetchone()
+                if row is None or still is None:
                     continue
-                now = clock()
+                now, pull, reason = clock(), still[5], still[6]
                 basetake.free(connection, pull, now)
                 claimed = _running(connection, row, now)
                 ended = _conclude(connection, claimed, "refused", str(reason), now)

@@ -24,7 +24,8 @@ const LINE = {
 };
 const OTHER = { ...LINE, identity: 'account:7', kind: 'account', app: null, now: null, held: 0, values: [100, 0.1] };
 const TO = '2026-12-27T11:00:00.000Z';
-const FREE = { limit: 18_500, remaining: 6450, percent: 34.9, usable: 1, live: 3, reset_at: TO };
+/** A share that neither the sums beside it nor the rows give: a browser that worked one out would show another (E-101). */
+const FREE = { limit: 18_500, remaining: 6450, percent: 36.4, usable: 1, live: 3, reset_at: TO };
 const KEPT = {
   state: 'current',
   as_of: '2026-12-27T10:59:50.000Z',
@@ -81,7 +82,7 @@ describe('the GitHub quota over time', () => {
   });
 
   it("keeps the hub's free share of all identities, and none while the hub names none", () => {
-    const free = { percent: 34.9, usable: 1, live: 3, resetAt: Date.parse(TO) };
+    const free = { percent: 36.4, usable: 1, live: 3, resetAt: Date.parse(TO) };
     expect(parseGitHubQuota(ANSWER).free).toEqual(free);
     expect(parseGitHubQuota({ ...NOT_CURRENT, kept: { ...KEPT, state: 'none' } }).free).toBeNull();
     // all live identities are usable: as many as there are, not more
@@ -161,7 +162,7 @@ describe('the GitHub quota over time', () => {
       ['installation:32', [20, 10]],
       ['installation:31', [null, 0]],
     ]);
-    expect([found.held, found.kept.state, found.free?.percent]).toEqual([12, 'current', 34.9]);
+    expect([found.held, found.kept.state, found.free?.percent]).toEqual([12, 'current', 36.4]);
   });
 
   it("keeps the rows in the hub's order, also where another one would look right", () => {

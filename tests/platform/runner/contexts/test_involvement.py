@@ -1960,6 +1960,37 @@ def test_every_read_outside_the_core_repositories_that_showed_a_head_is_register
     run(rig, body)
 
 
+def test_an_operation_on_a_pull_request_is_unreported_until_its_round(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`store.unreported`: every succeeded operation of the task that names the pull request by its number counts until
+    the hub has its registration, a creation by the number of its result; an operation of another task, one that did
+    not succeed and a push, which names a branch only, do not, nor one beyond the newest `UNREPORTED_ROWS`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        later = ck.contexts.now() + timedelta(days=36500)
+
+        async def unreported(number: int, task: str = TASK) -> bool:
+            async with ck.contexts.sessions.transaction() as conn:
+                return await store.unreported(conn, task, REPO.upper(), number, since=later)
+
+        await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "a" * 40}, {"commits": []})
+        await op(ck, "github.get_pull_request", pull(), {}, state="failed")
+        assert not await unreported(544)
+        await op(ck, "github.list_commits", pull())
+        await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH, "base": "develop"}, {"number": 545})
+        assert [await unreported(number) for number in (544, 545, 546)] == [True, True, False]
+        assert not await unreported(544, OTHER_TASK)
+        with monkeypatch.context() as bound:
+            bound.setattr(store, "UNREPORTED_ROWS", 1)
+            assert [await unreported(number) for number in (544, 545)] == [False, True]
+        await involvement.round(ck.contexts)
+        assert [await unreported(number) for number in (544, 545)] == [False, False]
+
+    run(rig, body)
+
+
 def test_a_rebase_outside_the_core_repositories_names_its_new_head(rig: Rig) -> None:
     """Switch `pull_records_all_repositories`: a rebase that moved the branch names its new head (`result.new_sha`) for
     the pull request the task had opened on the branch at the rebase's time (#545), also when the round runs only after

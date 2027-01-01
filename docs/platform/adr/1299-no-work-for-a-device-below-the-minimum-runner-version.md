@@ -109,7 +109,8 @@ The device had not failed: it was online and only waited for its runner's update
   A resting session with monitor work moves at once, as before this amendment, with `runner_not_updated`.
 - Only after the grace does the sweep move it, as section 3 says, with the reason `runner_not_updated` instead of `device_failed`, for the ended sessions and the first transition of the successor.
   `device_failed` stays for a device that is gone (`agent_hub.failover.sweep`).
-- The successor's row says `runner_not_updated: true`, and the device state lists no failover for it: the session it continues rested and accepted no instruction (contracts/changes/RUNNER-NOT-UPDATED.md).
+- The successor's row says `runner_not_updated: true`, and the device state lists a failover for it only when it repeats the last instruction of a session that rested for open work ([ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md)).
+  Otherwise the session it continues accepted nothing to hand over (contracts/changes/RUNNER-NOT-UPDATED.md).
 - The successor pins the task's newest complete checkpoint like every successor, so the move waits until the checkpoint of the session's last turn is complete, at most `agent_hub.failover.outdated.CHECKPOINT_WAIT` (10 minutes) after the session began to rest (Review 2 at c8baaac).
 - The operations of the ended sessions still end with the operation error code `device_failed`, whose texts already name a runner below the minimum.
 - `AGENT_HUB_DEVICE_FAILOVER_SECONDS` stays as it is: it bounds the wait for an offline device, while the grace bounds the wait for an online device whose runner is not updated yet.

@@ -21,10 +21,12 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, maximum
+from agent_hub.mergepolicy import engine
 from agent_hub.pulls import read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.decisions import settle
 from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -94,7 +96,7 @@ FROM hub.core_pull p CROSS JOIN generate_series(1, {REVIEWS}) k WHERE p.org_id =
 INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
   assessed_at, facts_built_at, source_changed_at)
 SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, CASE WHEN p.merge_ready THEN 'merge' ELSE 'wait' END,
-  CASE WHEN p.merge_ready THEN ARRAY[]::text[] ELSE ARRAY['ci_pending', 'review1_missing'] END, 'mergepolicy/1',
+  CASE WHEN p.merge_ready THEN ARRAY[]::text[] ELSE ARRAY['ci_pending', 'review1_missing'] END, '{engine.VERSION}',
   %(now)s, %(now)s, p.changed_at
 FROM hub.core_pull p WHERE p.org_id = %(org)s;
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, ended_at)
@@ -220,6 +222,7 @@ def test_every_route_stays_below_the_maximum_at_the_95th_percentile(
         if statement.strip():
             params = {"org": desk.scene.org, "user": desk.scene.reader.id, "now": now} if "%(" in statement else None
             owner.execute(statement, params)
+    settle(owner, now)  # what holds each, as the job `evaluation.hold` stores it
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
     routes = {**ROUTES, LATE: ("/changes", {"since": format_time(now + timedelta(milliseconds=LATE_MS))})}
     summary = call(desk, *ROUTES["summary"], contract=True)
@@ -238,7 +241,7 @@ def test_every_route_stays_below_the_maximum_at_the_95th_percentile(
     # decision by its key (501 is of the class `merge_ready`)
     assert (one["decision"]["verdict"], one["decision"]["on_head"]) == ("merge", True)
     assert (one["merge_ready"], one["merge_hold"]) == (True, None)
-    assert summary["totals"]["merge_ready"] > 0  # each of them read its decision as well
+    assert summary["totals"]["merge_ready"] > 0
     none = call(desk, *ROUTES["pulls without a task"], contract=True)
     assert not none["more"]
     assert {item["task"] is None for item in none["pulls"]} == {True}
