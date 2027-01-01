@@ -172,7 +172,9 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <tas
 - While the stage runs, `--until` is left out and the period ends now; the verdict names `--until <end>`.
   At most 62 days fit into one question.
 - In stage 3 the command runs twice with the same `--since` and `--until`, once per workgroup with that workgroup's tasks.
-  Then `compare.<figure>.mode` of the trial's workgroup stands against `compare.<figure>.no_mode` of the other one; the other side of each answer is null.
+  Then `compare.<figure>.mode` of the trial's workgroup stands against `compare.<figure>.no_mode` of the other one; the other side of each answer is not used.
+  In the answer for the comparison workgroup that other side is null.
+  In the answer for the trial's workgroup it is null only once every task there has the mode: until then `no_mode` holds the tasks that are not enrolled yet, and to the end those given up before their first push.
 - The number of tasks of a group is counted from the answer: the entries of `tasks` whose `mode` is true, and those whose `mode` is false.
   At `<end>` both numbers have to be the ones written down, with every pair that joined.
   In stage 3 a task counts as one with the mode only after its enrolment, so the number is smaller before that.
@@ -185,10 +187,12 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <tas
 | Criterion | Value that fails it |
 |---|---|
 | No unnamed wait, stages 1 and 2 | `compare.waits.mode.count` above 0 |
-| the same, stage 3 | at least one wait that counts after the enrolment, as described below |
+| the same, stage 3 | at least one entry `wait` that counts after the enrolment, as described below |
 | No step lost, doubled or skipped | `compare.lost.mode.count` above 0 |
-| the same | `compare.doubled.mode.count` above 0 |
-| the same, and no merge without its reviews and checks | `compare.skipped.mode.count` above 0 |
+| the same, stages 1 and 2 | `compare.doubled.mode.count` above 0 |
+| the same, stage 3 | at least one entry `doubled` that counts after the enrolment |
+| the same, and no merge without its reviews and checks, stages 1 and 2 | `compare.skipped.mode.count` above 0 |
+| the same, stage 3 | at least one entry `skipped` that counts after the enrolment |
 | Not slower, from stage 2 on | `compare.merge.mode.median` above `compare.merge.no_mode.median` |
 | the same | `compare.merge.mode.p90` above `compare.merge.no_mode.p90` |
 | The budget of GitHub lasts: longest wait | `compare.github_waits.mode.max` above 600 |
@@ -197,13 +201,16 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <tas
 | No endpoint over its maximum, no pass over its minute | not in this answer: section 6 |
 | Nobody else slower | not in this answer: section 7 |
 
-The waits of stage 3: before its enrolment the hub does not lead a task, but `compare.waits.mode.count` holds the waits of that time too.
-Where that count is above 0, each entry `wait` in `items` whose task has `mode` true in `tasks` is compared with the time of the enrolment of its task (section 5.2):
+Stage 3: before its enrolment the hub does not lead a task, but the counts `mode` of `waits`, `doubled` and `skipped` hold what happened in that time too.
+Where one of them is above 0, each entry `wait`, `doubled` or `skipped` in `items` whose task has `mode` true in `tasks` is compared with the time of the enrolment of its task (section 5.2).
+An entry with `at` at or after the enrolment counts, and one with `at` before it is left out, with one exception for a wait:
 
-- `at` is the beginning of the wait; an entry with `at` at or after the enrolment counts.
-- An entry with `at` before the enrolment is left out.
-  Where it went on for more than 600 seconds after the enrolment (`at` plus `seconds`, less the time of the enrolment), that part counts as a wait of its own, because the hub led the task by then.
-- `items_left_out` has to be 0 for this, else the question is asked again for fewer tasks; a task whose time of enrolment is not known has every wait counted.
+- `wait`: `at` is the beginning of the wait.
+  Where a wait from before the enrolment went on for more than 600 seconds after it (`at` plus `seconds`, less the time of the enrolment), that part counts as a wait of its own, because the hub led the task by then.
+- `doubled`: `at` is the last time the step was done again, so an entry before the enrolment lies wholly before it.
+- `skipped`: `at` is the time of the merge.
+- `items_left_out` has to be 0 for this, else the question is asked again for fewer tasks; a task whose time of enrolment is not known has every entry counted.
+- `lost` needs no such comparison, because only the hub gives the jobs it counts.
 
 What the other values mean:
 
@@ -225,11 +232,19 @@ It never counts as 0 and never as passed.
 | `cut` | ask again in parts with fewer tasks; if it stays, the criterion is not met |
 | `withheld` | a platform admin asks the same question; until then the criterion is not met |
 | `not_stored` in `github_waits`, `skipped` or `permitted` | the hub did not keep it; the criterion is not met |
+| `not_stored` in `waits`, `doubled` or `lost` | two pull requests of one task have the same number: see below; the criterion is not met |
+| `not_stored` in `repeated` or `jobs_at_once` | the same cause: see below; it is written down and fails nothing |
 | `not_stored` in `hub.sweep_passes`, `hub.requests_over_maximum` | always so: section 6 |
 | `no_pull`, `no_review`, `no_merge` | normal while the stage runs; at `<end>` the criterion is not met |
 | `no_mode` in `compare.<figure>.no_mode` | expected for `lost`, `jobs_at_once` and `jobs_told_again` |
 
 - The counts of several parts are added up; a median and a 90th percentile cannot be, so "Not slower" is not met when only parts answer.
+- `not_stored` in `waits`, `doubled`, `repeated`, `lost` and `jobs_at_once` comes from a task with pull requests of the same number in two repositories: a row of the coordinator then does not say which of them it means.
+  - One such task leaves these figures without a number for its whole group; `left_out` says how many pull requests it concerns, and `items` names none of these findings for them.
+  - The task is the entry of `tasks` with the same `not_stored` in its own `figures`.
+  - The question is asked once more without these tasks, so that the others are judged: a value of theirs that fails a criterion fails it as usual.
+  - The events of those pull requests are looked at by hand on GitHub, and what was found is written down; the figures themselves stay unmeasured.
+  - A later question does not repair it, because the rows stay as they are; the stage is repeated with new tasks (section 10).
 - With `not_stored` in `skipped`, a person looks at the checks of each merge on GitHub and writes down what they found; the figure itself stays unmeasured.
 - `outside` of an entry of `tasks` above 0 means that pull requests older than the period were left out, so `<start>` was written down too late and is corrected.
 - An answer with `state` `computing` or `failed` is no result; the command is run again.
@@ -243,6 +258,7 @@ The figures of section 5.3 are read twice after each start of section 6.1, besid
    A job counts as lost only 2 hours after it was given, so the first look cannot show one that the start lost.
    When every pull request of the stage ended before that, the read at `<end>` takes its place, because a job is lost only while its pull request is open.
 
+In stage 3 an entry `doubled` or `skipped` from before the enrolment of its task is left out here too (section 5.4).
 A count above 0 fails its criterion as at any other time; the entry in `items` with its time is written down beside the start, so that its cause can be found.
 A figure without a number goes by section 5.5.
 
@@ -346,14 +362,16 @@ sort_desc(max by (owner, statement) (max_over_time(agent_hub_statement_duration_
 - A higher maximum counts only with a written reason.
   It stands in the list of response times, `docs/platform/measurements/response-times.csv`: `max_ms` in the line of the endpoint, its reason in `max_reason` beside it.
   Without these columns, without a value or without a reason 500 ms hold.
-- An endpoint with a higher maximum is asked for alone in the second query, with the smallest `le` of `1`, `2.5`, `5` and `10` that is not below its maximum; its longest request is compared with the maximum itself.
+- An endpoint with a higher maximum is asked for alone in the second query, with the smallest limit of 1, 2.5, 5 and 10 seconds that is not below its maximum; its longest request is compared with the maximum itself.
+  The limit takes the place of `le="0.5"` as `le=~"1([.]0)?"`, `le="2.5"`, `le=~"5([.]0)?"` or `le=~"10([.]0)?"`.
+- A whole number in `le` is stored as `1` or as `1.0`, depending on the collector, so every query here with a whole limit matches both; `0.5` and `2.5` have one spelling.
 - The same queries for the week before show whether an endpoint was over its maximum already; that explains a failure and does not excuse it.
 
 ### 6.3 No pass over its minute
 
 ```text
 sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[<range>]))
-sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[<range>])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le="60.0"}[<range>]))
+sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[<range>])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"}[<range>]))
 ```
 
 - The first value is the number of passes and has to be above 0, else nothing was measured.
@@ -503,6 +521,7 @@ No pull request is closed, no branch deleted and no review repeated by these ste
 
 Whoever sees one of these stops the stage without asking first.
 An entry of `items` stops it only when its `task` has `mode` true in `tasks` of the same answer: `items` names the tasks without the mode too, and what happens there is no fault of the coordinator.
+In stage 3 an entry `skipped` or `doubled` with `at` before the enrolment of its task stops nothing either (section 5.4).
 
 - A merge without a review or a check that its rule asks for: an entry `skipped` in `items`.
 - A doubled merge, or a doubled job on two sessions that both push: an entry `doubled`.
@@ -515,7 +534,7 @@ An entry of `items` stops it only when its `task` has `mode` true in `tasks` of 
   Where a start of the hub lies within those 10 minutes, the lines `coordinator.sweep pass seconds=` decide (section 6.1); where nobody can read them at once, the answer stops the stage.
 
 ```text
-max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[10m])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le="60.0"}[10m])))[<range>:1m])
+max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[10m])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"}[10m])))[<range>:1m])
 ```
 
 ## 10. Repeat a stage

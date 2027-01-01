@@ -1194,7 +1194,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: platform-ops-sources
   - Screen: screens/platform-ops-sources (the registered hub environments and live tests with their newest results on `/platform/operations/sources`, for platform admins; ADR-4755)
-  - Command: `platform source list`; `platform source add --kind --name [--origin]` and `platform source retire <id>` are commands of platform operators alone, the page has no form for them
+  - Command: `platform source list`; `platform source add --kind --name [--origin] [--no-log-store] [--interval-seconds]` and `platform source retire <id>` are commands of platform operators alone, the page has no form for them
   - State: done
 - Action: platform-github-quota
   - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
@@ -2234,6 +2234,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `GET /v1/platform/log`
   - Actions: devices-assign, platform-invites, platform-fleet
 - Route: `GET /v1/platform/operations`
+  - Actions: platform-operations
+- Route: `POST /v1/platform/operations/search`
   - Actions: platform-operations
 - Route: `GET /v1/platform/ops-sources`
   - Actions: platform-ops-sources

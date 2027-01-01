@@ -138,7 +138,7 @@ _RECHECK = (
     " UNION (SELECT a.task_id, false FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
     " WHERE a.reason <> 'closed' AND a.subagents_active > 0 AND t.state NOT IN ('working', 'closed')"
     " ORDER BY 1 LIMIT 100)"
-    f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
+    f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE '{PULLS_UNFINISHED[1]}' IN (a.reason, a.need)"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
     f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE a.reason = '{PULLS_UNHEARD[1]}'"
@@ -150,22 +150,24 @@ next step a device decides and those only a hub before ADR-4759 stored; `recheck
 (`signals.TIMES_PASSED`).
 
 Among them the records with active subagents of a task of which nothing works: a hub before ADR-4759 counted every
-subagent that had not ended; at most 100 a pass, none once they are derived again. Then the records that say the wakes
-of a pull request are used up after that pull request ended or somebody
-moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed. A
-record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And the records of a
-silent device whose silence ended (`agent_hub.openpulls.wakes.silent`)."""
+subagent that had not ended; at most 100 a pass, none once they are derived again. Then the records that say, as their
+reason or of a failed task beside it (`need`), that the wakes of a pull request are used up after that pull request
+ended or somebody moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull
+request is closed. A record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And
+the records of a silent device whose silence ended (`agent_hub.openpulls.wakes.silent`)."""
 TOLD = (QUOTA_WAIT[1], QUOTA_CHOICE[1], URGENCY_HOLD[1], PULLS_UNHEARD[1])
 """The records a look at every device decides nothing of: the waits every change of which writes to the task's record
 (`agent_hub.models.outbox`, `agent_hub.urgency`), and the silent device, whose end a part of its own finds."""
 
 
 _PULLED = (
-    "SELECT a.task_id, a.reason FROM hub.task_attention a WHERE a.reason = ANY(%s) AND EXISTS (SELECT 1"
+    f"SELECT a.task_id, CASE WHEN a.need = '{PULLS_UNFINISHED[1]}' THEN a.need ELSE a.reason END"
+    f" FROM hub.task_attention a WHERE (a.reason = ANY(%s) OR a.need = '{PULLS_UNFINISHED[1]}') AND EXISTS (SELECT 1"
     " FROM hub.pr_link l WHERE l.task_id = a.task_id AND l.session_id IS NOT NULL AND l.outcome IS NULL)"
     " ORDER BY a.task_id"
 )
-"""The records of rule 6 that name a pull request or could: those of an idle task with an open link."""
+"""The records of rule 6 that name a pull request or could: those of an idle task with an open link. Those of a failed
+task that say beside their reason that the wakes are used up are judged by that (`_HOLDING`)."""
 _HOLDING = (PULLS_UNFINISHED[1], PULLS_UNHEARD[1])
 """The reasons of rule 6 that come before what a pull request lacks."""
 PULL_REASONS = (MERGE[1], *RESTS, *_HOLDING, *PULL_LACKS)

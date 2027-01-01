@@ -55,7 +55,8 @@ def _raw(attention: dict[str, Any], owner: str) -> tuple[Any, ...]:
             return parse_time(value)
         return UUID(value) if name in IDS else value
 
-    return (*(column(name) for name in store.ROW_FIELDS), UUID(owner))
+    need = "pulls_unfinished" if "pulls_unfinished" in attention else None
+    return (*(column(name) for name in store.ROW_FIELDS), UUID(owner), need)
 
 
 def test_the_hub_produces_every_value_of_the_shared_fixture() -> None:

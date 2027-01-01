@@ -1446,6 +1446,10 @@
           ],
           "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a refusal of the model provider ended) continues by itself; for every other record of the category pending the time its oldest wait goes on or is checked again; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21); for a confirmation record (ADR-4759) the time the hub stops holding the send, which then fails as not confirmed (null: unknown); every other record has it only where it stores a time (ADR-4783); absent from an older hub"
         },
+        "pulls_unfinished": {
+          "const": true,
+          "description": "contracts/changes/ADR-1517.md: on a blocked record of a failed task, beside the reason of its failure: the hub used up its wakes for an open pull request of the task and starts no further session by itself; absent otherwise and from an older hub"
+        },
         "agent_state": {
           "type": "string",
           "enum": [

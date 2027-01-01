@@ -15,6 +15,8 @@ record of rule 2b (ADR-4759):
    that reason beside its own (`Attention.need`), so the people who can help are told
    (`agent_hub.attention.store`, step 4);
 2. task `failed` → by the main session's reason (`FAILED_REASONS`, default `blocked/session_failed`; ref: the session);
+   while the hub also gave up waking it for an open pull request (`Inputs.pulls_unfinished`, rule 6), a `blocked`
+   record says that beside its reason (`Attention.need`, served as `pulls_unfinished`, ADR-1517 section 10);
 2a. the main session is live (not `stopped`/`failed`) and waits (while another part of the task works, or the hub cannot
    know about a part, only the `needs_decision` records of this rule count; the wait itself stands in the task's
    `waits`, ADR-4759):
@@ -160,7 +162,7 @@ with the record and stored beside it (`agent_hub.attention.store`), never while 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any
@@ -905,7 +907,8 @@ class Inputs:
 @dataclass(frozen=True)
 class Attention:
     """A derived record: category, reason, the object the next action refers to, for a wait with a known end, when the
-    task continues by itself, and for an open step what the agent on it waits for (rule 1a)."""
+    task continues by itself, and as `need` for an open step what the agent on it waits for (rule 1a), for a failed task
+    that the hub's wakes for its pull request are used up (rule 2, `pulls_unfinished`)."""
 
     category: str
     reason: str
@@ -1092,10 +1095,14 @@ def _continues(inputs: Inputs) -> Attention | None:
 
 
 def _ended(inputs: Inputs) -> Attention | None:
-    """Rules 2 and 2a: the task failed, or its main session waits for model quota."""
+    """Rules 2 and 2a: the task failed (beside its reason `need` says that the hub's wakes for its pull request are used
+    up, so no further session starts by itself), or its main session waits for model quota."""
     if inputs.task_state == "failed":
         reason = inputs.main_reason or inputs.task_reason or ""
-        return _session(FAILED_REASONS.get(reason, FAILED_DEFAULT), inputs.main_id)
+        failed = _session(FAILED_REASONS.get(reason, FAILED_DEFAULT), inputs.main_id)
+        # a failure that waits for a person's decision names that decision alone
+        tells = inputs.pulls_unfinished and failed.category == BLOCKED
+        return replace(failed, need=PULLS_UNFINISHED[1]) if tells else failed
     found = None
     if inputs.main_held and live(inputs.main_state):
         found = _held(inputs)
