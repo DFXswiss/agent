@@ -38,9 +38,9 @@ row either, which a hub of a release without this lock can hold during a deploym
 can finish last. So under the lock a read compares the time it asked with the stored ones. An answer older than the
 stored one (`read_at`) changes nothing and tells nobody. A read begins once its repository is due, and whatever happens
 to the repository moves that time (`due_at`): a later answer or failure to its next read, a reopening or another
-repository under the name to the moment it was noted. So a failure or a hold of a read that asked before `due_at` changes
-nothing either, and the repository is read when that time says. An older answer after a newer failure is kept, and so
-are that failure and its next try.
+repository under the name to the moment it was noted. So a failure or a hold of a read that asked before `due_at`
+changes nothing either, and the repository is read when that time says. An older answer after a newer failure is kept,
+and so are that failure and its next try.
 
 **The responsible task**: where the hub keeps the pull request, that row's (`responsible_task`), as in every figure of
 the page. For one that ended before the hub kept its repository, the read stores the task the platform's records, a link
