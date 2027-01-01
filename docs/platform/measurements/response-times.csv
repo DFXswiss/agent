@@ -1827,6 +1827,8 @@ WORK measuring.pending,0,0,,500,
 
 WORK measuring.refreshed,0,0,,500,
 
+WORK measuring.told,0,0,,500,
+
 WORK merge_owners.answer,0,0,,500,
 
 WORK merge_owners.attention_follows,0,0,,500,

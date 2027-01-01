@@ -14,8 +14,9 @@ A row somebody renews on develop while the pull request is open puts it into con
 entries (ADR-3245), and then a person could not merge it before the next night. So the same job writes the commit of
 that run anew on the newest develop as soon as GitHub reports the conflict (`_refresh`), where develop's newer row
 stays. It does so only while the hub's own commit is the head of the open pull request, never onto somebody else's, for
-a run younger than `SERVES`, and asks GitHub about one run at most every `AGAIN`. The conflict and the head it comes
-from are what the central synchronization read, and the run keeps what tells the hub's own heads (`store.refreshed`).
+a run younger than `SERVES`, and one process asks GitHub about one run at most every `AGAIN` (`ASKED`). The conflict and
+the head it comes from are what the central synchronization read, and the run keeps what tells the hub's own heads
+(`store.refreshed`).
 
 A refresh that broke off is finished by a later pass, also when the conflict is gone by then. The run keeps the text of
 the new commit before the branch moves to it, and until GitHub took this text it is open. The later pass sends exactly
@@ -29,9 +30,9 @@ its own, but the run keeps only the first (`store.refreshed`), and the other pas
 new commit goes the same way as one that broke off, so the provider refuses the text of a pass that was overtaken before
 it asked the record. In the short moment between that look and the request an older text can still leave, and arrive
 after the newest one. The hub does not keep the texts of pull requests and reads none at GitHub to find out (E-93). So
-it sends every text, also that of a new run, once more `AGAIN` after GitHub took it (`store.told`), as it finishes a
-refresh that broke off: by then no older request is under way, and the newest text stays, whatever became of the
-overtaken pass.
+it sends every text, also that of a new run, once more: that send is due `AGAIN` after GitHub took the text
+(`store.told`), and a later pass makes it as it finishes a refresh that broke off. By then no older request is under
+way, and the newest text stays, whatever became of the overtaken pass.
 """
 
 from __future__ import annotations
