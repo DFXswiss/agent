@@ -473,8 +473,8 @@ def follow(
         for number, created, opened, closed, wg, person, task in _pages(connection, LIVES, repo, since):
             times = Times(created, tuple(opened), tuple(closed))
             lives[repo, number] = times, (task, None if wg is None else (wg, person))
-        for number, created, updated, ended, wg, person in _pages(connection, _kept(source), repo, since):
-            kept[repo, number] = Kept(created, updated, ended, None if wg is None else (wg, person))
+        for number, created, updated, end, wg, person in _pages(connection, _kept(source), repo, since):
+            kept[repo, number] = Kept(created, updated, end, None if wg is None else (wg, person))
     lives = {key: life for key, life in lives.items() if key[0] in repos or key in kept}
     found: list[Open] = []
     ended: dict[Key, Whose] = {}
