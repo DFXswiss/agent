@@ -17,6 +17,7 @@ import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { newHeader, sealEvent } from '../crypto/event';
+import { writesFor } from '../github/wrapper-keys';
 import { ORG } from '../log/state';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -66,21 +67,39 @@ export function planNames(
   return { org: null, wg: org };
 }
 
-/** The user's own display names in `org` (verified `member.profile`), oldest first. */
+/** The verified display names of `user` in `org`, whoever signed them. */
+const namesOf = (state: StoreState, org: string, user: string) =>
+  [...(state.events[org]?.entries.values() ?? [])].filter(
+    (entry) => entry.status === 'verified' && entry.header?.kind === 'member.profile' && entry.header.ref === user,
+  );
+
+/** The user's own display names in `org` (verified `member.profile`), oldest first: the ones the user signed and the
+ *  ones an active, not revoked agent of `fullAccess` signed for the user (ADR-4749), nobody else's. */
 export const selectOwnNames =
-  (org: string, user: string) =>
+  (org: string, user: string, fullAccess: ReadonlySet<unknown>) =>
   (state: StoreState): string[] =>
-    [...(state.events[org]?.entries.values() ?? [])]
-      .filter(
-        (entry) =>
-          entry.status === 'verified' &&
-          entry.header?.kind === 'member.profile' &&
-          entry.header.ref === user &&
-          entry.header.author === user,
-      )
+    namesOf(state, org, user)
+      .filter((entry) => writesFor(state, user, entry.header?.author, fullAccess))
       .sort((a, b) => a.scopeSeq - b.scopeSeq)
       .map((entry) => (isRecord(entry.body) ? entry.body.display_name : null))
       .filter((name): name is string => typeof name === 'string');
+
+/** The IDs of the user's active agents with full access: the ones of no session (`GET /v1/me/agents`) and the one of the
+ *  hosted orchestrator (`GET /v1/me/orchestrator`). An agent of another session is none. */
+async function loadFullAccess(client: TasksContext['client']): Promise<ReadonlySet<unknown>> {
+  const [list, hosted] = await Promise.all([
+    client.request('GET', '/v1/me/agents'),
+    client.request('GET', '/v1/me/orchestrator'),
+  ]);
+  if (!isRecord(list) || !Array.isArray(list.agents) || !isRecord(hosted)) throw new HubError('unavailable', 200);
+  const main = isRecord(hosted.orchestrator) && isRecord(hosted.orchestrator.agent) ? hosted.orchestrator.agent : null;
+  return new Set(
+    list.agents
+      .filter(isRecord)
+      .filter((row) => row.state === 'active' && (row.session_id === null || row.agent_id === main?.agent_id))
+      .map((row) => row.agent_id),
+  );
+}
 
 type Profile =
   | { readonly kind: 'org.profile'; readonly name: string }
@@ -178,15 +197,22 @@ export async function ensureNames(context: TasksContext, org: string): Promise<E
   await pullOnce(context, org, org, { kinds: PROFILE_KINDS });
   // the plan below comes from the store: never from the next person's
   if (context.store.generation !== generation) refuse('unauthorized');
-  const store = context.store.getState();
-  const directory = selectDirectory(org)(store);
   // the private org is named after its founder: another admin's own names never name it (only the workgroup rule)
   const founder = state.member(actor.userId)!.sig === state.founder; // an admin is a member
+  // which agents speak for the founder is asked only when a name was signed by another key than the founder's
+  const asked =
+    founder &&
+    state.private &&
+    namesOf(context.store.getState(), org, actor.userId).some((entry) => entry.header?.author !== actor.userId);
+  const fullAccess = asked ? await loadFullAccess(context.client) : new Set();
+  if (context.store.generation !== generation) refuse('unauthorized');
+  const store = context.store.getState();
+  const directory = selectDirectory(org)(store);
   const plan = planNames(
     state.private,
     directory.orgName,
     directory.workgroups.get(state.defaultWg) ?? null,
-    founder ? selectOwnNames(org, actor.userId)(store) : [],
+    founder ? selectOwnNames(org, actor.userId, fullAccess)(store) : [],
   );
   if (plan.org === null && plan.wg === null) return 'kept';
   await send(

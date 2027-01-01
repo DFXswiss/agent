@@ -18,6 +18,8 @@ Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, [amendment](#amendment-of-2026-12-28-adr-3765)): a merge grant names person, repository and base without the workgroup, and the merge constraints are rules of the repository instead of a published copy per workgroup.
 The executor also checks that the session's workgroup or the asking person may write to the repository.
 Amended on 2026-12-29 by the owner's decision that every admin has the same means: an admin manages merges by the role and needs no merge grant for a base that is no release branch ([amendment](#amendment-of-2026-12-29-every-admin-has-the-same-means)).
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): where only the author of a settings event sets the copy of the merge constraints, an event the author's own agent with full access wrote counts as the author's.
+Pull request #4743 built it.
 Amended on 2026-12-31 (#4680, section 4, "The base is taken in"): beside the merge the executor sends one more write, GitHub's merge of the base into the head of a finished pull request that is only behind.
 Amended by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md) (2026-12-31): no grant covers a change of rules documents, and the executor asks for the two conditions on them by itself before every write.
 
@@ -163,12 +165,13 @@ What existed before this decision:
   Only a request auto-merge ordered (origin `auto_merge` or `merge_order`) is ordered again by itself once the installation grants `workflows`, and only while its link is still a candidate and not stopped and its attempts go to this executor with the shared provider (ADR-1759 section 3).
   A request a person made (origin `api`) has to be made again; the merge coordinator (origin `coordinator`) plans its request once per head, so only a new head orders it again.
 - A revoke or a freeze that arrives between the second check and the write is not honoured for that write; GitHub's expected head still refuses a moved head.
-  A cancellation in that moment is honoured where a check still follows: for a request of the hub's own paths the check of the base (`executor._based`) reads it and nothing is written (since #4997), and where the check right before the send stops the write it settles the request (note 18).
+  A cancellation in that moment is honoured where a check still follows: for a request of the hub's own paths in the core repositories the check of the base (`executor._based`) reads it and nothing is written (since #4997).
+  The check right before the send (`executor._proof`) does not read it: where that check stops the write for another reason, the cancellation then settles the request (note 18).
   One that arrives after the last of these checks is not honoured for that write.
 - An unclear answer (a timeout, a lost response) and a lost lease are never written again blindly: the request returns to `queued`, and every later attempt first reads whether the pull request is merged at the pinned head and then ends `merged` without a second write.
 - After an unclear answer the request waits longer with every attempt before it is taken again: 1, 2 and 4 minutes (`executor._LONGER`, amended by #4697), so an outage of some minutes does not use up its attempts within seconds.
 - After three attempts, and only after that read found no merge, the request ends `failed`: with `unclear` when GitHub gave the last write no clear answer, with `read_failed` when the reads after that write failed until the last one, else with `attempts_exhausted`.
-- When that read itself fails (GitHub does not answer, or the App cannot see the repository), the request is never written again: it returns to `queued` with the reason `read_failed` and is taken again after the same wait, a cancel ends it, and after three attempts it ends `failed` with `read_failed`.
+- When that read itself fails (GitHub does not answer, or the App cannot see the repository), the request is never written again: it returns to `queued` with the reason `read_failed` and is taken again after the same wait, a cancel leaves it to the hub's facts (`S` in the table below), and after three attempts it ends `failed` with `read_failed`.
 - When that read cannot begin because the hub does not know the repository scope yet (`scope_unknown`, after a restart), the request returns to `queued` without an attempt and keeps the reason `unclear` or `read_failed` it waited with; every other reason becomes `writer_unavailable`.
   So a restart of the hub during an outage does not turn its end into `attempts_exhausted`, which counts against the head.
 - The last counted attempt names the end: two drops of the merge queue and then one failed read end with `read_failed`.
@@ -353,14 +356,15 @@ What existed before this decision:
   - without proof no request is ever recorded `merged`;
   - the uncertainty of a request ends only by the proof, by GitHub's own answer read at a claim (`executor._retried`), by its deadline or by the person's next own order, never at once by a cancel alone, also one that came while its worker ran, with or without a writer;
     after GitHub's answer showed no merge, an `L` without a cancel mark goes on as an ordinary request and may end at once: `failed` with `attempts_exhausted` (or `unclear` or `read_failed`) at its last attempt (`_exhausted`);
-    a cancel during that claim makes it `S` where a check of the claim sees the cancel, where the claim stops before a send (note 18) and, at the last attempt, where the cancel came while that read ran (note 19);
-    a cancel of an `L` that went on into GitHub's merge queue makes it `S` once the writer took it out unmerged (note 18);
+    a cancel during that claim ends it `merged` at once where the proof is there and else makes it `S`: where a check of the claim sees the cancel, where the claim stops before a send (note 18) and, at the last attempt, where the cancel came while that read ran (note 19);
+    a cancel of a request with an attempt that waits in GitHub's merge queue does the same once the writer took it out unmerged (note 18);
     without proof and without GitHub's answer, an `L` without a cancel mark whose claim's read of GitHub fails at its third attempt or later ends `failed` with `read_failed` at once, without a wait (`executor._unread`, the rule of `read_failed` above; Review 2 of #4464);
   - every state of `W`, `S`, `R`, `P`, `P+c` and `Pw`, and every marked `L`, may be ended once its wait passed, without a writer and through a freeze, once no lease that holds blocks it:
     from then a pass may end it, but the bounds and the order of note 17 decide which pass does;
     so it is eligible after the wait, not done at its end (with 21 bases due and no writer, the pass at the deadline ends at most 20);
     the exceptions, none of which ends without a writer and without proof:
     - an `L` without a cancel mark: it waits like every ordinary request (the row of `L` without a writer above) until the proof ends it `merged` (`_settle_tried`) or a writer's claim reads GitHub;
+    - a request with an attempt that waits in GitHub's merge queue, marked or not: GitHub still holds it, so only a writer's look ends it `merged` or takes it out of the queue, also where the proof is there (`executor.TRIED` leaves it out);
     - a request an earlier hub put back with its cancel mark - as `lease_expired` by the former `_EXPIRED` (before the follow-up of #4452, note 12), as `read_failed` or `writer_unavailable`, or, before the follow-up of #4837, as `facts_pending`, `owner_changed` or `frozen` after a cancel that came after the last check of its claim (note 18) - is not converted;
       the proof ends one with an attempt `merged` (`_settle_tried`), and with a writer its next claim decides it, after an attempt by reading GitHub first, which ends it or turns it into `S` (Review 2 of #4464, finding 4; follow-up of #4614 and #4730);
   - the executor sends no second write for a request that may have merged;
@@ -372,7 +376,7 @@ What existed before this decision:
   The person's own write in place of `S` is the person's own act through their own account, which the owner's rule of 2026-12-28 allows wherever GitHub does: GitHub's expected head and its refusal of a merged pull request judge it, so a pull request is never merged twice.
   A proof that arrives only after the request ended is no longer recorded on a request: the reader keeps the pull request merged, and auto-merge orders nothing for it (above).
 - A writer that cannot begin (its token does not come) writes nothing: a request no cancel marked returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
-  A marked one does not return: its first write ends `cancelled`, a retry waits for the hub's facts as `S` (note 18).
+  A marked one does not return: its first write ends `cancelled`, a retry ends `merged` where the proof is there and else waits for the hub's facts as `S` (note 18).
 - Every transition is audited (`pr.merge_request`) with the request, the origin, the state, the reason and the attempt; a person's own steps name the person as actor, the executor's steps name the hub, and the request's record keeps the person who asked.
 - A row that follows a refusal of GitHub, of the merge call or of the enqueue, also keeps GitHub's HTTP status (`github_status`) and the class of its reason (`github_cause`, addendum of 2026-12-29).
   The class comes from GitHub's own words, from a closed list (`github_writer.CAUSES`): `workflows`, `queue`, `draft`, `head_moved`, `base_moved`, `review_required`, `required_check`, `merge_method`, `not_mergeable`, `forbidden`, `not_found`, `silent` (no message) and `other`.
@@ -425,6 +429,7 @@ What existed before this decision:
   A directory GitHub says a commit does not have is an answer; a missing field, an entry out of form, a renamed file without its old path, a file with neither a status nor an old path and a part GitHub reported an error for are none, nor is a directory without a file the pull request changed there.
   A state that does not read is never taken for an answer: the request waits and shows it.
   A state older than the hub's newest merge into the base, or than the tip the reader saw, is read again first.
+  Facts from before this rule reached the pull request have no state, so they are built once more instead of renewed without a build (`basestate.owed`).
   So is one older than a merge into the base whose answer was lost, since GitHub may have made it and its push event may be late.
   Such a merge still counts when its retry went back without a writer, and when a person's request took the place of its request.
   The mark for the new read is set in a transaction of its own, so the row of a pull request is never locked before the audit lock.

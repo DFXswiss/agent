@@ -38,9 +38,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_platform import credkey, membership, relay
+from agent_platform import credkey, membership, refusals, relay
 from agent_platform.account import OWN, Account
-from agent_platform.errors import PlatformError
+from agent_platform.errors import LEFT_TO_OTHERS, PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.state import SELF_REVOKED_REASON
@@ -62,18 +62,29 @@ def _person_confirms(account: Account) -> bool:
     return isinstance(passkeys, list) and len(passkeys) > 0
 
 
-def _logs(account: Account) -> list[VerifiedLog]:
-    """The verified logs of the user's orgs (none when the hub does not list them now: the next run cleans up)."""
+def _logs(account: Account, step: str | None = None) -> list[VerifiedLog]:
+    """The verified logs of the user's orgs. One that cannot be read (or the list itself) is left out: for `agents
+    revoke` that org keeps the agent, so it is named in `refused` as `step`; the upkeep (None) names it by its own steps
+    and cleans up at the next run."""
+
+    def left_out(error: PlatformError, **where: object) -> None:
+        if step is not None:
+            refusals.refuse(step, error, **where)
+
     try:
         listed = account.me().get("orgs", [])
-    except PlatformError:
+    except PlatformError as error:
+        left_out(error)
         return []
     found = []
     for item in listed:
+        org = item.get("org_id") if isinstance(item, dict) else None
+        if not isinstance(org, str):
+            continue  # no organization
         try:
-            found.append(account.org_log(str(item["org_id"])))
-        except (PlatformError, KeyError, TypeError):
-            continue
+            found.append(account.org_log(org))
+        except PlatformError as error:
+            left_out(error, org_id=org)
     return found
 
 
@@ -107,20 +118,27 @@ def remove(account: Account, org: str, agent: str) -> dict[str, Any]:
 
 def cleanup(account: Account, only: set[str] | None = None) -> list[dict[str, Any]]:
     """Remove revoked agents of the user from every log where they are still active (module docstring); `only`
-    names agents revoked anyway (no question to the hub)."""
-    logs = _logs(account)
+    names agents revoked anyway (no question to the hub). Without `only` a refusal ends the step (the upkeep names it);
+    with it every org is tried and a refused one is named in `refused`."""
+    logs = _logs(account, None if only is None else "remove_agent")
     others = _others(account, logs)
     if not others:
         return []
     revoked = set(revoked_agents(log.state for log in logs)) | (only or set())
     if any(agent not in revoked for agents in others.values() for agent in agents):
         revoked |= _hub_revoked(account)
-    return [
-        {**remove(account, org, agent), "agent_id": agent}
-        for org, agents in sorted(others.items())
-        for agent in agents
-        if agent in revoked
-    ]
+    removed = []
+    for org, agents in sorted(others.items()):
+        for agent in agents:
+            if agent not in revoked:
+                continue
+            try:
+                removed.append({**remove(account, org, agent), "agent_id": agent})
+            except PlatformError as error:
+                if only is None:
+                    raise
+                refusals.refuse("remove_agent", error, org_id=org, agent_id=agent)
+    return removed
 
 
 def _leave(account: Account) -> list[dict[str, Any]]:
@@ -129,14 +147,23 @@ def _leave(account: Account) -> list[dict[str, Any]]:
         return []
     return [
         remove(account, log.state.org, account.agent_id)
-        for log in _logs(account)
+        for log in _logs(account, "leave")
         if log.state.member(account.agent_id) is not None
     ]
 
 
 def _revoke_confirmed(account: Account, every: bool) -> dict[str, Any]:
     """The revocation of this agent (and with `every` of all agents of the user) the person confirms: the gated
-    `DELETE` first, nothing written before it (module docstring)."""
+    `DELETE` first, nothing written before it (module docstring). The revoked key cannot leave the logs afterwards, so
+    `left` names each org whose log still holds a revoked agent, with who removes it (`next`): that is the design of
+    this path, not a refusal; an org whose log could not be read is one (`refused`)."""
+    logs = _logs(account, "leave")
+    active = _others(account, logs) if every else {}
+    if account.mode == OWN:
+        for log in logs:
+            if log.state.member(account.agent_id) is not None:
+                active.setdefault(log.state.org, []).append(account.agent_id)
+    left = [{"org_id": org, "agents": agents, "next": LEFT_TO_OTHERS} for org, agents in sorted(active.items())]
     result: dict[str, Any]
     if every:
         count = account.call("DELETE", "/v1/me/agents").get("revoked")
@@ -145,7 +172,7 @@ def _revoke_confirmed(account: Account, every: bool) -> dict[str, Any]:
         account.call("DELETE", f"/v1/me/agents/{segment(account.agent_id)}")
         result = {"revoked": 1, "agent_id": account.agent_id}
     account.home.revoked_state(account.state, SELF_REVOKED_REASON)
-    return {**result, "removed": [], "left": [], "cleanup": "other_clients", "this_agent_revoked": True}
+    return {**result, "removed": [], "left": left, "cleanup": "other_clients", "this_agent_revoked": True}
 
 
 def agents_revoke(account: Account, agent: str | None, every: bool) -> dict[str, Any]:
@@ -169,7 +196,7 @@ def agents_revoke(account: Account, agent: str | None, every: bool) -> dict[str,
             "removed": cleanup(account, {a for found in _others(account, _logs(account)).values() for a in found})
         }
     if result.get("removed"):
-        result["credentials"] = membership.follow_up(lambda: credkey.rotate_if_owed(account))
+        result["credentials"] = membership.follow_up("credentials", lambda: credkey.rotate_if_owed(account))
     if not itself:
         return {**result, "this_agent_revoked": False}
     left = _leave(account)

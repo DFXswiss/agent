@@ -71,7 +71,8 @@ every `content` conflict already contain; and the digest of the imported files. 
 uploaded where the merge commit is written - the fork for a fork's head - with one push over the Git protocol
 (`gitsend.held`; `POST /git/blobs` when GitHub takes none): the merge commit refers to it, the workspace never holds
 it. Result `{repo, number, branch, base, head_sha, base_sha, merge_base_sha, up_to_date, conflicts (at most 1 000, by
-path), conflicts_total, dir, files, bytes}`.
+path), conflicts_total, dir, files, bytes, source?, mirror_fallback?}`: the last two only when the merge read a whole
+commit, from the Git mirror or from GitHub (`gitmirror.Reads.result`, ADR-4717).
 """
 
 from __future__ import annotations
@@ -99,6 +100,7 @@ from agent_runner.github import (
     checkout,
     fork,
     gitdata,
+    gitmirror,
     gitobj,
     gitsend,
     identity,
@@ -662,9 +664,11 @@ def _copy(reader: Any, size: int, out: Any, fmt: str = gitobj.SHA1) -> str:
     return str(digest.hexdigest())
 
 
-async def _archive(github: GitHubClient, repo: str, sha: str, scratch: Path) -> Path:
+async def _archive(
+    github: GitHubClient, repo: str, sha: str, scratch: Path, mirror: gitmirror.Reads | None = None
+) -> Path:
     """The plain tar of a commit in the scratch directory (`archives.plain`)."""
-    return (await archives.plain(github, repo, sha, snapshot.repository(scratch) / f"{sha}.tar")).path
+    return (await archives.plain(github, repo, sha, snapshot.repository(scratch) / f"{sha}.tar", mirror=mirror)).path
 
 
 async def blob(github: GitHubClient, repo: str, sha: str) -> bytes:
@@ -859,6 +863,7 @@ async def fill(
     *,
     wanted: set[str],
     store: Store,
+    mirror: gitmirror.Reads | None = None,
 ) -> str:
     """Fill `store` with every wanted content; the way it took (`source` of the log line, HOT-43, HOT-52).
 
@@ -866,8 +871,8 @@ async def fill(
     usually only what the base changed is missing. Up to `MAX_BLOB_READS` missing contents come with one Git fetch that
     costs no request against the account's quota (`_fetched`, `objects.fetch`). Only when that brings too few, or more
     are missing: while more than `BLOB_READS_CHEAP` are missing the archives of `commits` in order (`archives.plain`:
-    one request each), then the rest one by one (`GET /git/blobs`, each a request; at most `MAX_BLOB_READS`, else
-    `TooManyBlobs`)."""
+    one request each, from the Git `mirror` first when there is one), then the rest one by one (`GET /git/blobs`, each a
+    request; at most `MAX_BLOB_READS`, else `TooManyBlobs`)."""
     source = "local"
     if await _fetched(github, repo, wanted, store):
         source = "fetch"
@@ -875,7 +880,7 @@ async def fill(
         if len(wanted - store.known) <= BLOB_READS_CHEAP:
             break
         source = "archive"
-        plain = await _archive(github, repo, sha, store.root.parent)
+        plain = await _archive(github, repo, sha, store.root.parent, mirror)
         await bulkio.run(_take, store, plain, wanted)
         await bulkio.run(plain.unlink)
         await _fetched(github, repo, wanted, store)
@@ -888,11 +893,19 @@ async def fill(
     return source
 
 
-async def _contents(github: GitHubClient, repo: str, data: Mapping[str, Any], *, wanted: set[str], store: Store) -> str:
+async def _contents(
+    github: GitHubClient,
+    repo: str,
+    data: Mapping[str, Any],
+    *,
+    wanted: set[str],
+    store: Store,
+    mirror: gitmirror.Reads | None = None,
+) -> str:
     """`fill` with the base's archive first (what is missing is mostly what the base changed), then the head's."""
     commits = (data["base_sha"], data["head_sha"])
     try:
-        return await fill(github, repo, commits, wanted=wanted, store=store)
+        return await fill(github, repo, commits, wanted=wanted, store=store, mirror=mirror)
     except TooManyBlobs:
         raise OperationFailed("size_exceeded", message=TOO_MANY_BLOBS) from None
 
@@ -1021,7 +1034,9 @@ class Computed:
     executable: frozenset[str]
 
 
-async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progress) -> Computed:
+async def _compute(
+    ctx: OperationContext, github: GitHubClient, progress: Progress, mirror: gitmirror.Reads
+) -> Computed:
     """Trees, contents and line merges (module docstring), with phase lines; within the limit. The tar to import is
     written after it (`import_merged`)."""
     params, data = ctx.params, ctx.data
@@ -1040,7 +1055,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     store = await bulkio.run(Store, scratch / "blobs", set(), gitobj.object_format(data["head_sha"]))
     wanted = await bulkio.run(_needed, plan, o, a, b)  # a walk of the whole merged tree
     local = len(wanted & store.known)
-    source = await _contents(github, repo, data, wanted=wanted, store=store)
+    source = await _contents(github, repo, data, wanted=wanted, store=store, mirror=mirror)
     progress.phase("contents", wanted=len(wanted), local=local, source=source)
     labels = merge3.Labels(data["head_ref"], data["base_ref"])
     outcome = await bulkio.run(lambda: resolve(plan, o, a, b, store=store, labels=labels))
@@ -1051,14 +1066,14 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     return Computed(a, b, outcome, files, scratch, store, executables(outcome.result))
 
 
-async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress) -> Merged:
+async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress, mirror: gitmirror.Reads) -> Merged:
     """`_compute` within `LIMIT_S`, then the import outside it: a time limit never ends a started import, which would
     leave the workspace changed without the preparation and the digest that make it clean (review of HOT-43)."""
     repo = str(ctx.params["repo"])
     try:
         try:
             async with asyncio.timeout(LIMIT_S):
-                found = await _compute(ctx, github, progress)
+                found = await _compute(ctx, github, progress, mirror)
         except TimeoutError:
             progress.phase("timed_out")
             raise OperationFailed("timeout", message=TIMED_OUT) from None
@@ -1082,7 +1097,8 @@ async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, A
         return _result(params, data, {}, {"files": 0, "bytes": 0})
     progress = Progress(ctx)
     progress.phase("started")
-    merged = await _merge(ctx, github, progress)
+    mirror = gitmirror.reads(ctx, github)
+    merged = await _merge(ctx, github, progress, mirror)
     a, outcome, files, imported = merged.a, merged.outcome, merged.files, merged.imported
     changed = {
         path: _entry(outcome.result.get(path))
@@ -1115,7 +1131,7 @@ async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, A
         f"runner.github merge_base operation_id={ctx.operation.id} conflicts={len(outcome.conflicts)}"
         f" changed={len(changed)} elapsed_ms={progress.elapsed_ms()} phases={','.join(progress.phases)}"
     )
-    return _result(params, data, outcome.conflicts, imported)
+    return {**_result(params, data, outcome.conflicts, imported), **mirror.result()}
 
 
 execute = ops.executor(merge_base)

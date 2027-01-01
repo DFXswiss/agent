@@ -1,6 +1,6 @@
 {
   "title": "Alerts of the platform",
-  "info.what": "The hub checks every alert rule of the platform once a minute and shows the result here. It notifies nobody: alerts are delivered by the operator's monitoring.",
+  "info.what": "The hub checks every alert rule of the platform once a minute, and the connection of a device as soon as it changes, and shows the result here. It notifies nobody: alerts are delivered by the operator's monitoring.",
   "info.no-data": "“No data” means that the hub does not hold the values of a rule. It is then not known whether all is well.",
   "info.stale": "When the hub stops checking, every state on this page turns grey.",
   "search": "Search alerts",
@@ -12,7 +12,7 @@
   "loading": "Loading the alerts…",
   "failed": "The alerts could not be loaded: {reason}",
   "empty": "The hub has not checked the alert rules yet.",
-  "since": "since {time}",
+  "since": "Changed {time}",
   "about": "{name}: {value}",
   "device.unnamed": "Device without a readable name",
   "state.firing": "Firing",

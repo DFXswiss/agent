@@ -35,6 +35,7 @@ DEFAULT_THEME = {"theme": "system"}
 WORK = {
     "work_notifications": {
         "assigned": True,
+        "branches": True,
         "changed": True,
         "conflict_fixes": True,
         "due": True,

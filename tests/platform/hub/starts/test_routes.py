@@ -198,14 +198,26 @@ def test_the_hub_counts_each_creators_tasks_and_groups(situation: Situation, mon
     assert groups == {running: "running", finished: "finished", result: "noagent", bare: None}
     # the sessions stay as they are: both main sessions of the running task are in the tree
     assert [row["task_id"] for row in body["sessions"]].count(running) == 2
+    figures = {"waiting": 0, "running": 1, "noagent": 1, "finished": 1}
+    unknown = {"creator": {"kind": "user", "id": writer.id, "session": None}, "tasks": 1}
     assert body["creators"] == [
         {
             "creator": {"kind": "user", "id": reader.id, "session": None},
             "tasks": 3,
-            "groups": {"waiting": 0, "running": 1, "noagent": 1, "finished": 1},
+            "groups": figures,
+            "state_groups": {**figures, "pending": 0, "unknown": 0},
         },
-        {"creator": {"kind": "user", "id": writer.id, "session": None}, "tasks": 1, "groups": None},
+        {**unknown, "groups": None, "state_groups": None},
     ]
+    # the task goes on by itself: a client of before keeps its four groups, a newer one is told that it is no rest
+    situation.desk.execute(
+        "UPDATE hub.task_attention SET category = 'pending', reason = 'checks' WHERE task_id = %s", result
+    )
+    waiting = tree(situation, reader)
+    named = {row["task"]["task_id"]: (row["group"], row["state_group"]) for row in waiting["tasks"]}
+    assert named[result] == ("noagent", "pending")
+    assert waiting["creators"][0]["groups"] == figures
+    assert waiting["creators"][0]["state_groups"] == {**figures, "noagent": 0, "pending": 1, "unknown": 0}
     # the writer reads the hidden workgroup: the secret task counts for the reader as its creator there
     counted = {item["creator"]["id"]: item for item in tree(situation, writer)["creators"]}
     assert counted[reader.id]["tasks"] == 4
@@ -225,12 +237,19 @@ def test_every_task_state_has_its_group() -> None:
         "merge": "waiting",
         "waiting": "waiting",
         "working": "running",
+        # a client of before ADR-4759 knows these four groups only, and a waiting task does not run
+        "pending": "noagent",
+        "unknown": "noagent",
         "noagent": "noagent",
         "done": "finished",
     }
     assert read.GROUPS == ("waiting", "running", "noagent", "finished")
     for state, group in read.GROUP_OF_STATE.items():
         assert read.group_of({"work_state": state}) == group
+        own = state if state in ("pending", "unknown") else group
+        assert read.state_group_of({"work_state": state}) == own
+        assert own in read.STATE_GROUPS
+    assert read.state_group_of(None) is None
     assert read.group_of(None) is None
     assert read.group_of({"work_state": None}) is None
     assert read.group_of({"work_state": "later"}) is None

@@ -166,5 +166,5 @@ def create_main_session(
     # the ends of steps no earlier main session of the task was told of (ADR-4685)
     from agent_hub.notifications import steps  # noqa: PLC0415 - the notifications area reads sessions
 
-    steps.carry(connection, (task.org_id, task.wg_id, task.id), session_id, now, effects)
+    steps.carry(connection, (task.org_id, task.wg_id, task.id), session_id, now)
     return place(connection, task, session_id, decision, now, actor=actor, effects=effects, reopen=reopen, created=True)
