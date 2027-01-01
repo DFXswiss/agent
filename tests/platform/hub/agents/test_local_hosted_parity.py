@@ -106,9 +106,7 @@ OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("register",): "registering this computer's agent (ADR-1750 section 2)",
     ("recover",): "taking the account to this computer (ADR-1750 section 2)",
     ("passkey", "add"): "a WebAuthn ceremony of the person's authenticator in the person's browser; no agent adds one",
-    ("host", "on"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
-    ("host", "off"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
-    ("host", "release"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
+    ("host", "on"): "serving the laptop bridge on that laptop (ADR-1750 section 2)",
     ("host", "confirm"): "a confirmation on the person's own laptop (ADR-1750 section 2)",
     ("host", "allow"): "an allowance on the person's own laptop (ADR-1750 section 2)",
     ("host", "revoke"): "an allowance on the person's own laptop (ADR-1750 section 2)",
@@ -189,7 +187,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " an entry that makes an admin (`admin_gate`, ADR-1528 section 3): the hosted orchestrator with the person's"
         " confirmation, another session's agent not (E-72)",
     ),
-    "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
+    "hostbridge/routes.py": (
+        3,
+        "the bridge serves on a computer of the person (ADR-904 section 4): taking and answering its requests admits "
+        "only the agent on that computer; the switch and the release admit the hosted orchestrator (ADR-5429)",
+    ),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
     "modes/choice.py": (8, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "orchestration/delivery.py": (1, "the delivery of a pass to the hosted orchestrator's session, no admission"),

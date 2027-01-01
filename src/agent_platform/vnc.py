@@ -1,7 +1,8 @@
 """The screen of a sandbox by VNC when a process needs a human (ADR-106; rule E-39 of the client: "ich
 will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann gibst du mir kurz vnc").
 
-`agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION) [--wait S] [--trace FILE]`:
+`agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION | --join REQUEST | --pass REQUEST)
+[--wait S] [--trace FILE]`:
 
 1. The agent of a person opens the screen for its user (ADR-106 section 3b, the owner's decision of 2026-12-27): after
    the command the screen stands in front of the person, connected. The person does nothing before that. The tool signs
@@ -35,6 +36,14 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    time ran out; the result names the device's reason, or the step `waiting` when the device sent none in time.
 6. Only with `--trace` it writes type, size and time of every message of the joined connection to that file, for a
    diagnosis and never a content (`agent_platform.vnctrace`).
+
+7. A screen the person opened (in the web, or with the key that holds the person's identity) belongs to the person's
+   agent with full access too (ADR-5429): `agent-platform vnc --join REQUEST` asks the device for the key of that
+   screen with a follow-up of the person's `vnc.open` and bridges it as in points 4 to 6; the device serves one client
+   end, so the agent takes the place the person's viewer would take. `agent-platform vnc --pass REQUEST` returns the
+   one-time pass to that screen (`POST /v1/vnc/{request}/passes`), which the helper of the web's button presents. The
+   hub decides both for an agent with full access only, writes the audit row `agent.proof` and tells the person. The
+   pass is a result of the command the agent asked for; it is in no log and in no argument.
 
 `take_over` is the same for a login the tool follows itself (`subscriptions add|login --vnc`): when the device answers
 `needs_human` with `vnc_available`, the tool opens the connection on its own and then follows the login again.
@@ -100,6 +109,10 @@ PAIR_SECONDS = 120.0
 HAND_OVER_PAIR_SECONDS = 15.0
 """How long `hand_over` waits for the device, which offered the screen before the person's page made the link."""
 DEFAULT_WAIT_S = 60
+TARGETS = ("login", "session", "task", "mac")
+"""The options that name a screen the tool asks for itself."""
+OPENED = ("join", "screen_pass")
+"""The options that name a screen the person opened (`--join`, `--pass`: its `vnc.open` request)."""
 PAIRED = '{"type":"paired"}'
 RFB_VERSION = b"RFB 003.008\n"
 PROTOCOL_VERSION = re.compile(rb"RFB (\d{3})\.(\d{3})\n")
@@ -753,6 +766,37 @@ def take_over(
     return {**ended, "kind": kind, "id": target, **local_end(local, failure)}
 
 
+def join_opened(
+    account: Account,
+    request: str,
+    *,
+    seconds: int = DEFAULT_WAIT_S,
+    opener: Callable[..., str | None] | None = None,
+    connect: Connect | None = None,
+    trace: Trace | None = None,
+) -> dict[str, Any]:
+    """`vnc --join REQUEST` (module docstring point 7): ask the device of the screen the person opened for its key with
+    the follow-up `{join: true}` and bridge it like a screen the tool asked for itself. The device's final response
+    goes to the person who opened the screen, so the result names the local end only."""
+    root = resume(account, request, (KIND,))
+    asked = submit(account, (str(root["device"]), root["keys"]), KIND, {"join": True}, follows=str(root["id"]))
+    found = wait(account, asked, seconds, STEPS)
+    if found["step"] != "vnc":
+        return finish(asked, found)
+    local, failure = connect_offered(
+        account, root, found, opener=opener or open_viewer, connect=connect or websocket_connect, trace=trace
+    )
+    return {"request_id": root["id"], "device_id": root["device"], "step": "joined", **local_end(local, failure)}
+
+
+def screen_pass(account: Account, request: str) -> dict[str, Any]:
+    """`vnc --pass REQUEST` (module docstring point 7): the one-time pass to the screen the person opened, as the
+    person's web page takes it. The pass is the result the agent asked for and stands nowhere else."""
+    request = uuid_argument(request)
+    answer = account.call("POST", f"/v1/vnc/{segment(request)}/passes", {})
+    return {"request_id": request, "pass": answer.get("pass"), "expires_in": answer.get("expires_in")}
+
+
 def local_end(local: str, failure: Failed | None) -> dict[str, Any]:
     """How the local end is named in a result: `local`, and `handshake` when a viewer connected and failed."""
     return {"local": local} if failure is None else {"local": local, "handshake": failure.result()}
@@ -774,7 +818,7 @@ def _open_browser_session(account: Account, task: str) -> str:
 
 def one_target(args: Any) -> str:
     """The one option that names the screen; `vnc_target` for none or several."""
-    given = [name for name in ("login", "session", "task", "mac") if getattr(args, name, None) is not None]
+    given = [name for name in (*TARGETS, *OPENED) if getattr(args, name, None) is not None]
     if len(given) != 1:
         raise PlatformError("invalid_argument", reason="vnc_target")
     return given[0]
@@ -799,19 +843,39 @@ def command(account: Account, args: Any, context: Context) -> dict[str, Any]:
     organization's key, as its login did (ADR-1892)."""
     if not 1 <= args.wait <= 600:
         raise PlatformError("invalid_argument")
-    kind, target, device, org = target_of(account, args)
-    keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
-    if keys is None:
-        raise PlatformError("no_device", reason="device_not_assigned")
     path = getattr(args, "trace", None)
+    chosen = one_target(args)
+    if chosen == "screen_pass":
+        if path is not None:
+            raise PlatformError("invalid_argument", reason="vnc_target")
+        return screen_pass(account, args.screen_pass)
+    if chosen == "join":
+        run: Callable[[Trace | None], dict[str, Any]] = partial(_joined, account, args.join, args.wait)
+    else:
+        kind, target, device, org = target_of(account, args)
+        keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
+        if keys is None:
+            raise PlatformError("no_device", reason="device_not_assigned")
+        run = partial(_taken, account, (kind, target, device, org), keys, args.wait)
     if path is None:
-        return take_over(account, kind, target, device, keys, seconds=args.wait, org=org)
+        return run(None)
     descriptor = create(path)
     try:
-        traced = take_over(account, kind, target, device, keys, seconds=args.wait, org=org, trace=Trace(descriptor))
+        traced = run(Trace(descriptor))
     finally:
         os.close(descriptor)
     return {**traced, "trace": path}
+
+
+def _joined(account: Account, request: str, seconds: int, trace: Trace | None) -> dict[str, Any]:
+    return join_opened(account, request, seconds=seconds, trace=trace)
+
+
+def _taken(
+    account: Account, found: tuple[str, str, str, str | None], keys: Keys, seconds: int, trace: Trace | None
+) -> dict[str, Any]:
+    kind, target, device, org = found
+    return take_over(account, kind, target, device, keys, seconds=seconds, org=org, trace=trace)
 
 
 def register(tree: Tree) -> None:
@@ -831,6 +895,17 @@ def register(tree: Tree) -> None:
     sub.add_argument("--session", help="the session whose platform browser is open")
     sub.add_argument("--task", help="the newest open platform browser of this task's sessions")
     sub.add_argument("--mac", help="a session whose dedicated Mac's screen to take over (ADR-325)")
+    sub.add_argument(
+        "--join",
+        metavar="REQUEST",
+        help="the screen your user opened (its vnc.open request): join it as your user's agent with full access",
+    )
+    sub.add_argument(
+        "--pass",
+        dest="screen_pass",
+        metavar="REQUEST",
+        help="the one-time pass to the screen your user opened, as the result; needs full access",
+    )
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (1-600)")
     sub.add_argument(
         "--trace",

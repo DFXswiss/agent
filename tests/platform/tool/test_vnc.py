@@ -241,6 +241,70 @@ def test_vnc_takes_the_login_screen_over_through_the_tunnel(
 
 
 @BOTH
+def test_vnc_join_bridges_the_screen_the_person_opened(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    program: Program,
+) -> None:
+    """ADR-5429: `vnc --join REQUEST` asks the device of an offered screen for its key with the follow-up `{join:
+    true}` and bridges it like a screen the tool asked for itself: one command, nothing to type, and neither the key
+    nor the password in the result or on the terminal."""
+    screen_device(tool, hub, account)
+    relay(hub).script[program.request] = [[(NEEDS_HUMAN, False)]]
+    code, login = tool.run("subscriptions", "add", *program.flag, "--name", "Ada", "--automatic", "--wait", "1")
+    assert code == 0, login
+    # the screen is opened and offered; its answer went to the one who opened it
+    relay(hub).script["vnc.open"] = [[], [(OFFER, False)]]
+    code, root = tool.run("vnc", "--login", login["request_id"], "--wait", "1")
+    assert (code, root["step"]) == (0, "waiting"), root
+    device = Device()
+    seen: list[bytes] = []
+    monkeypatch.setattr(vnc, "websocket_connect", device.connect)
+    monkeypatch.setattr(vnc, "open_viewer", viewer(seen, "unknown1"))  # only the tool's hand-over is right
+    code, joined = tool.run("vnc", "--join", root["request_id"], "--wait", "5")
+    assert code == 0, joined
+    assert (joined["step"], joined["local"]) == ("joined", "peer_closed")
+    assert (joined["request_id"], joined["device_id"]) == (root["request_id"], root["device_id"])
+    assert seen == [OK + b"hello"]
+    assert device.authenticated
+    url, headers = device.urls[0]
+    assert url.endswith(f"/v1/vnc/{root['request_id']}")  # the tunnel of the screen the person opened
+    assert headers["Agent-Key"].startswith("agent.")
+    follow_ups = [r for r, stored in relay(hub).requests.items() if stored["follows"] == root["request_id"]]
+    assert [opened(hub, request) for request in follow_ups] == [{"join": True}]
+    told = capsys.readouterr()
+    for secret in (PASSWORD, str(OFFER["key"])):
+        assert secret not in repr(joined)
+        assert secret not in told.err
+        assert secret not in told.out
+    # exactly one option names the screen
+    code, both = tool.run("vnc", "--join", root["request_id"], "--pass", root["request_id"])
+    assert (code, both["error"], both["reason"]) == (1, "invalid_argument", "vnc_target")
+
+
+def test_vnc_pass_returns_the_one_time_pass_the_agent_asked_for() -> None:
+    """ADR-5429: `vnc --pass REQUEST` is one request, and the pass is the command's result and nothing else."""
+    request = uuid7()
+    calls: list[tuple[str, str, object]] = []
+
+    class Asked:
+        def call(self, method: str, path: str, body: object = None) -> dict[str, Any]:
+            calls.append((method, path, body))
+            return {"pass": "p" * 43, "expires_in": 60}
+
+    found = vnc.screen_pass(cast(Any, Asked()), request)
+    assert found == {"request_id": request, "pass": "p" * 43, "expires_in": 60}
+    assert calls == [("POST", f"/v1/vnc/{request}/passes", {})]
+    with pytest.raises(PlatformError):
+        vnc.screen_pass(cast(Any, Asked()), "not-a-request")
+    assert len(calls) == 1
+
+
+@BOTH
 def test_subscriptions_add_with_vnc_opens_the_screen_by_itself_and_follows_the_login(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, program: Program
 ) -> None:

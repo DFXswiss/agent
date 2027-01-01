@@ -112,6 +112,13 @@ class FakeFlow:
     person: bool | None = None
     """The requester is a person (`Flow.person`): by default the owner itself (`requester == user`); an admin of the
     organization whose login it is when given (ADR-1892)."""
+    follow_ups: asyncio.Queue[Any] = field(default_factory=asyncio.Queue)
+    answered: list[tuple[Any, dict[str, Any], bool]] = field(default_factory=list)
+    """The responses to follow-ups: the follow-up, the body and whether it was final."""
+    confirmed: list[Any] = field(default_factory=list)
+    """The follow-ups the handler asked the hub about before it answered (`Flow.confirm`)."""
+    closed: Exception | None = None
+    """What `confirm` raises: the hub no longer serves the request."""
 
     def __post_init__(self) -> None:
         if self.person is None:
@@ -124,7 +131,27 @@ class FakeFlow:
         return self.seconds
 
     async def respond(self, body: Mapping[str, object], *, final: bool = False, to: Any = None) -> None:
+        if to is not None:
+            self.answered.append((to, dict(body), final))
+            return
         self.responses.append((dict(body), final))
+
+    async def wait_follow_up(self, seconds: float) -> Any:
+        try:
+            return await asyncio.wait_for(self.follow_ups.get(), timeout=max(seconds, 0.0))
+        except TimeoutError:
+            return None
+
+    async def confirm(self, *, to: Any = None) -> None:
+        self.confirmed.append(to)
+        if self.closed is not None:
+            raise self.closed
+
+    def follow_up(self, body: dict[str, Any], *, person: bool = False) -> Any:
+        """Hand the flow a follow-up with `body`, as the request service does for one of the owner's principals."""
+        found = SimpleNamespace(request=SimpleNamespace(body=body, person=person))
+        self.follow_ups.put_nowait(found)
+        return found
 
     def log(self) -> str:
         text: str = self.context.log.getvalue()

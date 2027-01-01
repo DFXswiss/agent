@@ -466,7 +466,7 @@ The hub is operated as exactly one process
 - Endpoint: `GET /v1/me/host` / `PUT /v1/me/host` **(ADR-904 stage S4a)**
   - Right: user
   - Request → Response: → / `{enabled}` → `{enabled, seen_at, online, releases:[{wg_id, org_id, enabled, set_at}]}`: the caller's laptop bridge as the hub holds it - the switch, the bridge's last poll, `online` (the hub's rule: switched on and polled within `hostbridge.service.ONLINE`) and its releases to workgroups, newest first.
-    Only the user's personal agent switches (`403 forbidden`, `detail.reason` `agent_only` for a browser, `personal_agent_only` for the agent of a platform session, stage S4b; `agent-platform host on|off`); off ends every open request of the user at once (reason `off`); audit `host.switch {enabled}`, read audit `read.me.host`
+    Only the user's personal agent and the user's hosted orchestrator with full access switch (`403 forbidden`, `detail.reason` `agent_only` for a browser, `personal_agent_only` for the agent of every other platform session, stage S4b; `agent-platform host on|off`; the hosted orchestrator's switch is recorded as `agent.proof` with the act `host_switch` and told to the person, ADR-5429); off ends every open request of the user at once (reason `off`); audit `host.switch {enabled}`, read audit `read.me.host`
 - Endpoint: `POST /v1/me/host/poll` **(ADR-904 stage S4a)**
   - Right: user (the user's personal agent, else `403 agent_only`, or `403 personal_agent_only` for the agent of a platform session, stage S4b)
   - Request → Response: `{relay: true}` → `{enabled, request}`: the bridge's long poll, held up to 20 s (`hostbridge.routes.HOLD`): it marks the bridge seen and hands over the oldest waiting request of the user `{operation_id, attempt, type, org_id, wg_id, task_id, session_id, device_id, created_at, params}` - `params` the whole parameters the session's device sealed for it (kind `host.params`),
@@ -795,7 +795,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read
   - Request → Response: `{q, sort?, outcome?, before?, limit?}` → one page of the read without `total`: the log queries whose LogQL text holds `q` (§1, contracts/changes/LISTS-VIEWS.md)
 - Endpoint: `PUT /v1/workgroups/{wg}/host` **(ADR-904 stage S4a, decision 13)**
-  - Right: wg:write (the person or the user's personal agent; the agent of a platform session `403 personal_agent_only`, stage S4b)
+  - Right: wg:write (the person, the user's personal agent or the user's hosted orchestrator with full access, whose release is recorded as `agent.proof` with the act `host_release` and told to the person, ADR-5429; the agent of every other platform session `403 personal_agent_only`, stage S4b)
   - Request → Response: `{enabled}` → `{wg_id, enabled, set_at}`: the caller releases the own laptop bridge to the workgroup or takes it back (`hub.host_release`, the row stays, E-66; audit `host.release {enabled}`).
     A release needs a workgroup of the caller's private organization in which the caller is the only member with write access and no write release to support is active (`agent_hub.vault.store.owner_only`; `403 forbidden`, `detail.reason` `not_owner_only`); the hub checks the same rule again at every use.
     Taking it back is always possible
@@ -4613,12 +4613,13 @@ and status only and not retried; the notification stays in the app.
   They go to, are delivered to and stay with a device that holds the organization's key while the sender is an active admin (`store.serves`), and the device end of such a `vnc.open` tunnel is admitted by the same rule.
 - Endpoint: `GET /v1/vnc/{request}` (WebSocket)
   - Right: user (owner) of an active `vnc.open` root, connecting with a key that acts as the one who signed that root: the user, or the user's agent for a root it sent itself (ADR-106 §3b).
-    Every other key of the user needs the person's pass below, and an agent paired to a platform session is refused.
-    That agent's `POST /v1/device-requests` of the kind `vnc.open` is `403 forbidden` with `detail.reason` `human_only`, for the hosted orchestrator a defect to be opened like the join above (ADR-4749 section 4, D2 and D3)
+    The user's agent with full access also holds the client's end of a root the user signed (ADR-5429 section 3): it asks the device for the key with the follow-up `vnc.open {join: true}`, and the hub records both as `agent.proof` (`screen_key`, `screen_join`) and tells the person.
+    Every other key of the user needs the pass below, and an agent paired to a platform session without full access is refused.
+    The `POST /v1/device-requests` of the kind `vnc.open` of an agent paired to a platform session is `403 forbidden` with `detail.reason` `human_only`, for the hosted orchestrator a defect to be opened (ADR-4749 section 4, D3)
   - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise.
     The hub closes it with 1008 once the connecting key is revoked or its session ended (audit reason `key_ended`)
 - Endpoint: `POST /v1/vnc/{request}/passes`
-  - Right: user (owner) of an active `vnc.open` root the user signed, and no agent yet, local or hosted (`403 forbidden` at the gate, `agent_hub.agents.scope.EXCEPTIONS`; a defect to be opened, ADR-4749 section 4, D1)
+  - Right: user (owner) of an active `vnc.open` root the user signed: the person, or the user's agent with full access (ADR-5429 section 2: `403 forbidden` for every other agent, `401 key_revoked` for a revoked one; audit `agent.proof` with the act `screen_pass`, and the person is told)
   - Request → Response: `{}` → `{pass,expires_in}`: a pass to this one screen for the helper on the person's computer (ADR-106 §3a), 32 random bytes, valid for 60 seconds and one use; a new one replaces the one before; the hub keeps only its SHA-256, in memory
   - The helper opens `GET /v1/vnc/{request}` with it: a key of the same user, also an agent's with its own identity, that presents the unused pass in the header `Agent-Screen-Pass` holds the client's end; the pass is used up, and a wrong one is refused before anything is relayed
 - Endpoint: `GET /v1/sessions/{session}/terminal/{request}` (WebSocket)

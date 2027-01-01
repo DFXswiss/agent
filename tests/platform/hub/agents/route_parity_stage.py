@@ -112,6 +112,8 @@ OWN_TABLES = frozenset(
 """Tables about the sign-in itself (when a key was used last, its nonces) and counts of audit rows by who acted."""
 TOLD = "agent.account_change"
 """The notice that tells a person of a change their agent made (spec 11): only an agent's act has one."""
+PROOF = "agent.proof"
+"""The audit row of an act the agent took on its own key (`agent_hub.agents.proof`, `agent_hub.agents.ownact`)."""
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
@@ -228,6 +230,13 @@ class Recording(SignedClient):
         return response
 
 
+def without_proofs(rows: list[Json]) -> list[Json]:
+    """The audit rows without the agent's own proof of an act (`PROOF`), numbered as if it were not there: like the
+    notice `TOLD`, only an agent's act has one, and every other row has to be the person's."""
+    kept = [row for row in sorted(rows, key=lambda row: int(row["seq"])) if row.get("action") != PROOF]
+    return [{**row, "seq": place} for place, row in enumerate(kept, 1)]
+
+
 @dataclass
 class Stage:
     """A running hub, its scene, the person and the one who acts (module docstring)."""
@@ -299,8 +308,9 @@ class Stage:
             for (name,) in tables:
                 if name in OWN_TABLES:
                     continue
-                rows = connection.execute(f'SELECT row_to_json(t) FROM hub."{name}" t').fetchall()
-                kept = [shown for (row,) in rows if (shown := self._row(name, row, own)) is not None]
+                rows = [row for (row,) in connection.execute(f'SELECT row_to_json(t) FROM hub."{name}" t').fetchall()]
+                rows = without_proofs(rows) if name == "audit" else rows
+                kept = [shown for row in rows if (shown := self._row(name, row, own)) is not None]
                 if kept:
                     found[str(name)] = sorted(kept)
         return found

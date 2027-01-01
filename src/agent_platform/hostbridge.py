@@ -63,6 +63,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError, unanswered
 from agent_platform.hub import AgentClient
+from agent_platform.relay import relay_path
 from agent_platform.state import Home
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -962,10 +963,14 @@ def close_browser(home: Home, environ: Mapping[str, str], user_home: Path) -> No
 
 
 def _off(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    home = account.home
-    home.ensure_dir()
-    hostgate.off_marker(home).touch(mode=0o600)
-    close_browser(home, context.environ, Path.home())
+    """`host off`: stop the bridge of this laptop and switch it off at the hub. In a session (the person's hosted
+    orchestrator, ADR-5429) only the switch at the hub: the session's guest is no laptop of the person, so it has no
+    bridge to stop; the laptop's bridge stops itself when its next poll finds the switch off."""
+    if relay_path() is None:
+        home = account.home
+        home.ensure_dir()
+        hostgate.off_marker(home).touch(mode=0o600)
+        close_browser(home, context.environ, Path.home())
     return switch(account, False)
 
 

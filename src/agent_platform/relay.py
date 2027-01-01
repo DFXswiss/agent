@@ -80,10 +80,10 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     # the agent that sends it (`agent_hub.merging.routes`, `modes.choice.session_agent`) - the hosted orchestrator
     # acts for its user like the user's local agents, and an agent acting as a session is refused there
     # (`mode_needs_instruction`): a session asks for its own task's merge with its operation `github.merge` (ADR-1905).
-    # the person's own laptop (ADR-904 section 4: only the personal agent tool there)
-    ("host", "on"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
-    ("host", "off"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
-    ("host", "release"): "releases the bridge of the person's own laptop: only the person or the agent tool there",
+    # the person's own laptop (ADR-904 section 4): the bridge serves on that laptop and its gate is the laptop's own.
+    # `host off` and `host release` are no entry since ADR-5429: they set the person's switch and release at the hub,
+    # which admits the hosted orchestrator there and refuses the agent of every other session
+    ("host", "on"): "serves the bridge of the person's own laptop where it runs: only the agent tool on that laptop",
     ("host", "confirm"): "confirms a request on the person's own laptop: an approval of the person there",
     ("host", "allow"): "allows a request on the person's own laptop: an approval of the person there",
     ("host", "revoke"): "revokes an allowance on the person's own laptop: only the agent tool on that laptop",
