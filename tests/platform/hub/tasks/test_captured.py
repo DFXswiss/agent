@@ -13,7 +13,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
-from agent_hub.attention.derive import CATEGORIES, WORK_STATES, work_state_of
+from agent_hub.attention.derive import CATEGORIES, OVERVIEW, WORK_STATES, work_state_of
 from agent_hub.attention.read import work_state_clause
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.stream.publish import MemoryPublisher
@@ -322,7 +322,8 @@ def test_the_list_filters_by_the_fields(desk: Desk) -> None:
     topic = _topic(desk)
     first = _capture(desk, urgency="high", assignee_id=desk.scene.reader.id, topic_id=topic).json()["task"]["task_id"]
     second = _capture(desk).json()["task"]["task_id"]
-    third, _ = desk.started()
+    third, main = desk.started()
+    desk.transition(main, "working")
     base = f"/v1/workgroups/{desk.wg}/tasks?order=activity"
 
     def listed(query: str) -> list[str]:
@@ -398,9 +399,9 @@ def test_the_dashboard_counters(desk: Desk) -> None:
     assert everything == {
         "by_status": {"todo": 2, "inProgress": 1, "completed": 1},
         "by_urgency": {"low": 0, "normal": 3, "high": 0, "urgent": 1},
-        # the agent task works; the open captured task of the reader waits for the reader (ADR-351), the other one has
-        # no agent; the completed one is not open
-        "by_overview": {"working": 1, "waiting": 1, "no_agent": 1},
+        # the agent task waits for its start; the open captured task of the reader waits for the reader (ADR-351), the
+        # other one has no agent; the completed one is not open
+        "by_overview": {"working": 0, "pending": 1, "unknown": 0, "waiting": 1, "no_agent": 1},
         # the same tasks by situation (HOT-53): it waits for the reader as a person, nobody started the other one
         "by_situation": {
             "answer": 0,
@@ -412,10 +413,20 @@ def test_the_dashboard_counters(desk: Desk) -> None:
             "pull": 0,
             "result": 0,
             "todo": 1,
-            "working": 1,
+            "unknown": 0,
+            "pending": 1,
+            "working": 0,
         },
         # the task states of DFX Work (DFX-WORK-STATES): the same open tasks, and the completed one closed today
-        "by_work_state": {"merge": 0, "waiting": 1, "working": 1, "noagent": 1, "done": 1},
+        "by_work_state": {
+            "merge": 0,
+            "waiting": 1,
+            "working": 0,
+            "pending": 1,
+            "unknown": 0,
+            "noagent": 1,
+            "done": 1,
+        },
         "done_today": 1,
         "total": 4,
     }
@@ -426,10 +437,12 @@ def test_the_dashboard_counters(desk: Desk) -> None:
         "merge": 0,
         "waiting": 0,
         "working": 0,
+        "pending": 0,
+        "unknown": 0,
         "noagent": 1,
         "done": 0,
     }
-    assert counted("state=closed")["by_work_state"] == {"merge": 0, "waiting": 0, "working": 0, "noagent": 0, "done": 1}
+    assert counted("state=closed")["by_work_state"] == {**dict.fromkeys(WORK_STATES, 0), "done": 1}
     assert counted("situation=todo")["by_status"] == {"todo": 1, "inProgress": 0, "completed": 0}
     no_agent = counted("overview=no_agent")
     assert (no_agent["by_overview"], no_agent["by_status"], no_agent["total"]) == (
@@ -437,11 +450,11 @@ def test_the_dashboard_counters(desk: Desk) -> None:
         {"todo": 1, "inProgress": 0, "completed": 0},
         1,
     )
-    assert counted("urgency=urgent")["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 1}
+    assert counted("urgency=urgent")["by_overview"] == {**dict.fromkeys(OVERVIEW, 0), "no_agent": 1}
     assert counted("overview=waiting")["total"] == 1
     # a task without a record yet is in no overview (the backfill derives it)
     desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", found["agent"])
-    assert counted()["by_overview"] == {"working": 0, "waiting": 1, "no_agent": 1}
+    assert counted()["by_overview"] == {**dict.fromkeys(OVERVIEW, 0), "waiting": 1, "no_agent": 1}
     assert attention_jobs.backfill(desk.hub) == 1
     todo = counted("status=todo")
     assert (todo["by_status"], todo["by_urgency"]["normal"], todo["by_urgency"]["urgent"], todo["total"]) == (
@@ -604,7 +617,9 @@ def test_the_list_and_the_counters_of_a_task_state_hold_the_same_tasks(desk: Des
     expected = {
         "merge": set(),
         "waiting": {found["mine"]},
-        "working": {found["agent"]},
+        "working": set(),
+        "pending": {found["agent"]},
+        "unknown": set(),
         "noagent": {found["urgent"]},
         "done": {found["done"]},
     }

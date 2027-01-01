@@ -69,10 +69,11 @@ ORDERS = ("activity", "created", "urgency", *FIGURES)
 creation, most urgent first, or the largest consumption figure first (ADR-477)."""
 SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "pull", "result", "todo")
 """The finer situations of the open tasks (HOT-53, the web dashboard's tiles; the hub's query `situation`): each lies in
-exactly one of the three overviews (`agent_hub.attention.derive`); `working` is both."""
-OVERVIEWS = ("working", "waiting", "no-agent", *SITUATIONS)
-"""The overview of the open tasks: the start page's three groups (in progress, waiting for a question, no agent; the
-hub's `working`, `waiting`, `no_agent`, read from the tasks' attention records) or one of the finer `SITUATIONS` - the
+exactly one of the overviews (`agent_hub.attention.derive`); `working`, `pending` and `unknown` are both."""
+OVERVIEWS = ("working", "pending", "unknown", "waiting", "no-agent", *SITUATIONS)
+"""The overview of the open tasks: the start page's groups (in progress, waiting for something other than a person, on a
+device that does not answer, waiting for a question, no agent; the hub's `working`, `pending`, `unknown`, `waiting`,
+`no_agent`, read from the tasks' attention records; ADR-4759) or one of the finer `SITUATIONS` - the
 closed list of `view_filters.overview` (ADR-455 section 6), so a view keeps what either client filters by."""
 STALLED = "stalled"
 """The category of the idle tasks whose agent announced further work of its own (`agent_platform.stalled`): found here
@@ -874,7 +875,7 @@ class Filters:
 
 def list_query(account: Account, org: str, filters: Filters | None) -> str:
     """The query string of the hub's filters, `&`-prefixed (empty without); a finer situation of the overview is the
-    hub's query `situation`, the three overviews its query `overview`."""
+    hub's query `situation`, the overviews its query `overview`."""
     found = {} if filters is None else filters.query(account, org)
     hub = {("situation" if key == "overview" and value in SITUATIONS else key): value for key, value in found.items()}
     return f"&{urlencode(hub)}" if hub else ""

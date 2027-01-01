@@ -25,11 +25,14 @@ import { useI18n } from '../../i18n';
 import { selectLinks } from '../../pulls/LinkList';
 import { useAppEnv } from '../../shell/context';
 
-/** The ring of each of the five states, the merge ring for "Waiting for merge" (`ui/calm/ring.tsx`). */
+/** The ring of each of the seven states, the merge ring for "Waiting for merge" (`ui/calm/ring.tsx`); a wait that ends
+ *  by itself and a device that does not answer never have the ring of work (ADR-4759). */
 const WORK_RING: Readonly<Record<WorkState, RingKind>> = {
   merge: 'merge',
   waiting: 'wait',
   working: 'work',
+  pending: 'wait',
+  unknown: 'cancel',
   noagent: 'idle',
   done: 'done',
 };

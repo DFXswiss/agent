@@ -166,6 +166,7 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
     HUB-09 subscribes in `scheduler/signals.py`.
     A reconnect within the window is no presence
     change; a disconnect followed by a reconnect gives `online=0` then `online=1`.
+    Amended by ADR-4753: such a reconnect gives `device.renewed` (`device_id`), because the new connection may name another runner or host.
 19. **Heartbeat content.**
     Capacity, session and VM lists are validated against `contracts/ws/device/heartbeat.json`;
     only the capacity is stored (`device.capacity`).
