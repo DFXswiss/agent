@@ -498,16 +498,26 @@ def test_an_admin_names_the_workgroup_while_the_hub_knows_no_creation(checkpoint
     desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", elsewhere, row)
     assert ask(checkpoints, scene.writer, 552, repo=OUTSIDE) == _refusal("other_workgroup")
     assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
+    # Review 2 of #5342, the row unchanged: the admin, who holds no grant in the row's workgroup, starts there first,
+    # and that workgroup does not bear the checks. Its open start is none for the one the admin then gives in the
+    # workgroup they name, where they write; it was a duplicate for an hour while the mark alone decided
+    body = {"repo": OUTSIDE, "number": 552, "head_sha": HEAD, "checks": ["ci"]}
+    checkpoints.outbox.hub.clock.advance(1)
+    status, first = error(scene.admin.browser.post(f"/v1/workgroups/{elsewhere}/ci-starts", json=body))
+    assert status == 200, first
     status, made = ask(checkpoints, scene.admin, 552, repo=OUTSIDE, checks=["ci"])
     assert status == 200, made
-    [item] = device_open(checkpoints)[1]["poll_only"]
-    assert (item["id"], item["wg_id"], item["outside"]) == (made["id"], str(scene.wg), True)
+    found = {item["id"]: item for item in device_open(checkpoints)[1]["poll_only"]}
+    item = found[made["id"]]
+    assert (item["wg_id"], item["outside"]) == (str(scene.wg), True)
     # Review 2 of #5095: the admin also writes in the workgroup they named, and the start was stored as a member's, so
     # it made the start of the workgroup that bears the checks a duplicate for an hour. It is the role's alone: stored
-    # and audited so, and the workgroup the hub takes for the bearer starts beside it
-    assert desk.rows("SELECT by_admin FROM hub.ci_start") == [(True,)]
+    # and audited so, its repetition in the same workgroup is a duplicate, and the workgroup the hub takes for the
+    # bearer starts beside it
+    assert desk.rows("SELECT by_admin FROM hub.ci_start ORDER BY created_at") == [(True,), (True,)]
     marked = "SELECT detail->>'by_admin' FROM hub.audit WHERE action = %s AND detail->>'event' = 'requested'"
-    assert desk.rows(marked, store.AUDIT) == [("true",)]
+    assert desk.rows(marked, store.AUDIT) == [("true",), ("true",)]
+    assert ask(checkpoints, scene.admin, 552, repo=OUTSIDE, checks=["ci"]) == _duplicate(checkpoints)
     desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", str(scene.wg), row)
     status, beside = ask(checkpoints, scene.writer, 552, repo=OUTSIDE, checks=["ci"])
     assert status == 200, beside

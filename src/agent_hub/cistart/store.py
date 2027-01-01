@@ -277,14 +277,17 @@ it."""
 OPEN_HEAD = (
     "SELECT wg_id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s"
     " AND state = 'open' AND created_at > %s AND actor_id IS NOT NULL AND NOT rerun AND (past_review OR NOT %s)"
-    " AND (%s OR NOT (past_review OR by_admin)) LIMIT 1"
+    " AND (%s OR NOT (past_review OR by_admin) OR (by_admin AND wg_id = %s)) LIMIT 1"
 )
 """The workgroup of a member's open start of the head, which makes another one a duplicate, also from another workgroup
 the pull request is linked to: one head is started once; the hub's own start is none, since it starts
 the light checks only, and neither is a rerun, which runs ended checks only, nor, for an admin's start past the review
-rule (the parameter before the last), one the controller holds for the Review 1. For a start with write rights in the
-workgroup that passes over nothing (the last parameter false) one the hub refused before ADR-4463 is none either: it may
-wait for an hour, and the hub took this one before (module docstring, "A start of a member beside them")."""
+rule (the third parameter from the end), one the controller holds for the Review 1. For a start with write rights in the
+workgroup that passes over nothing (the parameter before the last false) one the hub refused before ADR-4463 is none
+either: it may wait for an hour, and the hub took this one before (module docstring, "A start of a member beside them").
+The last parameter is NULL but for the start an admin gives in the workgroup they name while no creation is known
+(`_borne`), where it is that workgroup: a start given there by the role alone is its repetition and a duplicate, and one
+of another workgroup is none, since that one may be in a workgroup that does not bear the checks."""
 OPEN_RERUN = (
     "SELECT wg_id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s"
     " AND state = 'open' AND created_at > %s AND rerun AND checks && %s::text[] AND wg_id = %s"
@@ -698,7 +701,9 @@ def create(
         if by is not None:
             raise HubError("not_found")
         raise refuse(*_not_here(connection, user, org, found, {"org": org, "repo": name, "number": number}))
-    if not (found.linked or (rerun and found.release and not found.led)):
+    writes = not by_admin
+    named = not (found.linked or (rerun and found.release and not found.led))
+    if named:
         # only the role of the organization let it pass (`_borne`), also where the admin writes in the workgroup: it is
         # stored and audited so, and never makes the start of the workgroup that bears the checks a duplicate
         by_admin = True
@@ -716,7 +721,10 @@ def create(
     _lock(connection, org, name, number)
     since = now - timedelta(seconds=OPEN_FOR_S)
     asked: tuple[Any, ...] = (org, name, number, head_sha, since)
-    asked += (names, wg, by_admin) if rerun else (missing, missing or by_admin)
+    # the admin who names the workgroup and writes in it is compared as before the mark: a start the role alone gave
+    # in another workgroup, which may not bear the checks, is no duplicate; one in this workgroup is the repetition
+    beside = by_admin and not (named and writes)
+    asked += (names, wg, by_admin) if rerun else (missing, missing or beside, wg if named else None)
     double = connection.execute(OPEN_RERUN if rerun else OPEN_HEAD, asked).fetchone()
     if double is not None:
         raise refuse("duplicate", _readable(connection, user, org, cast(UUID, double[0])))
