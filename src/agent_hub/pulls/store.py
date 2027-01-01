@@ -338,7 +338,7 @@ def _write_checks(
     rows, so another read of the same moment decides alike, and an earlier one that is written last follows what the
     later one counted (`counted_at`, `_beside`), with two limits until the next read: of two runs of a name without a
     workflow only the newer has a row, so the earlier read shows its result alone; and a run without a workflow that no
-    read has counted looks new where a delivery wrote its row after GitHub was asked, also where it had one before. A
+    read has marked, as one that stood apart, looks new where its row was written after GitHub was asked. A
     row of an earlier read that the answer leaves out for no such reason counts no more. For the pull request `number`
     what a heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
@@ -457,7 +457,7 @@ def _write_checks(
                 check.completed_at,
                 updated_at,
                 read_at,
-                _mark(held.get(ident), None if ident in outrun else now) if run else None,
+                _mark(held.get(ident), None if ident in outrun | apart else now) if run else None,
             ),
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
@@ -465,8 +465,8 @@ def _write_checks(
     runs = head_rows(connection, repo.id, head_sha) if beside or displaced else []
     # these runs count like checks of the answer, so they supersede none that is left of it
     standing = _standing([row for row in runs if row.kind == "check_run" and row.github_id in displaced], held, now)
-    known = [run for run in beside if held[run][10] <= now]
-    _mark_left_out(connection, repo.id, head_sha, [*known, *(row.github_id for row in standing)], now)
+    known = [row.github_id for row in standing if held[row.github_id][10] <= now]
+    _mark_left_out(connection, repo.id, head_sha, known, now)
     if not beside and not displaced:
         return changed, *_ci(checks, heavy), False
     named = [
@@ -503,9 +503,10 @@ _MARK = (
 
 def _mark_left_out(connection: Any, repo_id: UUID, head_sha: str, runs: Sequence[int], now: datetime) -> None:
     """Mark the `runs` a read counted although its answer leaves them out; those of the answer take the mark with their
-    row. A run that stands apart and whose row came after the read asked is not among them: no answer says that it was
-    known then. The mark is a column of its own: `read_at` says how new the state of a run is (`_newest`), and a read
-    that counts the run does not make its state newer."""
+    row. A run whose row came after the read asked is not among them, since nothing says that it was known then, nor is
+    one that stands apart: it counts beside every other, which says nothing of its place. The mark is a column of its own:
+    `read_at` says how new the state of a run is (`_newest`), and a read that counts the run does not make its state
+    newer."""
     if runs:
         connection.execute(_MARK, {"now": now, "repo": repo_id, "sha": head_sha, "runs": runs})
 

@@ -683,18 +683,17 @@ def _older(check: Check, status: str, started: datetime | None, at: datetime | N
     return not ended or at > max(check.updated_at, started)
 
 
-def _held(connection: Any, repo: Repo, check: Check) -> tuple[list[tuple[UUID, str, str]], datetime | None] | None:
-    """The locked rows (`id`, `workflow`, `name`) of the run or suite `check`, with the newest `counted_at` of those
-    that have its name; None where one of them is newer (`_older`)."""
+def _held(connection: Any, repo: Repo, check: Check) -> list[tuple[UUID, str, str]] | None:
+    """The locked rows (`id`, `workflow`, `name`) of the run or suite `check`; None where one of them is newer
+    (`_older`)."""
     rows = connection.execute(
-        "SELECT id, workflow, name, counted_at, status, started_at, updated_at FROM hub.core_check WHERE repo_id = %s"
+        "SELECT id, workflow, name, status, started_at, updated_at FROM hub.core_check WHERE repo_id = %s"
         " AND head_sha = %s AND kind = %s AND github_id = %s ORDER BY id FOR UPDATE",
         (repo.id, check.head_sha, check.kind, check.github_id),
     ).fetchall()
-    if any(_older(check, *row[4:]) for row in rows):
+    if any(_older(check, *row[3:]) for row in rows):
         return None
-    counted = max((row[3] for row in rows if row[3] is not None and row[2] == check.name), default=None)
-    return [(ident, workflow, name) for ident, workflow, name, *_ in rows], counted
+    return [(ident, workflow, name) for ident, workflow, name, *_ in rows]
 
 
 def retire_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bool:
@@ -702,10 +701,10 @@ def retire_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bo
     would ever end them. False where it has none, or a newer one. The locks are those of `write_check`."""
     lock_head(connection, repo.id, check.head_sha)
     locks.lock_heads(connection, repo.id)
-    found = _held(connection, repo, check)
-    if found is None or not found[0]:
+    rows = _held(connection, repo, check)
+    if not rows:
         return False
-    _release(connection, repo, check, found[0], now, back=True)
+    _release(connection, repo, check, rows, now, back=True)
     return True
 
 
@@ -751,17 +750,15 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
     """Write `check` into `hub.core_check` (module docstring); False when it was older than the stored one. A run whose
     proof of its App or whose name changed leaves its row and is stored like a new one, so it takes or loses the row of
     its name by the same rule, under a new name in the workflow it had; of two rows of one run the one with its workflow
-    stays. Under its name the run keeps the mark of the last read that counted it (`counted_at`). The lock of the head
-    (`lock_head`) and after it that of the repository's heads come before every row, since the trigger of a check's row
-    locks the pull requests of its head (`agent_hub.pulls.locks`)."""
+    stays. The lock of the head (`lock_head`) and after it that of the repository's heads come before every row, since
+    the trigger of a check's row locks the pull requests of its head (`agent_hub.pulls.locks`)."""
     lock_head(connection, repo.id, check.head_sha)
     locks.lock_heads(connection, repo.id)
-    moved, known, counted = False, "", None
+    moved, known = False, ""
     if check.kind != "status":
-        found = _held(connection, repo, check)
-        if found is None:
+        held = _held(connection, repo, check)
+        if held is None:
             return False
-        held, counted = found
         stay = [
             ident
             for ident, workflow, name in held
@@ -784,24 +781,19 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             return True
         if check.apart and not held and _settled(connection, repo, check):
             return False
-    workflow = _suite_workflow(connection, repo, check) or known
-    return _store(connection, repo, check, workflow, now, counted=counted) or moved
+    return _store(connection, repo, check, _suite_workflow(connection, repo, check) or known, now) or moved
 
 
-def _store(
-    connection: Any, repo: Repo, check: Check, workflow: str, now: datetime, *, counted: datetime | None = None
-) -> bool:
-    """Write `check` as a new row of `workflow` or over the one of its name there, with the mark `counted` of the row it
-    had (`counted_at`); False where that one is newer."""
+def _store(connection: Any, repo: Repo, check: Check, workflow: str, now: datetime) -> bool:
+    """Write `check` as a new row of `workflow` or over the one of its name there; False where that one is newer."""
     row = connection.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-        " github_id, started_at, completed_at, updated_at, read_at, counted_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " github_id, started_at, completed_at, updated_at, read_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
         " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
         " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at,"
-        " counted_at = GREATEST(CASE WHEN hub.core_check.github_id = EXCLUDED.github_id"
-        " THEN hub.core_check.counted_at END, EXCLUDED.counted_at)"
+        " counted_at = CASE WHEN hub.core_check.github_id = EXCLUDED.github_id THEN hub.core_check.counted_at END"
         " WHERE CASE WHEN EXCLUDED.kind = 'check_run' AND hub.core_check.github_id IS NOT NULL"
         " THEN hub.core_check.github_id <= EXCLUDED.github_id"
         " ELSE hub.core_check.updated_at IS NULL OR EXCLUDED.updated_at IS NULL"
@@ -821,7 +813,6 @@ def _store(
             check.completed_at,
             check.updated_at,
             now,
-            counted,
         ),
     ).fetchone()
     return row is not None

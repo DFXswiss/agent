@@ -1600,31 +1600,62 @@ def test_a_run_an_earlier_read_counted_hides_no_failure_the_last_one_names(
         deliver(writer, 4, 41, "success", VENDOR, at=1200, later=8)
     read_head(writer, repo, last, named=(FAILED_39,), now=FIXED_NOW + timedelta(seconds=7))
     beside = {} if apart is None else {"pending": 1}
+    if unknown:
+        assert stored_ci(writer, last) == ("pending", {"success": 1, "pending": 1})
+        read_head(writer, repo, last, named=(FAILED_39,), now=FIXED_NOW + timedelta(seconds=9))
     assert stored_ci(writer, last) == ("failure", {"failure": 1, "success": 1} | beside)
 
 
-@pytest.mark.parametrize("kind", ["pull", "branch"])
-def test_a_run_no_read_has_counted_still_replaces_the_older_one(writer: Connection, kind: str) -> None:
-    """The other side: the re-run 41 came after both reads asked, so the failed 39 they name is out of date."""
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull"), ("pull", "pull")])
+def test_a_re_run_that_came_after_the_reads_asked_replaces_the_older_one(
+    writer: Connection, first: str, last: str
+) -> None:
+    """Review 1 of #5233 at d1e18543: the re-run 41 came after both reads asked, so the failed 39 they name is out of
+    date. The read that asked at 5 marked 41 as if it had known it, and the one that asked at 7 showed the failure."""
     repo = branch_too(writer)
     deliver(writer, 2, 41, "success", VENDOR, at=1200, later=8)
-    read_head(writer, repo, kind, named=(FAILED_39,), now=FIXED_NOW + timedelta(seconds=7))
-    assert stored_ci(writer, kind) == ("success", {"success": 1})
+    for kind, seconds in ((first, 5), (last, 7)):
+        read_head(writer, repo, kind, named=(FAILED_39,), now=FIXED_NOW + timedelta(seconds=seconds))
+        assert stored_ci(writer, kind) == ("success", {"success": 1})
+        assert counted(writer, 41) == [None]
+
+
+@pytest.mark.parametrize("by", ["delivery", "mirror"])
+@pytest.mark.parametrize("workflow", ["CI", ""])
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
+def test_a_failure_counted_apart_gives_way_to_its_passed_re_run_once_it_is_proven(
+    writer: Connection, first: str, last: str, workflow: str, by: str
+) -> None:
+    """Review 1 of #5233 at d1e18543: a read that asked at 5 counted 38, which stood apart, and marked it. Once proven,
+    it stood red beside its passed re-run 39 in a read that asked earlier and is written last."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 38, None, TORN, at=1100, later=1)
+    read_head(writer, repo, first, named=(), now=FIXED_NOW + timedelta(seconds=5))
+    assert stored_ci(writer, first) == ("pending", {"pending": 1})
+    if by == "delivery":
+        deliver(writer, 3, 38, "failure", VENDOR, at=1200, later=6)
+    else:
+        mirrored_end(writer, "failure", VENDOR, ident=38)
+    passed = graphql.Check("check_run", "build", workflow, "completed", "success", 39, None, None)
+    read_head(writer, repo, last, named=(passed,))
+    assert stored_ci(writer, last) == ("success", {"success": 1})
 
 
 @pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
-def test_a_run_counted_apart_keeps_its_mark_when_a_delivery_proves_it(
+def test_a_run_proven_after_a_read_counted_it_apart_looks_new_until_the_next_read(
     writer: Connection, first: str, last: str
 ) -> None:
-    """Review of #5233: a read that asked at 5 counted the failed 39 beside 41, which stood apart; its end proved it as
-    an ordinary check, and the read that asked at 0 and is written last turned the head green."""
+    """The limit the data model names: counted apart, 41 has no mark, so nothing says to the read that asked at 0 that
+    it has a place beside the failed 39."""
     repo = branch_too(writer)
     deliver(writer, 2, 41, None, TORN, at=1100, later=1)
     read_head(writer, repo, first, named=(FAILED_39,), now=FIXED_NOW + timedelta(seconds=5))
     assert stored_ci(writer, first) == ("failure", {"failure": 1, "pending": 1})
     deliver(writer, 3, 41, "success", VENDOR, at=1200, later=7)
     read_head(writer, repo, last, named=(FAILED_39,))
-    assert stored_ci(writer, last) == ("failure", {"failure": 1, "success": 1})
+    assert stored_ci(writer, last) == ("success", {"success": 1})
+    read_head(writer, repo, last, named=(FAILED_39,), now=FIXED_NOW + timedelta(seconds=9))
+    assert stored_ci(writer, last) == ("failure", {"failure": 1})
 
 
 def counted(writer: Connection, ident: int) -> list[datetime | None]:
@@ -1645,19 +1676,26 @@ def test_the_mark_of_a_run_never_goes_back_and_a_superseded_run_gets_none(writer
     assert counted(writer, 39) == [FIXED_NOW + timedelta(seconds=5)]
 
 
-@pytest.mark.parametrize("marked", [True, False])
-def test_a_run_the_mirror_proves_takes_its_own_mark_along_and_no_other(writer: Connection, marked: bool) -> None:
-    """Run 41 stood apart and takes the row of 39, which a read had counted."""
+def test_a_run_the_mirror_proves_takes_no_mark_of_the_run_it_replaces(writer: Connection) -> None:
+    """Run 41 stood apart when a read counted both, and takes the row of 39."""
     repo = branch_too(writer)
     passed = graphql.Check("check_run", "build", "", "completed", "success", 39, None, None)
-    read_head(writer, repo, "pull", named=(passed,))
     deliver(writer, 2, 41, None, TORN, at=1100, later=1)
-    if marked:
-        read_head(writer, repo, "pull", named=(passed,), now=FIXED_NOW + timedelta(seconds=3))
+    read_head(writer, repo, "pull", named=(passed,), now=FIXED_NOW + timedelta(seconds=3))
+    assert (counted(writer, 39), counted(writer, 41)) == ([FIXED_NOW + timedelta(seconds=3)], [None])
     mirrored_end(writer, "success", VENDOR)
     sync.end_apart(writer, repo, HEAD, FIXED_NOW + timedelta(seconds=5), besides=())
-    assert counted(writer, 39) == []
-    assert counted(writer, 41) == [FIXED_NOW + timedelta(seconds=3) if marked else None]
+    assert (counted(writer, 39), counted(writer, 41)) == ([], [None])
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_read_marks_a_run_it_counts_although_its_answer_leaves_it_out(writer: Connection, kind: str) -> None:
+    """Run 42, which stands apart, has the place of 41; of the two only 41 has a place of its own to mark."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, VENDOR, at=1060, later=1)
+    deliver(writer, 3, 42, None, TORN, at=1100, later=2)
+    read_head(writer, repo, kind, named=(), now=FIXED_NOW + timedelta(seconds=5))
+    assert (counted(writer, 41), counted(writer, 42)) == ([FIXED_NOW + timedelta(seconds=5)], [None])
 
 
 @pytest.mark.parametrize(

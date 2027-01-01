@@ -2894,11 +2894,11 @@ The backup exports none of them: a restored hub projects its audit again.
     Of these only the newer one a delivery wrote after the reader asked supersedes a check of the answer: each older one of its name and workflow, or of its name alone where its own workflow is not known.
     Where its workflow is not known, it supersedes none that a read which asked later still counted beside it, and none at all where a read that asked earlier had counted it already: GitHub still named the older one after that, so both have a place.
     The same holds between two runs the answer leaves out, and between one it leaves out and a newer one it names of another or no known workflow: what a read that asked later counted beside each other supersedes one another in no earlier read that is written last.
-    A read therefore marks each run it counts with the time it asked (`counted_at`), but not a run that stands apart and whose row came after that.
-    The mark never goes back; a delivery about the same run under its name keeps it, also where the run proves its App by it, and another run that takes the row loses it.
+    A read therefore marks each run it counts with the time it asked (`counted_at`), but not a run that stands apart, nor one its answer leaves out whose row came after that.
+    The mark never goes back; a delivery about the same run keeps it, and another run that takes the row loses it.
     `read_at` alone says how new the state of a run is, so a run that was counted does not look newer for it.
     Two limits stay until the next read: of two runs of a name without a known workflow only the newer has a row, so an earlier read written last shows the result of that one alone.
-    And a run without a known workflow that no read has counted looks new where a delivery wrote its row after the reader asked, also where it had a row before, so it supersedes the older one the answer names.
+    And a run without a known workflow that no read has marked, as one that stood apart before, looks new where its row was written after the reader asked, so it supersedes the older one the answer names.
     A run that stands apart and that the answer leaves out, whose start a delivery wrote after the reader asked and whose end in the mirror proves it as passed, ends but stays apart while neither the hub nor the answer knows its workflow: it counts as passed and supersedes nothing.
     The reader then queues another read of the pull request or branch at once, and the first read that asked after that start gives the run its place.
     An older run of GitHub's list does not take the row of a newer one that was displaced so or just ended by the mirror and did not pass, and in the build of a merge commit of no newer one that failed.
