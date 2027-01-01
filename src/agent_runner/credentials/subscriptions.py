@@ -628,9 +628,7 @@ def _signatures(answer: Mapping[str, object]) -> dict[str, str]:
     """The signatures the list names, by record ID; an older hub names none. Without one, or with one out of form, the
     version alone tells a change, as before."""
     rows = wire.array(answer.get("subscriptions"), "subscriptions")
-    return {
-        str(row["id"]): row["sig"] for row in rows if isinstance(row, Mapping) and isinstance(row.get("sig"), str)
-    }
+    return {str(row["id"]): row["sig"] for row in rows if isinstance(row, Mapping) and isinstance(row.get("sig"), str)}
 
 
 def noticed(context: Any, owner: str) -> None:
