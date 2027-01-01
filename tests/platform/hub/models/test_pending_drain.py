@@ -461,7 +461,7 @@ def test_a_drain_drops_what_is_kept_of_the_rows_another_process_closed(
 
     monkeypatch.setattr(pending, "open_rows", open_rows)
     assert pending.drain(keys.hub) == SESSIONS - 2
-    assert pending._PART == {begun.key: again}
+    assert {begun.key: again} == pending._PART
     assert open_count(keys) == 0
 
 

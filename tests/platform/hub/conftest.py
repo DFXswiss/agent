@@ -584,10 +584,12 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
 
 def forget_access_decisions() -> None:
     """Empty what the process keeps of the rows of one database between two passes: the parts of the open access
-    decisions and the rows a lock left over (`agent_hub.models.pending`), and the positions and the left-over steps of
-    the hub's continuations (`agent_hub.sessions.model_wake`). Not the counts of the notification worker
-    (`agent_hub.notifications.signals`): each piece it took still runs and is counted, so they agree by themselves, and
-    emptying them under a waiting piece would put them out of step."""
+    decisions and the rows a lock left over (`agent_hub.models.pending`), and the positions, the pause after a failed
+    pass and the left-over steps of the hub's continuations (`agent_hub.sessions.model_wake`). Not the counts of the
+    notification worker (`agent_hub.notifications.signals`): each piece it took still runs and is counted, so they agree
+    by themselves, and emptying them under a waiting piece would put them out of step. Nor the counts of the look at the
+    logins (`_Look.changes`, `_Look.moves`): a pass only compares them with what it found when it began."""
+    from agent_hub.jobs import turns  # noqa: PLC0415 - imported with the app's areas
     from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
     from agent_hub.sessions import model_wake  # noqa: PLC0415 - imported with the app's areas
 
@@ -598,6 +600,7 @@ def forget_access_decisions() -> None:
     model_wake.CHILDREN.clear()
     model_wake._Cursor.last = model_wake._Look.after = model_wake._FIRST
     model_wake._Look.again = False
+    model_wake._Look.pause = turns.AGAIN_S
 
 
 @pytest.fixture

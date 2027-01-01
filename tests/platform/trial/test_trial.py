@@ -51,6 +51,7 @@ from tests.platform.trial.actors import (
     MOVED,
     TRIES,
     WORKED,
+    WRONG,
     Crew,
     Explained,
     Given,
@@ -905,6 +906,7 @@ class _Alone(Crew):
         self.tasks = {"task": Task("task", 0, "s", list(works))}
         self.sessions = {"s": Session("s", "task", cast(Any, SimpleNamespace(id="d")), state="idle")}
         self.lost, self.mixed, self.reporting = set(), set(), set()
+        self.back = {}
         self.refusals, self.explained, self.samples, self.reviews = [], [], [], []
         self.effects, self.other_notices = Counter(), Counter()
         self.failing, self.hub_refused, self.github_away = {}, [], []
@@ -973,6 +975,75 @@ def test_a_job_that_waits_for_a_turn_nobody_has_fails_after_its_bound(works: boo
     work.ended = None
     crew.wait(1)
     assert _judged(work, repo) == ([] if works else ["21 minutes"])
+
+
+def _held(name: str) -> tuple[_Alone, Work, Repo]:
+    """An open pull request whose job no session got, with the hub's reason `name` on the job."""
+    crew, work, repo = _led(None)
+    job = replace(_order(machine.REVIEW_1), held=name)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=job)]
+    return crew, work, repo
+
+
+@pytest.mark.parametrize(
+    ("name", "lost", "true"),
+    [
+        (machine.SESSION_OFFLINE, "", False),
+        (machine.SESSION_OFFLINE, "d", True),
+        (machine.SESSION_OFFLINE, "e", False),
+        (machine.SESSION_PAUSED, "", False),
+        (machine.SESSION_PAUSED, "d", False),
+        (machine.SESSION_UPDATING, "", False),
+        (machine.SESSION_UPDATING, "d", False),
+        (machine.NO_DEVICE, "", False),
+        (machine.NO_DEVICE, "d", False),
+        (machine.NO_DEVICE, "de", True),
+    ],
+)
+def test_a_reason_about_a_device_counts_only_where_the_trials_own_devices_confirm_it(
+    name: str, lost: str, true: bool
+) -> None:
+    """Red before: the hub's word was taken, so a wrong reason hid a job nobody got for hours. The session's device is
+    `d`, the other one `e`."""
+    crew, work, repo = _held(name)
+    crew.lost.update(lost)
+    crew.wait(16 + 10)  # the sample of minute 16 is the first one after the job's own 15 minutes
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ([] if true else ["11 minutes"])
+    assert set(work.waits) == {"job: review_1 (undelivered)", f"wait: {name}{'' if true else WRONG}"}
+
+
+def test_a_device_that_came_back_just_now_still_counts_as_offline_for_the_hubs_own_bound() -> None:
+    """Red before: a hub that never noticed the return could name the session offline without an end."""
+    crew, work, repo = _held(machine.SESSION_OFFLINE)
+    crew.lost.add("d")
+    crew.wait(20)
+    crew.returned(crew.sessions["s"].device)
+    crew.wait(15 + 10)
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+def test_a_job_that_waited_for_a_turn_has_its_time_of_delivery_from_the_end_of_that_turn() -> None:
+    """Red before: the time counted from the order, so a job parked for 30 minutes had no reason once it was offered."""
+    crew, work, repo = _led(None)
+    parked = replace(_order(machine.CONFLICT), parked=True, waited=True)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=parked)]
+    crew.sessions["s"].state = "working"
+    crew.wait(30)
+    crew.sessions["s"].state = "idle"
+    free = replace(parked, parked=False, offered=START + timedelta(minutes=30))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=free)]
+    crew.wait(16 + 10)
+    assert _judged(work, repo) == []
+    assert work.waits["job: conflict (undelivered)"] == (16 + 16) * 60
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
 
 
 def test_a_named_wait_that_is_no_work_and_work_that_is_done_break_nothing() -> None:
@@ -1097,14 +1168,16 @@ def test_a_wait_counts_from_its_real_begin_to_its_real_end(seconds: int, lines: 
     assert _judged(work, repo) == lines
 
 
-def test_a_wait_counts_also_from_the_moment_at_which_time_alone_ends_its_reason() -> None:
+@pytest.mark.parametrize("minutes", [0, 10], ids=["from its order", "from a later offer"])
+def test_a_wait_counts_also_from_the_moment_at_which_time_alone_ends_its_reason(minutes: int) -> None:
     """A job nobody got is a reason for 15 minutes; no event tells of their end."""
     crew, work, repo = _led(None)
-    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=_order(machine.REVIEW_1))]
+    job = replace(_order(machine.REVIEW_1), offered=START + timedelta(minutes=minutes) if minutes else None)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=job)]
     crew.driver.on_events = crew.look
     crew.driver.every(60, "sample", crew.sample, 30)
-    crew.driver.run(25 * 60 + 1, lambda: False)
-    crew.driver.clock.move_to(25 * 60 + 5)
+    crew.driver.run((25 + minutes) * 60 + 1, lambda: False)
+    crew.driver.clock.move_to((25 + minutes) * 60 + 5)
     crew.sample()
     assert work.longest_unnamed == pytest.approx(605, abs=0.01)
     assert len(_judged(work, repo)) == 1
@@ -2105,6 +2178,26 @@ def test_a_re_run_the_repository_forbids_fails_whatever_ended_the_run(name: str,
     github.end_run(repo, run, "cancelled", LOST_RUNNER)
     assert _ask(github, "POST", f"/repos/{name}/actions/runs/{run.id}/{verb}").status_code == 201
     assert (_whys(github), run.attempt) == (["the repository allows the hub no re-run"], 2)
+
+
+@pytest.mark.parametrize("leads", [True, False], ids=["the hub leads", "the sessions lead"])
+@pytest.mark.parametrize(
+    ("conclusion", "notes", "retry"),
+    [("cancelled", LOST_RUNNER, True), ("cancelled", TIME_LIMIT, True), ("startup_failure", (), False)],
+    ids=["lost runner", "time limit", "no run"],
+)
+def test_only_a_hub_that_leads_may_retry_a_run(
+    leads: bool, conclusion: str, notes: tuple[str, ...], retry: bool
+) -> None:
+    """Red before: the comparison `--without`, in which the sessions lead, allowed the hub the same retry. A start that
+    brought no run is no retry and may be made up for either way."""
+    github, repo = _open()
+    HubProcess(github.clock, github, Driver(github.clock), leads=leads)
+    github.end_run(repo, _started(github, repo, TESTS), conclusion, notes)
+    assert github.forbidden == []
+    github.clock.advance(120)
+    _started(github, repo, TESTS)
+    assert _whys(github) == (["the hub does not lead the pull request"] if retry and not leads else [])
 
 
 def test_a_judge_of_the_hub_that_errs_excuses_no_retry(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,6 +1,10 @@
-"""U-HUB-models (timing, ADR-1191, ADR-4686): the passes over the tasks that wait for a login, with a full page of them
-on one renewed login and `TRANSITIONS` transitions in each of their sessions: a refused try every 22 minutes with a
-suspension in each wait, so every chain is read to its longest bound.
+"""U-HUB-models (timing, ADR-1191, ADR-4686): the passes over the tasks that wait for a login, with a full page of
+them on one login a reading shows to work, and `TRANSITIONS` transitions in each of their sessions: a refused try
+every 22 minutes with a suspension in each wait, so every chain is read to its longest bound. The owner removed, moved
+and unmarked `CHANGED` records each since the stops, none of them the refused one, and other owners removed or moved
+`OTHERS`: what `refused_login._MARKED_AT` reads to find the record that was marked. A second test measures that
+statement alone. The login was written before the stops, so the newest reading decides: `limits.doubted` goes through
+`BLOCKS` blocks since then that a write ended and as many that a reading did, none of them confirmed.
 
 The slowest statement of the passes is the row `WORK models.refused_logins` of the list of the response times; the test
 judges no time (ADR-3753)."""
@@ -9,18 +13,24 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.http import timing
-from agent_hub.models import refused_login
+from agent_hub.db.pool import transaction
+from agent_hub.http import maximum, timing
+from agent_hub.models import limits, refused_login
 from agent_hub.scheduler import settings
 from agent_hub.sessions import model_wake
 from tests.platform.hub import statement_budget
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_own_new_login import _new_version
-from tests.platform.hub.models.test_refused_login import _on_own, _restarted
+from tests.platform.hub.models.test_refused_login import _on_own, _readable, _record_id, _restarted
+from tests.platform.hub.quiet import quiet
 
 TRANSITIONS = 10_000
 PASSES = 5
@@ -34,11 +44,55 @@ CROSS JOIN (VALUES (1, 0, 'working', 'platform_prompt'), (2, 1, 'idle', %(reason
   (4, 1200, 'resuming', NULL), (5, 1201, 'idle', NULL)) k(place, seconds, state, reason)
 CROSS JOIN LATERAL (SELECT %(since)s + make_interval(mins => 22 * n, secs => k.seconds) AS at) x
 """
+CHANGED, OTHERS = 200, 100_000
+CALLS = 50
+BLOCKS = 1_000
+ENDED = """
+INSERT INTO hub.access_limit (id, access_key, kind, identity, at, ended_at, ended_by, org_id, session_id, device_id,
+  created_at)
+SELECT gen_random_uuid(), %(key)s, 'blocked', %(record)s, t.at, t.at + interval '5 seconds', c.cause, s.org_id, s.id,
+  s.device_id, t.at
+FROM generate_series(1, %(blocks)s) i CROSS JOIN (VALUES (NULL, 0), ('reading', 300)) c(cause, later)
+JOIN hub.session s ON s.id = (%(sessions)s::uuid[])[1 + i %% cardinality(%(sessions)s::uuid[])]
+CROSS JOIN LATERAL (SELECT %(now)s - make_interval(hours => 1, mins => 10 * i, secs => c.later) AS at) t
+"""
+"""Blocks of the record the sessions ran on that ended before the stops, after the login was written and the sessions
+placed."""
+_ROWS = "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at)"
+CHANGES = (
+    # removed further records
+    _ROWS + " SELECT 'credential', 'delete', jsonb_build_object('id', md5('r' || n)::uuid), jsonb_build_object('kind',"
+    " %(kind)s::text, 'is_primary', false), 'user', %(owner)s::uuid, %(at)s FROM generate_series(1, %(changed)s) n",
+    # moved further records, which their new owners removed
+    _ROWS + " SELECT 'credential', k.op, jsonb_build_object('id', md5('m' || n)::uuid), CASE k.op WHEN 'update' THEN"
+    " jsonb_build_object('owner_id', %(owner)s::text) ELSE jsonb_build_object('kind', %(kind)s::text, 'is_primary',"
+    " false) END, 'user', CASE k.op WHEN 'update' THEN %(owner)s::uuid ELSE md5('o' || n)::uuid END,"
+    " %(at)s + k.later FROM generate_series(1, %(changed)s) n"
+    " CROSS JOIN (VALUES ('update', interval '0'), ('delete', interval '1 second')) k(op, later)",
+    # records of another kind that lost their mark and were removed
+    _ROWS + " SELECT 'credential', k.op, jsonb_build_object('id', md5('u' || n)::uuid), CASE k.op WHEN 'update' THEN"
+    " jsonb_build_object('is_primary', true) ELSE jsonb_build_object('kind', 'github', 'is_primary', false) END,"
+    " 'user', %(owner)s::uuid, %(at)s + k.later FROM generate_series(1, %(changed)s) n"
+    " CROSS JOIN (VALUES ('update', interval '0'), ('delete', interval '1 second')) k(op, later)",
+    # records other owners removed or moved
+    _ROWS + " SELECT 'credential', CASE n %% 2 WHEN 0 THEN 'delete' ELSE 'update' END, jsonb_build_object('id',"
+    " md5('x' || n)::uuid), CASE n %% 2 WHEN 0 THEN jsonb_build_object('kind', %(kind)s::text, 'is_primary', true)"
+    " ELSE jsonb_build_object('owner_id', md5('y' || n)::uuid) END, 'user', md5('y' || n)::uuid, %(at)s"
+    " FROM generate_series(1, %(others)s) n",
+)
+
+
+def _changed(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+    """The changes of records since the stops (module docstring)."""
+    values = {"kind": keys.kind, "owner": keys.bill.scene.writer.id, "at": keys.hub.clock()}
+    for statement in CHANGES:
+        owner.execute(statement, {**values, "changed": CHANGED, "others": OTHERS})
 
 
 @pytest.fixture
-def waiting(keys: Keys) -> Iterator[list[str]]:
-    """A page of tasks that stand still for the same login, which works again."""
+def waiting(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> Iterator[list[str]]:
+    """A page of tasks that stand still for the same login, which a reading after the stops shows to work."""
+    writer = keys.bill.scene.writer.id
     settings.bind(keys.hub.config)
     _restarted()
     with statement_budget.fixture_setup("refused_logins"):
@@ -52,8 +106,20 @@ def waiting(keys: Keys) -> Iterator[list[str]]:
             keys.bill.meter.desk.transition(session, "working", "platform_prompt")
             keys.bill.meter.desk.transition(session, "idle", refused_login.REASON)
         keys.hub.clock.advance(400)
-        _new_version(keys, keys.bill.scene.writer.id, keys.kind)
-        keys.execute("ANALYZE hub.session_transition, hub.session, hub.task")
+        _changed(keys, owner)
+        record = _record_id(keys, writer)
+        seeded = {
+            "key": keys.own_key(writer),
+            "record": record,
+            "blocks": BLOCKS,
+            "sessions": sessions,
+            "now": keys.hub.clock(),
+        }
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(ENDED, seeded)
+        assert _readable(keys, record) == 0
+        tables = ("session_transition", "session", "task", "access_limit", "access_decision", "row_history")
+        quiet(migrated_db, *(f"hub.{table}" for table in tables))
     yield sessions
     settings.unbind()
     _restarted()
@@ -76,6 +142,29 @@ def test_the_passes_over_the_tasks_that_wait_for_a_login_are_measured(
     # the page is full, so the pass after it finds the end of the circle; every stop is decided once
     assert steps == [{"exhausted": len(waiting)}, *[{}] * (PASSES - 1)]
     statements = [kept for kept in figures.snapshot().statements if kept.owner.endswith(model_wake.LOGIN_JOB)]
+    assert timing.shape_of(limits._DOUBTED).digest in {kept.shape.digest for kept in statements}
     slowest = max(statements, key=lambda kept: kept.largest)
     print(f"\n{model_wake.LOGIN_JOB}: ms per pass {[round(value * 1000, 1) for value in passes]}")
     measured("models.refused_logins", slowest.largest, slowest.shape.text[:120])
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_marked_record_at_a_time_is_read_within_the_maximum(
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Every removed, moved and unmarked record is judged, because none of them was the marked one."""
+    at = keys.hub.clock() - timedelta(minutes=1)
+    with statement_budget.fixture_setup("marked_at"):
+        _changed(keys, owner)
+        quiet(migrated_db, "hub.row_history")
+    names = {"owner": UUID(keys.bill.scene.writer.id), "kind": keys.kind, "at": at}
+    spent: list[float] = []
+    for _ in range(CALLS):
+        begun = time.perf_counter()
+        with transaction(keys.hub.pool) as connection:
+            rows = connection.execute(refused_login._MARKED_AT, names).fetchall()
+        spent.append(time.perf_counter() - begun)
+        assert rows == []
+    print(f"\nrefused_login._MARKED_AT: max {max(spent) * 1000:.1f} ms over {CALLS} calls")
+    assert max(spent) < maximum.DEFAULT_SECONDS

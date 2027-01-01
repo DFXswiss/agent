@@ -4,12 +4,13 @@ The live tables keep their rows, columns, indexes and readers. What the hub dele
 database trigger into an append-only keep table before it is lost, so the rule holds for every writer: the current
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
 No API answers with a row of a keep table and nothing puts one back: a removed passkey, credential, agent or link stays
-unusable. The hub reads `hub.row_history` for four things, the first three through an index:
+unusable. The hub reads `hub.row_history` for five things, the first four through an index:
 
 - whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
   `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
 - the replaced decisions of the last days (`agent_hub.evaluation.replay`);
 - the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.own_times`);
+- when the firing period of an alert ended that another takes the place of (`agent_hub.alerts.evaluate.store`);
 - the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
@@ -534,7 +535,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # each period in which an alert rule or one of its series fired (ADR-4754), kept with its end: the old `since`
-        # is its begin, the time of the history row its end, and the period that runs is the live row. The other states
+        # is its begin, the time of the history row its end, never before the begin (migration
+        # `20270101172500_alert_period_end`), and the period that runs is the live row. The other states
         # say less than their rule's input and are computed again. The rows are the platform's alone and name devices by
         # their ID, so they go into no export
         "alert_state": (
@@ -571,8 +573,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the time the hub last looked and the claim of a pass, move alone; the short-lived download link of a check is
         # never kept
         "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at", "seen_at")),),
-        "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
-        "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
+        "ci_head": (Kept(ORG, ("id",), bumped=("post_after", "base_sha")),),
+        # and neither is that of the merge base, whose commit stands on the head (20270101124500_ci_check_base)
+        "ci_check": (Kept(ORG, ("id",), excluded=("url", "base_url"), bumped=("url", "url_at", "base_url")),),
         # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
         "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
         # the creations of a device's CI controller without an answer (20261231083000_ci_creation): every attempt and
@@ -1564,6 +1567,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "which repositories of the overview setting have a current count, replaced as core_pull_shown"
             " (20261229140500_pull_figures); the setting is in core_pull_overview, the read in core_repo",
+        ),
+        "core_repo_worked": (
+            "3c",
+            "when a pass last worked out every open pull request of a core repository, only moved forward"
+            " (20270101172000_core_repo_worked); derived from core_pull and core_pull_shown",
         ),
         "core_pull_figure": (
             "3c",

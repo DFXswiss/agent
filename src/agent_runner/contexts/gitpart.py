@@ -34,8 +34,9 @@ git does not track (untracked rebuildable directories of `REBUILDABLE` - `node_m
 (notes, build output, `.env`, ...; the bundles of `github.bundle` and rebuildable directories excepted: GitHub holds the
 bundles' commits and a restore names each to fetch again, `archive.Context.bundles`). A guest with the change computes
 it itself from the trees the runner sends with the export (`trees`); for an older guest `strip` computes it from the
-archive's workspace members before it leaves them out. A changed execute bit alone is not counted (a checkout keeps
-git's modes only on a guest with `FILE_MODES`).
+archive's workspace members before it leaves them out. A guest with `CONTEXT-TREE-MODES` also counts a changed execute
+bit or file type, where the runner knows the commit's modes (`gittree`, `executable`). `strip` and an older guest do
+not, so their clean workspace is no proof for the session's rest (`checkpoint`, ADR-4681 section 8).
 
 `expand` and `Blobs` serve only checkpoints sealed before 2026-12-12 (`git.json` v1, which carried the changed files of
 the workspace and named the committed ones by blob): nothing stored is changed or deleted (rule E-66), and such a
