@@ -125,8 +125,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   audited when the head or the reason is new, and the link is decided again at its next report. The answer names no
   attempt, and the link's
   assignment neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is
-  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head, or after attempts
-  GitHub gave no clear answer to; `refused`
+  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head, after it gave
+  way to the merge a person asked for (`merging.requests.SUPERSEDED`), or after attempts GitHub gave no clear answer
+  to; `refused`
   (`rights_denied`) only for a refusal of exactly the head and a person's cancel; `outdated` counted as unclear for
   every other end of the hub's side; the end of a request the hub stopped is its own stop, `outdated`. A
   freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own that is
@@ -1535,22 +1536,26 @@ def _current(connection: Connection, key: Key, prefetched: Prefetched, before: S
 
 
 _EXECUTED = (
-    "SELECT state, reason FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'hub'"
+    "SELECT state, reason, cancel_requested FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'hub'"
     " AND origin IN ('auto_merge', 'merge_order') AND idempotency_key = %s"
 )
 """The executor's request of an attempt (`_executed`), by the unique key of the hub's requests
 (`merge_request_key_hub`)."""
 STOPPED_BY_HUB = frozenset({"switch_off", "order_ended", "opt_out"})
-"""The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
+"""The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again. One
+that gave way to the merge a person asked for (`merging.requests.SUPERSEDED`) is such an end too, unless a person had
+cancelled it before (`cancel_requested`, `_executed`)."""
 HEAD_REFUSALS = (
     frozenset({"github_refused", merging_policy.WORKFLOWS_REFUSED, "stale_head", "base_mismatch", "not_open"})
     | merging_policy.HEAD_CRITERIA
+    | merge_requests.BASE_ENDS
 )
 """The ends of an executor's request that refuse exactly the head, as a device's refusal does - GitHub's refusal of a
-workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) - and the
-workgroup's own criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`,
-`checks_not_green`, `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an
-approval, a green check); every other end of the hub's side (a new policy version, an assessment without fresh facts,
+workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) -, the ends of a
+base merge the hub could not finish (`merging.requests.BASE_ENDS`, ADR-1660 section 4) and the workgroup's own criteria
+that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
+`approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
+every other end of the hub's side (a new policy version, an assessment without fresh facts,
 `assessment_failed` with `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and
 decided again, so `MAX_REFUSALS` bounds it. The refusal for `workflows` alone counts nothing (`Outcome.workflows`,
 `_against_head`; Review 2 of #4187 at 0e71c55e, Review 1 of #4332 at 36cf67d7). Where the hub watches its grant
@@ -1575,18 +1580,21 @@ def _executed(
 ) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
-    or after attempts GitHub gave no clear answer to (`merging.requests.PASSING_ENDS`: a server error, a timeout, a rate
-    limit); `outdated` counted against the head after its attempts ran out otherwise or for another stop of the hub's
+    after it gave way to the merge a person asked for (`merging.requests.SUPERSEDED`: while that request lives, `_held`
+    orders nothing beside it, and once it ended without the merge the same facts are ordered again), or after attempts
+    GitHub gave no clear answer to (`merging.requests.PASSING_ENDS`: a server error, a timeout, a rate limit);
+    `outdated` counted against the head after its attempts ran out otherwise or for another stop of the hub's
     side (`UNCLEAR`); `refused`
     (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
-    (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel. A cancel while the attempt's ground
+    (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel, also where a person's own merge then
+    ended the cancelled request `superseded` (`merging.requests._end_stopped`). A cancel while the attempt's ground
     went (`gone`, `_gone`) is the hub's own stop (`_stopped`) and `outdated` like it, and so is the executor's
     `assessment_failed` while the link's workgroup is no longer judged (`unjudged`, `_judged`): the executor refused the
     workgroup's own constraints, not the head. `known`: the report's read of the request (`Prefetched.executed_of`),
     used when it names this attempt."""
     attempt = cast(UUID, state.attempt)
     if known is not None and known[0] == attempt:
-        row: Sequence[Any] | None = known[1:3]
+        row: Sequence[Any] | None = known[1:4]
     else:
         row = connection.execute(_EXECUTED, (link.wg_id, _key_of(attempt))).fetchone()
     if row is None or row[0] in ("queued", "running"):
@@ -1594,7 +1602,8 @@ def _executed(
     ended, reason = str(row[0]), row[1]
     if ended == MERGED:
         return Outcome(attempt, MERGED, None)
-    if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
+    of_no_head = reason in STOPPED_BY_HUB or (reason == merge_requests.SUPERSEDED and not row[2])
+    if of_no_head or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
         return Outcome(attempt, "outdated", None)
     if ended == "failed" and reason in merge_requests.PASSING_ENDS:
         # GitHub did not answer: the executor waited between its writes, and the next request does so again
@@ -1654,15 +1663,16 @@ _HELD = (
     "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
     " AND state IN ('queued', 'running')"
     " AND (repo, number) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[]))"
-    " UNION ALL SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
+    " UNION ALL SELECT m.repo, m.number, m.wg_id, m.idempotency_key FROM hub.merge_request m WHERE org_id = %(org)s"
     " AND origin = 'owner' AND (state IN ('merged', 'cancelled') OR reason = ANY(%(lasting)s::text[]))"
-    " AND (repo, number, head_sha) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
+    " AND NOT " + merge_requests.GAVE_WAY + " AND (repo, number, head_sha) IN"
+    " (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
 )
 """The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`), and the
 hub's request of an owner's pull request that no task linked (`agent_hub.automerge.unlinked`) of exactly the head the
 report has that merged, was cancelled or was refused for exactly the head (`HEAD_REFUSALS`, by
 `merge_request_owner_head`): then a link that appears later orders nothing for that head; a refusal that passes holds
-no link."""
+no link, and neither does one that gave way to the merge a person asked for (`merging.requests.GAVE_WAY`)."""
 
 
 def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, memo: Prefetched) -> bool:

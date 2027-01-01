@@ -10,6 +10,7 @@ Amended by the ADR-1882 second amendment of 2026-12-23: the same holds when a ta
 Amended on 2026-12-27 (section 8): who a pull request waits for stands only in the hub, never as a label or a text on GitHub, and no session records a wait.
 Amended on 2026-12-28 (section 9): a head with a refused row of the test runs is told at once, with the rows and their reasons.
 Amended on 2026-12-31 (section 10): a wake names the next step, none is given for a step only a person can take or after a person's stop, two wakes per state are the limit, which the task then shows, and a device that takes no notice is shown as unknown.
+Amended on 2026-12-31 (section 11): a pull request the hub takes the base into is left alone meanwhile.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -203,6 +204,14 @@ Nobody saw that these wakes changed nothing.
 - The decision needs neither the working mode `coordinator` nor the switch `pull_supervision`; rule 5 (section 5) holds unchanged.
 - No job is added: the pass of every minute stays, with one read by keys more per own pull request, a write of one row when its wait changed, one indexed read more for a task that may be woken and one more when a wake is due.
 - Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
+
+### 11. Amendment of 2026-12-31: a pull request the hub takes the base into
+
+- The hub takes the base into a finished pull request that is only behind ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in"); no session has anything to do for it.
+- So the guard orders nothing while the base merge holds its place, or while the pull request's merge request waits with `base_taking`, `base_place`, `base_session` or `base_unread` (`merging.basetake.leads`, rule 6 of `agent_hub.openpulls.store`).
+- It orders as before once the hub does nothing more by itself: with `base_unconfirmed`, after a request that ended for the base, and after the 30 minutes of the place.
+- A refused row of the test runs (section 9) is told all the same, since no base merge repairs it.
+- The rule holds for the pull requests of every author and is asked before section 10, after the rules of section 2, so it costs no statement for the pull requests those leave alone.
 
 ## Consequences
 

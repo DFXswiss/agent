@@ -33,7 +33,12 @@ Rules 1 to 4 hold for an open and a closed task alike.
    again unless the supervision woke or escalated that one too. The one exception is a refused row the session was not
    told of ("Refused rows"): with its first notice or start the head is the guard's, which leads it from then on
    ("Again"), since the supervision takes no case for a head the guard ordered for. With the switch off the rule reads
-   nothing, whatever rows exist.
+   nothing, whatever rows exist;
+6. the hub itself brings the pull request forward: it takes the base into the head and waits for the light checks of the
+   new one, or its merge request waits for its turn to (`agent_hub.merging.basetake.leads`, ADR-1660 section 4). So a
+   pull request that is only behind costs no turn of a session. The rule ends when the place of the base merge ends, a
+   check of the new head fails or the hub's reason says that it does nothing more. A head with a refused row is told as
+   before ("Refused rows"), since nothing merges it. It is read after rules 1 to 5, before "The next step".
 
 Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and session at most once per `REPEAT_AFTER`
 ("Again" below; `gave_up`, `waits` and `no_task` once per head, the unique index `core_pull_order_once`):
@@ -51,12 +56,12 @@ Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and ses
 **Again** (the owner's order of 2026-12-19: every open pull request has a session that really works on it). The guard
 does not stop after one try: a notice goes to the same session again once its newest notice or start of this head was
 handed and is at least `REPEAT_AFTER` old, and a task whose sessions keep ending gets a new start whenever the newest
-start of this head is at least `REPEAT_AFTER` old. Rules 1 to 5 still hold first, and "The next step" and "The limit".
+start of this head is at least `REPEAT_AFTER` old. Rules 1 to 6 still hold first, and "The next step" and "The limit".
 
 **Own pull requests** (ADR-1517 section 10; `Pull.own`). "Waiting", "Stopped", "The next step", "The limit" and "A
 silent device" hold only for a pull request the platform's App opened (`agent_hub.dfx_app.display.app`), or the
 confirmed own GitHub account of a merge owner of the organization: the audited setting `hub.org_merge_owner` an admin
-changes (`agent_hub.automerge.owners.AUTHOR`), never a list in the code. One of any other author keeps rules 1 to 5 and
+changes (`agent_hub.automerge.owners.AUTHOR`), never a list in the code. One of any other author keeps rules 1 to 6 and
 "Again" alone, and so does one of an account nobody confirmed.
 
 **Waiting** (section 10). The main session ended its turn and goes on by itself at a known time: it waits for model
@@ -179,6 +184,7 @@ from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app import display
+from agent_hub.merging import basetake
 from agent_hub.pulls import review_source, tasks
 from agent_hub.records import hub_records, kinds
 from agent_hub.scheduler import load
@@ -347,7 +353,7 @@ def _notice_record(
 
 @dataclass(frozen=True)
 class Step:
-    """What the rule decided for one pull request: `kind` one of `left` (rules 1 to 4, or nothing to decide),
+    """What the rule decided for one pull request: `kind` one of `left` (rules 1 to 6, or nothing to decide),
     `busy` (another writer holds the task), `told` (ordered before), `notice`, `start`, `gave_up`, `limit` or `unheard`;
     `device` the device to tell of a notice (the hint `notice_now`), `why` the rule that left it alone."""
 
@@ -971,7 +977,15 @@ def step(
     # the supervision's wake of the head named no refused row ("Refused rows")
     if guarded is not None and not _owes_row(connection, pull, task, newest):
         return guarded
-    return _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+    # rule 6: the hub takes the base in, or waits for its turn to
+    based = not pull.refused and basetake.leads(
+        connection, org=pull.org_id, repo=pull.repo, number=pull.number, pull=pull.pull_id, now=now
+    )
+    return (
+        Step("left", why="base")
+        if based
+        else _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+    )
 
 
 def _ordered_step(
