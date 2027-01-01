@@ -5,12 +5,13 @@ names the time (`session_wait`, `session.retry_wait_until`). A session it does n
 overload up after three tries, a runner lost its note of the turn, a login the provider refused - stood still until a
 person wrote. The hub continues such a session itself, by the same schedule.
 
-- **Which** (`_STOPS`): an open task that is `idle` for a reason of `REASONS`, whose newest main session rests and ended
-  its last turn that way, `GRACE` after the hub received the stop and after the runner's named time passed: until then
-  the continuation is the runner's. Never one that waits for an access or is held by the urgency rule (each continues by
-  itself), nor one a person stopped or interrupted (`failover.held`). A refused login goes on only once an access of the
-  session may work again (`agent_hub.models.refused_login.renewed`). A stop for want of credit waits for a person. A
-  task in the working mode `coordinator` is left to its mode.
+- **Which** (`_STOPS`): an open task that is `idle` for a reason of `REASONS` or waits for nothing but a continuation
+  (`derive.stands_still`), whose newest main session rests and ended its last turn that way, `GRACE` after the hub
+  received the stop and after the runner's named time passed: until then the continuation is the runner's. Never one
+  that waits for an access or is held by the urgency rule (each continues by itself), nor one a person stopped or
+  interrupted (`failover.held`). A refused login goes on only once an access of the session may work again
+  (`agent_hub.models.refused_login.renewed`). A stop for want of credit waits for a person. A task in the working mode
+  `coordinator` is left to its mode.
 - **When** (`plan`): the refusals since the last answered or person's turn are one chain (`chain`); its length is the
   attempt whose wait `refusals.wait` names, with the session's own part of the spread. The first continuation of the hub
   waits as the third of the runner, which had its tries before; a login that was renewed is tried at once, but
@@ -58,7 +59,15 @@ from agent_hub.models import limits, refusals, refused_login
 from agent_hub.notifications import signals as worker
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.sessions import failover, prompts
-from agent_hub.sessions.derive import MODEL_STOP_REASONS, MODEL_STOPS, RETRY_STARTS_S
+from agent_hub.sessions.derive import (
+    ACTIVE_TASK_SQL,
+    CONTINUED_TASK_SQL,
+    MODEL_STOP_REASONS,
+    MODEL_STOPS,
+    RETRY_STARTS_S,
+    RETRYING_TASK_SQL,
+    stands_still,
+)
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task, refresh_task
 
@@ -70,7 +79,7 @@ NOTICE_HINT = "notice_now"
 """The content-free hint to the device that is to hand a notice now (`agent_hub.notices.routes.NOTICE_HINT`)."""
 LOGIN = refused_login.REASON
 REASONS = tuple(sorted(MODEL_STOP_REASONS - {MODEL_STOPS["billing_error"]}))
-"""The reasons of an idle task the hub continues; every one but the want of credit."""
+"""The classes of a stop the hub continues after; every one but the want of credit."""
 TIMED = tuple(reason for reason in REASONS if reason != LOGIN)
 """The reasons time alone ends, which `run` decides; a refused login ends with an event (`on_access`, `logins`)."""
 BOUNDS = {MODEL_STOPS[error]: bound for error, bound in refusals.BOUNDS.items()}
@@ -101,13 +110,16 @@ nothing holds it any more (`_holding`)."""
 PAGE_LIMIT = 100
 HISTORY_LIMIT = 2000
 """The newest transitions of a session a chain is read from: more than the longest chain of `refusals.BOUNDS` makes."""
-_REASON_LIST = ", ".join(f"'{reason}'" for reason in REASONS)
 _STOP_LIST = ", ".join(f"'{reason}'" for reason in sorted(MODEL_STOP_REASONS))
 STOPPED_SQL = (
-    f"SELECT t.id, t.state_reason FROM hub.task t WHERE t.state = 'idle' AND t.state_reason IN ({_REASON_LIST})"
-    " AND t.state_reason = ANY(%s) AND t.id > %s ORDER BY t.id LIMIT %s"
+    f"SELECT x.id FROM ((SELECT id FROM hub.task WHERE {CONTINUED_TASK_SQL} AND state_reason = ANY(%(reasons)s)"
+    " AND id > %(after)s ORDER BY id LIMIT %(page)s)"
+    f" UNION ALL (SELECT id FROM hub.task WHERE state IN {ACTIVE_TASK_SQL} AND {RETRYING_TASK_SQL}"
+    " AND id > %(after)s ORDER BY id LIMIT %(page)s)) x ORDER BY x.id LIMIT %(page)s"
 )
-"""One page of the tasks that stand still, from the partial index `task_model_stopped`, whose predicate it names."""
+"""One page of the tasks that stand still: those that rest with the reason of their stop, from the partial index
+`task_model_stopped`, and those that wait for nothing but a continuation, from `task_active`; each arm names the
+predicate of its index. A task of the second arm does not name the class of its stop, `_STOPS` reads it."""
 _STOPS = (
     "SELECT m.task_id, m.id, x.seq, x.reason, x.received_at FROM unnest(%(tasks)s::uuid[]) k(id)"
     " CROSS JOIN LATERAL (SELECT s.* FROM hub.session s WHERE s.task_id = k.id AND s.depth = 0"
@@ -348,7 +360,8 @@ def plan(connection: Connection, task_id: UUID, now: datetime, effects: Effects)
     """Decide the stop of one task in the caller's transaction, read again under the task's lock; the step written, None
     when the hub has nothing to continue."""
     task = lock_task(connection, task_id)
-    found = [] if task is None or task.state != "idle" else stops(connection, [task_id], REASONS, now)
+    standing = task is not None and stands_still(task.state, task.state_reason)
+    found = [] if not standing else stops(connection, [task_id], REASONS, now)
     if task is None or not found or not ready(connection, found[0], now):
         return None
     stop = found[0]
@@ -442,8 +455,9 @@ def _page(
 ) -> tuple[UUID, list[UUID], dict[UUID, Stop]]:
     """One page of the tasks that stand still for one of `reasons` after the task `after`: the last task read (`_FIRST`
     after the last page), the tasks and, by task, their stops of the reasons `decided`. It only reads."""
+    values = {"reasons": list(reasons), "after": after, "page": PAGE_LIMIT}
     with transaction(context.pool) as connection:
-        tasks = connection.execute(STOPPED_SQL, (list(reasons), after, PAGE_LIMIT)).fetchall()
+        tasks = connection.execute(STOPPED_SQL, values).fetchall()
         found = stops(connection, [row[0] for row in tasks], decided, now) if tasks else []
     last = tasks[-1][0] if len(tasks) == PAGE_LIMIT else _FIRST
     return last, [row[0] for row in tasks], {stop.task: stop for stop in found}

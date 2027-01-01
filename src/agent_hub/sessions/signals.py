@@ -7,9 +7,9 @@
   (`agent_hub.sessions.taskstate.settle_all`), with their `task` frames and attention records, and no reader waits for
   an interval. The same holds for a task whose session on the device is being woken for the end of a step (ADR-4685):
   its record says whether that device can be asked at all (`blocked/wake_pending` or `blocked/wake_unknown`).
-- `run.placement` (`task_id`; `agent_hub.runplace.routes`, `agent_hub.capacity.starts`): an attempt of a test of
-  the task was placed, began the test or ended. The writers of an attempt never take the audit lock a task state
-  needs, so the state follows here.
+- `run.placement` (`task_id`; `agent_hub.runplace.routes`, `agent_hub.runplace.jobs`, `agent_hub.capacity.starts`): an
+  attempt of a test of the task was placed, began the test or ended. The writers of an attempt never take the audit
+  lock a task state needs, so the state follows here.
 
 The work runs on the notification worker with the hub context it is bound to (`agent_hub.notifications.signals`), so a
 failure is logged and never reaches the emitter. One statement reads the tasks of a device by partial indexes; they are

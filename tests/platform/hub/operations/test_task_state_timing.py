@@ -14,7 +14,8 @@ sequential scan.
 The rows of the response times alone judge the figures (ADR-3753). The volume: `RUNNING` tasks with a running operation
 of a resting session on one device, `LAGGING` of them stored `idle` against the derivation; `RESTING` further resting
 tasks without one, the sessions of `WOKEN` of them on the device and being woken for the end of a step; `HISTORY` ended
-sessions that were once placed on the same device; `ROWS` ended operations; `PINGS` pings that are over.
+sessions that were once placed on the same device; `ROWS` ended operations; `PINGS` pings that are over; `OPEN`
+open waits of one of the lagging tasks.
 
 The statements read the running operations by the partial index `operation_task_running`, the read of a device
 also the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub,
@@ -62,6 +63,9 @@ HISTORY = 50_000
 """Ended sessions once placed on the measured device, which the read of the device must never walk."""
 ROWS = 200_000
 """Ended operations of the task of that history."""
+OPEN = 1_000
+"""Waits for a mail of one of the lagging tasks, all requested after the operation by which it works: its state is decided
+from every open operation, so the derivation reads them all."""
 WOKEN = 200
 """Further resting tasks whose session on the measured device is being woken for the end of a step (ADR-4685)."""
 PINGS = 200_000
@@ -115,6 +119,12 @@ _RUNNING = (
     " %(owner)s, 'github.comment', 'executing',"
     " %(now)s - make_interval(secs => n), %(now)s - make_interval(secs => n) FROM generate_series(1, %(running)s) AS n"
 )
+_OPEN = (
+    "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
+    " decided_at)"
+    " SELECT md5('open-' || n)::uuid, md5('task-1')::uuid, md5('main-1')::uuid, %(org)s, %(wg)s, %(device)s,"
+    " %(owner)s, 'mail.find', 'executing', %(now)s, %(now)s FROM generate_series(1, %(open)s) AS n"
+)
 _HISTORY = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
     " created_at, active_at, agent_path)"
@@ -161,6 +171,7 @@ def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
         admin.execute(_WAKES, {**values, **counts})
         admin.execute(_PINGS, {**values, "history": HISTORY, "pings": PINGS})
         admin.execute(_RUNNING, {**values, **counts})
+        admin.execute(_OPEN, {**values, "open": OPEN})
         # the last task holds the history: its main session, the ended sessions of the device and the ended operations
         past = admin.execute("SELECT md5('task-' || %s)::uuid", (RUNNING + RESTING + 1,)).fetchone()
         assert past is not None
@@ -256,6 +267,8 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
             assert "operation_task_running" in plan, plan  # it starts from the running operations
             # and the read of a device from the open wakes, never from the pings of the hub's history
             assert name == "ACTIVE_SQL" or "session_ping_due" in plan, plan
+            # the waits and the skipped meanings of resting tasks by their own index, never from every live session
+            assert name != "ACTIVE_SQL" or "session_unsettled" in plan, plan
             # never from the sessions the device ever had; a device without a session has none to walk, and there the
             # planner may read the empty range of `session_device` first
             assert name.endswith("(no session)") or "session_device " not in plan, plan
@@ -269,6 +282,8 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
         assert _device_tasks(connection, other) == []
         lagging["a page"] = _slowest(partial(_page, connection))
         lagging["the derivation of a page"] = _slowest(partial(_outdated, connection, page))
+        busiest = [row[0] for row in connection.execute("SELECT md5('task-1')::uuid").fetchall()]
+        lagging["the derivation of a task with 1,000 open waits"] = _slowest(partial(_outdated, connection, busiest))
         of_device["the device"] = _slowest(partial(_device_tasks, connection, device))
         of_device["a device without a session"] = _slowest(partial(_device_tasks, connection, other))
         connection.execute("SET plan_cache_mode = force_generic_plan")
