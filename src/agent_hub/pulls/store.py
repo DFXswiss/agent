@@ -248,13 +248,14 @@ def write_repo(
     the reader read the guard file this time, its `one_review_authors` (an empty list for a missing file or key).
     Without `default_read` (GitHub failed on the default branch, `graphql.Page.default_read` false) a `default_branch`
     of None keeps the branch the row has under its lock, never one the caller read before: a reader that stored another
-    branch meanwhile keeps it (Review 1 of #4589, follow-up). Whether an answered value changed, and the default branch
-    the row has now, which the caller counts with (`derive.counting_base`). `now` is when the read began; the caller
-    asks `superseded` first."""
-    before = connection.execute(
-        "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors FROM hub.core_repo"
+    branch meanwhile keeps it (Review 1 of #4589, follow-up). Whether an answered value changed or the row had a failed
+    read, which a successful read clears unless it failed after this one began and which makes kept facts decide again,
+    and the default branch the row has now, which the caller counts with (`derive.counting_base`). `now` is when the
+    read began; the caller asks `superseded` first."""
+    *before, failed = connection.execute(
+        "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors, read_failure"
         # the mode of the update below: a foreign key to the repository passes, so no writer of a row of it waits here
-        " WHERE id = %s FOR NO KEY UPDATE",
+        " FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE",
         (repo.id,),
     ).fetchone()
     if not default_read and default_branch is None:
@@ -275,7 +276,8 @@ def write_repo(
             "repo": repo.id,
         },
     )
-    return tuple(before) != (github_id, private, default_branch, open_issues, None, authors), default_branch
+    answered = (github_id, private, default_branch, open_issues, None, authors)
+    return failed is not None or tuple(before) != answered, default_branch
 
 
 def _write_checks(

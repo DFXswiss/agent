@@ -4374,6 +4374,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
   What stands below loads meanwhile and is shown once these cards have their first answers, after 2 seconds at the latest (`MergeSections`).
   A card without its first answer by then keeps a fixed height from that moment on and scrolls inside, so what stands below never jumps.
+- The card reads its answers again at once on each live frame `pulls` of the organization, after a reconnect and when the page becomes visible again (KONZEPT E-105); its read every 30 s is only the net for a lost frame.
 - The card reads the newest merge of the pull request alone (`GET /v1/workgroups/{wg}/merge-requests?repo=&number=&limit=1`) and its newest ten transitions (`GET /v1/orgs/{org}/audit?limit=10`), newest first.
   While the hub has more, one link with their number leads to their list page `/github/:owner/:repo/pull/:number/merge-history/:org/:wg` (list `merge.history`).
   The hub counts them up to 1,000 (`total` of the audit); above that the link says "Show all, more than 1,000", and it names no number where the hub names none.
