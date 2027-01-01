@@ -4,7 +4,8 @@ may do, the agent the person connected and the person's hosted orchestrator may 
 All checks send real requests to fresh hubs that differ in nothing but the caller (`route_parity_stage.py`):
 
 - the generic comparison sends the same request to every route of `route_parity_table.py` as the person and as each
-  agent - the IDs of the scene in the path, a valid body of the route's contract - and requires the same answer;
+  agent - the IDs of the scene in the path, a valid body of the route's contract - and requires the same answer, and
+  after the routes of each method the same rows in every table of the hub;
 - the parity cases (`route_parity_cases.py`, `route_parity_kept.py`) play what depends on who signed or wrote something
   and compare every answer and every row the hub keeps afterwards;
 - the other side: a revoked agent of the person, another user's agent and the agent of an ordinary session send the same
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from typing import Any
@@ -47,6 +48,13 @@ UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PARAM = re.compile(r"\{([^}:]+)[^}]*\}")
 LAST = ("DELETE /v1/me/agents", "DELETE /v1/me/registration", "POST /v1/session/end")
 """The routes that can end the caller's own access: compared after every other one, the one that always does at last."""
+ANSWER_ONLY: Mapping[str, str] = {
+    "POST /v1/me/orchestration/claim": "the claim belongs to one of the person's orchestrators and a browser holds none:"
+    " the scene refuses it to every side, each with its own reason, which its row of the audit repeats",
+    "POST /v1/session/renew": "it moves the end of a browser session; the key of an agent has no end to move",
+}
+"""The routes of which the generic comparison compares the answers alone, and why: what they keep is about the caller's
+own key or name. They come after the last look at the rows (`_steps`), so they hide nothing of another route."""
 GATED = frozenset(f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS))
 """The routes at whose gate the agent of an ordinary session is refused before anything else is looked at."""
 FIXED = {
@@ -64,6 +72,9 @@ FIXED = {
     "vm": "vm-00000001",
 }
 """Path parameters that are no ID."""
+COMMUNITY_KEYS = cases.COMMUNITY_OWN - {"audit"}
+"""The tables in which an agent with a key of its own stands beside its person in the community (ADR-082): its ID is
+read as the person's there."""
 
 Json = dict[str, Any]
 Answers = dict[str, tuple[int, Any]]
@@ -118,19 +129,30 @@ def _placed(body: Any, known: Json) -> Any:
 
 def _order(route: str) -> tuple[bool, int, int, str]:
     """What creates comes before what changes and what removes, so the later requests find something. A route with a
-    kept step comes after all others: only the person changes something there."""
+    kept step comes after all others, since only the person changes something there, and so does one of `ANSWER_ONLY`."""
     method, path = route.split(" ", 1)
-    kept = any(route in row.routes and row.whole for row in table.KEPT)
-    return kept, ("PUT", "POST", "PATCH", "DELETE").index(method), path.count("{"), path
+    late = route in ANSWER_ONLY or any(route in row.routes and row.whole for row in table.KEPT)
+    return late, ("PUT", "POST", "PATCH", "DELETE").index(method), path.count("{"), path
 
 
 def _routes() -> list[str]:
     return [*sorted(table.ENTRIES - set(LAST), key=_order), *LAST]
 
 
-def _sent(stage: Stage, client: SignedClient, known: Json) -> Answers:
-    """`{route: (status, plain answer)}` of one request per route by `client`. The clock moves on between two requests,
-    so the limit of requests per minute is met by no side."""
+def _steps() -> dict[str, str]:
+    """`{route: method}` of the last compared route of each method: where the generic comparison looks at what the hub
+    keeps. Before the removals, so what a later one takes away was compared. The routes that come after all others
+    have no such look: a kept step differs by what it is, and its case compares the rows; `ANSWER_ONLY` says why for
+    its routes; `LAST` ends the caller's own sign-in."""
+    compared = [route for route in _routes() if route not in LAST and not _order(route)[0]]
+    return {route: method for method, route in {route.split(" ", 1)[0]: route for route in compared}.items()}
+
+
+def _sent(
+    stage: Stage, client: SignedClient, known: Json, after: Callable[[str], None] = lambda _route: None
+) -> Answers:
+    """`{route: (status, plain answer)}` of one request per route by `client`; `after(route)` follows each. The clock
+    moves on between two requests, so the limit of requests per minute is met by no side."""
     requests = _requests()
     made: dict[str, str] = {}
     answers = {}
@@ -153,13 +175,34 @@ def _sent(stage: Stage, client: SignedClient, known: Json) -> Answers:
         body = response.json() if response.content else None
         answers[route] = (response.status_code, plain(body, {**stage.names, **{i: f"<{n}>" for n, i in made.items()}}))
         stage.hub.clock.advance(1)
+        after(route)
     return answers
 
 
+@dataclass(frozen=True)
+class Generic:
+    """What one side got from every route, and what the hub kept after the routes of each method (`_steps`)."""
+
+    answers: Answers
+    states: Mapping[str, Mapping[str, list[str]]]
+
+
 @cache
-def _generic(by: Role, side: Side) -> Answers:
+def _played_all(by: Role, side: Side) -> Generic:
+    states: dict[str, Mapping[str, list[str]]] = {}
+    steps = _steps()
     with staged(by, side) as stage:
-        return _sent(stage, stage.actor.browser, _known(stage))
+
+        def look(route: str) -> None:
+            if route in steps:
+                states[steps[route]] = stage.state(COMMUNITY_KEYS)
+
+        answers = _sent(stage, stage.actor.browser, _known(stage), look)
+    return Generic(answers, states)
+
+
+def _generic(by: Role, side: Side) -> Answers:
+    return _played_all(by, side).answers
 
 
 def _code(answer: tuple[int, Any]) -> tuple[int, Any]:
@@ -185,6 +228,28 @@ def test_the_agent_gets_the_answer_of_its_person_on_every_writing_route(by: Role
     )
     opened = sorted(kept - set(different))
     assert opened == [], f"{opened}: the agent gets the person's answer now, so take the step out of `KEPT`"
+
+
+@pytest.mark.parametrize("agent", table.AGENTS)
+@pytest.mark.parametrize("by", table.ROLES)
+def test_the_hub_keeps_after_the_agent_what_it_keeps_after_its_person(by: Role, agent: Agent) -> None:
+    """Every row of every table after the same requests, apart from who is named as the author: what follows from a
+    write is the person's, also where the answer says nothing of it. There is no expected failure here: a difference is
+    a defect of the route that left it."""
+    person, own = _played_all(by, "person").states, _played_all(by, agent).states
+    assert list(person) == list(own) == [method for method in ("PUT", "POST", "PATCH", "DELETE") if method in person]
+    assert len(person) >= 3
+    different = [f"after {method}: {line}" for method in person for line in compare_state(person[method], own[method])]
+    assert different == [], "the hub keeps something else after the agent:\n" + "\n".join(different)
+
+
+def test_the_hub_keeps_nothing_uncompared_but_the_kept_steps() -> None:
+    """Every route without a look at the rows (`_steps`) has a case that compares them, ends the caller's own sign-in
+    and nothing else, or stands in `ANSWER_ONLY` with its reason."""
+    last = list(_steps())[-1]
+    later = _routes()[_routes().index(last) + 1 :]
+    own = ["DELETE /v1/me/registration", "POST /v1/session/end"]
+    assert sorted(set(later) - table.DEEP) == sorted([*own, *ANSWER_ONLY])
 
 
 def test_the_generic_comparison_reaches_the_handlers() -> None:

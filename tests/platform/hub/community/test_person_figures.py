@@ -302,7 +302,8 @@ def test_the_readers_of_before_get_their_figures_with_the_migration(hub_db: HubD
         owner.execute(
             "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, own_identity, gen, cert, label_ct,"
             " claim_hash, created_at, expires_at, confirmed_at, claimed_at, revoked_at)"
-            " VALUES (%s, %s, %s, %s, 'revoked', true, 1, %s, %s, %s, now(), now(), now(), now(), now())",
+            " VALUES (%s, %s, %s, %s, 'revoked', true, 1, %s, %s, %s, now(), now() + interval '1 hour', now(),"
+            " now(), now())",
             (agent, reader, bytes(32), bytes(32), bytes(64), bytes(80), bytes(32)),
         )
         for member, position in ((reader, 1), (agent, 2)):
