@@ -216,8 +216,10 @@ Until the pull request that opens it lands, the code still behaves as described 
   `ended` is a handshake that was still open when the device's stream ended, the device did not join or the connection to the hub failed.
   When no connection was joined in time, `local` is `handshake_failed`, and the result carries the same under `handshake`; `not_opened` means that nothing connected.
   When the tunnel ended first, `local` says so beside `handshake`: `unpaired` when the device did not join within 120 s or the connection closed before it did, `refused` when the device's stream ended or the connection closed after that.
+  The button waits 15 s for the device and starts its viewer only afterwards, so its `unpaired` never has a `handshake`.
   When the connection to the hub cannot be opened or the network fails later, the command ends with that error, and the handshake stands on stderr only.
-  A stderr that can no longer be written loses that line and changes nothing else: the command keeps its result or its error and ends the listening.
+  That holds for a connection the system gives up as timed out too: only the tool's own limits count as time that ran out.
+  A stderr that is gone or closed loses the tool's lines about the screen; the command keeps its result or its error, writes none of them to stdout and ends the listening.
   For the button a password the device refuses stays `password`.
 - After a viewer the tool started itself was refused, the tool waits 15 s more for another connection instead of the rest of its 120 s.
   A viewer that closed its connection itself shortens nothing, nor does one that said no version, and neither does a refusal where the person starts the viewer.

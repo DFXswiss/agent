@@ -938,6 +938,7 @@ class Unwritable:
         raise self.error
 
 
+@pytest.mark.parametrize("error", [OSError, TimeoutError])  # a connection the system gives up is a TimeoutError
 @pytest.mark.parametrize("gone", [None, BrokenPipeError("its reader is gone"), ValueError("it is closed")], ids=repr)
 @pytest.mark.parametrize(
     ("button", "messages"),
@@ -948,6 +949,7 @@ def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(
     button: bool,
     messages: int,
     gone: Exception | None,
+    error: type[OSError],
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -957,7 +959,7 @@ def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(
 
     async def fails() -> None:
         await at_the_password.wait()
-        raise OSError("the network is down")
+        raise error("the network is down")
 
     @contextlib.asynccontextmanager
     async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
@@ -991,10 +993,77 @@ def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(
         VIEWS.append(asyncio.ensure_future(view()))
         return "viewer-double"
 
-    with pytest.raises(OSError, match="the network is down"):
+    with pytest.raises(error, match="the network is down"):
         _both_ends(connect, opener, button, accept_seconds=60)
     named = capsys.readouterr().err.count("its handshake failed (step password, ended)\n")
     assert named == (1 if gone is None else 0)
+
+
+@pytest.mark.parametrize(
+    ("button", "messages"),
+    [(False, 0), (True, 0), (True, 2)],
+    ids=["bridge", "hand_over-before-the-viewer", "hand_over-with-the-answer"],
+)
+def test_a_connection_given_up_while_the_tool_talks_to_the_device_is_that_error(button: bool, messages: int) -> None:
+    """The system ends the connection to the hub as timed out when the tool sends after its first `messages`: no limit
+    of the tool ran out, and the device refused nothing."""
+
+    @contextlib.asynccontextmanager
+    async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
+        async with Device().connect(url, headers) as inner:
+
+            class Socket:
+                sent = 0
+                recv = inner.recv
+
+                async def send(self, record: bytes) -> None:
+                    self.sent += 1
+                    if self.sent > messages:
+                        raise TimeoutError("the connection timed out")
+                    await inner.send(record)
+
+            yield Socket()
+
+    def opener(port: int) -> str:
+        async def view() -> None:
+            reader, writer = await asyncio.open_connection(vnc.HOST, port)
+            writer.write(b"RFB 003.889\n\x02")
+            await reader.readexactly(12 + 2)
+            writer.write(vnc_response(PASSWORD, await reader.readexactly(vnc.CHALLENGE_BYTES)))
+            await _until_closed(reader)
+            writer.close()
+
+        VIEWS.append(asyncio.ensure_future(view()))
+        return "viewer-double"
+
+    with pytest.raises(TimeoutError, match="the connection timed out"):
+        _both_ends(connect, opener, button, accept_seconds=60)
+
+
+@pytest.mark.parametrize("closed", ["pipe", "start"])
+def test_a_lost_stderr_changes_neither_the_exit_code_nor_stdout(closed: str) -> None:
+    """In a process of its own: its reader went away, or it was closed from the start."""
+    code = "import sys; from agent_platform import vnc; sys.stdin.read(); vnc._say('a'); vnc._say('b'); print('result')"
+    argv = [sys.executable, "-c", code]
+    if closed == "start":
+        argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&-', *argv]
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        assert process.stdin is not None
+        assert process.stdout is not None
+        assert process.stderr is not None
+        process.stderr.close()
+        process.stdin.close()
+        assert process.stdout.read() == b"result\n"
+        assert process.wait(60) == 0
+
+
+def test_without_a_stderr_nothing_goes_to_stdout(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with monkeypatch.context() as patched:
+        patched.setattr(sys, "stderr", None)
+        vnc._tell(5901, PASSWORD, None)
+    assert capsys.readouterr().out == ""
 
 
 def test_the_listening_ends_even_when_an_open_handshake_cannot_be_named(monkeypatch: pytest.MonkeyPatch) -> None:
