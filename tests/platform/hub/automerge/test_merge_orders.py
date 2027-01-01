@@ -355,6 +355,7 @@ def test_an_order_lifts_only_the_author_and_the_class() -> None:
         changes_requested=False,
         criteria=True,
         protected=False,
+        rules_files="none",
         approvals=0,
         named_checks="none",
         head_at=now,

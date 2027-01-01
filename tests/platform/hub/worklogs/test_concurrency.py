@@ -220,7 +220,7 @@ DEADLOCK_TIMEOUT = "50ms"
 
 def _detect_soon(board: Board, migrated_db: Any) -> None:
     """The deadlock the case builds on purpose is detected after `DEADLOCK_TIMEOUT` instead of the server's default of
-    1 s, which the route's waiting statement would otherwise wait out, over the statement budget of 100 ms
+    1 s, which the route's waiting statement would otherwise wait out, over the statement budget
     (`tests/platform/hub/statement_budget.py`), as `backup/test_split.py` does since #2052: a setting of the test's
     throwaway database, which only a superuser may set and a session takes when it starts, so the hub's pool gives up
     its open connections (`drain`) and the route's request gets a new one. Production's setting, the guard, the route's

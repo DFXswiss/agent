@@ -2,7 +2,7 @@
 statement. The guard (`tests/platform/hub/statement_budget.py`) counts each `COMMIT` on the hub's pool as the hub's, so
 one that waited turned the run red whenever the disk of the test machine stalled.
 
-The test marked `timing` measures it with a commit that takes over 100 ms. The test of every run (ADR-3753) runs the
+The test marked `timing` measures it with a commit that waits `FLUSH_SECONDS`. The test of every run (ADR-3753) runs the
 same helpers and asks the server before each `COMMIT` whether that commit waits for the disk; it judges no time."""
 
 from __future__ import annotations
@@ -26,7 +26,12 @@ from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import World
-from tests.platform.hub.orgs.test_member_spans import no_statement_over_the_budget, slow_flush, waiting_commit
+from tests.platform.hub.orgs.test_member_spans import (
+    FLUSH_SECONDS,
+    no_statement_waited_for_the_flush,
+    slow_flush,
+    waiting_commit,
+)
 from tests.platform.hub.subscriptions.test_access_occasion import _mark
 from tests.platform.hub.subscriptions.test_org_owned import _first_key
 from tests.platform.hub.subscriptions.test_org_owned_timing import _mirrors
@@ -118,6 +123,6 @@ def test_no_commit_of_the_preparation_of_the_subscription_tests_waits_for_the_di
 def test_the_preparation_of_the_subscription_tests_waits_for_the_disk_in_no_statement(
     desk: Any, migrated_db: HubDatabase
 ) -> None:
-    """The same while a commit that waits for the disk takes over 100 ms."""
-    assert waiting_commit(migrated_db) > timing.BUDGET_SECONDS
-    no_statement_over_the_budget(_prepared(desk, slow_flush(migrated_db)))
+    """The same while a commit that waits for the disk takes over `FLUSH_SECONDS`."""
+    assert waiting_commit(migrated_db) > FLUSH_SECONDS
+    no_statement_waited_for_the_flush(_prepared(desk, slow_flush(migrated_db)))

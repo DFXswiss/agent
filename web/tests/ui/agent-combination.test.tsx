@@ -26,7 +26,7 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { AgentDefaultSection } from '../../src/ui/screens/wg-settings/AgentDefaultSection';
 import { TaskModel } from '../../src/ui/task-tabs/details/TaskModel';
 import older from '../../../contracts/fixtures/api/config.response/valid/basic.json';
-import { MODELS } from '../core/tasks/models-fixtures';
+import { access, model as modelRow, MODELS } from '../core/tasks/models-fixtures';
 import { sessionRow, taskRow, taskWorld, type TaskWorld, type WorldOptions } from '../core/tasks/world';
 import { WEB_DIR } from '../helpers';
 import { MAIN, mount, TASK } from './chat-world';
@@ -103,6 +103,30 @@ const FAMILY_MODELS = {
     relayed('google', 'gemini-4-neon-medium', 524288),
   ],
 };
+/** The further model of DFX access the catalog gained on 2026-12-31. */
+const FLASH_1214 = 'deepseek/deepseek-v4.1-flash-1214';
+/** A model of DFX access only as the hub lists it while `multi_agent` is on: the family `openrouter`, no Claude access
+ *  offers it, and DFX access does - judged by DFX access alone, whatever the caller's own accesses and settings. */
+const deepseek = (id: string, label: string) => ({
+  ...modelRow(id, label, [
+    access('subscription', 'not_offered'),
+    access('operator', 'not_offered'),
+    access('api_key', 'not_offered'),
+    access('platform', null),
+  ]),
+  provider_family: 'openrouter',
+});
+/** The hub's list with the DeepSeek models of DFX access between the Claude models and the relayed families'. */
+const WITH_DEEPSEEK = {
+  ...FAMILY_MODELS,
+  models: [
+    ...MODELS.models.map((item) => ({ ...item, provider_family: 'claude' })),
+    deepseek('deepseek/deepseek-v4.1-flash-1017', 'DeepSeek V4.1 Flash'),
+    deepseek(FLASH_1214, 'DeepSeek V4.1 Flash 1214'),
+    relayed('openai', 'gpt-5.2-codex', 400000),
+    relayed('google', 'gemini-4-neon-medium', 524288),
+  ],
+};
 const contract = (path: string): object =>
   JSON.parse(readFileSync(join(WEB_DIR, '..', 'contracts', path), 'utf8')) as object;
 const ajv = new Ajv2020({ strict: false });
@@ -117,6 +141,7 @@ const validModels = ajv.compile(contract('api/org-models.response.json'));
 describe('the doubles of the hub', () => {
   it('are a model list the contract allows', () => {
     expect(validModels(FAMILY_MODELS), JSON.stringify(validModels.errors)).toBe(true);
+    expect(validModels(WITH_DEEPSEEK), JSON.stringify(validModels.errors)).toBe(true);
   });
 
   it('are rows and defaults the contract allows', () => {
@@ -146,12 +171,13 @@ describe('the field "Agent" of a new task', () => {
       workgroup?: () => unknown;
       locale?: 'en' | 'de';
       answer?: (t: TaskWorld, body: unknown) => unknown;
+      models?: unknown;
     } = {},
   ) {
     const t = await taskWorld();
     multiAgent(t, options.on ?? true);
     t.client.on('GET /v1/modes', () => ({ modes: [] }));
-    t.client.on(`GET /v1/orgs/${t.org}/models`, () => FAMILY_MODELS);
+    t.client.on(`GET /v1/orgs/${t.org}/models`, () => options.models ?? FAMILY_MODELS);
     t.client.on(
       `GET /v1/workgroups/${t.wg}`,
       options.workgroup ??
@@ -198,7 +224,7 @@ describe('the field "Agent" of a new task', () => {
     expect(screen.getByLabelText('Agent')).toBe(select);
     expect(texts(select)).toEqual([
       'Claude Code – Claude, Subscription (workgroup default)',
-      'Claude Code – DFX (OpenRouter), DFX access',
+      'Claude Code – DeepSeek (OpenRouter), DFX access',
       'Codex – OpenAI, API key',
       'Antigravity CLI (Gemini 4 Neon) – Google, API key',
     ]);
@@ -494,12 +520,146 @@ describe('the field "Agent" of a new task', () => {
     expect(sameAgent(prepared(CODEX), AGY)).toBe(false);
   });
 
+  it('offers the DeepSeek models by name for the agent of DFX access, and sends the chosen one with it', async () => {
+    const { t } = await composer({ models: WITH_DEEPSEEK });
+    const select = await screen.findByTestId('composer.agent');
+    // the agent of a Claude access offers no model of DFX access: the hub would refuse it
+    await waitFor(() => expect(screen.getByTestId('composer.model')).toHaveValue('claude-fable-5-2'));
+    expect(texts(screen.getByTestId('composer.model')).join('|')).not.toContain('DeepSeek');
+    fireEvent.change(select, { target: { value: 'claude-code/openrouter/platform' } });
+    const model = screen.getByTestId('composer.model');
+    expect(model).toHaveValue('');
+    const offered = texts(model).join('|');
+    expect(offered).toContain('DeepSeek V4.1 Flash 1214');
+    expect(offered).toContain('DeepSeek V4.1 Flash');
+    // no Claude model and no withheld one of the Claude provider under DFX access
+    expect(offered).not.toContain('Opus 5.5');
+    expect(offered).not.toContain('Mythos 1');
+    fireEvent.change(model, { target: { value: FLASH_1214 } });
+    expect(await send(t)).toMatchObject({ ...DFX, model_id: FLASH_1214 });
+  });
+
+  it('sends a DeepSeek model without a combination on "your current access": the hub pins the task to DFX access', async () => {
+    // a list short enough for the plain select: a longer one is searched (`PickerSelect`)
+    const { t } = await composer({
+      models: { ...WITH_DEEPSEEK, models: WITH_DEEPSEEK.models.slice(3), withheld: [] },
+      workgroup: () => ({ ...CHOOSES, devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
+      answer: (world, body) => created(world, body, { ...DFX, model_id: FLASH_1214 }),
+    });
+    expect(await screen.findByTestId('composer.agent')).toHaveValue('');
+    const model = screen.getByTestId('composer.model');
+    expect(texts(model).join('|')).toContain('DeepSeek V4.1 Flash 1214');
+    fireEvent.change(model, { target: { value: FLASH_1214 } });
+    const body = await send(t);
+    expect(body.model_id).toBe(FLASH_1214);
+    for (const field of ['agent_program', 'provider_family', 'access_kind']) expect(body).not.toHaveProperty(field);
+  });
+
+  describe('a model chosen while the other answer of the hub is still on its way', () => {
+    // a list short enough for the plain select (a longer one is searched, `PickerSelect`): the model of the
+    // workgroup's default and the two models of DFX access
+    const SHORT = {
+      ...WITH_DEEPSEEK,
+      models: WITH_DEEPSEEK.models.filter(
+        (item) => item.model_id === 'claude-fable-5-2' || item.provider_family === 'openrouter',
+      ),
+      withheld: [],
+    };
+    const WORKGROUP = { devices: [{}], agent_default: stored(CLAUDE, 'claude-fable-5-2'), agent_combinations: ROWS };
+    /** An answer the test gives when it chooses to. */
+    function later<T>(value: T): { readonly answer: Promise<T>; readonly arrive: () => Promise<void> } {
+      let release: (found: T) => void = () => undefined;
+      const answer = new Promise<T>((resolve) => {
+        release = resolve;
+      });
+      return {
+        answer,
+        arrive: async () => {
+          await act(async () => {
+            release(value);
+            await answer;
+          });
+        },
+      };
+    }
+
+    it('says so and holds the start when the agent setup arrives after the choice and its agent does not run the model', async () => {
+      const setup = later(WORKGROUP);
+      const { t } = await composer({ models: SHORT, workgroup: () => setup.answer });
+      // the model list is there, the agent setup is not: the first program's models are offered
+      const model = await screen.findByTestId('composer.model');
+      expect(screen.getByTestId('composer.agent.loading')).toBeInTheDocument();
+      fireEvent.change(model, { target: { value: FLASH_1214 } });
+      expect(model).toHaveValue(FLASH_1214);
+      fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Build the feature' } });
+      expect(screen.getByTestId('composer.send')).toBeEnabled();
+      // the workgroup's default is an agent of a subscription, which does not run the chosen model
+      await setup.arrive();
+      expect(await screen.findByTestId('composer.agent')).toHaveValue('claude-code/claude/subscription');
+      expect(screen.getByTestId('composer.model.lost')).toHaveTextContent(
+        'The model “DeepSeek V4.1 Flash 1214” you chose cannot be used here',
+      );
+      expect(screen.getByTestId('composer.model.lost')).toHaveAttribute('role', 'alert');
+      // nothing starts on another model than the chosen one
+      expect(screen.getByTestId('composer.send')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('composer.send'));
+      fireEvent.submit(screen.getByTestId('composer'));
+      expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
+      // the person chooses again: the agent that runs the model, and the model
+      fireEvent.change(screen.getByTestId('composer.agent'), { target: { value: 'claude-code/openrouter/platform' } });
+      expect(screen.queryByTestId('composer.model.lost')).toBeNull();
+      fireEvent.change(screen.getByTestId('composer.model'), { target: { value: FLASH_1214 } });
+      expect(await send(t)).toMatchObject({ ...DFX, model_id: FLASH_1214 });
+    });
+
+    it('starts on the default only after the person said so', async () => {
+      const setup = later(WORKGROUP);
+      const { t } = await composer({ models: SHORT, workgroup: () => setup.answer });
+      fireEvent.change(await screen.findByTestId('composer.model'), { target: { value: FLASH_1214 } });
+      await setup.arrive();
+      await screen.findByTestId('composer.model.lost');
+      fireEvent.click(screen.getByTestId('composer.model.lost.default'));
+      expect(screen.queryByTestId('composer.model.lost')).toBeNull();
+      // the default of the workgroup's agent, as for an untouched field
+      expect(screen.getByTestId('composer.model')).toHaveValue('claude-fable-5-2');
+      expect(await send(t)).toMatchObject({ ...CLAUDE, model_id: 'claude-fable-5-2' });
+    });
+
+    it('keeps and sends the chosen model when the agent that arrives runs it', async () => {
+      const setup = later({ ...WORKGROUP, agent_default: stored(DFX) });
+      const { t } = await composer({ models: SHORT, workgroup: () => setup.answer });
+      fireEvent.change(await screen.findByTestId('composer.model'), { target: { value: FLASH_1214 } });
+      await setup.arrive();
+      expect(await screen.findByTestId('composer.agent')).toHaveValue('claude-code/openrouter/platform');
+      expect(screen.queryByTestId('composer.model.lost')).toBeNull();
+      expect(screen.getByTestId('composer.model')).toHaveValue(FLASH_1214);
+      expect(await send(t)).toMatchObject({ ...DFX, model_id: FLASH_1214 });
+    });
+
+    it('offers only what the agent runs when the agent setup arrives first, and sends the chosen model', async () => {
+      const list = later(SHORT);
+      const { t } = await composer({
+        models: list.answer,
+        workgroup: () => ({ ...WORKGROUP, agent_default: stored(DFX) }),
+      });
+      // the agent is there, the model list is not: no model can be chosen yet
+      expect(await screen.findByTestId('composer.agent')).toHaveValue('claude-code/openrouter/platform');
+      expect(screen.queryByTestId('composer.model')).toBeNull();
+      await list.arrive();
+      const model = await screen.findByTestId('composer.model');
+      expect(texts(model)).toEqual(['Default (settings)', 'DeepSeek V4.1 Flash', 'DeepSeek V4.1 Flash 1214']);
+      fireEvent.change(model, { target: { value: FLASH_1214 } });
+      expect(screen.queryByTestId('composer.model.lost')).toBeNull();
+      expect(await send(t)).toMatchObject({ ...DFX, model_id: FLASH_1214 });
+    });
+  });
+
   it('speaks German', async () => {
     await composer({ locale: 'de' });
     const select = await screen.findByTestId('composer.agent');
     expect(texts(select)).toEqual([
       'Claude Code – Claude, Abo (Standard der Arbeitsgruppe)',
-      'Claude Code – DFX (OpenRouter), DFX-Zugang',
+      'Claude Code – DeepSeek (OpenRouter), DFX-Zugang',
       'Codex – OpenAI, API-Key',
       'Antigravity CLI (Gemini 4 Neon) – Google, API-Key',
     ]);

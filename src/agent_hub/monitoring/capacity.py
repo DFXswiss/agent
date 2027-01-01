@@ -705,7 +705,7 @@ it only in the raw part."""
 
 def _no_jit(connection: Connection) -> None:
     """No JIT compilation for the reads of this transaction: compiling costs more than these short queries take, and
-    it would break the bound of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms")."""
+    it would break the maximum every single request keeps (ADR-1191)."""
     connection.execute("SET LOCAL jit = off")
 
 

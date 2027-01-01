@@ -452,6 +452,27 @@
           ],
           "additionalProperties": false
         },
+        "git_mirror": {
+          "type": "object",
+          "description": "github.checkout, github.bundle and github.merge_base (ADR-4717), only to a registration of a platform device that named git_mirror, while the hub's settings name a Git mirror and cover the repository: the origin of the mirror and a ticket that lets this device read this repository there for 300 s, signed anew on a repetition (the bearer of POST <url>/<owner>/<name>.git/git-upload-pack: a compact JSON payload and the hub's Ed25519 signature over the label agent-git-mirror-ticket-v1, a zero byte and the bytes of that JSON, both base64url). The device reads the commits there first and from GitHub when that fails; absent: from GitHub",
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^https?://[a-z0-9.-]{1,253}(:[0-9]{1,5})?$",
+              "maxLength": 267
+            },
+            "ticket": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$",
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "url",
+            "ticket"
+          ],
+          "additionalProperties": false
+        },
         "todo": {
           "description": "task.todo_list, task.todo_add and task.todo_done (pull-request-records.md, switch task_todos): the hub's answer, computed when it accepted the registration; the executor returns it as the result, the list's to-dos with the texts it opened, or fails with its error. task.complete with task_todo: the refusal while the task has open to-dos (params_invalid, reason open_todos, with their count), absent otherwise",
           "anyOf": [
@@ -604,6 +625,46 @@
               },
               "required": [
                 "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "rules_release": {
+          "description": "github.release_rules (ADR-4767): the stored release, or the error it was refused with; a repetition answers the kept release and writes nothing; the executor returns it as the result, or fails with its error",
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/result_github_release_rules"
+            },
+            {
+              "type": "object",
+              "description": "why no release was stored: the pull request, its head, the person's GitHub account or their right in the repository; first_refused when a repeated registration finds none",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "const": "params_invalid"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "pull_unknown",
+                    "several_orgs",
+                    "not_open",
+                    "stale_head",
+                    "account_unknown",
+                    "account_unconfirmed",
+                    "right_unread",
+                    "right_missing",
+                    "facts_missing",
+                    "rules_mixed",
+                    "rules_unchanged",
+                    "first_refused"
+                  ]
+                }
+              },
+              "required": [
+                "error",
+                "reason"
               ],
               "additionalProperties": false
             }

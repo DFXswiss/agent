@@ -33,7 +33,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit import readwait
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -41,8 +41,9 @@ from tests.platform.hub.pulls.routes import test_pull_overview_lock_timing as lo
 from tests.platform.hub.pulls.routes import test_pull_overview_timing as volume
 from tests.platform.hub.pulls.timing_links import job_summary
 
-BOUND_MS = 100.0
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND_MS = maximum.DEFAULT_MS
+"""ADR-4525: every request and every statement within the default maximum, each single one; no route measured here has
+a higher one."""
 FIRSTS = 20
 """First saves of the organization, each after its setting and its counted row were removed."""
 CHANGES = 50
@@ -66,15 +67,26 @@ class Figures:
     over: int = 0
     slowest: float = 0.0
 
-    def add(self, found: timing.Timings, title: str, routes: tuple[tuple[str, str], ...]) -> None:
-        """Every request of `routes` (method and route) in `found` and every statement whose owner is one of them."""
+    def add(self, found: timing.Timings, title: str, routes: dict[tuple[str, str], int]) -> None:
+        """Every request of `routes` (method and route, each with the number of requests the case sent) in `found` and
+        every statement whose owner is one of them. Each route must have exactly its requests measured and at least one
+        statement, so a case whose requests went unmeasured fails here instead of counting as 0 ms."""
         snapshot = found.snapshot()
         owners = {f"{method} {route}" for method, route in routes}
+        measured = {
+            (item.method, item.route): item.count for item in snapshot.routes if (item.method, item.route) in routes
+        }
+        assert measured == routes, (title, measured, routes)
+        sampled = dict.fromkeys(owners, 0)
+        for statement in snapshot.statements:
+            if statement.owner in owners:
+                sampled[statement.owner] += statement.count
+        assert all(sampled.values()), (title, sampled)
         for item in snapshot.routes:
             if (item.method, item.route) in routes:
                 self._line(
                     f"{title}: {item.method} {item.route} {item.count} requests, slowest {item.largest * 1000:.1f} ms,"
-                    f" {item.over} over 100 ms",
+                    f" {item.over} over the maximum",
                     item.largest,
                     item.over,
                 )
@@ -136,20 +148,21 @@ def test_ordinary_first_and_changed_saves_at_volume(
     """`FIRSTS` first saves of the organization's 50 entries, no pass beside them: each inserts the setting
     (`overview._FIRST`, the trigger `core_pull_overview_size` sets its size) and the organization's row of
     `hub.core_pull_counted` (`shown.FIRST`); then `CHANGES` saves that change the order, each an update of the row with
-    the trigger and the audit row. Every request and every statement of the route within 100 ms at the hub."""
+    the trigger and the audit row. Every request and every statement of the route within `BOUND_MS` at the hub."""
     org = _volume(desk, owner, migrated_db, monkeypatch)
-    route = (("PUT", SETTING_ROUTE),)
     figures = Figures()
     found = locks._measured(monkeypatch)
     for step in range(FIRSTS):
         _forget(owner, org)
         _save(desk, _rotated(step))
         assert locks._counted(desk, org) == _rotated(step)  # the first save stored the row itself
-    figures.add(found, "first save", route)
+    figures.add(found, "first save", {("PUT", SETTING_ROUTE): FIRSTS})
+    assert locks._slowest(found, "INSERT INTO hub.core_pull_overview")[0] == FIRSTS  # each one `_FIRST`
     found = locks._measured(monkeypatch)
     for step in range(CHANGES):
         _save(desk, _rotated(step + 1))
-    figures.add(found, "changed save", route)
+    figures.add(found, "changed save", {("PUT", SETTING_ROUTE): CHANGES})
+    assert locks._slowest(found, "UPDATE hub.core_pull_overview")[0] == CHANGES  # each one an update of the row
     with desk.hub.pool.connection() as connection:
         size = connection.execute("SELECT size FROM hub.core_pull_overview WHERE org_id = %s", (org,)).fetchone()
     assert size == (volume.REPOS,)  # the trigger stored the size with the names
@@ -174,7 +187,7 @@ def test_concurrent_saves_of_one_organization_at_volume(
         writers.run()
     finally:
         hold.close()
-    figures.add(found, f"{locks.WRITERS} concurrent saves", (("PUT", SETTING_ROUTE),))
+    figures.add(found, f"{locks.WRITERS} concurrent saves", {("PUT", SETTING_ROUTE): locks.WRITERS * locks.CALLS})
     locked = locks._slowest(found, "FROM hub.core_pull_overview WHERE org_id = %s FOR UPDATE")
     first = locks._slowest(found, "INSERT INTO hub.core_pull_overview")
     figures.lines.append(
@@ -183,6 +196,7 @@ def test_concurrent_saves_of_one_organization_at_volume(
         f" ({'seen' if hold.seen else 'not seen'}); row waits seen in {writers.waits} of {writers.samples} samples"
     )
     print(figures.lines[-1])
+    assert locked[0] > 0, figures.lines  # `_LOCKED` was measured
     assert hold.seen, figures.lines  # a save waited for another
     figures.judged("concurrent saves")
 
@@ -194,8 +208,9 @@ def test_the_first_save_beside_a_held_pass_at_volume(
 ) -> None:
     """`HELD` first saves of the organization's 50 entries, each while a pass of `coordinator.next_steps` that inserted
     (`insert`) or updated (`update`, a pass stored the row before any setting) the organization's row of
-    `hub.core_pull_counted` holds it `locks.HOLD_SECONDS`, five times the bound: the save is answered while the pass
-    holds the row, and every request and statement of the route stays within 100 ms, `shown.FIRST` with its figure."""
+    `hub.core_pull_counted` holds it `locks.HOLD_SECONDS`, twice the default maximum: the save is answered while the
+    pass holds the row, and every request and statement of the route stays within `BOUND_MS`, `shown.FIRST` with its
+    figure."""
     org = _volume(desk, owner, migrated_db, monkeypatch)
     figures = Figures()
     found = locks._measured(monkeypatch)
@@ -208,10 +223,11 @@ def test_the_first_save_beside_a_held_pass_at_volume(
             _save(desk, _rotated(step))
             assert held.thread.is_alive()  # answered while the pass held the row
             assert not held.release.is_set()
-    figures.add(found, f"first save beside a held pass ({kind})", (("PUT", SETTING_ROUTE),))
+    figures.add(found, f"first save beside a held pass ({kind})", {("PUT", SETTING_ROUTE): HELD})
     counted = locks._slowest(found, "INSERT INTO hub.core_pull_counted")
     figures.lines.append(f"`shown.FIRST` ({kind}) slowest {counted[1]:.1f} ms of {counted[0]}")
     print(figures.lines[-1])
+    assert counted[0] == HELD, figures.lines  # every save tried `shown.FIRST` beside the held pass
     figures.judged(f"first save beside a held pass, {kind}")
 
 
@@ -236,7 +252,10 @@ def test_the_reads_of_the_page_at_volume(
         "open-all": lambda: reader.get(f"{base}/open-all", params={"form": every.FORM}),
         "open-all of 10": lambda: reader.get(f"{base}/open-all", params={"form": every.FORM, "limit": "10"}),
     }
-    routes = tuple(("GET", route) for route in READ_ROUTES)
+    open_counts, open_list, open_all = READ_ROUTES
+    # per state: two calls of `open-counts` and of `open-all` and one of `open-list`, `READS` times each, and the one
+    # `open-counts` below that checks the answer
+    routes = {("GET", open_counts): 2 * READS + 1, ("GET", open_list): READS, ("GET", open_all): 2 * READS}
     figures = Figures()
     for state in ("with the counted row", "without the counted row"):
         if state == "without the counted row":
@@ -254,6 +273,8 @@ def test_the_reads_of_the_page_at_volume(
             assert counts["total"] == volume.REPOS * (volume.PULLS - volume.PULLS // 10)
         figures.add(found, state, routes)
         state_reads = [item for item in found.snapshot().statements if COUNTED_OR_SET in item.shape.text]
+        read_by = {item.owner for item in state_reads}
+        assert {f"GET {route}" for route in READ_ROUTES} <= read_by, (state, read_by)  # each read ran it
         figures.lines.append(
             f"{state}: `shown.COUNTED_OR_SET` x{sum(item.count for item in state_reads)}, slowest"
             f" {max((item.largest for item in state_reads), default=0.0) * 1000:.1f} ms"

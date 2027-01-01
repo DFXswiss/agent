@@ -74,7 +74,13 @@
     ["retry_of", "uuid"],
     ["active_at", "timestamp with time zone"],
     ["parent_device_id", "uuid"],
-    ["join_vm_id", "text"]
+    ["join_vm_id", "text"],
+    ["checked_turn_seq", "integer"],
+    ["rest_seq", "integer"],
+    ["rest_workspace", "text"],
+    ["rest_terminal", "boolean"],
+    ["rest_at", "timestamp with time zone"],
+    ["worked_turn_seq", "integer"]
   ],
   "unique": [
     "task_id, agent_path",
@@ -153,7 +159,9 @@
       "with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session",
       "V57, migration 20261222182519_session_active_order: the newest transition's received_at, else created_at",
       "ADR-1191, #2046, migration 20261224093003_session_parent_device: the device of a child's parent at its request;",
-      "kept by the triggers of 20261224133000_session_parent_device_kept (ADR-1191, #1894) on every child"
+      "kept by the triggers of 20261224133000_session_parent_device_kept (ADR-1191, #1894) on every child",
+      "ADR-4681, migration 20261231220800_session_turn_checked: the newest turn end the guest checked",
+      "ADR-4681, migration 20261231235000_session_turn_worked: the newest of them after an instruction that asked for work"
     ],
     "plaintext_allowed": [
       "ordinals joined by dots, a subagent's place below its main agent (ADR-095)"

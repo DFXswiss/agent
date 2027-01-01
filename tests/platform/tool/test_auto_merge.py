@@ -185,11 +185,21 @@ def test_auto_merge_line_names_what_comes_next_and_who_does_it() -> None:
         "Auto-merge: waiting - heavy_rows (next: the task enters the results of the heavy test runs)"
     )
     assert pulls.auto_merge_line({**MERGE, "reason": "refused", "refusals": 1}) == (
-        "Auto-merge: waiting - refused (refusals: 1) (next: the hub tries again when the pull request changes)"
+        "Auto-merge: waiting - refused (refusals: 1) (next: the hub tries again when the pull request changes, since"
+        " GitHub or a check of the hub refused the merge)"
+    )
+    assert pulls.auto_merge_line({**MERGE, "reason": "outdated"}) == (
+        "Auto-merge: waiting - outdated (next: the hub checks again by itself: the last attempt ended without a"
+        " decision on this head, or another merge request or a merge freeze comes first)"
     )
     assert pulls.auto_merge_line({**MERGE, "reason": "ready_writer_unavailable"}) == (
         "Auto-merge: waiting - ready_writer_unavailable (next: a person marks it ready, or the hub once it can write"
         " again)"
+    )
+    # red before: the line of a draft held by the merge method alone named neither a step nor a person
+    assert pulls.auto_merge_line({**MERGE, "reason": "merge_method"}) == (
+        "Auto-merge: waiting - merge_method (next: a person allows a merge commit or a squash on the base in GitHub's"
+        " settings, or the hub reads them again)"
     )
     # `draft` also shows while the hub has no facts of a new head: the step promises no Ready at once
     assert pulls.auto_merge_line({**MERGE, "reason": "draft"}) == (
@@ -197,8 +207,8 @@ def test_auto_merge_line_names_what_comes_next_and_who_does_it() -> None:
     )
     # the hub refuses its Ready until it has read them, so the step does not promise it
     assert pulls.auto_merge_line({**MERGE, "reason": "ready_unread"}) == (
-        "Auto-merge: waiting - ready_unread (next: the hub reads the draft hold and the approval rules again, or a"
-        " person marks it ready)"
+        "Auto-merge: waiting - ready_unread (next: the hub reads the draft hold, the approval rules and the"
+        " heavy test runs again, or a person marks it ready)"
     )
     # one reason for a review that is missing and one that found defects: the step is true of both
     for reason in ("review1", "review2"):

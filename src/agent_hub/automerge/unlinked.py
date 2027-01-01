@@ -34,13 +34,22 @@ account, or whose task ended, has no link auto-merge would still take and so was
   policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again,
   with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops. A
   request GitHub gave no answer (`PASSING`) says nothing about the head and is none of them: the next one follows at
-  the pace of the executor's growing waits (`merging.executor`).
-- **Left alone** (`LEFT`, `LEFT_OUT`): a pull request decided without an order is left out of the selections of
-  `hubdecide` on the same build of its facts for `LEFT_SECONDS`, before their limit, so pull requests that wait take no
-  place of a finished older one and are not decided again under the audit lock with every pass (as `hubdecide.WAITING`
-  does for the link path, kept apart from it).
+  the pace of the executor's growing waits (`merging.executor`). A request of the hub that gave way to the merge a
+  person asked for (`merging.requests.GAVE_WAY`) says nothing about the head either and is none of them: once the
+  person's request ended without the merge for a reason that says nothing about the head (the grant ended), the next
+  pass asks again; after the person's cancel of it, or a refusal of exactly the head, it asks nothing more, as before.
+- **Left alone** (`LEFT`, `LEFT_OUT`): a pull request decided without an order is answered as none of this path's by
+  the selections of `hubdecide` on the same build of its facts for `LEFT_SECONDS`, so pull requests that wait take no
+  place of the `PER_PASS` decisions of a finished older one and are not decided again under the audit lock with every
+  pass (as `hubdecide.WAITING` does for the link path, kept apart from it). A write that may let one pass frees them
+  (`forget`), and a decision whose read came before such a write leaves nothing alone (`_LEFT_GENERATION`, as
+  `hubdecide._GENERATION` fences `hubdecide.WAITING`).
 - **Why it waits**: audited `pr.merge_held` on the pull request (`target_kind` `pull`) with the reason and who can merge
-  it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more).
+  it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more),
+  remembered only once the transaction of the audit row committed (`decide`), so a rolled back one is audited again. A
+  draft waits for the hub (`draft`) only while a further Ready may follow: a person's hold (`draft_hold`), used up
+  attempts (`attempts_exhausted`) and a written Ready the reader saw no way back from (`ready_final`) wait for a
+  person (`readying.PERSON_GOES_ON`).
 - **Bounds**: each hubdecide statement reads and asks whose of a window of at most `hubdecide.UNLINKED_ASKED_LIMIT`
   pull requests after its cursor, in the order of their keys, and the cursor never passes one of this path the pass did
   not go through (`hubdecide._UNLINKED_AFTER`), so none is hidden behind the others; at most `PER_PASS` are
@@ -65,6 +74,7 @@ from agent_hub.automerge import holds, hubfacts, owners, review_columns, selfmer
 from agent_hub.automerge.conditions import Conditions, first_missing, ready_wanted
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints as wg_constraints
+from agent_hub.mergepolicy import kept as wg_kept
 from agent_hub.merging import is_release
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
@@ -80,13 +90,18 @@ RELEASE = ("main", "master", "staging")
 """The bases this path never asks for, besides `merging.is_release` (as `agent_hub.records.outside_merge.released`)."""
 TOLD_MAX = 20_000
 """The memory bound of `TOLD`: at the bound it is emptied, which costs one audit row more."""
+Told = tuple[tuple[str, int, str], str]
+"""One audited reason of a decision: the pull request's repository, number and head, and the reason with its cause
+(`_told`)."""
 TOLD: dict[tuple[str, int, str], str] = {}
-"""The reason last audited per pull request and head of this process (`_told`)."""
+"""The reason, with its cause, last audited per pull request and head of this process (`_told`), entered only after the
+commit of the audit row (`_remember`)."""
 _TOLD_LOCK = threading.Lock()
 
 LASTING: LiteralString = (
     "('github_refused', 'workflows_permission_missing', 'stale_head', 'base_mismatch', 'not_open', 'branch_protected',"
-    " 'checks_not_green', 'approvals_missing')"
+    " 'checks_not_green', 'approvals_missing', 'base_rounds', 'base_unwritable', 'base_unverified', 'base_refused',"
+    " 'base_unknown', 'base_occupied', 'base_unsent', 'base_lost')"
 )
 """The ends of a request that refuse exactly the head (`store.HEAD_REFUSALS`, the same set as SQL): after one of them,
 or a person's cancel, this path asks nothing more for the head. Every other end passes (`policy_changed`,
@@ -100,27 +115,30 @@ PASSING: LiteralString = "('unclear', 'read_failed')"
 
 def head_asked(repo: LiteralString) -> LiteralString:
     """The head of the pull request `p` (with `org_id`, `number` and `head_sha`; `repo` its full name) needs no request
-    of this path (module docstring, "Once per head"): a request of another origin exists, or one of this path waits,
-    runs, merged, was cancelled or refused for a lasting reason (`LASTING`), or `store.MAX_REFUSALS` of this path
-    ended with an answer (not `PASSING`). One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from
-    turning the `EXISTS` into one hashed read of every merge request (it did so in the window of
+    of this path (module docstring, "Once per head"): a request of it waits, runs, merged, was cancelled or refused for
+    a lasting reason (`LASTING`), one of another origin exists, or `store.MAX_REFUSALS` of this path ended with an
+    answer (not `PASSING`). A request of the hub that gave way to the merge a person asked for
+    (`merging.requests.GAVE_WAY`) is none of these, and where the head had one, the request of another origin that took
+    its place needs no other than a live, merged, cancelled or lasting one either: a grant that ended (`grant_revoked`)
+    says nothing about the head. One range of `merge_request_newest`, read by one aggregate, which the planner never
+    turns into a hashed read of every merge request (it did so with an `EXISTS` in the window of
     `hubdecide._UNLINKED_PULLS`, 3,000 rows of the measuring run of #3829, growing with all requests)."""
-    of_head: LiteralString = (
-        "FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(" + repo + ") AND m.number = p.number"
-        " AND m.head_sha = p.head_sha"
-    )
     return (
-        "(EXISTS (SELECT 1 "
-        + of_head
-        + " AND (m.origin <> 'owner' OR m.state IN ('queued', 'running', 'merged', 'cancelled') OR m.reason IN "
+        "(SELECT count(*) FILTER (WHERE m.state IN ('queued', 'running', 'merged') OR (NOT "
+        + merge_requests.GAVE_WAY
+        + " AND (m.state = 'cancelled' OR m.reason IN "
         + LASTING
-        + ") OFFSET 0) OR (SELECT count(*) "
-        + of_head
-        + " AND m.origin = 'owner' AND (m.state = 'failed' AND m.reason IN "
+        + "))) > 0 OR (count(*) FILTER (WHERE m.origin <> 'owner') > 0 AND count(*) FILTER (WHERE "
+        + merge_requests.GAVE_WAY
+        + ") = 0) OR count(*) FILTER (WHERE m.origin = 'owner' AND NOT "
+        + merge_requests.GAVE_WAY
+        + " AND (m.state = 'failed' AND m.reason IN "
         + PASSING
         + ") IS NOT TRUE) >= "
         + _REFUSALS
-        + ")"
+        + " FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower("
+        + repo
+        + ") AND m.number = p.number AND m.head_sha = p.head_sha)"
     )
 
 
@@ -133,15 +151,20 @@ LEFT: dict[tuple[UUID, int], tuple[datetime, datetime]] = {}
 """The pull requests this path decided without an order, with the build they were decided on and until when they are
 left alone (`decide`, `left_alone`). Memory only, kept apart from `hubdecide.WAITING`; a miss costs one decision."""
 _LEFT_LOCK = threading.Lock()
+_LEFT_GENERATION = [0]
+"""Raised by every `forget` under `_LEFT_LOCK`: `decide` reads it before the read of each decision and `_leave` enters
+nothing when it changed meanwhile, so a decision made on the state before a write that may let the pull request pass
+never leaves it alone after that write (as `hubdecide._GENERATION` fences `hubdecide.WAITING`; Review 2 of #3829)."""
 LEFT_OUT: LiteralString = (
     "(p.repo_id, p.number, f.built_at) NOT IN (SELECT t.repo, t.number, t.built FROM unnest(%(left_repos)s::uuid[],"
     " %(left_numbers)s::int[], %(left_builts)s::timestamptz[]) t(repo, number, built))"
 )
 """The pull request `p` (with `repo_id` and `number`, its facts `f` with `built_at`) is not left alone on its build
-(`LEFT`): the selections of `hubdecide` leave it out before their bounds, so pull requests that wait take no place of a
-finished one. `NOT IN` over the list, none of whose values is ever null, is one hashed filter in the read of the
-window, before `WHOSE`: as `NOT EXISTS` after that read the planner put its anti join above `WHOSE`, which then
-read the cold rows of every pull request left alone, up to 153 ms in the measuring run of #3829."""
+(`LEFT`): the selections of `hubdecide` ask it of each key of their window alone, before `WHOSE`, and answer one left
+alone as none of this path's, so pull requests that wait take no place of the decisions of a finished one. `NOT IN`
+over the list, none of whose values is ever null, is one hashed filter: as `NOT EXISTS` the planner put its anti join
+above `WHOSE`, which then read the cold rows of every pull request left alone, up to 153 ms in the measuring run of
+#3829. As a condition before the window's bound it let a window walk every key left alone (Review 2 of #3829)."""
 WHOSE: LiteralString = (
     "(NOT EXISTS (SELECT 1 FROM "
     + merge_requests.OPEN_LINK.format(repo="p.repo_id", number="p.number")
@@ -157,7 +180,7 @@ its head needs a request (`head_asked`) and it is an owner's (`owners.CORE`). As
 keeps in one expression and ends at the first false: a finished pull request usually has an open link, so the link path
 decides it and neither the merge requests nor the tasks and memberships of `CORE` are read for it. The links are probed
 by the keys of the pull request (`core_pull_task_pull`); with `OFFSET 0` the planner read them from the open tasks
-instead, twice the blocks in the measuring run of #3829, so only `head_asked` carries it."""
+instead, twice the blocks in the measuring run of #3829, so they carry none."""
 
 ROW: LiteralString = (
     "SELECT p.org_id, o.default_wg, r.full_name, p.base, p.head_sha, p.id, f.head_sha, "
@@ -214,17 +237,42 @@ def key_of(repo: str, number: int, head_sha: str, attempt: int = 1) -> str:
     return f"owner-{digest}-{attempt}"
 
 
-def _told(connection: Connection, row: tuple[Any, ...], number: int, reason: str, now: datetime) -> None:
-    """Audit why the head of the pull request waits, once per head and reason (`TOLD`)."""
+Causes = dict[UUID, wg_constraints.Cause]
+"""What the hub keeps of the workgroups whose pull requests a pass found waiting for it (`_cause`)."""
+
+
+def _cause(connection: Connection, wg: UUID, causes: Causes) -> str | None:
+    """Why the hub keeps no current constraints of the workgroup it does not judge (`store._cause`), None when its
+    settings themselves leave the merge to a person; read once per workgroup and pass (`causes`)."""
+    if wg not in causes:
+        causes.update(wg_constraints.causes(connection, [wg]))
+    state = causes[wg].state
+    return None if state == wg_kept.CURRENT else state
+
+
+def _told(
+    connection: Connection,
+    row: tuple[Any, ...],
+    number: int,
+    reason: str,
+    now: datetime,
+    *,
+    causes: Causes,
+    audited: list[Told],
+) -> None:
+    """Audit why the head of the pull request waits, once per head, reason and cause (`TOLD`, `_cause`); `audited` gets
+    what was audited, which the caller remembers once the audit row committed (`_remember`)."""
     org, wg, repo, head, pull_id = row[0], row[1], str(row[2]), str(row[4]), row[5]
-    key = (repo.lower(), number, head)
+    cause = _cause(connection, cast(UUID, wg), causes) if reason == store.CONSTRAINTS_UNJUDGED else None
+    key, told = (repo.lower(), number, head), reason if cause is None else f"{reason}:{cause}"
     with _TOLD_LOCK:
-        if TOLD.get(key) == reason:
+        if TOLD.get(key) == told:
             return
-        if len(TOLD) >= TOLD_MAX:
-            TOLD.clear()
-        TOLD[key] = reason
+    audited.append((key, told))
     merged_by = "hub" if reason in WAITS_FOR_THE_HUB else "person"
+    detail: dict[str, Any] = {"number": number, "reason": reason, "merged_by": merged_by}
+    if cause is not None:
+        detail["cause"] = cause
     append_audit(
         connection,
         AuditRow(
@@ -236,9 +284,19 @@ def _told(connection: Connection, row: tuple[Any, ...], number: int, reason: str
             wg_id=cast(UUID, wg),
             target_kind="pull",
             target_id=str(pull_id),
-            detail={"number": number, "reason": reason, "merged_by": merged_by},
+            detail=detail,
         ),
     )
+
+
+def _remember(told: list[Told]) -> None:
+    """After the commit of the audit rows of `told` (`decide`): their reasons are audited (`TOLD`). A transaction that
+    was rolled back never gets here, so its reason is audited again by the next decision (Review 2 of #3829)."""
+    with _TOLD_LOCK:
+        for key, reason in told:
+            if len(TOLD) >= TOLD_MAX and key not in TOLD:
+                TOLD.clear()
+            TOLD[key] = reason
 
 
 WAITS_FOR_THE_HUB = frozenset(  # `link_conditions` waits for a person: the link's conditions or a new link
@@ -246,8 +304,8 @@ WAITS_FOR_THE_HUB = frozenset(  # `link_conditions` waits for a person: the link
 )
 """The reasons after which the hub goes on by itself once they pass (`merged_by` `hub`), `busy` among them (the
 executor's queue was locked when the pass asked, `_hand_over`: the next pass asks again); every other one waits for a
-person's step (an `off`, a draft hold, the switch, a missing merge account, a release base, a conflict, a review with a
-defect)."""
+person's step (an `off`, a draft the hub marks ready no more, `readying.PERSON_GOES_ON`, the switch, a missing merge
+account, a release base, a conflict, a review with a defect)."""
 
 
 def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: datetime, attempt: int) -> str | None:
@@ -282,9 +340,12 @@ def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: d
     return None
 
 
-def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetime) -> tuple[bool, datetime | None]:
+def _decide_one(
+    connection: Connection, repo_id: UUID, number: int, now: datetime, *, causes: Causes, audited: list[Told]
+) -> tuple[bool, datetime | None]:
     """Decide one pull request (module docstring), inside the caller's transaction: whether it was handed to the
-    merge executor, and the build of the facts it was decided on (None when nothing was decided)."""
+    merge executor, and the build of the facts it was decided on (None when nothing was decided). `causes`: what the
+    pass read of the workgroups so far (`_cause`); `audited` gets the reason it audited (`_told`)."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
     try_audit_lock(connection)
@@ -306,7 +367,7 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
     # final check does (`merging.requests.owner_hold`)
     held = "off" if off else "release_base" if released(str(base)) else "link_conditions" if conditioned else None
     if held is not None:
-        _told(connection, row, number, held, now)
+        _told(connection, row, number, held, now, causes=causes, audited=audited)
         return False, built
     kept = hubfacts.Kept(
         repo_id,
@@ -330,28 +391,40 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
             outcome = readying.ordered(
                 connection, repo_id, number, str(head), head_key=decided.head_key, now=now, paced=True
             )
-            if outcome == readying.HELD:
-                missing = "draft_hold"
-        _told(connection, row, number, missing, now)
+            # no further Ready of the head follows by itself: the audit names why, and that a person goes on
+            missing = readying.PERSON_GOES_ON.get(outcome, missing)
+        _told(connection, row, number, missing, now, causes=causes, audited=audited)
         return False, built
     reason = _hand_over(connection, row, number, now, int(attempts) + 1)
     if reason is not None:
-        _told(connection, row, number, reason, now)
+        _told(connection, row, number, reason, now, causes=causes, audited=audited)
         return False, built
     return True, built
 
 
-def _leave(pull: tuple[UUID, int], built: datetime, now: datetime) -> None:
+def _generation() -> int:
+    """The generation of `LEFT` now (`_LEFT_GENERATION`), read by `decide` before the read of a decision."""
     with _LEFT_LOCK:
+        return _LEFT_GENERATION[0]
+
+
+def _leave(pull: tuple[UUID, int], built: datetime, now: datetime, generation: int | None = None) -> None:
+    """Leave the pull request alone on the build `built` for `LEFT_SECONDS`, unless a write freed what is left alone
+    (`forget`) after the read of the decision, which read the generation `generation` (`_LEFT_GENERATION`)."""
+    with _LEFT_LOCK:
+        if generation is not None and generation != _LEFT_GENERATION[0]:
+            return  # decided on the state before the write: the next pass decides it again at once
         if len(LEFT) >= LEFT_MAX and pull not in LEFT:
             LEFT.clear()
         LEFT[pull] = (built, now + timedelta(seconds=LEFT_SECONDS))
 
 
 def forget(repo: UUID | None = None) -> None:
-    """No pull request of `repo` (every one without it) is left alone any longer (`LEFT`): called by
-    `hubdecide.again` after a write that may let one pass without a new build of its facts."""
+    """No pull request of `repo` (every one without it) is left alone any longer (`LEFT`), and no decision whose read
+    came before this call leaves one alone (`_LEFT_GENERATION`): called by `hubdecide.again` after a write that may let
+    one pass without a new build of its facts."""
     with _LEFT_LOCK:
+        _LEFT_GENERATION[0] += 1
         for pull in [pull for pull in LEFT if repo is None or pull[0] == repo]:
             del LEFT[pull]
 
@@ -376,16 +449,21 @@ def left_alone(now: datetime | None) -> dict[str, list[Any]]:
 def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]], seen: list[tuple[UUID, int]] | None = None) -> int:
     """Decide the pull requests `pulls` the statements of `hubdecide` with `WHOSE` named, at most `PER_PASS`, each in a
     transaction of its own; the number handed to the merge executor. A pull request decided without an order is left
-    alone on the same build for `LEFT_SECONDS` (`LEFT`). The pass ends while another transaction holds the audit lock
-    (`AuditHeld`). `seen` gets each pull request the pass went through, decided or not (`hubdecide._advance`)."""
+    alone on the same build for `LEFT_SECONDS` (`LEFT`), unless a write freed those left alone after the read of its
+    decision (`_LEFT_GENERATION`). A reason audited is remembered only after its commit (`_remember`). The pass ends
+    while another transaction holds the audit lock (`AuditHeld`). `seen` gets each pull request the pass went through,
+    decided or not (`hubdecide._advance`)."""
     from agent_hub.audit.chain import AuditHeld  # noqa: PLC0415 - kept beside its one use
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubdecide`
 
     handed = 0
+    causes: Causes = {}
     for repo_id, number in list(dict.fromkeys(pulls))[:PER_PASS]:
+        told: list[Told] = []
+        generation = _generation()  # before the read: a write after it is never lost (`_leave`)
         try:
             with transaction(pool) as connection:
-                ordered, built = _decide_one(connection, repo_id, number, now)
+                ordered, built = _decide_one(connection, repo_id, number, now, causes=causes, audited=told)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             break  # the next sweep decides it and the rest of this pass
         except Exception:  # one pull request never stops the pass
@@ -393,11 +471,12 @@ def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]], seen: list[t
             if seen is not None:
                 seen.append((repo_id, number))
             continue
+        _remember(told)  # committed: the audit rows of `told` are kept
         if seen is not None:
             seen.append((repo_id, number))
         handed += ordered
         if not ordered and built is not None:
-            _leave((repo_id, number), built, now)
+            _leave((repo_id, number), built, now, generation)
     if handed:
         LOG.info("automerge.unlinked handed=%d", handed)
     return handed

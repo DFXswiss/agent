@@ -56,6 +56,7 @@ describe('the summary', () => {
       reader: { state: 'ok', resetAt: null },
       blocked: true,
       branches: { develop: 'failure', staging: 'success', main: null },
+      lights: [],
       counts: COUNTS,
       ignored: 0,
     });
@@ -101,6 +102,8 @@ describe('the repositories a page asks for', () => {
     expect(summaryParams({}).toString()).toBe('');
     const view = { show: 'blocked', repo: 'a/b', sort: 'open_desc', limit: 10 } as const;
     expect(summaryParams(view).toString()).toBe('show=blocked&repo=a%2Fb&sort=open_desc&limit=10');
+    expect(summaryParams({ repo: 'a/b', evidence: true }).toString()).toBe('repo=a%2Fb&evidence=all');
+    expect(summaryParams({ evidence: false }).toString()).toBe('');
   });
 
   it('takes the number, the blocked names and the reader of all of them from the hub', async () => {
@@ -295,5 +298,13 @@ describe('the live counter', () => {
     frames.pulls(t.store, null);
     countChange(t.store, t.org);
     expect(t.store.getState().repos.changes).toEqual({ [t.org]: 2 });
+  });
+
+  it('counts a frame of a measuring run for the page of the runs alone', async () => {
+    const t = await taskWorld();
+    frames.pulls(t.store, { org_id: t.org, measuring: true });
+    expect(t.store.getState().repos).toEqual({ changes: {}, measuring: { [t.org]: 1 } });
+    frames.pulls(t.store, { org_id: t.org });
+    expect(t.store.getState().repos).toEqual({ changes: { [t.org]: 1 }, measuring: { [t.org]: 1 } });
   });
 });

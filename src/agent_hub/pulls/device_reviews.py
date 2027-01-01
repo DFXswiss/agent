@@ -24,7 +24,8 @@ instead of the comments. The hub decides; the device applies the answer (KONZEPT
   fell back, `store.counted_review`) and `clean` (it counts and has no merge blocker).
 
 With the query `follows=1` (a hub of `limits.api` 16 takes it) the answer with `records` true also holds
-`review2_follows`: whether Review 2 of exactly the named pull request follows the hub's merge, by the setting of its
+`review2_follows`: whether Review 2 of exactly the named pull request follows the hub's merge, by its own release, that
+of its task or the setting of its
 repository and base (`agent_hub.automerge.mergerules.FACT`, in the same statement) and while the switch
 `hub_self_merge` is on; false without a pull request, for another head than its current one and outside the core list.
 With `base=<base>` as well (`limits.api` 18) it is false, too, when the hub keeps the pull request with another base
@@ -110,7 +111,7 @@ repository of the organization by its name in lower case (`core_repo_listed_name
 words: at most two rows, by the unique indexes `pull_record_review` and `core_review_record`). One row with a null pull
 request when the hub keeps none, no row when the repository is no listed coordinated core repository."""
 BY_HEAD = _FACTS.format(
-    pull="LEFT JOIN LATERAL (SELECT q.org_id, q.repo_id, q.number, q.head_sha, q.base FROM hub.core_pull q"
+    pull="LEFT JOIN LATERAL (SELECT q.org_id, q.repo_id, q.number, q.head_sha, q.base, q.release FROM hub.core_pull q"
     " WHERE q.head_sha = %(head)s AND q.repo_id = r.id LIMIT %(same)s) p ON true"
 )
 """`BY_NUMBER` for the pull requests whose current head is the head (`core_pull_head_sha`), at most `SAME_HEAD`, each
@@ -249,8 +250,8 @@ def _reviews(
     *,
     switches: Any,
 ) -> dict[str, Any]:
-    """The answer, with the base the hub keeps as `review2_follows` where the setting says so for the current head,
-    whatever the switch."""
+    """The answer, with the base the hub keeps as `review2_follows` where a release or the setting says so for the
+    current head, whatever the switch."""
     full_name, head, number = asked
     if not switches.enabled(RECORDS_DECIDE):
         return {"records": False, "reason": "switch"}

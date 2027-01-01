@@ -3,7 +3,7 @@ reports and however many hits the monitor had before.
 
 In every test run: a report runs as many statements for `rules.MAX_HITS` hits as for one, and the read of the untold
 hits takes its index. In a measuring run of the response times (`timing`, ADR-3753): every report is answered within
-100 ms, also the largest one - `rules.MAX_HITS` new hits that replace as many open ones - for a monitor that had
+the maximum, also the largest one - `rules.MAX_HITS` new hits that replace as many open ones - for a monitor that had
 `HISTORY` hits before.
 
 Measured at the hub by its own line of each request (`agent_hub.http.timing`)."""
@@ -17,14 +17,14 @@ from uuid import uuid4
 
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.monitor import rules, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitor.test_monitor import _checked, _hit, _now, _on, _report, _run
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("PUT /v1/device/tasks/{task}/monitor/runs/{run}")
 HISTORY = 400_000
 """The hits of a check that runs every minute with 50 changing hits, after five and a half days."""
 CALLS = 20
@@ -81,7 +81,7 @@ def test_a_report_of_the_most_hits_runs_as_many_statements_as_one_of_a_single_hi
 
 
 @pytest.mark.timing
-def test_the_largest_report_stays_within_100_ms_whatever_the_history(
+def test_the_largest_report_stays_within_the_maximum_whatever_the_history(
     ops: Ops, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture
 ) -> None:
     task = _monitored(ops)

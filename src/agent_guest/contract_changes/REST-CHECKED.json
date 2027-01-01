@@ -1,0 +1,7 @@
+{
+  "summary": "The guest names in the session.state idle record of a main session the version of the hub's early-stop rule it applied to the end of that turn without a finding (early_stop_checked, pull request #4681), so the hub tells a turn that was checked from one nobody checked. A context export refused for its conversation names whether git holds the workspace (detail.cause workspace_clean or workspace_unsaved).",
+  "parts": [
+    "contracts/guest/error.response.json",
+    "contracts/guest/journal/record.json"
+  ]
+}

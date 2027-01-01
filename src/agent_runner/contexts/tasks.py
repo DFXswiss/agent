@@ -1,12 +1,14 @@
 """Daemon task `contexts` (ADR-072 sections 4 and 8; review KOR-33 no. 2): four loops side by side, so a long upload
 or a long back-fill never delays an export -
 
-- exports: due checkpoints (`checkpoint.Checkpointer.round`) and the pull-request registrations (`prlinks.round`),
-  every `POLL_S` or at once when a checkpoint became due (`ContextEnv.wake`);
+- exports: due checkpoints (`checkpoint.Checkpointer.round`), before and after them what the resting sessions prove
+  (`rest.round`, ADR-4681), and the pull-request registrations (`prlinks.round`), every `POLL_S` or at once when a
+  checkpoint became due or a terminal was attached or left (`ContextEnv.wake`);
 - uploads: sealed objects to the hub and the cache (`Checkpointer.upload_round`), every `POLL_S` or at once when an
   object was sealed (`ContextEnv.upload_wake`);
 - involvement: the operations that touched a pull request (`involvement.round`, ADR-650; after the update also the
-  older ones of the store), every `POLL_S`;
+  older ones of the store), every `POLL_S` or at once when an operation that opens or finds a pull request ended
+  (`ContextEnv.involved`);
 - outcomes: what became of the pull requests of this device's tasks (`outcomes.round`, HOT-53), every
   `outcomes.ROUND_S`, the first after the conflict watch's first assignment since the start, at most one
   `outcomes.ROUND_S` later (`outcomes.after_first_assignment`).
@@ -20,7 +22,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from agent_runner.contexts import involvement, outcomes, prlinks
+from agent_runner.contexts import involvement, outcomes, prlinks, rest
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.contexts.env import ContextEnv, contexts_for
 from agent_runner.identity import ensure_private_dir
@@ -57,7 +59,9 @@ async def loop(
     worker = Checkpointer(env)
 
     async def exports() -> None:
+        await rest.round(env)  # an attached terminal is reported before the exports, which may take long
         await worker.round()
+        await rest.round(env)
         await prlinks.round(env)
 
     async def involved() -> None:
@@ -74,7 +78,7 @@ async def loop(
     await asyncio.gather(
         _repeat(env, stopping, env.wake, "round", exports, poll=poll),
         _repeat(env, stopping, env.upload_wake, "upload_round", worker.upload_round, poll=poll),
-        _repeat(env, stopping, asyncio.Event(), "involvement_round", involved, poll=poll),
+        _repeat(env, stopping, env.involved, "involvement_round", involved, poll=poll),
         outcome_rounds(),
     )
 

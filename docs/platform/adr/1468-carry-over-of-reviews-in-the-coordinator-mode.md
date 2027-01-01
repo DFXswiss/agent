@@ -149,6 +149,17 @@ A Review 2 it carried counted for the coordinator and was missing for auto-merge
   Ready, auto-merge and the merge read it from the review columns, and the coordinator reads the same rule (`agent_hub.automerge.review_columns.CARRIED_REVIEWS`, `store.review_rows`).
   The CI controller does not: it starts the light checks only on a review record of exactly the head.
   So the coordinator counts such a Review 1 only once the light checks of the head have a run, and orders a Review 1 of the head before.
+- A build of the facts that could not read the workflow runs keeps `light_missing` false as well (`hubfacts.LIGHT_UNREAD`), and the carried Review 1 counts until the next build.
+  That time is harmless: such a build names the checks `failure` and never `success`, so the head only waits in the step `checks`: no job `closing` and no Review 2 comes from it, and Ready, auto-merge and the merge hold.
+  This also holds where only Review 1 is carried and the rows of the heavy runs are green (`machine.Facts.light_unread`): Review 2 waits until a build read the light checks.
+  Such checks do not count as held, so the question after 15 minutes of held checks does not come; the limit of the step `checks` stays.
+  Only a check that is red gives its job then, as at every head.
+  The next build is due after 5 minutes (`hubfacts.REBUILD_S`); once it reads that no light check ran, the coordinator orders the Review 1 of the head.
+  Not counting it would order a full Review 1 for every failed read of GitHub.
+- A later build of the same head that fails hides no carried review from the coordinator: the facts of the head's last build that worked still stand in the row, and a newer visual record still withdraws them at once.
+  The review columns, and so every merge, count no carry beside a failed build.
+- A clean Review 2 of the head itself hides the carried one only when its model counts (`store.counted_reviews`), as in the review columns.
+  One with a merge blocker, or whose model the hub has not read yet, leaves the head without a Review 2.
 - For a head that keeps the same own diff but does more than ADR-2930 allows, such as a rebase or a changed commit message, the 15 minutes of `LIGHT_WAIT` are gone.
 - Two more cases lose the carry, because ADR-2930 compares neither: a pull request into another branch than the repository's working branch, and a run whose other run has an open merge blocker in its newest record.
 - No head counts as reviewed for the merge that did not before.
@@ -157,4 +168,8 @@ A Review 2 it carried counted for the coordinator and was missing for auto-merge
 - While `records_decide` is off, the comments decide and this carry works as sections 1 to 6 say.
   A judgement that names a record takes no place then: the run is judged again by its comment, and both judgements are kept.
 - A judgement is kept only for the pull request it was made for: its repository, number and head must be those of the driver state, because two pull requests of a task can have the same head.
+  The same holds for the scope of a later Review 1 ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md), `scope.keep`).
+- A pass of the judgements reads the driver states of at most 200 tasks (`carry.LOOKED`) and the next pass goes on behind them.
+  Before, a pass went through every task in the mode when all of them were judged, so its cost grew with their number ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+  The scope of a later Review 1 (`scope.due`) has the same bound.
 - The switch `coordinator_review_carry` keeps its name and its value.

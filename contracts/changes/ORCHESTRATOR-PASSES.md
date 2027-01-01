@@ -7,6 +7,7 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 - By schedule: 10 minutes after the start of the last pass while a watched task works, else 25 minutes.
 - At once when a watched task goes idle, asks, fails or stops: `hub.orchestrator_watch` keeps the newest event of each task, written with the task's attention record.
 - Events of the time between two looks (15 seconds) and events during a pass go into one next pass; none is lost.
+- A watched task whose computer is silent (`blocked/pulls_unheard`, state `unknown`) is no event: no kind says unknown, and it is not told as failed.
 - An event of a task another orchestrator leads starts no pass; the next pass names it as one to report only.
 - A task whose workgroup the user reads no more counts, wakes and is named nowhere, also in a pass ordered before, and no new event of it is recorded; only the user's own access counts, not a support release.
 - One look reads the user's newest 500 open events, and a pass names at most 100, those of the user's own work first.

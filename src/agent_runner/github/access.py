@@ -4,7 +4,8 @@
 `client(request)` opens the client of the identity the pre-check resolved (`identity.current`, KOR-47) and turns
 every failure into `CheckFailed`: a missing or refused connection (`NotConnected`, `401`) is `github_not_connected`,
 a `403` of any request in the block what the repository check would answer for it (`reach.forbidden`: the next step
-of an access refusal, the missing permission of a company account's App), any other GitHub failure `upstream_error`
+of an access refusal, the missing permission of a company account's App), a repository GitHub redirects
+`repo_not_accessible` with the request to use its current name (`reach.renamed`), any other failure `upstream_error`
 (an organisation that requires SSO authorisation of the token is named, `ops.SSO_REQUIRED`; a failure of the moment,
 `GitHubError.retryable` - GitHub unreachable, a server error, or the hub that could not hand the identity's token -
 also marks the step's note transient, so the pipeline holds the operation as `github_unavailable` and checks it again,
@@ -41,7 +42,7 @@ async def client(request: PrecheckRequest) -> AsyncIterator[GitHubClient]:
     except GitHubError as error:
         # a `403` of a later read (`GET /pulls/{n}` of `github.merge_base`): the same cause and next step as the
         # repository check, never the general sentence
-        refused = reach.forbidden(opened, request.params.get("repo"), error)
+        refused = reach.renamed(error) or reach.forbidden(opened, request.params.get("repo"), error)
         if refused is not None:
             try:
                 raise refused from None

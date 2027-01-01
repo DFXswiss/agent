@@ -82,7 +82,17 @@ from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
 from agent_hub.scheduler import delivery, load
-from agent_hub.sessions import child_retry, failover, model_kinds, model_retry, prompts, recovery, retry, rows
+from agent_hub.sessions import (
+    child_retry,
+    child_wait,
+    failover,
+    model_kinds,
+    model_retry,
+    prompts,
+    recovery,
+    retry,
+    rows,
+)
 from agent_hub.sessions.derive import (
     ALLOWED,
     CLOSED,
@@ -90,6 +100,7 @@ from agent_hub.sessions.derive import (
     FINAL,
     IDLE,
     MODEL_STOP_REASONS,
+    MODEL_STOPS,
     REFUSED,
     RESUMING,
     SAME,
@@ -147,6 +158,10 @@ MODEL_QUOTA = "model_quota_exhausted"
 RESTED_SIGNAL = "session.rested"
 """The signal (`agent_hub.signals`, after the commit) that the turn of a session of the task `task_id` ended, or the
 session did; once per task of a call (`record_all`)."""
+LOGIN_REFUSED_SIGNAL = "session.login_refused"
+"""The signal that the model provider refused the sign-in of the session `session_id`, whose turn ended with it
+(ADR-4686; `agent_hub.sessions.model_wake.on_refused`)."""
+LOGIN_REFUSED = MODEL_STOPS["authentication_failed"]
 NO_WAIT: tuple[datetime | None, bool] = (None, False)
 Details = dict[str, str | None]
 """What a transition reports of the program, access and model of its session: a name left out is unchanged, None clears
@@ -204,7 +219,9 @@ _UPDATE_ALL = (
     " ELSE s.bound_model_id END,"
     f" wait_until = CASE WHEN k.sets THEN k.wait_until WHEN {_CLEARS} THEN NULL ELSE s.wait_until END,"
     f" dfx_choice = CASE WHEN k.sets THEN k.dfx_choice WHEN {_CLEARS} THEN false ELSE s.dfx_choice END,"
-    f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END"
+    f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END,"
+    # a turn that began ends the announced continuation of the refused one, the runner's and the hub's (ADR-4686)
+    " retry_wait_until = CASE WHEN k.state = 'working' THEN NULL ELSE s.retry_wait_until END"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::timestamptz[], %b::text[], %b::text[], %b::text[],"
     " %b::boolean[], %b::timestamptz[], %b::boolean[], %b::boolean[], %b::timestamptz[], %b::boolean[],"
     " %b::boolean[]) AS k(id, state, reason, received_at, agent_version, model_access, model_id, sets, wait_until,"
@@ -424,12 +441,18 @@ def _rested(steps: Sequence[Step], effects: Effects) -> None:
     """Signal each task once of whose sessions a turn or the session itself ended (`RESTED_SIGNAL`)."""
     for task_id in dict.fromkeys(each.task.id for each in steps if each.state in (IDLE, SUSPENDED, *FINAL)):
         effects.signal(RESTED_SIGNAL, task_id=task_id)
+    for each in steps:
+        if each.state == IDLE and each.reason == LOGIN_REFUSED:
+            effects.signal(LOGIN_REFUSED_SIGNAL, session_id=each.session.id)
 
 
 def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:
     """What one stored transition needs beyond its rows (`record_all`): the orchestrator of a session that ends or is
-    suspended, the restore of a session back from a pause, the children of a session that ends on other devices."""
+    suspended, the restore of a session back from a pause, the children of a session that ends on other devices, the
+    parent's device of a child whose turn the model provider refused."""
     session, received_at = entry.session, entry.received_at
+    if entry.state == IDLE and entry.reason in MODEL_STOP_REASONS:
+        child_wait.tell_parent(connection, session.id, effects)  # ADR-4686: its parent reads what it waits for
     if ending or (entry.state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
         # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);
         # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4), and its main session that ended by

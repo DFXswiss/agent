@@ -21,6 +21,7 @@ from .support import Person, RealHub, pair, person, real_hub, run_ok
 KINDS = ("task.assigned", "task.status", "task.changed", "task.mentioned")
 ALL_ON = {
     "assigned": True,
+    "branches": True,
     "changed": True,
     "conflict_fixes": True,
     "due": True,

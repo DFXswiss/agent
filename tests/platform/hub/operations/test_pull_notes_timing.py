@@ -1,8 +1,8 @@
 """E-87 / ADR-1191 for the notes of tasks about a pull request (ADR-2925): `POST /v1/device/operations` that writes a
 note, repeats it, lists notes and refuses a plain comment, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes` at
 its first page, one from the middle and the ten of the card, each with its bounded count, and `GET /v1/device/notices`
-and `POST /v1/device/notices/{id}` with the notes a task was not told yet, within 100 ms, each single request and each
-statement, at a volume beyond production's (where the table is new and empty).
+and `POST /v1/device/notices/{id}` with the notes a task was not told yet, within the maximum, each single request and
+each statement, at a volume beyond production's (where the table is new and empty).
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `ROWS` notes of the measured
 repository, `OWN` of them about the measured pull request, told to its task and not delivered; the others about further
@@ -74,7 +74,7 @@ def told(ops: Ops) -> str:
 
 
 @pytest.mark.timing
-def test_the_notes_answer_within_100_ms_at_volume(
+def test_the_notes_answer_within_the_maximum_at_volume(
     ops: Ops, told: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _task, asking = ops.session()

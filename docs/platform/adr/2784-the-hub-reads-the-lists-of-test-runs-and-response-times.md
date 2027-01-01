@@ -41,7 +41,8 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): be
    It is read again once the file changes, or once a hub runs that reads other columns: the mark of a refused file is its ID together with the columns of the hub that refused it (`refusal`).
    So a list refused for its columns is read again after each release that reads other ones, also after a rollback and the way forward again, where a migration would not run a second time.
    The mark covers the columns alone: a release that accepts a list for another reason, such as a higher bound of its rows, reads a refused one only once the file changes.
-   The list of response times may have the two columns `max_ms` and `max_reason` after `ignored_until`; the hub reads past them and keeps neither.
+   The migration `20261230141308_core_list_maximum` clears the marks of the lists of response times once more, so that the lists the hub holds are read again with their maxima.
+   The list of response times may have the two columns `max_ms` and `max_reason` after `ignored_until`; the hub keeps the maximum of each row and not its reason (ADR-4525).
    A row with them below a header without them is unreadable.
 8. A failed read of the lists neither fails the reconciliation nor counts as a failed read of the repository, because no pull request rests on it.
    The next reconciliation names the files again.

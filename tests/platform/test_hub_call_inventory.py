@@ -18,7 +18,6 @@ from types import ModuleType
 
 import pytest
 
-from agent_hub.http.open_calls import OPEN_CALLS
 from tests.platform import hub_call_inventory as inventory
 from tests.platform import test_docs
 
@@ -26,145 +25,10 @@ ROOT = inventory.ROOT
 SCRIPT = ROOT / "scripts" / "hub_routes.py"
 ENTRY_ID = r"[VMP](?:\d+|-PR\d+(?:-[b-z])?)"
 ENTRY = rf"(violation|holds|partly measured) \[({ENTRY_ID})\]\(\.\./({ENTRY_ID})\.md\)"
-STATE = re.compile(rf"^(not measured|open, section 5|{ENTRY}|open, section 5; {ENTRY})$")
+STATE = re.compile(rf"^(not measured|{ENTRY})$")
 PREFIX = {"violation": "V", "holds": "M", "partly measured": "P"}
-OPEN = inventory.OPEN
 LINKING = (ROOT / "CONTRIBUTING.md", ROOT / "REVIEW.md")
 """The files outside `docs/` whose links into the inventory are checked as well."""
-SNAPSHOT_OPEN = frozenset(
-    {
-        # The open calls of ADR-1191 section 5, as they were at its snapshot `develop`
-        # fc514f6a84e08204ab09ad45e6d65669b2ae58dd (section 6), derived from that commit: every route section 5 names
-        # by method and path, the five WebSockets it names, and every route of the web build of that commit
-        # (`agent_hub.static_routes`: its files, the page for every route of its `SPA_ROUTES` and the catch-all).
-        # A route that entered `develop` later is no open call (section 6: only the owner adds one), so this list is
-        # frozen; two of its pages no longer exist (`/o/{org}/repos/manage`, `/o/{org}/repos/{watch}`).
-        ("GET", "/"),
-        ("GET", "/agents.md"),
-        ("GET", "/app"),
-        ("GET", "/assets/{name:path}"),
-        ("GET", "/build-manifest.json"),
-        ("GET", "/community"),
-        ("GET", "/connect"),
-        ("GET", "/downloads/runner/{name}"),
-        ("GET", "/icons/{name}"),
-        ("GET", "/invite"),
-        ("GET", "/login"),
-        ("GET", "/manifest.webmanifest"),
-        ("GET", "/monitors"),
-        ("GET", "/monitors/all"),
-        ("GET", "/notifications"),
-        ("GET", "/o/{org}"),
-        ("GET", "/o/{org}/audit"),
-        ("GET", "/o/{org}/billing"),
-        ("GET", "/o/{org}/costs"),
-        ("GET", "/o/{org}/costs/models"),
-        ("GET", "/o/{org}/costs/people"),
-        ("GET", "/o/{org}/costs/people/{user}"),
-        ("GET", "/o/{org}/costs/people/{user}/models"),
-        ("GET", "/o/{org}/costs/tasks"),
-        ("GET", "/o/{org}/devices"),
-        ("GET", "/o/{org}/github"),
-        ("GET", "/o/{org}/members"),
-        ("GET", "/o/{org}/messages"),
-        ("GET", "/o/{org}/messages/all"),
-        ("GET", "/o/{org}/messages/{member}"),
-        ("GET", "/o/{org}/messages/{member}/all"),
-        ("GET", "/o/{org}/milestones"),
-        ("GET", "/o/{org}/milestones/all"),
-        ("GET", "/o/{org}/milestones/new"),
-        ("GET", "/o/{org}/milestones/{milestone}"),
-        ("GET", "/o/{org}/milestones/{milestone}/edit"),
-        ("GET", "/o/{org}/milestones/{milestone}/items"),
-        ("GET", "/o/{org}/milestones/{milestone}/prs"),
-        ("GET", "/o/{org}/milestones/{milestone}/tasks"),
-        ("GET", "/o/{org}/monitoring"),
-        ("GET", "/o/{org}/monitoring/unassigned"),
-        ("GET", "/o/{org}/people"),
-        ("GET", "/o/{org}/pulls"),
-        ("GET", "/o/{org}/pulls/all"),
-        ("GET", "/o/{org}/repos"),
-        ("GET", "/o/{org}/repos/all"),
-        ("GET", "/o/{org}/repos/manage"),
-        ("GET", "/o/{org}/repos/{watch}"),
-        ("GET", "/o/{org}/s/{session}"),
-        ("GET", "/o/{org}/settings/task-handling"),
-        ("GET", "/o/{org}/situation"),
-        ("GET", "/o/{org}/skills"),
-        ("GET", "/o/{org}/starts"),
-        ("GET", "/o/{org}/t/{task}"),
-        ("GET", "/o/{org}/tasks"),
-        ("GET", "/o/{org}/tasks/all"),
-        ("GET", "/o/{org}/w/{wg}"),
-        ("GET", "/o/{org}/w/{wg}/all"),
-        ("GET", "/o/{org}/w/{wg}/pulls"),
-        ("GET", "/o/{org}/w/{wg}/pulls/all"),
-        ("GET", "/o/{org}/w/{wg}/settings"),
-        ("GET", "/o/{org}/w/{wg}/whiteboard"),
-        ("GET", "/o/{org}/whiteboard"),
-        ("GET", "/o/{org}/workgroups"),
-        ("GET", "/orchestrator"),
-        ("GET", "/platform/fleet"),
-        ("GET", "/platform/fleet/all"),
-        ("GET", "/platform/fleet/{device}"),
-        ("GET", "/platform/invites"),
-        ("GET", "/recover"),
-        ("GET", "/security"),
-        ("GET", "/settings"),
-        ("GET", "/settings/connections"),
-        ("GET", "/settings/connections/vault"),
-        ("GET", "/settings/preferences"),
-        ("GET", "/subscriptions"),
-        ("GET", "/subscriptions/access"),
-        ("GET", "/subscriptions/all"),
-        ("GET", "/subscriptions/manage"),
-        ("GET", "/subscriptions/manage/all"),
-        ("GET", "/subscriptions/usage"),
-        ("GET", "/subscriptions/usage/all"),
-        ("GET", "/subscriptions/usage/people"),
-        ("GET", "/subscriptions/usage/{subscription}"),
-        ("GET", "/support"),
-        ("GET", "/support/{org}/{wg}"),
-        ("GET", "/support/{org}/{wg}/{task}"),
-        ("GET", "/sw.js"),
-        ("POST", "/v1/agent/identity"),
-        ("GET", "/v1/device/attachments/{object}/chunks/{index}"),
-        ("GET", "/v1/device/contexts/{object}/chunks/{index}"),
-        ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
-        ("POST", "/v1/device/host/request"),
-        ("POST", "/v1/device/loki/query"),
-        ("POST", "/v1/device/outbox"),
-        ("POST", "/v1/device/platform-key/wraps"),
-        ("POST", "/v1/device/pr-watch"),
-        ("GET", "/v1/device/pull"),
-        ("POST", "/v1/device/renewal-handovers"),
-        ("PUT", "/v1/device/tasks/{task}/monitor/runs/{run}"),
-        ("WEBSOCKET", "/v1/device/terminal/{request}"),
-        ("WEBSOCKET", "/v1/device/vnc/{request}"),
-        ("WEBSOCKET", "/v1/device/ws"),
-        ("POST", "/v1/events"),
-        ("PUT", "/v1/github-identities/{id}"),
-        ("PUT", "/v1/mailboxes/{id}"),
-        ("POST", "/v1/me/agents"),
-        ("POST", "/v1/me/credentials/rotate"),
-        ("POST", "/v1/me/host/poll"),
-        ("POST", "/v1/orgs"),
-        ("POST", "/v1/orgs/{org}/log"),
-        ("PUT", "/v1/personal-rules/{id}"),
-        ("POST", "/v1/platform/key"),
-        ("GET", "/v1/scopes/{scope_id}/events"),
-        ("WEBSOCKET", "/v1/sessions/{session}/terminal/{request}"),
-        ("GET", "/v1/stream"),
-        ("PUT", "/v1/subscriptions/{id}"),
-        ("GET", "/v1/tasks/{task}/logs/{object}/chunks/{index}"),
-        ("PUT", "/v1/vault/items/{id}"),
-        ("WEBSOCKET", "/v1/vnc/{request}"),
-        ("GET", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
-        ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
-        ("POST", "/v1/wraps"),
-        ("GET", "/{rest:path}"),
-    }
-)
 
 
 def _script(file: Path = SCRIPT) -> ModuleType:
@@ -301,27 +165,24 @@ def test_the_coverage_counts_are_computed_from_the_route_files() -> None:
     by state add up to all rows."""
     found = inventory.counts(inventory.load())
     assert found["routes"] == len(_listed()) > 0
-    parts = ("open calls without a figure", "violation", "held", "partly measured", "not measured")
+    parts = ("violation", "held", "partly measured", "not measured")
     assert sum(found[part] for part in parts) == found["routes"]
     assert found["measured per request"] == found["violation"] + found["held"]
     sample = inventory.Inventory(
         {"V1": "- x", "M1": "- x", "A1": "- x"},
         {
-            ("GET", "/a", "anon", "plain"): "open, section 5",
-            ("GET", "/b", "anon", "plain"): "open, section 5; violation [V1](../V1.md)",
+            ("GET", "/b", "anon", "plain"): "violation [V1](../V1.md)",
             ("GET", "/c", "anon", "plain"): "holds [M1](../M1.md)",
             ("GET", "/d", "anon", "plain"): "not measured",
         },
     )
     counted = inventory.counts(sample)
-    assert {key: counted[key] for key in (*parts, "routes", "open calls of section 5", "measured per request")} == {
-        "open calls without a figure": 1,
+    assert {key: counted[key] for key in (*parts, "routes", "measured per request")} == {
         "violation": 1,
         "held": 1,
         "partly measured": 0,
         "not measured": 1,
-        "routes": 4,
-        "open calls of section 5": 2,
+        "routes": 3,
         "measured per request": 2,
     }
     assert counted["entries A (Statements)"] == 1
@@ -386,6 +247,48 @@ def test_an_addition_is_a_file_of_its_own_and_part_of_its_entry(tmp_path: Path) 
     for index, ((name, text), reason) in enumerate(cases.items()):
         with pytest.raises(inventory.InventoryError, match=re.escape(reason)):
             inventory.load(_write(tmp_path / f"case{index}", {**good, name: text}))
+
+
+def test_an_addition_to_a_former_entry_is_part_of_the_entry_that_took_it_over(tmp_path: Path) -> None:
+    """ADR-4525: an entry that lists a former entry (`- V57: ...`) took its calls over. A pull request opened before
+    that still adds `V57.PR<n>.md`; it is read with the entry that took V57 over, also beside that entry's own
+    additions, and only an addition to an entry nothing took over fails. An entry that is still there keeps its own."""
+    own = "- Calls: those below.\n- V57: `GET /x`; largest recorded figure 219.6 ms.\n- M9: y."
+    files = {
+        "M-PR4525.md": f"# M-PR4525\n\n{own}\n",
+        "M-PR4525.PR4600.md": "# M-PR4525.PR4600\n\n- Measured: 3 ms.\n",
+        "V57.PR4582.md": "# V57.PR4582\n\n- Measured: 58.9 ms.\n",
+        "M9.md": "# M9\n\n- Call: y.\n",
+        "M9.PR4590.md": "# M9.PR4590\n\n- Measured: 2 ms.\n",
+        "routes/GET_x_task.md": ROUTE_FILE,
+    }
+    assert inventory.load(_write(tmp_path / "good", files)).entries == {
+        "M-PR4525": f"{own}\n- Measured: 58.9 ms.\n- Measured: 3 ms.",
+        "M9": "- Call: y.\n- Measured: 2 ms.",
+    }
+    with pytest.raises(inventory.InventoryError, match=re.escape("V58.PR4582.md: adds to V58, which has no file")):
+        inventory.load(_write(tmp_path / "none", {**files, "V58.PR4582.md": "# V58.PR4582\n\n- x\n"}))
+
+
+def test_the_file_of_a_former_entry_that_names_its_taker_is_read_with_that_entry(tmp_path: Path) -> None:
+    """ADR-4525: a pull request changed the file of a former entry after another entry took it over, so the file came
+    back with the merge. It names that entry in its first line and is then no entry of its own: its text and its
+    additions are read with the entry that lists it. One that names an entry that does not list it fails."""
+    own = "- Calls: those below.\n- V57: `GET /x`; largest recorded figure 219.6 ms."
+    former = "- Taken over by: [M-PR4525](M-PR4525.md)\n- Call: `GET /x`."
+    files = {
+        "M-PR4525.md": f"# M-PR4525\n\n{own}\n",
+        "V57.md": f"# V57\n\n{former}\n",
+        "V57.PR4630.md": "# V57.PR4630\n\n- Measured: 33.9 ms.\n",
+        "routes/GET_x_task.md": ROUTE_FILE,
+    }
+    assert inventory.load(_write(tmp_path / "good", files)).entries == {
+        "M-PR4525": f"{own}\n{former}\n- Measured: 33.9 ms.",
+    }
+    other = {**files, "V58.md": "# V58\n\n- Taken over by: [M-PR4525](M-PR4525.md)\n"}
+    reason = "V58.md: taken over by M-PR4525, which does not list it"
+    with pytest.raises(inventory.InventoryError, match=re.escape(reason)):
+        inventory.load(_write(tmp_path / "other", other))
 
 
 def _git(root: Path, *args: str) -> None:
@@ -539,26 +442,6 @@ def test_every_link_into_the_inventory_resolves() -> None:
     assert _inventory_links(inventory.INDEX)
 
 
-def test_only_the_open_calls_of_the_snapshot_are_open() -> None:
-    """A row is `open, section 5` exactly when its route is an open call of ADR-1191 section 5 at the snapshot
-    (`SNAPSHOT_OPEN`): a route that entered `develop` later has the full duty (section 6) and is never marked open
-    here, and no open call of the snapshot that still exists is left unmarked."""
-    listed = _listed()
-    marked = sorted((key[0], key[1]) for key, state in listed.items() if state.split("; ")[0] == OPEN)
-    newer = sorted(key for key in marked if key not in SNAPSHOT_OPEN)
-    assert newer == [], "routes marked open that ADR-1191 section 5 did not name at its snapshot fc514f6"
-    current = {(key[0], key[1]) for key in listed}
-    unmarked = sorted(key for key in SNAPSHOT_OPEN & current if key not in marked)
-    assert unmarked == [], "open calls of the snapshot the inventory does not mark open"
-
-
-def test_the_snapshot_list_equals_the_hubs_list_of_open_calls() -> None:
-    """`SNAPSHOT_OPEN` stays this test's own copy of the open calls of the snapshot; the hub keeps another one,
-    `agent_hub.http.open_calls.OPEN_CALLS` (#1379), which labels a WebSocket `GET` as the request timing does. Both
-    name the same calls, so neither can drift from the other."""
-    assert {("GET" if method == "WEBSOCKET" else method, path) for method, path in SNAPSHOT_OPEN} == OPEN_CALLS
-
-
 def test_the_script_prints_the_rows_of_the_inventory(capsys: pytest.CaptureFixture[str]) -> None:
     script = _script()
     assert script.main() == 0
@@ -580,10 +463,11 @@ def test_a_violation_without_figures_or_source_fails() -> None:
         "- Measured: 2026-12-16 by #1.\n- Repair: none yet."
     )
     assert inventory.entry_problems("V1", whole) == []
+    assert inventory.entry_problems("V1", whole.replace("100 ms", "the maximum")) == []
     bare = "- Call: `GET /z`.\n- Cells over 100 ms: warm, in a test.\n- Repair: none yet."
     assert inventory.entry_problems("V2", bare) == ["V2: no line of its source", "V2: no figure"]
     assert inventory.entry_problems("V3", "- Measured: 5 ms.") == [
         "V3: no line - Call:",
-        "V3: no line - Cells over 100 ms",
+        "V3: no line - Cells over",
         "V3: no line - Repair:",
     ]

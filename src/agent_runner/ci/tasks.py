@@ -55,6 +55,7 @@ from agent_runner.workvm.service import browsers_of, kept_files, workvms_for
 
 AREA_FILE = Path("ci") / "area.json"
 Emit = Callable[[Owner, str, Mapping[str, Any]], Awaitable[None]]
+Releases = Callable[[Owner, tuple[str, int], str], Awaitable[str | None]]
 AREA_ATTRIBUTE = "ci_area"
 """The daemon context's attribute that holds the running `Area` (None while the task does not serve it)."""
 
@@ -176,6 +177,22 @@ def reports_for(context: Any) -> HubReports | None:
     return HubReports(contexts.hub, lambda text: _line(context, text))
 
 
+def releases_for(context: Any) -> Releases | None:
+    """Registers the release pull requests the controller opened at the hub (`contexts.involvement.release`,
+    ADR-4675); None while the device is not enrolled."""
+    from agent_runner.contexts import involvement  # noqa: PLC0415 - the context area imports the session service
+    from agent_runner.contexts.env import contexts_for  # noqa: PLC0415
+
+    contexts = contexts_for(context)
+    if contexts is None:
+        return None
+
+    async def register(owner: Owner, pull: tuple[str, int], head: str) -> str | None:
+        return await involvement.release(contexts, owner.body(), pull, head)
+
+    return register
+
+
 def emitter(env: Any) -> Emit:
     """Writes an event `ci.check` of the owner's session, `ref` the run (ADR-691), through the device's outbox."""
 
@@ -230,6 +247,7 @@ async def run_ci(context: Any) -> None:
         placer=placer_for(context, env),  # ML-20: a check without room here goes to a device with room
         starts=starts_for(context),  # the hub's starts of checks (agent_hub.cistart)
         reports=reports_for(context),  # the controller's own reports as the hub holds them (agent_hub.ghmirror)
+        releases=releases_for(context),  # ADR-4675: the hub keeps the release pull requests the controller opened
         keep=kept_files(context, workvms),  # a restart of the runner hands its checks over (ADR-1929)
     )
     await area.take_up()  # before the socket answers: a check asked for meanwhile would count as lost

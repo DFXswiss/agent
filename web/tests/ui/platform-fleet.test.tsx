@@ -16,6 +16,7 @@ import { deviceSection, prefsCollapseLocks } from '../../src/core/calm/collapse'
 import { createI18n } from '../../src/core/i18n';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { pairKey } from '../../src/core/log/state';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { VM_STATES } from '../../src/core/platform/fleet-view';
 import { putEvents } from '../../src/core/store/slices/events';
@@ -38,6 +39,7 @@ import {
   buildingWait,
   OUTDATED_READS,
   OUTDATED_RETRY_MS,
+  REBUILT_MS,
 } from '../../src/ui/screens/platform-fleet/useFleet';
 import { Nav } from '../../src/ui/shell/Nav';
 import { orgWorld as bareWorld, type OrgWorld } from '../core/org/world';
@@ -2753,6 +2755,42 @@ describe('platform overview: an answer being built or outdated', () => {
     return w;
   }
 
+  it('shows the waiting operations of a device, follows their frame and reads twice after a reconnect', async () => {
+    const w = await admin();
+    const waiting = (count: number, second: number) => ({
+      count,
+      oldest_seconds: count === 0 ? null : 600,
+      limit_seconds: 120,
+      at: `2026-12-31T10:06:0${String(second)}.000Z`,
+    });
+    let stored = waiting(57, 1);
+    w.client.on(GET, () => ({
+      ...answer(FRESH),
+      devices: [deviceJson({ org_ids: [], operations_waiting: stored })],
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    await run();
+    const badge = () => screen.queryByTestId('platform-fleet.device.operations-waiting');
+    expect(badge()).toHaveTextContent(/^Operations waitingStart not reported: 57, longest wait 10 min$/);
+    const before = reads(w);
+    act(() => {
+      applyFrame(w.store, 'device_waiting', { device_id: DEVICE, operations_waiting: waiting(0, 2) }, 0);
+    });
+    expect(badge()).toBeNull();
+    expect(reads(w)).toBe(before);
+    // the first read after the reconnect may bring the answer built before it, the second one brings the new one
+    act(() => {
+      applyFrame(w.store, 'resync', { reason: 'buffer_overflow' }, 0);
+    });
+    await run();
+    expect(reads(w)).toBe(before + 1);
+    expect(badge()).toBeNull();
+    stored = waiting(8, 3);
+    await run(REBUILT_MS);
+    expect(reads(w)).toBe(before + 2);
+    expect(badge()!.dataset.count).toBe('8');
+  });
+
   it('names the wait of a 503 with Retry-After only, within 1 s and the poll', () => {
     expect(buildingWait(building(2))).toBe(2000);
     expect(buildingWait(building(0))).toBe(1000);
@@ -4521,6 +4559,57 @@ describe('platform overview: a device that differs from the other runner devices
       for (const device of [UNKNOWN, OLDER_HUB]) expect(badge(device)).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe('platform overview: what fills the disk of a device (STORAGE-NOTICE)', () => {
+  const NOTICE = {
+    held_vms: {
+      count: 3,
+      bytes: 30 * 1024 ** 3,
+      after_seconds: 86400,
+      reasons: [
+        { reason: 'subagent', count: 2, since: '2026-11-27T08:00:00.000Z' },
+        { reason: 'workspace_incomplete', count: 1, since: '2026-11-24T08:00:00.000Z' },
+      ],
+    },
+    low_disk: { need: 'start', free_bytes: 30 * 1024 ** 3, needed_bytes: 36 * 1024 ** 3 },
+  };
+
+  it('says it in short with the name in the list and names each cause on the page of the device', async () => {
+    const answer = (w: Awaited<ReturnType<typeof adminWorld>>) =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({ storage_notice: NOTICE }),
+          deviceJson({ device_id: OTHER_DEVICE, storage_notice: null }),
+        ],
+        vms: [],
+      });
+    const w = await adminWorld();
+    w.client.on(GET, () => answer(w));
+    mount(w, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
+    const shown = within(row(DEVICE)).getByTestId('platform-fleet.device.storage');
+    expect(within(shown).getByTestId('platform-fleet.device.storage.low')).toHaveTextContent(
+      /^Disk too full for another VM30 GiB free, 36 GiB needed$/,
+    );
+    expect(within(shown).getByTestId('platform-fleet.device.storage.held')).toHaveTextContent(
+      /^Stopped VMs held for long3 · 30 GiB$/,
+    );
+    expect(within(shown).queryAllByTestId('platform-fleet.device.storage.reason')).toHaveLength(0);
+    expect(within(row(DEVICE)).getAllByTestId('platform-fleet.device.status')).toHaveLength(1);
+    expect(within(row(OTHER_DEVICE)).queryByTestId('platform-fleet.device.storage')).toBeNull();
+    cleanup();
+
+    const page = await adminWorld();
+    page.client.on(GET, () => answer(page));
+    mount(page, at, `/platform/fleet/${DEVICE}`);
+    const causes = await screen.findAllByTestId('platform-fleet.device.storage.reason');
+    expect(causes.map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^Subagent not ended: 2 · oldest since ./),
+      expect.stringMatching(/^Unsaved work in the workspace: 1 · oldest since ./),
+    ]);
   });
 });
 

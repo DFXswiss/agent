@@ -151,8 +151,8 @@ def _attempt(run: object) -> Attempt | None:
     suite = run.get("check_suite") if isinstance(run, Mapping) else None
     if not isinstance(run, Mapping) or not isinstance(suite, Mapping):
         return None
-    started, ident, of = run.get("started_at"), run.get("id"), suite.get("id")
-    if not isinstance(started, str) or type(ident) is not int or type(of) is not int:
+    started, ident, of = run.get("started_at"), checks.github_id(run.get("id")), checks.github_id(suite.get("id"))
+    if not isinstance(started, str) or ident is None or of is None:
         return None
     return Attempt(started, ident, of, run.get("conclusion") == "success", bool(checks.foreign(run)))
 
@@ -196,7 +196,7 @@ async def _job_of(read: Any, repo: str, run: Mapping[str, Any]) -> int | None:
     named = [job.get("id") for job in listed if job.get("name") == JOB]
     if not named:
         return 0 if listed or run["conclusion"] in IDLE else None
-    return named[0] if len(named) == 1 and type(named[0]) is int else None
+    return checks.github_id(named[0]) if len(named) == 1 else None
 
 
 async def _unlisted(at: Head, suites: Collection[int | None]) -> bool:
@@ -207,7 +207,7 @@ async def _unlisted(at: Head, suites: Collection[int | None]) -> bool:
     if len(suites) > coordinator_checks.READS:
         return True
     for suite in suites:
-        if suite is None:
+        if not suite:  # none, or one out of form (`hubfacts.ODD_SUITE`): GitHub has no run of it to name
             return True
         query = {"head_sha": at.sha, "check_suite_id": suite}
         try:

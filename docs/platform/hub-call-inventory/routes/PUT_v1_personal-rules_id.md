@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| PUT | `/v1/personal-rules/{id}` | browser | plain | open, section 5 |
+| PUT | `/v1/personal-rules/{id}` | browser | plain | not measured |

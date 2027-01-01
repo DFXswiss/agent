@@ -223,7 +223,7 @@ DRAFTED_AGAIN = (
     " AND i.kind = 'ready' AND i.mode = 'hub'))"
 )
 """The reader recorded that the pull request became a draft again after the last written hub Ready of the head ended
-(`_waits`; `core_pull_change_cycle`, `core_pull_intent_pull`, the run's key); false without a written one."""
+(`_paced`; `core_pull_change_cycle`, `core_pull_intent_pull`, the run's key); false without a written one."""
 SHOWN = (
     "SELECT p.repo_id, p.number, p.org_id, r.full_name, p.head_sha, p.state, p.draft"
     " FROM unnest(%s::uuid[], %s::int[]) AS k(repo, number)"
@@ -256,6 +256,12 @@ RECORDED, NO_WRITER, NOT_NOW, EXHAUSTED, HELD = "recorded", "no_writer", "not_no
 now; nothing recorded because the reader's row or the hub's facts do not allow Ready of that head now; nothing recorded
 because the head had its `MAX_ATTEMPTS` hub Ready intents already; nothing recorded because a person's draft hold
 stands, which only a person's Ready ends (auto-merge tells the task once per head, `automerge.store._readied`)."""
+FINAL = "final"
+"""The outcome of `ordered` for a `paced` caller alone: nothing recorded because the hub wrote a Ready of the head and
+the reader recorded no change back to draft since (`_paced`)."""
+PERSON_GOES_ON = {HELD: "draft_hold", EXHAUSTED: "attempts_exhausted", FINAL: "ready_final"}
+"""The outcomes of `ordered` after which the hub records no further Ready of the head by itself, with the reason the
+hub's own pass audits (`automerge.unlinked`): a person or a session marks the pull request ready."""
 
 
 class ReadyPull(Strict):
@@ -858,9 +864,9 @@ def ordered(
 
     A link's state marks the one head readied last, so its decision asks `failed` before it wants the next Ready of that
     head (`automerge.store._ready_failed`), and wants a Ready of any other head without asking. A caller without a link
-    has no such mark and is `paced`: `NOT_NOW` while the newest hub Ready of the head waits or runs, waits out a failure
-    that passes by itself (`plan.unsent_wait`), or was written and the reader recorded no change back to draft since
-    (`_waits`). After such a change the next Ready follows, within `MAX_ATTEMPTS` as every other."""
+    has no such mark and is `paced` (`_paced`): `NOT_NOW` while the newest hub Ready of the head waits or runs, or waits
+    out a failure that passes by itself (`plan.unsent_wait`), and `FINAL` once one was written and the reader recorded
+    no change back to draft since. After such a change the next Ready follows, within `MAX_ATTEMPTS` as every other."""
 
     def dropped(outcome: str, reason: str) -> str:
         if _LOGGED.get((repo_id, number)) != (head_sha, reason):
@@ -882,10 +888,11 @@ def ordered(
     if assessment is None or assessment.head_sha != head_sha:
         return dropped(NOT_NOW, "facts_unavailable")
     refused = refusal_of(assessment)
-    if refused is None and paced and _waits(connection, _head(repo_id, number, head_sha), now):
-        refused = "ready_waits"
+    outcome = HELD if refused == "draft_hold" else NOT_NOW
+    if refused is None and paced:
+        outcome, refused = _paced(connection, _head(repo_id, number, head_sha), now)
     if refused is not None:
-        return dropped(HELD if refused == "draft_hold" else NOT_NOW, refused)
+        return dropped(outcome, refused)
     # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`), at most
     # `MAX_ATTEMPTS` per head; one whose failure passes by itself is no attempt, but has its number in the key
     recorded, passed = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone() or (0, 0)
@@ -897,21 +904,25 @@ def ordered(
     return RECORDED
 
 
-def _waits(connection: Connection, head: Head, now: datetime) -> bool:
-    """The hub's next Ready of a draft without a link waits (`ordered`, `paced`): `failed` finds nothing for the head.
-    Unlike there, a written Ready is final only until the reader recorded a change back to draft after it
-    (`DRAFTED_AGAIN`), such as after a push of another head; then a newer Ready of the head is judged on its own."""
+def _paced(connection: Connection, head: Head, now: datetime) -> tuple[str, str | None]:
+    """Whether the hub's next Ready of a draft without a link may follow (`ordered`, `paced`), as the outcome and the
+    reason that holds it, None when it may: it waits while `failed` finds nothing for the head. Unlike there, a written
+    Ready is final only until the reader recorded a change back to draft after it (`DRAFTED_AGAIN`), such as after a
+    push of another head; then a newer Ready of the head is judged on its own. Without such a change it is `FINAL` once
+    the reader had `CLAIM_WINDOW` to see the draft end (a newer Ready that never ran: `store.LIVE_WINDOW`), before that
+    it waits. A draft that ended and came back between two reads leaves no change, so it stays `FINAL`."""
     found = connection.execute(NEWEST, _arrays([head])).fetchone()
     newest = None if found is None else tuple(found[3:])
     if newest is not None and newest[3]:  # a hub Ready of the head was written
         values = {"repo": head[0], "number": head[1], "head": head[2]}
         if connection.execute(DRAFTED_AGAIN, values).fetchone() != (True,):
-            return True
+            over = newest[0] + pull_store.LIVE_WINDOW if newest[2] is None else newest[2] + CLAIM_WINDOW
+            return (FINAL, "ready_final") if over <= now else (NOT_NOW, "ready_waits")
         if newest[1] == "done":
-            return False
+            return RECORDED, None
         newest = (*newest[:3], False, newest[4])
     shown = shown_many(connection, [head[:2]]).get(head[:2])
-    return _failed(newest, shown, head[2], now) is None
+    return (NOT_NOW, "ready_waits") if _failed(newest, shown, head[2], now) is None else (RECORDED, None)
 
 
 def attempts(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, looks: Looks | None = None) -> int:
@@ -934,29 +945,38 @@ class Looks:
     the first look of each kind reads them all with one statement per kind (`NEWEST`, `SHOWN`, `COUNTS`,
     `READIED_BEFORE`, `REVERT_RECORDED`) instead of up to four per link. A look the report did not register, or whose
     pull request the report wrote an intent of since (`forget`), is read on its own; `revert`'s record is never made
-    ahead of its link's own look."""
+    ahead of its link's own look. The drafts no link marks readied are `drafts`: the first look at the attempts of one
+    reads those of all of them, and the heads whose tries are used up are read by the next `failed` together."""
 
     heads: list[Head] = field(default_factory=list)
     marks: list[Mark] = field(default_factory=list)
+    drafts: list[Head] = field(default_factory=list)
     _failed: dict[Head, str | None] | None = None
     _counts: dict[Head, int] = field(default_factory=dict)
     _reverts: dict[Mark, str | None] | None = None
+    _spent: list[Head] = field(default_factory=list)
 
     def failed(self, connection: Connection, head: Head, now: datetime) -> str | None:
-        """`failed` of `head`; the first call reads every registered head, and the attempts of those that failed."""
+        """`failed` of `head`; the first call reads every registered head, and the attempts of those that failed. One
+        that reads the head of a draft reads every one with its tries used up (`_spent`)."""
         if self._failed is None:
-            self._failed = failed_many(connection, [*self.heads, head], now)
+            self._failed = failed_many(connection, [*self.heads, *self._spent, head], now)
             ended = [found for found, why in self._failed.items() if why not in (None, ORPHANED)]
-            if ended:
-                self._counts.update(attempts_many(connection, ended))
+            unknown = [found for found in ended if found not in self._counts]
+            if unknown:
+                self._counts.update(attempts_many(connection, unknown))
         if head not in self._failed:
-            self._failed.update(failed_many(connection, [head], now))
+            left = [found for found in self._spent if found not in self._failed]
+            self._failed.update(failed_many(connection, [*left, head], now))
         return self._failed[head]
 
     def attempts(self, connection: Connection, head: Head) -> int:
-        """`attempts` of `head`, read with the report's failed heads (`failed`) or on its own."""
+        """`attempts` of `head`, read with the report's failed heads (`failed`), with its drafts or on its own."""
         if head not in self._counts:
-            self._counts.update(attempts_many(connection, [head]))
+            left = [draft for draft in self.drafts if draft not in self._counts]
+            found = attempts_many(connection, [head, *left])
+            self._counts.update(found)
+            self._spent.extend(each for each, count in found.items() if count >= MAX_ATTEMPTS)
         return self._counts[head]
 
     def revert(self, connection: Connection, mark: Mark, now: datetime) -> str:

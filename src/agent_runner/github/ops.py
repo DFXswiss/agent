@@ -148,7 +148,12 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
     rate gate of its installation (`installation:<id>`, HOT-52), `source` `app`. It reads with the read token of the
     scope's repository (`app.AppTokens.reader`, one permission set and one key of kept answers for every operation type
     of the repository) and writes with the scope's own token. A `401` drops both tokens, so the next client mints new
-    ones; `app.NotInstalled` when the App is not installed on the scope's repository."""
+    ones; `app.NotInstalled` when the App is not installed on the scope's repository.
+
+    A `404` that leaves the block for the scope's repository itself (`GitHubError.missing`) contradicts the token GitHub
+    minted for it: both tokens and the kept installation are dropped and GitHub is asked for the installation
+    (`app.AppTokens.located`). Only its own `404` there is `app.NotInstalled`; an installation it names makes the `404`
+    a failure of the moment (`app.contradicted`), and a redirect or a failed read is passed on."""
     settings = settings_for(context)
     tokens = app.tokens_for(settings)
     async with jwt_client(context, found) as signer:
@@ -166,11 +171,17 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
         try:
             yield client
         except GitHubError as error:
-            if error.kind == "unauthorized":
+            unseen = scope.repo is not None and (error.missing or "").lower() == scope.repo.lower()
+            if error.kind == "unauthorized" or unseen:
                 tokens.drop(grant.token)
                 if reader is not None:
                     tokens.drop(reader.token)
-            raise
+            if scope.repo is None or not unseen:
+                raise
+            tokens.forget(found, grant.installation_id, scope.repo)
+            async with jwt_client(context, found) as signer:
+                await tokens.located(signer, found, scope.repo, settings.wall())
+            raise app.contradicted(error) from None
 
 
 @asynccontextmanager
@@ -470,8 +481,9 @@ def not_installed(context: Any, missing: app.NotInstalled) -> CheckFailed:
 def _refused(client: GitHubClient | None, ctx: OperationContext, error: GitHubError) -> OperationFailed | None:
     """`repo_not_accessible` with the one next step for a `403` access refusal at execution time (`reach`, KOR-65);
     a permission a company account's App token lacks is `upstream_error` with its own sentence
-    (`reach.permission_refusal`)."""
-    refused = reach.forbidden(client, ctx.params.get("repo"), error)
+    (`reach.permission_refusal`), and a repository GitHub redirects is `repo_not_accessible` with the request to use its
+    current name (`reach.renamed`)."""
+    refused = reach.renamed(error) or reach.forbidden(client, ctx.params.get("repo"), error)
     return None if refused is None else OperationFailed(refused.code, message=refused.message)
 
 

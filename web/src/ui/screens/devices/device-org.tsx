@@ -2,8 +2,8 @@
 // with the viewer's rights and the device labels, the hub's device list read page by page, the dialogs of an admin's
 // actions, and what stands in place of a page while the log is not read or the viewer is no member.
 //
-// The hub's list is read again whenever the verified log changes (a device enrolled live, an assignment) and - where a
-// page shows presence - every `POLL_MS`, only while the tab is visible (a hidden tab spends no requests of the rate
+// The hub's list is read again whenever the verified log changes (a device enrolled live, an assignment), after every
+// reconnect of the live channel and - where a page shows presence - every `POLL_MS`, only while the tab is visible (a hidden tab spends no requests of the rate
 // limit); it reads again when it is shown. A re-read covers the pages loaded so far. A list whose last read failed is
 // read again at the same pace also where no presence is shown, so one failure never stays on the page.
 import '../../../core/i18n/lazy/devices';
@@ -71,7 +71,9 @@ export function useHubDevices(
   const [failed, setFailed] = useState(false);
   const tick = useTick(poll || failed);
   const read = useCallback((before: string | null) => loadOrgDevices(app.tasks, org, before, query), [app, org, query]);
-  const list = usePagedList(read, hubKey, `${head}/${tick}`, head !== null);
+  // each new round of the live channel (a reconnect, a resync): the frames missed meanwhile are not sent again
+  const round = useStore((state) => state.connection.round, app.store);
+  const list = usePagedList(read, hubKey, `${head}/${round}/${tick}`, head !== null);
   // the tick stands before the list it reads: the state follows the outcome of the last read in the same render
   if (failed !== (list.code !== null)) setFailed(list.code !== null);
   return list;

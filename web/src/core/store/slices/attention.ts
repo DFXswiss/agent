@@ -79,6 +79,8 @@ export const PULL_LACKS: readonly string[] = [
   'pull_late_carry_pending',
   'pull_late_light_missing',
   'pull_late_review2_unread',
+  'pull_many_rounds',
+  'pull_job_again',
   'pull_draft',
   'pull_conflict',
   'pull_checks_red',
@@ -114,6 +116,7 @@ export const AGENT_STATES = [
   'starting',
   'failed',
   'paused',
+  'unknown',
   'closed',
   'none',
 ] as const;
@@ -129,6 +132,7 @@ export const SINCE_KINDS = [
   'starting',
   'blocked',
   'paused',
+  'unknown',
   'none',
 ] as const;
 export type SinceKind = (typeof SINCE_KINDS)[number];

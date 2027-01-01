@@ -895,6 +895,8 @@ PULL_LACKS = {
     "pull_late_carry_pending": "the hub is late with the review of its pull request: earlier reviews are not judged",
     "pull_late_light_missing": "the hub is late with the light checks of its pull request",
     "pull_late_review2_unread": "the hub is late with the evaluation of Review 2 of its pull request",
+    "pull_many_rounds": "its pull request had many rounds of defects and repairs and does not converge",
+    "pull_job_again": "the same job of its pull request came again and again without a result",
     "pull_draft": "its pull request is still a draft",
     "pull_conflict": "its pull request has a merge conflict",
     "pull_checks_red": "checks of its pull request failed",
@@ -920,6 +922,14 @@ RECORDS = {
     ),
     ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
+    ("blocked", "model_retry"): (
+        "The model provider refused the session's last request; the session waits, and the platform continues its turn"
+        " by itself."
+    ),
+    ("needs_decision", "model_refused"): (
+        "The model provider refused the session's last request and the platform does not continue it by itself: a"
+        " person signs in to the model access again, or a new prompt starts the next turn."
+    ),
     ("blocked", "urgency_hold"): (
         "The session is paused by its task's urgency while its organization's free subscription quota is low; it"
         " goes on by itself once the quota is at the threshold of its urgency or above and the pause has lasted at"
@@ -938,6 +948,33 @@ RECORDS = {
         " and has given up. A prompt continues it."
     ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
+    ("blocked", "ended_early"): (
+        "The session ended its last turn or an earlier one with a question, an announced step or open work, and no turn"
+        " finished that work since: the task is not finished; a prompt starts the next turn."
+    ),
+    ("blocked", "end_unchecked"): (
+        "The session finished its turn; whether the work is finished is unknown, because nobody checked whether the"
+        " turn stopped early."
+    ),
+    ("blocked", "result_unread"): (
+        "The session finished its turn while an operation or a subagent was still at work, and has not read that result"
+        " yet; a prompt starts the next turn."
+    ),
+    ("blocked", "pull_missing"): (
+        "The session finished its turn, but it changed a repository and no pull request holds the changes; closing the"
+        " task would lose them."
+    ),
+    ("blocked", "terminal_open"): (
+        "The session finished its turn; a terminal is attached to it, so the hub does not close the task before it is"
+        " detached."
+    ),
+    ("blocked", "files_unsaved"): (
+        "The session finished its turn, but it holds files git does not; closing the task would lose them."
+    ),
+    ("blocked", "files_unknown"): (
+        "The session finished its turn; whether git holds all its files is unknown, because its computer has not said"
+        " so or a subagent is still open, so the hub does not close the task."
+    ),
 }
 """What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for
 the person at the window, by category and reason."""

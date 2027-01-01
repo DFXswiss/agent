@@ -74,6 +74,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   in another form is null too and counted as `auto_fix_unverified`; a read that fails is `auto_fix_error` and never
   fails the command. `pr auto-fix <pull> [on|off] [--wg]` shows or sets the setting of the pull request in each
   organization of its links (`autofix.read`, `autofix.put`).
+- `pr show` also reads whether the pull request merges after Review 1 and by whose release, whatever became of it
+  (`merge_release`, `merge_release_line`, `merge_release_error`; `mergeafter.shown`, ADR-1153).
 """
 
 from __future__ import annotations
@@ -88,7 +90,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import autofix, involvement, tasks, tickets, weblinks
+from agent_platform import autofix, involvement, mergeafter, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -148,6 +150,8 @@ AUTO_MERGE_REASONS = (
     "pr_text",
     "merge_criteria",
     "protected_path",
+    "rules_mixed",
+    "rules_release",
     "merge_method",
     "approvals",
     "named_checks",
@@ -192,6 +196,7 @@ AUTO_MERGE_PERSON = {
     "release_base": "the hub merges no release by itself: a person merges it",
     "base_not_allowed": "the hub merges nothing into this base by itself: a person merges it",
     "protected_path": "it changes a protected path, or the hub could not rule that out: a person merges it",
+    "rules_release": "it changes rules documents: an admin of its repository releases it (pr release-rules)",
 }
 """Who can merge a head that waits for a reason no session can end (`auto_merge_line`): the conditions that keep the hub
 from merging and no person."""
@@ -204,12 +209,23 @@ AUTO_MERGE_NEXT = {
     "not_mergeable": "the task resolves the conflict with the base, if GitHub reports one",
     "changes_requested": "the task makes the requested changes",
     "pr_text": "the task corrects the title or the text",
+    "merge_method": (
+        "a person allows a merge commit or a squash on the base in GitHub's settings, or the hub reads them again"
+    ),
     "heavy_rows": "the task enters the results of the heavy test runs",
     "summary_missing": "the task adds the summary to the text",
     "ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",
     "ready_stopped": "a person marks it ready",
-    "ready_unread": "the hub reads the draft hold and the approval rules again, or a person marks it ready",
-    "refused": "the hub tries again when the pull request changes",
+    "ready_unread": (
+        "the hub reads the draft hold, the approval rules and the heavy test runs again, or a person marks it ready"
+    ),
+    "refused": (
+        "the hub tries again when the pull request changes, since GitHub or a check of the hub refused the merge"
+    ),
+    "outdated": (
+        "the hub checks again by itself: the last attempt ended without a decision on this head, or another merge"
+        " request or a merge freeze comes first"
+    ),
     "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
 }
 """What comes next and who does it - the hub, the task, a person - for a reason a pull request waits or is stopped for
@@ -994,13 +1010,20 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: 
     name = str(links[0]["repo"]) if links else repo
     shown: dict[str, Any] = {"outcome": links[0]["outcome"] if links else None}
     _ended(shown)
+    # the state of the organization of its link, else of the tasks that took part (ADR-650), never of a device
+    states, orgs = ShownStates(account), _state_orgs(account, found, links, wg)
     if shown["merge_state"] is None:
-        # the state of the organization of its link, else of the tasks that took part (ADR-650), never of a device
-        shown.update(_shown_state(ShownStates(account), _state_orgs(account, found, links, wg), name, number))
+        shown.update(_shown_state(states, orgs, name, number))
+    # a release stands until an admin takes it back, also after the merge; only a core repository takes one, which
+    # `Hub.repos` alone says
+    released = mergeafter.shown(
+        account, lambda: next((org for org in orgs if name.lower() in states.hub.repos(org)), None), name, number
+    )
     fields = ("pull", "merge_state", "state_source", "state_current", "status_error", "hub", "state_line")
     return {
         **result,
         **{key: shown[key] for key in fields},
+        **released,
         "watch": kept,
         "fixable": fixable(shown["pull"]),
         **({"fresh": FRESH_NOTE} if fresh else {}),

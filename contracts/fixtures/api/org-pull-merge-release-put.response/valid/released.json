@@ -1,0 +1,11 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "base": "develop",
+  "merge_after": "review1",
+  "set_by": "01936f00-0000-7000-8000-000000000001",
+  "set_at": "2026-12-30T12:00:00.000Z",
+  "task": null,
+  "level": "pull",
+  "releasable": true
+}

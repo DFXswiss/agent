@@ -1,5 +1,5 @@
 """ADR-2939, ADR-1191: every database statement with which a build takes its pull request from the mirror
-(`agent_hub.automerge.mirrored`) stays within 100 ms on each single execution, on a real PostgreSQL with the stored
+(`agent_hub.automerge.mirrored`) stays within the maximum on each single execution, on a real PostgreSQL with the stored
 deliveries, pull requests, comments and reviews of a large organization.
 
 The largest pull request read has 200 comments and 200 reviews, each with a text of the size of a review record; the
@@ -93,8 +93,9 @@ INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, 
   closed_at, closed_by) SELECT '{HOOK}', 'large-' || n, 'push', 413, 'size', r.reconciled_at - '2 minutes'::interval,
   now(), CASE WHEN n %% 2 = 0 THEN r.github_id END, now(), 'settled'
   FROM hub.core_repo r, generate_series(1, {LARGE}) n WHERE r.id = %(repo)s;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
-  SELECT '{HOOK}', 'open-' || n, 'deployment', 500, 'failed', now(), now()
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
+  repository_id) SELECT '{HOOK}', 'open-' || n, CASE WHEN n %% 2 = 0 THEN 'check_run' ELSE 'deployment' END, 500,
+  'failed', now(), now(), CASE WHEN n %% 2 = 0 THEN 4711 WHEN n %% 3 = 0 THEN %(github)s END
   FROM generate_series(1, {ledger.MAX_MISSING}) n;
 UPDATE hub.gh_hook_health SET open_failed = {ledger.MAX_MISSING};
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
@@ -110,8 +111,8 @@ INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, fa
 """
 """The ledger's gaps: stored ones, refused ones of another repository, of events of no fact in this one and without a
 repository, those without a repository from before the pull request, large pushes the reader made good, and as many
-open ones as are looked through (`mirrored.gapless`); the checks of a commit among many, and the kept facts of many
-pull requests (`unchanged.renew`, `hubfacts.keep`)."""
+open ones as are looked through (`mirrored.gapless`), half of them of checks of another repository; the checks of a
+commit among many, and the kept facts of many pull requests (`unchanged.renew`, `hubfacts.keep`)."""
 
 
 def _keep(connection: Any, scene: Scene) -> bool:
@@ -156,7 +157,7 @@ def test_the_oldest_time_of_a_head_is_read_by_the_index_of_the_commit(
 
 
 @pytest.mark.timing
-def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
+def test_each_statement_of_a_build_from_the_mirror_stays_below_the_maximum(
     stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     comments = [{**HUMAN, "id": number + 1, "body": TEXT} for number in range(OWN)]
@@ -232,7 +233,7 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_oldest_time_of_a_large_head_stays_below_100_ms(
+def test_the_oldest_time_of_a_large_head_stays_below_the_maximum(
     stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`mirrored.OLDEST`, the one statement that reads every row of the head, on a head of `MANY` rows of each kind. In

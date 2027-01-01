@@ -12,11 +12,16 @@ task, the same for both:
   no device can run one of either program, the first organization that holds any counts, so the task waits for a device
   with the program it has a subscription for. One the operator's pool alone releases counts, for either program, only
   with a platform device, as the walk takes it. A record its owner logged out of takes no part (`records.LOGGED_IN`).
-- The free subscription with the highest selection figure wins (`access.choose`: the figure, then the fewest placements,
-  then the smallest ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
+- Among the free ones [KONZEPT E-73](docs/platform/KONZEPT.md#e-73) decides (`access.choose`, with the sessions
+  `agent_hub.models.assigned` counts). One that is used up, deferred, refused by its provider or in need of a login does
+  not take part.
 - While none is free, the one released first wins; an unknown release comes after every known one, and one that waits
   for no release (refused, in need of a login) last.
-- A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.
+- A tie favours no program (`access.order_key`), as for a new task.
+- Simultaneous creations see each other as those of new tasks do: one that starts its task holds `choice.CHOICE_LOCK`
+  from the comparison on, and the pinned program keeps the key of the subscription it was chosen for
+  (`Combination.access`, `assigned.WAITING`). The first program is not pinned, so its orchestrator counts from its first
+  order on.
 
 The owner's own subscriptions, the marked ones and those used for the own sessions (ADR-1882), take no part while an
 organization serves the orchestrator. While no organization has one, it walks its owner's own accesses like every
@@ -50,7 +55,7 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.device import runner_version
 from agent_hub.device.features import AGENT_CODEX, PROGRAM_PERSONAL, PROGRAM_RECORDS, PROGRAM_SESSIONS
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import access, candidate_rows, limits, quotas
+from agent_hub.models import access, assigned, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load
 from agent_hub.subscription_kinds import BY_PROGRAM
@@ -157,13 +162,13 @@ def combination(connection: Connection, asked: choice.Asked) -> Combination:
     """The combination the hub chooses for the hosted orchestrator `asked` names (module docstring), always `by_hub`: a
     subscription of the program `program` finds, else what the owner's own accesses give a new task - only their
     subscriptions while an organization has one that waits for a new login."""
-    found, ended = program(connection, asked.user, asked.wg, asked.root_key, asked.now)
+    found, key, ended = program(connection, asked)
     if found is None:
         asked = replace(asked, hosted=True)
         if ended:
             asked = replace(asked, kind=combinations.SUBSCRIPTION, ended=any(_of(name).further for name in ended))
         return choice.decide(connection, asked, combinations.FULL_PROGRAMS)
-    return replace(_of(found), by_hub=True, gated=any(_of(name).further for name in ended))
+    return replace(_of(found), by_hub=True, access=key, gated=any(_of(name).further for name in ended))
 
 
 def _of(name: str) -> Combination:
@@ -173,12 +178,11 @@ def _of(name: str) -> Combination:
     return found
 
 
-def program(
-    connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: datetime
-) -> tuple[str | None, frozenset[str]]:
-    """The program whose subscription serves the new hosted orchestrator of `user` in `wg` (module docstring), None
-    while no organization of theirs has one of either program, and the programs of those left out because their owner
-    logged out of them (`Pool.ended`)."""
+def program(connection: Connection, asked: choice.Asked) -> tuple[str | None, str | None, frozenset[str]]:
+    """The program whose subscription serves the new hosted orchestrator `asked` names (module docstring), None while no
+    organization of its owner has one of either program; the key of that subscription, None when nothing was compared;
+    and the programs of those left out because their owner logged out of them (`Pool.ended`)."""
+    user, wg, root_key, now = asked.user, asked.wg, asked.root_key, asked.now
     orgs = [UUID(str(row[0])) for row in connection.execute(OWNER_ORGS, (user,)).fetchall()]
     devices, platform = _devices(connection, wg, now), platform_state(connection, root_key)
     acting = access.acting_orgs(connection, NOBODY, user, [device.id for device in devices])
@@ -191,23 +195,27 @@ def program(
     usable = any(pool.usable for pool in pools.values())
     pools = {name: pool for name, pool in pools.items() if pool and (pool.usable or not usable)}
     if len(pools) < 2:
-        return next(iter(pools), None), ended
-    return _best(_judged(connection, now, [item for pool in pools.values() for item in pool.items]), now), ended
+        return next(iter(pools), None), None, ended
+    choice._in_turn(connection, asked)
+    found, key = _best(_judged(connection, now, [item for pool in pools.values() for item in pool.items]), now)
+    return found, key, ended
 
 
-def _best(judged: Sequence[tuple[str, access.Candidate]], now: datetime) -> str:
-    """The program of the free candidate the access decision's order puts first, else of the one released first; equal
-    ones go by the rest of that order (`access.order_key`), which names no program. `judged` holds one of each."""
+def _best(judged: Sequence[tuple[str, access.Candidate]], now: datetime) -> tuple[str, str]:
+    """The program and the key of the free candidate the access decision's order puts first, else of the one released
+    first; equal ones go by the rest of that order (`access.order_key`), which names no program. `judged` holds one of
+    each."""
     of = {item.key: name for name, item in judged}
     chosen = access.choose(item for _name, item in judged)
     if chosen is not None:
-        return of[chosen.key]
+        return of[chosen.key], chosen.key
     never = datetime.max.replace(tzinfo=now.tzinfo)
     waiting = [
         (item.reason not in (limits.EXHAUSTED, limits.DEFERRED), item.until or never, item.placements, item.key, name)
         for name, item in judged
     ]
-    return min(waiting)[-1]
+    *_order, key, name = min(waiting)
+    return name, key
 
 
 def _devices(connection: Connection, wg: UUID, now: datetime) -> list[Device]:
@@ -296,27 +304,27 @@ def _second(connection: Connection, org: UUID, devices: Sequence[Device], platfo
 
 def _judged(connection: Connection, now: datetime, items: Sequence[Access]) -> list[tuple[str, access.Candidate]]:
     """Each subscription as the access decision judges it (`access.candidates`), with its program: refused, used up,
-    deferred or on probation, else free with its selection figure and its placements."""
+    deferred or on probation, else free; with its free quota and the sessions that count for it."""
     keys = [item.key for item in items]
     held = limits.active(connection, [key for item in items for key in (item.key, *item.marks)], now)
     stale = access.needing_login(connection, [item.record for item in items])
     unproven = limits.probation(connection, keys, now)
-    live = access.placements(connection, NOBODY, keys, unproven)
+    used = assigned.sessions(connection, NOBODY, keys, unproven, now)
     judged = []
     for item in items:
         marks = [limit for key in (item.key, *item.marks) for limit in held.get(key, [])]
         reason, until = (REFUSED, None) if item.key in stale else _state(item, marks, now)
-        tried = live[item.key].tried
+        tried = used[item.key].tried
+        if item.key in unproven and used[item.key].waiting:
+            tried = now  # a choice that waits for it is its next try, as for a new task
         if reason is None and tried is not None and tried + limits.PROBATION_SPACING > now:
             reason, until = limits.DEFERRED, tried + limits.PROBATION_SPACING
         windows, read_at = _measured(item.reading)
         free = None if reason is not None else access.product(windows, now)
-        judged.append((item, reason, until, free, None if free is None else read_at))
-    counts = access.counted(connection, NOBODY, live, [(item.key, at) for item, _reason, _until, _free, at in judged])
-    return [
-        (item.program, access.Candidate(item.key, access.SHARED, reason, free, at, counts[(item.key, at)], until))
-        for item, reason, until, free, at in judged
-    ]
+        at = None if free is None else read_at
+        found = access.Candidate(item.key, access.SHARED, reason, free, at, used[item.key].count, until)
+        judged.append((item.program, found))
+    return judged
 
 
 def _state(item: Access, marks: Sequence[limits.Limit], now: datetime) -> tuple[str | None, datetime | None]:
