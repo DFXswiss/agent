@@ -307,6 +307,38 @@ def test_a_login_stored_until_a_childs_first_decision_counts_for_it(
     assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
 
 
+@pytest.mark.parametrize("lasting", [False, True])
+def test_a_stored_login_that_cannot_be_looked_at_holds_a_child_for_one_try(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, lasting: bool
+) -> None:
+    """Review 2 of #4843: the child was decided by the block of the former login although the look at the new one had
+    failed. It is tried once more; a failure that lasts does not keep it from its first decision."""
+    child, _answer = _elsewhere(keys, monkeypatch)
+    writer = keys.bill.scene.writer.id
+    _mark(keys, limits.own_key(writer, "openai"), "blocked", child)
+    keys.hub.clock.advance(1)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), "openai_subscription", _now(keys))
+
+    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+        raise RuntimeError("the hub's own state")
+
+    decided = "SELECT 1 FROM hub.session_access WHERE session_id = %s"
+    with monkeypatch.context() as patch:
+        patch.setattr(occasions, "credential_sessions", refused)
+        pending.children_after_answer(keys.hub)
+        assert keys.rows(decided, child) == []
+        assert (_me(keys)["children"]["pending"], _me(keys)["failed"]) == (1, 1)
+        keys.hub.clock.advance(pending.RETRY_SECONDS)
+        if lasting:
+            pending.children_after_answer(keys.hub)
+    if not lasting:
+        pending.children_after_answer(keys.hub)
+        assert _current(keys, child)[1:3] == ("subscription", "own")
+    assert keys.rows(decided, child) == [(1,)]
+    assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
+
+
 def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys) -> None:
     """A row of a stored login ends blocks itself, so what the same read of rows saw before it no longer holds: a
     session looked at for an earlier row, without an access because of the block, is decided for the login."""

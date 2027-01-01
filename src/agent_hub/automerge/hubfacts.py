@@ -262,6 +262,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import (
     admins,
+    basestate,
     buildhours,
     check_details,
     declared,
@@ -278,6 +279,7 @@ from agent_hub.automerge import (
     rulesrelease,
     selfmerge,
     standing,
+    takenin,
     unchanged,
     visual_carry,
 )
@@ -391,6 +393,10 @@ MIGRATIONS_UNREAD = "migrations_unread"
 """The kept fact, only ever `True`, of a build whose `migrations` is `failure` because the checks of the head or the
 migration series of the base did not read, not because a migration failed: the status of a resting task
 (`agent_hub.attention.pulls`) tells the two apart by it. No part of auto-merge's facts key or decision (`facts_of`)."""
+MIGRATIONS_SHOWN = "migrations_shown"
+"""The kept fact with what a page shows for the migrations of the head (`_migrations_shown`), absent while nothing is
+judged. The build works it out, a read only passes it on (`agent_hub.pulls.read`, KONZEPT E-101), and facts of a build
+from before this field show nothing. No part of auto-merge's facts key or decision (`facts_of`)."""
 CHANGES_BY = "changes_by"
 """The kept fact with GitHub's IDs of the reviews that request changes now, absent while none does: the coordinator
 orders each request once (`agent_hub.coordinator.finish`). No part of auto-merge's facts key or decision
@@ -420,9 +426,11 @@ SETTLED_MAX_BYTES = 16 * 1024 * 1024
 """The answers and the characters of their compact JSON `SETTLED` keeps at most, the least recently used dropped first
 (`KeptAnswers`); the memory of the parsed answers is a few times the characters (hint of Review 2 of #2617)."""
 _SETTLED_RE = re.compile(
-    r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(?:commits/[0-9a-f]{40}|compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40})"
+    r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/"
+    r"(?:(?:git/)?commits/[0-9a-f]{40}|compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40})"
 )
-"""The code-bearing answers fixed by the SHAs in their path (`SETTLED`): one commit, or a comparison of two commits."""
+"""The code-bearing answers fixed by the SHAs in their path (`SETTLED`): one commit, also as a git object
+(`/git/commits/`, `basestate`), or a comparison of two commits."""
 _TREE_RE = re.compile(r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/git/trees/[0-9a-f]{40}")
 """A git tree by its own SHA: names, modes and SHAs, no content."""
 
@@ -473,11 +481,14 @@ _SETTLED_LOCK = threading.Lock()
 def _bare(path: str, value: Any) -> Any:
     """What `SETTLED` keeps of a commit or a comparison: only what the rules read of it, never a `patch` (E-67). Of a
     comparison the relation, the counts, the merge base, the SHAs of its commits and its files (`_bare_files`), of a
-    commit its SHA, its parents and its committer's time. Before, only the patches were left out: the texts, accounts
-    and signatures of up to 250 commits stayed in every kept comparison, so the 16 MiB of `SETTLED` held only a few
-    dozen of them and most were dropped before the next build asked again. Any other answer stays as it is."""
+    commit its SHA, its parents and its committer's time, of one read as a git object its SHA, its parents, its author's
+    address and what GitHub says of its signature (`basestate`). Before, only the patches were left out: the texts,
+    accounts and signatures of up to 250 commits stayed in every kept comparison, so the 16 MiB of `SETTLED` held only a
+    few dozen of them and most were dropped before the next build asked again. Any other answer stays as it is."""
     if _SETTLED_RE.fullmatch(path) is None or not isinstance(value, dict):
         return value
+    if "/git/commits/" in path:
+        return basestate.bare_commit(value)
     if "/compare/" not in path:
         committer = _obj(_obj(value.get("commit")).get("committer"))
         parents = value.get("parents")
@@ -768,7 +779,8 @@ class AppRead:
 
     async def _settled(self, kind: str, path: str, query: tuple[tuple[str, str], ...], ask: Callable[[], Any]) -> Any:
         """`ask`'s answer through `SETTLED` where its own SHAs fix it (`_fixed`): the kept answer without a request,
-        else `ask`'s, kept there as `_bare` leaves it; any other read is `ask`'s."""
+        else `ask`'s, kept there as `_bare` leaves it; any other read is `ask`'s. A commit whose signature GitHub could
+        not check yet is not kept (`basestate.unsettled`): its SHA does not fix that word."""
         cache = self.settled_cache
         if cache is None or not _fixed(path, query):
             return await ask()
@@ -785,7 +797,7 @@ class AppRead:
         answer = await ask()
         data = answer if kind == "list" else answer.data
         link = "" if kind == "list" else answer.link
-        if data != []:
+        if data != [] and not ("/git/commits/" in path and basestate.unsettled(data)):
             self._settle(kind, path, query, _bare(path, data), link=link, now=now)
         return answer
 
@@ -3465,6 +3477,7 @@ async def build(
             "merge_methods": await merge_methods(read, repo, base_ref),
             "light_missing": light_missing,
             "red_checks": red,
+            **_migrations_shown({**facts, "migration_files": migration_files}),
         }
     )
     # asked of GitHub whatever the build read before: the head, the text or the base may have moved
@@ -3475,6 +3488,19 @@ async def build(
         )
     )  # fmt: skip
     return Built(head.lower(), base_ref, facts, checked)
+
+
+def _migrations_shown(facts: Mapping[str, Any]) -> dict[str, str]:
+    """`MIGRATIONS_SHOWN` as the merge takes the judgement (`agent_hub.automerge.rules.migrations`): `failed`, `pending`
+    also while a head with a migration has no judgement, `passed` only for a head that changes a migration. Nothing for
+    no declared series, no migration, or a judgement that did not read."""
+    state = facts.get("migrations")
+    if facts.get(MIGRATIONS_UNREAD):
+        return {}
+    shown = {"failure": "failed", "pending": "pending"}
+    if facts.get("migration_files") is True:
+        shown |= {"success": "passed", "missing": "pending"}
+    return {MIGRATIONS_SHOWN: shown[state]} if state in shown else {}
 
 
 async def _still(
@@ -3521,10 +3547,11 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, BASE_TIP, mergerules.NOTICE_OWED)
+UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, BASE_TIP, mergerules.NOTICE_OWED, basestate.KEY)
 """The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), the versions
-of the text check and of the judged evidence and the tip of the base say nothing of the pull request, and whether the
-repository owes the mark is the rule's, added as it reads (`mergerules.NOTICE_OWED`)."""
+of the text check and of the judged evidence and the tip of the base say nothing of the pull request, whether the
+repository owes the mark is the rule's, added as it reads (`mergerules.NOTICE_OWED`), and what the base changed is the
+merge executor's alone (`basestate`): a base that moves orders no head again."""
 
 
 def facts_key(head: str, facts: Mapping[str, Any]) -> str:
@@ -4034,6 +4061,15 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
     return Waiting(len(ages), ages[0][2] if ages else 0.0, late, failing)
 
 
+def _opened_again(at: datetime, started: datetime | None, state: str) -> datetime:
+    """The time of the row of a run GitHub opened again: just after the end the row holds (`at`, where its `state` says
+    it ended) and after the start. A row that holds no end keeps its time once that lies after the start, so a build
+    that finds nothing new writes nothing."""
+    if state == "completed":
+        return max(at, started or at) + TICK
+    return at if started is None else max(at, started + TICK)
+
+
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
     """The check runs and statuses of GitHub's merge commit as `hub.core_check` rows of its SHA (E-67: kept once, where
     the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name, and one of its own
@@ -4044,11 +4080,12 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     (`handoff.uncover`), unless GitHub lists a proven one of the name. A run with a row of its own that is not listed
     keeps it, since GitHub lists the latest run of a name alone; where it had not ended, the mirror says whether it has
     (`end_apart`). GitHub's list says nothing of a run whose row was written after this build began (`now`), whichever
-    row that is, since it may be older than the row; a newer run takes the row of an older one all the same.
+    row that is, since it may be older than the row; a newer run takes the row of an older one all the same. An older
+    run never takes the row of a newer one that failed: the list may name it where the newer one had stood apart.
 
     The list names no time. A run it names unfinished that had ended before - by its row or by the mirror - was opened
-    again, so its row's time lies just after that end (`sync.TICK`) and only a later end counts, also for a build whose
-    list leaves the run out."""
+    again, so its row's time lies just after that end and its start (`_opened_again`) and only a later end counts, also
+    for a build whose list leaves the run out."""
     from agent_hub.pulls import handoff  # noqa: PLC0415 - the hand-off imports auto-merge
 
     sha, runs, statuses = merged
@@ -4058,22 +4095,24 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     # the list says all about the runs it names
     end_apart(connection, pull.repo_id, sha, now, besides=listed.keys())
     held = connection.execute(
-        "SELECT id, workflow, name, github_id, read_at > %s, status, updated_at FROM hub.core_check"
+        "SELECT id, workflow, name, github_id, read_at > %s, status, updated_at, started_at FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' ORDER BY id FOR UPDATE",
         (now, pull.repo_id, sha),
     ).fetchall()
-    fresh = {ident for _, _, _, ident, newer, _, _ in held if newer}
+    fresh = {ident for _, _, _, ident, newer, *_ in held if newer}
     judged = listed.keys() - fresh
     unfinished = {run["id"] for run in runs if run.get("id") in judged and run["status"] != "completed"}
     ends = ended_runs(connection, pull.repo_id, sha, unfinished, now)
     times = {ident: end.again for ident, end in ends.items() if end.again is not None}
+    known = frozenset(times)
     gone: list[UUID] = []
     left: dict[int, set[tuple[str, str]]] = {}
-    for row_id, workflow, name, ident, _, state, at in held:
+    for row_id, workflow, name, ident, _, state, at, started in held:
         if ident not in judged:
             continue
         if at is not None:
-            kept = at + TICK if ident in unfinished and state == "completed" else at
+            again = ident in unfinished and (state == "completed" or ident in known)
+            kept = _opened_again(at, started, state) if again else at
             times[ident] = max(kept, times.get(ident, kept))
         apart = workflow.startswith(derive.APART)
         if apart is not (ident in doubted) or name != listed[ident]:
@@ -4106,9 +4145,11 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
             " read_at = GREATEST(k.read_at, EXCLUDED.read_at)"
             " WHERE (k.read_at <= EXCLUDED.read_at OR k.github_id < EXCLUDED.github_id)"
             " AND (k.status, k.conclusion, k.github_id, k.updated_at) IS DISTINCT FROM"
-            " (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id, GREATEST(k.updated_at, EXCLUDED.updated_at))",
+            " (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id, GREATEST(k.updated_at, EXCLUDED.updated_at))"
+            " AND (k.kind <> 'check_run' OR k.github_id <= EXCLUDED.github_id OR k.conclusion IS NULL"
+            " OR k.conclusion <> ALL(%s))",
             (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident,
-             times.get(ident) if kind == "check_run" else None, now),
+             times.get(ident) if kind == "check_run" else None, now, list(derive.FAILURE)),
         )  # fmt: skip
     proven = {name for kind, workflow, name in rows if kind == "check_run" and not workflow}
     repo = handoff.Repo(pull.repo_id, org_id, None, frozenset())
@@ -4966,6 +5007,17 @@ def _noting(job: _Job) -> Iterator[tuple[dict[Ask, None], list[str], Used]]:
         ASKS.reset(noted)
 
 
+def _wake_merges(*, waited: bool) -> None:
+    """Begin the merge executor's next pass for facts just kept: a live merge request waited for them (`waited`), or one
+    waits for the place they may have freed (`merging.basetake.holds`)."""
+    from agent_hub.merging import basewait  # noqa: PLC0415 - the merging area imports auto-merge
+
+    if waited:
+        wake(basewait.EXECUTE_JOB)
+    else:
+        basewait.moved()
+
+
 LINK_STATES_JOB = "contexts.link_states"
 """The job that stores what the rows of linked pull requests show (`agent_hub.contexts.linkstates.JOB`; that area
 imports auto-merge)."""
@@ -5016,6 +5068,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
             # ADR-1688: the inputs of the merge assessment, only while the executor is on
             if merge_inputs.enabled(switches):
                 built = await merge_inputs.with_inputs(read, pull.full_name, built, gated=job.gated)
+                # what the base changed since the head last contained it (ADR-1660 section 4)
+                built = await basestate.with_state(context, read, pull, built)
             # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
             built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, job.visual)
         except GitHubAppError as error:
@@ -5036,12 +5090,14 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
     finished = built is not None and hubdecide.finished_of(built, records=records)
-    _remember(context, read, job, None if faults else built, asks, finished=finished, used=used)
+    unsure = bool(faults) or (built is not None and basestate.unread(built.facts))
+    # the hub's own base merge is proven before the head is decided (`takenin`)
+    unsure = not await takenin.prove(context, read.app, job.org_id, pull, built) or unsure
+    _remember(context, read, job, None if unsure else built, asks, finished=finished, used=used)
     if built is None or _unread(built) or not PASSING.isdisjoint(faults):
         state.missing.append((pull.repo_id, pull.number))
         _note_uncomputed(state, (pull.repo_id, pull.number), built)
-    if waited:
-        wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
+    _wake_merges(waited=waited)
     _wake_link_states(built)
     state.kept += 1
     if finished:
@@ -5468,7 +5524,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     rows = checks.rows_state(facts)
-    alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
+    alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, MIGRATIONS_SHOWN, release_hold.KEY, check_details.KEY)
     kept_apart = (
         checks.LIFECYCLE_OPEN,
         checks.IGNORED,

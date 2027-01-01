@@ -54,7 +54,8 @@ Answer handling:
   `session_transition` the session's full current state follows as a new item, or a refused final one without its nulls
   (`sync.resync`), so a refusal never leaves the hub's state wrong for good. The same follows a `replayed` one that
   names a null: the answer that got lost may have been a refusal. A refused item with a field only a newer hub
-  takes follows once more without it (`resync.as_before`). The exception is a live state without a null whose
+  takes follows once more without it, a combined `runtime` item as one item per measurement (`resync.as_before`), behind
+  the items already written. The exception is a live state without a null whose
   refusal is lost and that is sent again: the hub keeps its state until the session's next change of state.
 - The answer to a session's `vm_ready` releases or ends the start that waits for it (`sync.confirm`, ADR-2928).
 - `409 origin_seq_gap` rewinds to `detail.expected` and resends from there. When the outbox no longer holds
@@ -145,6 +146,8 @@ LOSS_LIMIT = MAX_ITEMS
 """The most items a power cut may have taken from the store for a conflict to be repaired (HOT-25): the commits of the
 last moments, not the hours of an old backup."""
 STATUSES = frozenset({"ok", "replayed", "rejected", "reseal"})
+AGAIN_NAMES = ("session_id", "placement_id", "vm_id")
+"""The ID the log line of a repeated item names (`resync.as_before`): the first of these its body has."""
 _ENVELOPE_BYTES = len(b'{"items":[]}')
 
 
@@ -398,7 +401,7 @@ class Pusher:
                 written = written or wrote
             for kind, former in self._again:
                 await outbox.enqueue(conn, self.storage_key, kind, former)
-                bearer = "session_id" if "session_id" in former else "placement_id"
+                bearer = next((name for name in AGAIN_NAMES if name in former), AGAIN_NAMES[0])
                 lines.append(f"{kind}_again {bearer}={former.get(bearer)}")
                 written = True
         self._acked = None
@@ -649,8 +652,8 @@ class Pusher:
             self._confirm(entry, result)
             if entry["item_kind"] == resync.SESSION_TRANSITION and seq <= acked:
                 self._keep(follow_ups, entry["body"], result)
-            former = resync.as_before(entry["item_kind"], entry["body"], result) if seq <= acked else None
-            again += [] if former is None else [(entry["item_kind"], former)]
+            former = resync.as_before(entry["item_kind"], entry["body"], result) if seq <= acked else []
+            again += [(entry["item_kind"], body) for body in former]
             if status == "rejected":
                 self._rejected(seq, entry, result)
             elif status == "reseal" and seq in batch.epochs:
