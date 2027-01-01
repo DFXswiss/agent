@@ -13,8 +13,10 @@ The rows of the response times alone judge the figures (ADR-3753). The volume: `
 are what the search finds. Every second of those subagents was stopped after its parent had stopped `STOPS` others, so
 the search reads all these stops before it finds it. `PINGS` pings are over, one in a hundred given up.
 
-The rows are written by the database's superuser with `session_replication_role = replica`, so no trigger runs for
-them (history, not writes of the hub), as `test_task_state_timing.py` seeds its rows."""
+The rows are written by the database's superuser with `session_replication_role = replica`, so no ordinary trigger runs
+for them (history, not writes of the hub), as `test_task_state_timing.py` seeds its rows, and as a restore writes them
+(`agent_hub.restoring`): the trigger `session_active_at` runs all the same and would set `active_at`, which the search
+goes by, to the creation of a session whose transitions are not written yet."""
 
 from __future__ import annotations
 
@@ -178,6 +180,7 @@ def _seed(database: HubDatabase) -> None:
     }
     with database.admin(autocommit=False) as admin, admin.transaction():
         admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute("SET LOCAL agent_hub.restoring = 'on'")
         admin.execute(
             "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
             " VALUES (%s, false, %s, %s, %s, 0, '')",
