@@ -224,7 +224,7 @@ async def record_push_of_task(
     names here stays unsaved, and a push of another workgroup (`wg_id`) saves nothing, whatever task it names. The
     sessions whose commits were marked are asked again (`store.ask_again`), and returned; the caller wakes the export
     loop after its commit (`saved`)."""
-    cur =await conn.execute(
+    cur = await conn.execute(
         "UPDATE runner.git_tree t SET pushed = true, branch = COALESCE(t.branch, %s),"
         " updated_at = t.updated_at + interval '1 microsecond' FROM runner.session s"
         " WHERE s.task_id = %s AND s.wg_id = %s AND t.session_id = s.id AND t.commit_sha = ANY(%s::text[])"
