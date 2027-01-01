@@ -5,14 +5,20 @@ A workgroup's merge constraints - its merge criteria (`passed_verdicts`, `verdic
 `github_approvals`), `separate_duties` and `protected_branches` - live in its `settings.workgroup` events, sealed with
 the workgroup key, which the hub never holds. The hub keeps a copy in the clear (`hub.wg_merge_constraints`):
 
+- **Selected**: the newest settings event of a workgroup is the one its clients and the runner take as its settings
+  (ADR-039, `agent_platform.wgsettings.current`): the latest by the signed time `ts` and then by the event ID, among
+  the events signed at most 120 seconds after the hub received them, whatever order they arrived in. The stored
+  state names it (`hub.wg_merge_constraints_state.newest_seq`, `newest_ts`, `newest_id`; migration
+  `20270101120000_merge_constraints_selected_event`), and every statement here reads it from there (`NEWEST`,
+  `SELECTED`), so the hub never keeps or applies the constraints of another event than the one every member reads.
 - **Publish** (`publish`): a person with `wg:write` who holds the workgroup key, never a session, publishes the
   constraints of the settings they saved, with the `scope_seq` and the ID of the settings event they mirror
   (`PUT /v1/workgroups/{wg}/merge-constraints`, the web client and `agent-platform wg settings` after every save, both
   through the Agent API). No device publishes them (KONZEPT E-88, ADR-1316: a device coordinates nothing, E-78): a
   workgroup no person published has no kept row, so the hub never hands its merges over and its finished links wait
   `constraints_unjudged` (fail-safe; WP-29a: no device merges). A workgroup without any settings event publishes
-  `scope_seq` 0 without an event: the defaults. The hub accepts a publication only when it names exactly the newest
-  `settings.workgroup` event of the workgroup scope the hub holds (`newest`), else `409 conflict` with the reason
+  `scope_seq` 0 without an event: the defaults. The hub accepts a publication only when it names exactly the selected
+  `settings.workgroup` event of the workgroup scope (`newest`), else `409 conflict` with the reason
   `settings_stale`. The clear copy is bound to the sealed settings by their author (`hub.event.author_kind` and
   `author_id` of that event, which the hub verified when it took the event):
   - a person sets the row of an event only when the event's author is that person (`author_kind` `user`) or a connected
@@ -80,8 +86,8 @@ Scope: the constraints are a workgroup's and its organization's (`hub.wg_merge_c
 organization, the check by the request's workgroup and organization, the facts by the organization's own kept
 repository, `hub.core_repo` of that organization); no repository list, tenant name or host decides anything here.
 
-Every statement reads by a key or an index (`hub.event` through `event_wg_settings`, migration
-`20261219132050_event_wg_settings`) and holds 100 ms (ADR-1191, hub-call inventory M60).
+Every statement reads by a primary key (the stored state, and `hub.event` by the `scope_seq` it names) and holds
+100 ms (ADR-1191, hub-call inventory M60).
 """
 
 from __future__ import annotations
@@ -135,10 +141,15 @@ COLUMNS = (
     " separate_duties, protected_branches, published_kind, published_by, published_at, disputed_at"
 )
 NEWEST = (
-    "SELECT scope_seq, id, author_kind, author_id FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'"
-    " ORDER BY scope_seq DESC LIMIT 1"
+    "SELECT e.scope_seq, e.id, e.author_kind, e.author_id FROM hub.wg_merge_constraints_state s"
+    " JOIN hub.event e ON e.scope_id = s.wg_id AND e.scope_seq = s.newest_seq AND e.id = s.newest_id"
+    " WHERE s.wg_id = %s"
 )
-"""The newest settings event of a workgroup scope the hub holds and its author (index `event_wg_settings`)."""
+"""The selected settings event of a workgroup scope and its author: the one the stored state names (`SELECTED`), by
+two primary keys."""
+SELECTED = "(SELECT s.newest_seq FROM hub.wg_merge_constraints_state s WHERE s.wg_id = {wg})"
+"""The `scope_seq` of the settings event a workgroup's clients select (module docstring, "Selected"), NULL without a
+stored state: the primary key of `hub.wg_merge_constraints_state`."""
 OWN_AGENT = (
     "SELECT 1 FROM hub.agent a WHERE a.id = %s AND a.user_id = %s AND (a.session_id IS NULL OR EXISTS (SELECT 1"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
@@ -154,8 +165,7 @@ _READ = (
 (none: nulls, a workgroup without settings event and publication): two primary keys."""
 KEPT = (
     "SELECT m.base, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
-    " (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = m.wg_id AND e.kind = 'settings.workgroup'"
-    " ORDER BY e.scope_seq DESC LIMIT 1), c.disputed_at IS NOT NULL, c.separate_duties"
+    " " + SELECTED.format(wg="m.wg_id") + ", c.disputed_at IS NOT NULL, c.separate_duties"
     " FROM hub.merge_request m LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = m.wg_id AND c.org_id = m.org_id"
     " WHERE m.id = %s"
 )
@@ -164,19 +174,17 @@ kept row must be of the request's own organization as well as its workgroup, so 
 stand for a request of another organization (a workgroup belongs to one organization, and `publish` keeps that one)."""
 KEPT_BEFORE = (
     "SELECT %(base)s::text, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
-    " (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = %(wg)s AND e.kind = 'settings.workgroup'"
-    " ORDER BY e.scope_seq DESC LIMIT 1), c.disputed_at IS NOT NULL, c.separate_duties"
+    " " + SELECTED.format(wg="%(wg)s") + ", c.disputed_at IS NOT NULL, c.separate_duties"
     " FROM (SELECT 1) one LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = %(wg)s AND c.org_id = %(org)s"
 )
 """The row of `KEPT` for a merge the workgroup has not ordered yet (`hold_before_order`)."""
 JUDGED = (
     "SELECT c.wg_id FROM hub.wg_merge_constraints c WHERE c.wg_id = ANY(%s::uuid[])"
     " AND c.disputed_at IS NULL AND c.passed_verdicts = 0 AND NOT c.separate_duties"
-    " AND c.scope_seq = COALESCE((SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = c.wg_id"
-    " AND e.kind = 'settings.workgroup' ORDER BY e.scope_seq DESC LIMIT 1), 0)"
+    " AND c.scope_seq = COALESCE(" + SELECTED.format(wg="c.wg_id") + ", 0)"
 )
-"""The workgroups among a set whose kept constraints the check can pass at all (`judged`): by the primary key of
-`hub.wg_merge_constraints` and one probe of `event_wg_settings` per kept row."""
+"""The workgroups among a set whose kept constraints the check can pass at all (`judged`): by the primary keys of
+`hub.wg_merge_constraints` and of the stored state."""
 CAUSES = "SELECT wg_id, state, newest_seq, since FROM hub.wg_merge_constraints_state WHERE wg_id = ANY(%s::uuid[])"
 """The stored states of a set of workgroups (`causes`): the primary key."""
 _FACTS = (
@@ -219,8 +227,8 @@ class Constraints:
 
 @dataclass(frozen=True)
 class Newest:
-    """The newest settings event of a workgroup scope the hub holds (`newest`): `scope_seq` 0 and no event without
-    one."""
+    """The selected settings event of a workgroup scope (`newest`, module docstring "Selected"): `scope_seq` 0 and no
+    event without one."""
 
     scope_seq: int
     event_id: UUID | None
@@ -276,7 +284,7 @@ def view(row: Sequence[Any], newest: int) -> dict[str, Any]:
 
 
 def newest(connection: Connection, wg: UUID) -> Newest:
-    """The newest settings event of the workgroup scope with its author (`Newest`)."""
+    """The selected settings event of the workgroup scope with its author (`Newest`)."""
     row = connection.execute(NEWEST, (wg,)).fetchone()
     if row is None:
         return Newest(0, None, None, None)

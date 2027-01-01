@@ -3,8 +3,8 @@ constraints answers each call within the maximum in the hub's process, on a real
 executor's check (`constraints.KeptCriteria`) stays below the maximum.
 
 Volume: 300,000 events of the measured workgroup's scope (`prompt`), all after its settings events, so a read of the
-newest settings event that walks the scope's primary key backwards passes all of them (the index `event_wg_settings`
-answers it with one probe); 20,000 settings events of 20,000 other workgroup scopes, each with its kept constraints
+selected settings event that walks the scope backwards would pass all of them (the stored state names the event, and
+two primary keys answer it); 20,000 settings events of 20,000 other workgroup scopes, each with its kept constraints
 (`hub.wg_merge_constraints`) and its stored state, a quarter of them stale and nobody told, 20,000 merge requests of
 other workgroups, 20,000 ordered merges of one workgroup refused only for its constraints, and the measured request's
 pull request with its kept facts and 60 check runs of its head among 20,000 check runs of other heads.
@@ -19,8 +19,8 @@ event (`not_settings_author`), that person's other constraints that dispute the 
 statements of the check are executed `JOB_CALLS` times each, and auto-merge's read of the workgroups it may hand
 over (`constraints.JUDGED`) for `REPORT_WORKGROUPS` workgroups at once, about half of them judged.
 
-The timed test runs only in a measuring run of the response times (ADR-3753). That the newest settings event is read by
-the index made for it is judged in every test run by `test_the_newest_settings_event_is_read_by_its_own_index`, on 4,000
+The timed test runs only in a measuring run of the response times (ADR-3753). That the selected settings event is read
+by primary keys is judged in every test run by `test_the_selected_settings_event_is_read_by_primary_keys`, on 4,000
 events and without a clock."""
 
 from __future__ import annotations
@@ -106,10 +106,12 @@ EVENTS = f"""
 INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref, epoch, ts, lh,
   header_text, ct, sig, size, received_at)
 SELECT w, 10 * i + n, {V7}, 'wg', %(org)s, w, %(user)s, 'user',
-  CASE WHEN n <= 1 THEN 'settings.workgroup' ELSE 'prompt' END, '', 1, now(), 0, '', '', %(sig)s, 0, now()
+  CASE WHEN n <= 1 THEN 'settings.workgroup' ELSE 'prompt' END, '', 1, now() - make_interval(secs => 9 - n), 0, '',
+  '', %(sig)s, 0, now()
   FROM unnest(%(wgs)s::uuid[]) WITH ORDINALITY wgs(w, i) CROSS JOIN generate_series(0, 9) n
 """
-"""Two settings events of each workgroup and eight prompts after them, no number of an event in two workgroups."""
+"""Two settings events of each workgroup, the second signed after the first, and eight prompts after them, no number of
+an event in two workgroups."""
 CONSTRAINTS = """
 INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,
   checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by, published_at)
@@ -119,31 +121,26 @@ SELECT e.wg_id, e.org_id, e.scope_seq, e.id, 0, 'review', true, 1, e.wg_id = %(s
 """The constraints of each workgroup, kept for its newest settings event."""
 
 
-def test_the_newest_settings_event_is_read_by_its_own_index(
+def test_the_selected_settings_event_is_read_by_primary_keys(
     owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """`constraints.NEWEST` and `constraints.JUDGED` find the newest settings event of a workgroup by
-    `event_wg_settings`, the index of exactly these events, never past the events written after it, and
-    `constraints.judged` leaves out the workgroup that asks for separate duties. The plan must enter the index by the
-    workgroup's scope: a read that walks the settings events of every workgroup names the index too."""
+    """`constraints.NEWEST` and `constraints.JUDGED` find the selected settings event of a workgroup in its stored
+    state, by the primary key, never by a walk of the scope's events, and `constraints.judged` leaves out the
+    workgroup that asks for separate duties."""
     wgs = [UUID(str(uuid7())) for _ in range(400)]
     report = wgs[:10]
     values = {"org": uuid7(), "user": uuid7(), "sig": bytes(64), "wgs": wgs, "separate": wgs[1]}
     for statement in (EVENTS, CONSTRAINTS):
         owner.execute(statement, values)
-    owner.execute("ANALYZE hub.event, hub.wg_merge_constraints")
+    owner.execute("ANALYZE hub.event, hub.wg_merge_constraints, hub.wg_merge_constraints_state")
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
         for position, wg in enumerate(report, start=1):
             [newest] = writer.execute(constraints.NEWEST, (wg,)).fetchall()
             assert newest[0] == 10 * position + 1  # its own second settings event, though eight events came after it
         assert constraints.judged(writer, report) == {*report} - {wgs[1]}
-        for statement, params, entry in (
-            (constraints.NEWEST, (wgs[0],), f"Index Cond: (scope_id = '{wgs[0]}'::uuid)"),
-            (constraints.JUDGED, (report,), "Index Cond: (scope_id = c.wg_id)"),
-        ):
+        for statement, params in ((constraints.NEWEST, (wgs[0],)), (constraints.JUDGED, (report,))):
             plan = " ".join(str(row[0]) for row in writer.execute(f"EXPLAIN {statement}", params))
-            assert "event_wg_settings" in plan, plan
-            assert entry in plan, plan
+            assert "wg_merge_constraints_state_pkey" in plan, plan
             assert "Seq Scan" not in plan, plan
 
 
@@ -198,8 +195,8 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         owner.execute(
             "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref,"
             " epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT %(wg)s, max(scope_seq) + 1, %(id)s, 'wg',"
-            " %(org)s, %(wg)s, %(author)s, %(kind)s, 'settings.workgroup', '', 1, now(), 0, '', '', %(sig)s, 0, now()"
-            " FROM hub.event WHERE scope_id = %(wg)s",
+            " %(org)s, %(wg)s, %(author)s, %(kind)s, 'settings.workgroup', '', 1, clock_timestamp(), 0, '', '',"
+            " %(sig)s, 0, clock_timestamp() FROM hub.event WHERE scope_id = %(wg)s",
             {**values, "id": event, "author": agent.agent_id if kind == "agent" else scene_.writer.id, "kind": kind},
         )
         [(seq,)] = owner.execute(
@@ -332,9 +329,9 @@ def test_every_route_and_statement_of_the_merge_constraints_stays_below_the_maxi
                     durations.append(time.perf_counter() - started)
             measured[name] = durations
         plan = connection.execute(f"EXPLAIN {constraints.NEWEST}", (wg,)).fetchall()
-        assert "event_wg_settings" in " ".join(str(row[0]) for row in plan)
+        assert "wg_merge_constraints_state_pkey" in " ".join(str(row[0]) for row in plan)
         plan = connection.execute(f"EXPLAIN {constraints.JUDGED}", (report,)).fetchall()
-        assert "event_wg_settings" in " ".join(str(row[0]) for row in plan)
+        assert "wg_merge_constraints_state_pkey" in " ".join(str(row[0]) for row in plan)
         judged = constraints.judged(connection, report)
         assert report[0] in judged  # about half of the others ask for separate duties
         assert 0 < len(judged) < len(report)
