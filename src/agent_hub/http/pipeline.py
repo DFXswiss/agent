@@ -54,7 +54,14 @@ from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.agents.keys import touch
-from agent_hub.agents.scope import ACTIVE, agent_allowed, needs_confirmation, session_paired, steps_confirmable
+from agent_hub.agents.scope import (
+    ACTIVE,
+    agent_allowed,
+    needs_confirmation,
+    self_signed,
+    session_paired,
+    steps_confirmable,
+)
 from agent_hub.agents.store import source_key
 from agent_hub.audit.chain import ACTING_AGENT, Check, rechecked
 from agent_hub.audit.recorder import Recording, recording
@@ -148,7 +155,8 @@ def check_auth(
 
     An active agent (ADR-056) passes every route a browser session of its user passes, except the WebAuthn
     ceremonies (`agent_hub.agents.scope`); `confirmed_steps`: the person's step confirmation decides the request
-    (`step_gated`), so an agent paired to a session is not refused its step here."""
+    (`step_gated`), or the agent signed the step itself (`scope.self_signed`), so an agent paired to a session is not
+    refused its step here."""
     if principal.kind == "agent":
         state = principal.attributes.get("state")
         in_session = session_paired(principal)
@@ -376,8 +384,9 @@ class HubPipeline:
         self._limit(context, principal.kind, str(principal.key_id))
         scope[PRINCIPAL_KEY] = principal  # known from here on: a refusal of a write is audited (ADR-063)
         method = scope.get("method", "GET")
-        gated = step_gated(context.config.features, spec, principal, method, path)
-        check_auth(spec, principal, signed=True, method=method, path=path, confirmed_steps=gated)
+        own = principal.kind == "agent" and self_signed(principal, method, path, body)
+        gated = not own and step_gated(context.config.features, spec, principal, method, path)
+        check_auth(spec, principal, signed=True, method=method, path=path, confirmed_steps=own or gated)
         scope[STEP_GATED_KEY] = gated
         agent = acting_agent(principal)
         if agent is not None and principal.attributes.get("state") == "active":

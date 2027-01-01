@@ -3642,6 +3642,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
                 {"type": "null"},
             ],
+            "proof": [{"type": "string", "enum": ["agent_key"]}],
         },
         "required": [
             "event",

@@ -61,7 +61,8 @@ class PersonActBody(BaseModel):
     passed_over: PassedOver
     request: dict[str, Any] | None
     """The device request envelope of kind `github.person_act` (form checked by `requests.store`), sealed and signed in
-    the person's browser; null from an agent of the person, whose request takes the envelope of the confirmation."""
+    the person's browser or by the person's agent with full access (ADR-4749); null from an agent that asks the person,
+    whose request takes the envelope of the confirmation."""
     account_id: int | None = Field(default=None, ge=1, le=ACCOUNT_MAX)
     """The GitHub account the page or the confirmation named to the person; another one by now refuses
     (`store.ACCOUNT_CHANGED`). An agent always names it (`asked`)."""

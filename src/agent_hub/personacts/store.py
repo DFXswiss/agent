@@ -13,9 +13,11 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   present condition out is refused (`conditions_changed`, with the present ones): the person decided on something else.
   The checks count as one (`uncovered`): who passes over an open check passes over the checks, whatever they do next;
   only an assessment that was not read (`checks_unread`) has to be named itself.
-  The person's own identity signs the request. An agent of the person only asks for the act: the person confirms exactly
-  it, and their browser seals and signs the request with the confirmation (`stepconfirm.gate.ACT`). Never a session. A
-  release of DFXswiss/agent goes with its approval (`release`), never here (`release_approval_required`).
+  The person's own identity signs the request, or the person's agent with full access signs it with its own key
+  (ADR-4749, `_signs`): the act is the same, every audit row names the agent, and the person is told of it at once. An
+  agent may also only ask for the act: the person confirms exactly it, and their browser seals and signs the request
+  with the confirmation (`stepconfirm.gate.ACT`). Never a session. A release of DFXswiss/agent goes with its approval
+  (`release`), never here (`release_approval_required`).
   The same act of the person on the same subject ends the one before it that nothing was written for, whichever
   executor holds it (`_superseded`); one that has its permission stays, since it may have been written, and its
   request stays open for the result (`requests.store.UNWRITTEN`).
@@ -47,7 +49,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -55,10 +57,13 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import fullaccess
+from agent_hub.agents import proof as agent_proof
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import PERSON_ACT_AGENT, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.merging import requests as merging
 from agent_hub.orgs import rights as org_rights
@@ -118,7 +123,8 @@ METHOD_RULED = "method_ruled"
 READ_AWAITED = "read_awaited"
 """The executor asks again: the hub reads the pull request anew before it judges the write (`outside.awaits`)."""
 RIGHTS_LOST = "rights_lost"
-"""The person left the organization, or lost the workgroup of a release, after the order."""
+"""The person left the organization, or lost the workgroup of a release, after the order; or the agent that signed it
+lost its full access."""
 ACCOUNT_CHANGED = "account_changed"
 """Another GitHub account than the one the person confirmed the act for."""
 OF_CHECKS = re.compile(r"checks(?:_[a-z_]+)?|release_gate|(?:failed|missing|running|skipped|passed): .*", re.DOTALL)
@@ -213,6 +219,8 @@ _UNANSWERED = (
     " WHERE id IN (SELECT id FROM hub.person_act WHERE state = 'waiting' AND outcome IS NULL AND created_at < %s"
     f" ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING {_COLUMNS}"
 )
+_SIGNER = "SELECT (envelope::jsonb #>> '{header,user}')::uuid FROM hub.device_request WHERE id = %s"
+_RENEWED = "SELECT fresh_until FROM hub.agent WHERE id = %s"
 _STATE = (
     f"UPDATE hub.person_act SET state = CASE WHEN outcome = '{DONE}' THEN 'done' ELSE 'failed' END"
     " WHERE state = 'waiting' AND outcome IS NOT NULL"
@@ -470,8 +478,11 @@ def uncovered(present: Sequence[str], given: Sequence[str], *, ordered: bool = F
 
 def audit(connection: Connection, row: tuple[Any, ...], event: str, now: datetime) -> None:
     """The `pr.person_act` rows of one step (module docstring): the person, the act, the pull request, what was passed
-    over and the right; no repository or branch name, which the act's own record holds."""
+    over and the right; no repository or branch name, which the act's own record holds. An act the person's agent signed
+    names that agent with every step and says so (`proof.DETAIL`), also one that ends after the agent's request."""
     act = dict(zip(_FIELDS, row, strict=True))
+    agent = signer(connection, act["request_id"], act["person_id"])
+    proof: Mapping[str, str] = {} if agent is None else agent_proof.DETAIL
     texts = audited(act["passed_over"]) or ["[]"]
     shown = texts if event == "ordered" else texts[:1]
     for part, conditions in enumerate(shown, start=1):
@@ -498,9 +509,17 @@ def audit(connection: Connection, row: tuple[Any, ...], event: str, now: datetim
                     "role": act["role"],
                     "role_read_at": None if act["role_read_at"] is None else format_time(act["role_read_at"]),
                     "outcome": act["outcome"],
+                    **proof,
                 },
+                agent_id=agent,
             ),
         )
+
+
+def signer(connection: Connection, request: UUID | None, person: UUID) -> UUID | None:
+    """The person's agent that signed the request of an act, None for one the person signed or without a request."""
+    row = None if request is None else connection.execute(_SIGNER, (request,)).fetchone()
+    return None if row is None or row[0] == person else cast(UUID, row[0])
 
 
 def insert(
@@ -570,6 +589,23 @@ def _superseded(connection: Connection, scope: Scope, asked: Asked) -> list[tupl
     return ended
 
 
+def _signs(connection: Connection, scope: Scope, agent: UUID, device: UUID, account: int | None) -> None:
+    """Whether the person's agent may sign this act itself (ADR-4749, group C). It names the account that writes, as the
+    page names it to the person; the executor knows such a request (`PERSON_ACT_AGENT`) and would take it, for which it
+    needs the person's renewal of the agent's full access (`crypto.agent.require_fresh`); and the agent has full access
+    at this moment (`agents.fullaccess`). The request's row is locked before the agent's (its **Locks**), and a refusal
+    undoes the order."""
+    if account is None:
+        raise HubError("request_invalid", detail={"pointers": ["/account_id"]})
+    outdated = outdated_devices(connection, [str(device)], PERSON_ACT_AGENT)
+    if outdated:
+        raise HubError("peer_outdated", detail={"devices": outdated})
+    fullaccess.still_full(connection, agent, scope.person)
+    renewed = connection.execute(_RENEWED, (agent,)).fetchone()
+    if renewed is None or renewed[0] is None or renewed[0] <= scope.now:
+        raise HubError("access_not_fresh")
+
+
 def create(
     connection: Connection,
     scope: Scope,
@@ -580,9 +616,11 @@ def create(
     root_key: bytes,
     signed: str | None = None,
     account: int | None = None,
+    agent: UUID | None = None,
 ) -> tuple[dict[str, Any], store.RequestRow]:
     """`POST /v1/orgs/{org}/person-acts` (module docstring): the stored act and its device request. `signed` is the node
-    ID an agent asked its person to sign; it must be the pull request's own."""
+    ID an agent asked its person to sign; it must be the pull request's own. `agent` is the person's agent that signed
+    the envelope itself, None for the person: after everything that holds the person too, `_signs` decides on it."""
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
     if asked.act == MERGE and release_text.governs(asked.repo, str(asked.base)):
         raise HubError("forbidden", detail={"reason": "release_approval_required"})
@@ -604,12 +642,15 @@ def create(
         scope.person,
         envelope,
         scope.now,
+        sender=agent,
         slot=asked.slot(),
         root_key=root_key,
         kinds=store.PERSON_ACT_ONLY,
     )
     if created.replayed or created.row.follows:
         raise HubError("id_conflict")
+    if agent is not None:
+        _signs(connection, scope, agent, created.row.device_id, account)
     node = None if found is None else found.node_id
     row = insert(connection, scope, asked, right, judged.conditions, request=created.row.id, node_id=node)
     for old in before:
@@ -795,6 +836,15 @@ def _unproven(connection: Connection, scope: Scope, account: int, record: bytes)
     return None if proven == account else ACCOUNT_CHANGED
 
 
+def _still_full(connection: Connection, agent: UUID, person: UUID) -> bool:
+    """`fullaccess.still_full` as a plain answer: its refusal is about the agent, never about the device that asks."""
+    try:
+        fullaccess.still_full(connection, agent, person)
+    except HubError:
+        return False
+    return True
+
+
 def ask(
     connection: Connection,
     request: UUID,
@@ -803,9 +853,12 @@ def ask(
     *,
     switches: runs.Switches,
     now: datetime,
+    agent: UUID | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/requests/{id}/person-act` (module docstring): the act to write now, exactly once, or why none
-    is written any more. `record` is the signature of the record the executor opened, None from one of before."""
+    is written any more. `record` is the signature of the record the executor opened, None from one of before; `agent`
+    the person's agent that signed the request, None for the person: one without full access by now writes nothing, and
+    a revocation waits for this transaction."""
     row = connection.execute(_ASKED, (request,)).fetchone()
     if row is None:
         return _ended("replaced")
@@ -837,6 +890,8 @@ def ask(
         reason = release.held(connection, act["id"], scope)
     elif reason is None and uncovered(judged.conditions, act["passed_over"], ordered=True):
         reason = "conditions_changed"
+    if reason is None and agent is not None and not _still_full(connection, agent, scope.person):
+        reason = RIGHTS_LOST
     if reason is not None:
         return _ended(reason)
     connection.execute(_WRITTEN, (now, account, right.role, right.read_at, act["id"]))

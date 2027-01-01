@@ -1,0 +1,23 @@
+{
+  "act": "approve",
+  "repo": "DFXswiss/services",
+  "number": 41,
+  "base": "develop",
+  "head_sha": "2222222222222222222222222222222222222222",
+  "passed_over": [],
+  "request": {
+    "header": {
+      "v": 1,
+      "id": "0193003c-0000-7000-8000-00000000003c",
+      "user": "0193000a-0000-7000-8000-00000000000a",
+      "device": "01930014-0000-7000-8000-000000000014",
+      "kind": "github.person_act",
+      "follows": "",
+      "ts": "2026-11-21T12:00:00.000Z",
+      "enc_alg": "HPKE-X25519-A256GCM"
+    },
+    "ct": "GRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZ",
+    "sig": "GhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg"
+  },
+  "account_id": 101
+}

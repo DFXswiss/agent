@@ -151,6 +151,7 @@ executor that announced it.
 
 `github.person_act` (ADR-3726): the runner writes an act of a person on GitHub through that person's own connected
 account (`PERSON_ACT`). The hub offers the purpose `person_act` only to a central executor that announced it.
+`github.person_act_agent` (ADR-4749): it takes one the person's agent with full access signed (`PERSON_ACT_AGENT`).
 
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
@@ -313,6 +314,10 @@ close, a reopening, a re-run or a start of a workflow - through that person's ow
 executor only. Every runner of the release announces it; the hub offers the purpose `person_act` only to a central
 executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device, `409
 peer_outdated` for an executor without it)."""
+PERSON_ACT_AGENT = "github.person_act_agent"
+"""The runner takes a `github.person_act` that the person's agent with full access signed itself (ADR-4749, group C): it
+checks the agent's kind in its own verified log and the person's renewal in the sealed body. The hub stores such a
+request only for an executor that announced it (`409 peer_outdated`); an older one ends it `act_invalid`."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,
@@ -611,7 +616,11 @@ configured central executor.
 
 Since `run.relay` (ADR-4674) and `log.agent_access` (ADR-4880) every runner announces one more for each, so the largest
 valid announcement is 77 tokens and 80 leaves room for three. `log.agent_access` sorts early and stays; a hub of 72 or
-less cuts one more token for each, only of a fully configured central executor."""
+less cuts one more token for each, only of a fully configured central executor.
+
+Since `github.person_act_agent` (ADR-4749) every runner announces one more, so the largest valid announcement is 78
+tokens and 80 leaves room for two. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only
+of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

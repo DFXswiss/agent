@@ -149,6 +149,27 @@
           "type": "null"
         }
       ]
+    },
+    "renewal": {
+      "type": "object",
+      "properties": {
+        "fresh_until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "issued_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "fresh_until",
+        "issued_at",
+        "sig"
+      ],
+      "additionalProperties": false,
+      "description": "only in a request the person's agent with full access signed itself (ADR-4749): the person's renewal of that access (04-crypto.md section 4.20), which the executor checks with the agent's kind in its own verified log"
     }
   },
   "required": [

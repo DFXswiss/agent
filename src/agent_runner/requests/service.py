@@ -243,6 +243,8 @@ class Incoming:
     """The requester is a person with its own identity acting for the owner, never an agent (ADR-100 section 4, E-39):
     the owner itself, or for a request about an organization's subscription (ADR-1892) an active admin of that
     organization - the only senders whose click into a check for humans and whose consents count."""
+    user_sig: bytes = b""
+    """The requester's signing key: the one the request was verified with."""
 
     @property
     def slot(self) -> object:
@@ -683,6 +685,7 @@ class RequestService:
             user_kem=b64u_decode(principal.kem),
             owner=owner,
             person=person,
+            user_sig=b64u_decode(principal.sig),
         )
 
     # --- dispatch ----------------------------------------------------------------------------------------------

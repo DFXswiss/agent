@@ -41,10 +41,14 @@ both kinds of agent of a user with a passkey: a local agent and the hosted orche
 passkey assertion (`needs_confirmation`, `steps_confirmable`, `agent_hub.stepconfirm.gate`). An agent paired to a
 session that is not the hosted orchestrator keeps the refusal, and an account without a passkey keeps the behaviour
 above. The person's confirmation itself is an entry of `EXCEPTIONS`, so no agent confirms a step.
+
+Since ADR-4749 an agent with full access takes the steps of `SELF_SIGNED` with its own signature instead (`self_signed`):
+the same two kinds of agent, whatever the feature says. An agent of any other session keeps its refusal.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 
 from agent_hub.auth.keys import Principal
@@ -110,7 +114,8 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/sessions/{session}/orchestrator"): "makes a session a main orchestrator: the person's passkey "
     "approval (ADR-082 section 6.4)",
     ("POST", "/v1/orgs/{org}/person-acts"): "acts on GitHub as the person past the platform's conditions (ADR-3819): "
-    "the person confirms exactly this act, and their browser signs it; no agent signs one",
+    "the person confirms exactly this act and their browser signs it, or an agent with full access signs it itself "
+    "(`SELF_SIGNED`)",
     ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): "hands a session's orchestrator the user's "
     "identity: the person's passkey approval (ADR-082 section 6.4)",
 }
@@ -121,6 +126,15 @@ tool's generic `api` in a session reaches none of them. Everything else its user
 user; the handlers check the user's rights as for every agent. The writes of the person's laptop bridge are no entry:
 their handler already refuses every agent paired to a session (`agent_hub.hostbridge.service.require_personal`, `403
 forbidden` `personal_agent_only`, ADR-904 section 4)."""
+
+
+SELF_SIGNED: Mapping[tuple[str, str], str] = {
+    ("POST", "/v1/orgs/{org}/person-acts"): "request",
+}
+"""The steps of `ORCHESTRATOR_EXCEPTIONS` an agent with full access takes with its own signature (ADR-4749, group C),
+each with the body field that holds what the agent signed. A request that brings it needs no confirmation of the person
+(`self_signed`); one without it keeps the confirmation. The gate decides nothing else: the handler asks
+`agents.fullaccess` in the transaction of the act, and whoever carries the act out checks the signature."""
 
 
 def orchestrator_agent(principal: Principal) -> bool:
@@ -146,6 +160,20 @@ def steps_confirmable(principal: Principal) -> bool:
     return orchestrator_agent(principal) or (principal.kind == "agent" and not session_paired(principal))
 
 
+def self_signed(principal: Principal, method: str, path: str | None, body: bytes) -> bool:
+    """Whether the request is a step of `SELF_SIGNED` whose body brings the agent's own signed request, by an active
+    agent of the user that is no session's (`steps_confirmable`). A body the handler reads otherwise gains nothing: it
+    refuses an agent's request that holds neither its own signed one nor the person's confirmation."""
+    field = SELF_SIGNED.get((method, path or ""))
+    if field is None or principal.attributes.get("state") != ACTIVE or not steps_confirmable(principal):
+        return False
+    try:
+        parsed = json.loads(body)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(parsed, dict) and isinstance(parsed.get(field), dict)
+
+
 def needs_confirmation(method: str, path: str, auth: str) -> bool:
     """Whether `method path` (path template) is a step of the person that the gate decides with the person's step
     confirmation while the feature `step_confirmation` is on: a route of `ORCHESTRATOR_EXCEPTIONS`, for a local agent
@@ -166,7 +194,8 @@ def agent_allowed(
     authentication class `auth`; an agent paired to a session (`in_session`) only the routes of
     `orchestration_allowed`, unless the person's step confirmation decides its steps (`confirmed_steps`: the feature
     `step_confirmation` is on and `steps_confirmable` holds; the gate then admits the route only with the person's
-    confirmation of the request, `agent_hub.stepconfirm.gate`). A `HEAD` is decided as the `GET` of the same route."""
+    confirmation of the request, `agent_hub.stepconfirm.gate`) or the agent signed the step itself (`self_signed`). A
+    `HEAD` is decided as the `GET` of the same route."""
     method = "GET" if method == "HEAD" else method
     if (method, path) in CONFIRMED_ROUTES:
         return state in (CONFIRMED, ACTIVE)
