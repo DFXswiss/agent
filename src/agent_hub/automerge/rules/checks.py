@@ -396,9 +396,18 @@ a check run that ended `skipped` or `neutral`, so only this fact tells such a he
 (`agent_hub.automerge.store._told`). What did not read is no failure (`UNREAD`). Absent in the facts of a build before
 it: nobody knows."""
 UNREAD = "checks_unread"
-"""The kept fact, only ever `True`, of a build whose checks or workflow runs did not read while nothing it did read is
-red: `checks` is `failure` for that alone, which holds the merge, and the task is told nothing of it
-(`agent_hub.automerge.store._told`)."""
+"""The kept fact, only ever `True`, of a build whose lists of checks or workflow runs did not read while no check,
+workflow or judgement of the hub that did read is a failure: `checks` stays `failure`, which holds the merge, and the
+task is told nothing of it (`agent_hub.automerge.store._told`). `hubfacts._check_facts` sets it once every list is
+judged, and each failure found later takes it away (`add_failure`). It says nothing of other reads: a gate, a verdict of
+it, migrations or an ignored row that did not read never set it."""
+
+
+def add_failure(facts: dict[str, Any]) -> None:
+    """Write a real failure found after the lists of checks were judged into `facts`: `checks` and `red_checks`, and no
+    `UNREAD` any more. Every later source of a failure goes through here (the hub's own, no copy)."""
+    facts["checks"], facts["red_checks"] = "failure", True
+    facts.pop(UNREAD, None)
 
 
 def workflow_red(

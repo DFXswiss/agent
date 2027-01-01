@@ -2617,7 +2617,7 @@ def _notice_failed(facts: dict[str, Any], notice: database_notice.Judged) -> Non
     )
     details.setdefault(ignores.LIGHT_KEY, view)
     check_details.hold(details, notice.check.name, database_notice.MISSING)
-    facts["checks"], facts["red_checks"] = "failure", True
+    checks.add_failure(facts)
     if isinstance(facts.get("triage"), dict):
         facts["triage"].update(checks="failure", red=True)
     if isinstance(alone, dict):
@@ -2643,6 +2643,25 @@ async def _runs_of(
     return listed[0][0], [run for own, _ in listed for run in own], [run for _, others in listed for run in others]
 
 
+def _part_red(
+    lists: tuple[list[dict[str, Any]], list[dict[str, Any]]], config: Mapping[str, Any], base_ref: str,
+    pull: Mapping[str, Any], *, verdicts: frozenset[str], owes: bool,
+) -> bool:  # fmt: skip
+    """Whether the checks of one commit are red on their own, where those of the other one did not read and so nobody
+    asked for the workflow runs: a check `red_checks` counts, one that ended without `success` (`checks.workflow_red`:
+    of a required check, and of any other one only where the lifecycle ignores no workflow), or the status of the rows
+    of the heavy runs where no run's verdict on them is owed (`owes`; else that status only shows the verdict)."""
+    runs, statuses = lists
+    workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
+    ignored = None if _obj(config.get("lifecycle")).get("ignored_workflows") else frozenset[int]()
+    ended = checks.workflow_red(workflows, names, None, runs, verdicts=verdicts, ignored=ignored)
+    return (
+        ended[checks.WORKFLOW_RED]
+        or checks.red_checks(runs, checks.without_rows(statuses), verdicts)
+        or (not owes and checks.rows_of(statuses) == "failure")
+    )
+
+
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, default: str, verdicts: frozenset[str], triage: bool = False,
@@ -2660,7 +2679,8 @@ async def _check_facts(
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
     `checks.WORKFLOW_RED`, whether something really ended red, where the lists of checks read, `checks.UNREAD` while
-    `checks` is `failure` only for what did not read, and `checks.RUNNING` while a check has no result; with `triage`
+    lists or workflow runs did not read and nothing that did is red (`_part_red` where one commit's lists alone read),
+    and `checks.RUNNING` while a check has no result; with `triage`
     (module docstring, "Triage") also `triage`, the view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
@@ -2745,15 +2765,16 @@ async def _check_facts(
             own_runs,
             both[0],
         )
-    # what did read is red, also where the lists of the head or of the merge commit alone did
+    # what did read is red, also where the lists of the head or of the merge commit alone did; a failure found after
+    # this takes `checks.UNREAD` away again (`checks.add_failure`)
     red = (
-        rows == "failure"
-        or alone.get(checks.WORKFLOW_RED) is True
-        or any(
-            checks.red_checks(lists[0], checks.without_rows(lists[1]), verdicts)
+        any(
+            _part_red(lists, config, base_ref, pull, verdicts=verdicts, owes=owes)
             for lists in (head_lists, merge_lists)
             if lists is not None
         )
+        if both is None
+        else rows == "failure" or alone[checks.WORKFLOW_RED] is True or checks.red_checks(*both, verdicts)
     )
     facts: dict[str, Any] = {
         check_details.KEY: details,

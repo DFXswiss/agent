@@ -85,10 +85,10 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   head and no check but the verdicts on A38 failed (`light_missing`, `red_checks`: the hub has the light checks started
   or waits for them), nor `checks` or the gate's verdict while a check still runs and none failed
   (`checks_running`: the gate holds the head until they end), neither a required workflow nor a check that ended
-  skipped or neutral (`workflow_red`, which `red_checks` does not count), nor while the two are `failure` only because
-  the checks or the workflow runs did not read (`checks_unread`): that says nothing of the head, so it leaves
-  `told_key` to a real failure. An outcome names the head of its attempt, a waiting reason the head of the report's
-  facts. The device hands the notice to the link's live session; the hub never
+  skipped or neutral (`workflow_red`, which `red_checks` does not count), nor while the lists of checks or the workflow
+  runs did not read and nothing that did is a failure (`checks_unread`), so that leaves `told_key` to a real failure;
+  a gate, migrations or an ignored row that did not read is told as before. An outcome names the head of its attempt,
+  a waiting reason the head of the report's facts. The device hands the notice to the link's live session; the hub never
   sees its text. A closed task is told nothing. A reason of `FILE_HOLDS` is told only to a device that announced
   `hold.files`; until then it is not marked told.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
@@ -1254,11 +1254,12 @@ def _told(reason: str | None, facts: Facts | None, given: Conditions | None = No
     runs, which nobody has to act on. The same while a check still runs (`checks_running`) and nothing else keeps
     `checks` red (`workflow_red` exactly `False`: a required workflow or a skipped check may hold it without a red
     check): until the check ends, the gate holds the head, which makes `checks` and its own verdict (`guard` of the
-    source `approval`) `failure`. The same as well while the two are `failure` only for checks or workflow runs that did
-    not read (`checks_unread`), whether a check runs or not: the next build reads them again, and a failure it finds is
-    told then. Nothing here bounds these waits: a check that never ends, or a read that always fails, keeps the task
-    untold, and the link shows the reason. A state that is only waited for is never told: `checks`, `guard` and
-    `migrations` only when they are `failure`."""
+    source `approval`) `failure`. The same as well while checks or workflow runs did not read and nothing that did
+    read is a failure (`checks_unread`), whether a check runs or not: the next build reads them again, and a failure it
+    finds is told then. That fact covers no other read: a gate, its verdict, migrations or an ignored row that did not
+    read is told like a failure, and facts of a build before the fact are judged without it. Nothing here bounds these
+    waits: a check that never ends, or a read that always fails, keeps the task untold, and the link shows the reason. A
+    state that is only waited for is never told: `checks`, `guard` and `migrations` only when they are `failure`."""
     if reason not in TOLD or not finished_reviews(facts, given):
         return False
     found = cast(Facts, facts)
