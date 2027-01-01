@@ -1297,6 +1297,10 @@ A skipped run in general stays no pass.
   Where one is another commit or does not read, or the default branch is another one, the build is dropped and the head is held until the next build, which judges the new commit.
   Nothing is judged a second time in the same build: a push can bring the workflow back, name it in the configuration or change what the pull request adds, and one comparison of the tips covers all three.
   The dropped build is tried again after 0, 4, 15 and 60 seconds (`told.AGAIN_S`), so a base that moves every few minutes holds no finished head for long.
+- **A base that moves after the build:** the facts keep the base's tip of point 8 as `base_tip` in every repository, and the merge executor writes no merge while the hub knows another head of a listed base (`hubfacts.at_tip`).
+  So a second push that brings the workflow back holds the merge until the next build also where the merge state was not current and the push made no facts due.
+  Facts of a build that left no run out name no tip outside the repositories whose light checks the platform runs, and nothing is compared for them, as before.
+  The tip of a default branch that is not the base is compared only during the build; after it the age of the facts ends them (`MAX_AGE_S`).
 - **No push is needed:** the push that deletes the workflow makes the facts of the open pull requests of the base due at once where their merge state was current.
   Otherwise the facts of a finished pull request are due five minutes after their last build (`REBUILD_S`), and a remembered build never outlives a moved base.
 - **The entries of a deleted workflow** in `ignored_workflows` may go with it, as long as its runs on older branches are skipped.

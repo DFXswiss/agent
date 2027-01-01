@@ -10,6 +10,7 @@ real passes of builds (`test_hubfacts_unchanged.Lane`) over a push that deletes 
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -27,8 +28,10 @@ from agent_hub.pulls.queue import Key
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.automerge import test_hubfacts_build as built
 from tests.platform.hub.automerge import test_hubfacts_requests as requests
+from tests.platform.hub.automerge import test_hubfacts_told as told
 from tests.platform.hub.automerge.test_hubfacts_backend import mirror_status, mirrored_with
 from tests.platform.hub.automerge.test_hubfacts_build import HEAD, NOW, NUMBER, Rules, pull, rules, run_
+from tests.platform.hub.automerge.test_hubfacts_memo import FakeApp
 from tests.platform.hub.automerge.test_hubfacts_requests import OWNER, Desk, GitHub, stored
 from tests.platform.hub.automerge.test_hubfacts_unchanged import NEXT, Lane
 from tests.platform.hub.automerge.test_mirrored import DONE, GREEN, Scene, State, flow
@@ -510,6 +513,20 @@ def test_a_tip_that_does_not_read_at_the_end_holds_the_head(app: Rules) -> None:
         built.build(read)
 
 
+def test_the_facts_hold_only_at_the_tip_a_run_was_left_out_at(app: Rules) -> None:
+    """Red before: where the platform runs no light checks the facts named no tip, so after a second push that brings the
+    workflow back they were decidable until they aged."""
+    facts = built.build(head(GONE)).facts
+    assert (facts["checks"], facts[hubfacts.BASE_TIP]) == ("success", TIP)
+    assert hubfacts.at_tip(facts, built.REPO, TIP)
+    assert not hubfacts.at_tip(facts, built.REPO, MOVED)
+    facts = built.build(beside_main()).facts
+    assert facts[hubfacts.BASE_TIP] == TIP  # the base's, not the one of the default branch
+    facts = built.build(head()).facts  # no run left out: nothing to compare, as before
+    assert hubfacts.BASE_TIP not in facts
+    assert hubfacts.at_tip(facts, built.REPO, MOVED)
+
+
 @pytest.mark.parametrize("judged", [MOVED, TIP])
 def test_where_the_platform_runs_the_checks_one_read_of_the_tip_serves_both(
     monkeypatch: pytest.MonkeyPatch, judged: str
@@ -986,6 +1003,51 @@ def test_the_jobs_of_a_skipped_run_are_asked_ahead_for_no_other_pull_request(app
     assert hubfacts.SHAPES["o/r"] == (light,)
     assert hubfacts._fixed(jobs_at(1100), (("per_page", "100"),))
     assert not hubfacts._fixed(jobs_at(1100), ())  # the read of `heavyrows`, asked of GitHub as before
+
+
+RUNS = f"/repos/{built.REPO}/actions/runs"
+
+
+def after_the_last(read: Noted) -> tuple[str, set[str]]:
+    """One pass over `read` through the hub's own `AppRead`: what the build before taught is asked ahead (`warm`), then
+    the head is built and teaches the next. `checks`, and which of the workflow runs and the base's tip was asked."""
+    github = FakeApp({**read.answers, f"/repos/{built.REPO}/pulls/{NUMBER}": read.pulls[0]})
+    for path, text in read.files.items():
+        content = {"content": base64.b64encode(str(text).encode()).decode()}
+        github.answers[f"/repos/{built.REPO}/contents/{path}"] = content
+    for answer in github.answers.values():
+        for key in ("check_runs", "workflow_runs"):
+            if isinstance(answer, dict) and key in answer:
+                answer["total_count"] = len(answer[key])  # a list without it counts as cut (`hubfacts.Cut`)
+    facts = told.build(github)[0].facts
+    return facts["checks"], {path for path, _ in github.calls} & {RUNS, tip_at()}
+
+
+def test_a_skipped_run_teaches_the_next_build_no_read(app: Rules) -> None:
+    """Red before: the workflow runs and the tip, asked only for the skipped run, were asked ahead for the next head and
+    its merge commit too, which has none."""
+    app.config = {name: value for name, value in built.CONFIG.items() if name != "lifecycle"}
+    for _ in range(2):
+        assert after_the_last(head(GONE)) == ("success", {RUNS, tip_at()})
+        assert after_the_last(head()) == ("success", set())
+    app.config = {**built.CONFIG, "lifecycle": LIFECYCLE}  # names a workflow: every head needs the runs, none the tip
+    assert after_the_last(head(GONE)) == ("success", {RUNS, tip_at()})
+    assert RUNS in {ask.path for ask in hubfacts.SHAPES[built.REPO]}
+    assert after_the_last(head()) == ("success", {RUNS})
+
+
+@pytest.mark.parametrize("order", [(True, False), (False, True)], ids=["skipped run first", "skipped run last"])
+def test_a_read_every_head_needs_is_learned_whoever_asked_it_first(order: tuple[bool, ...]) -> None:
+    asks: dict[hubfacts.Ask, None] = {}
+    token = hubfacts.ASKS.set(asks)
+    try:
+        for alone in order:
+            with hubfacts._alone(alone):
+                hubfacts._note(hubfacts.Ask("one", tip_at()))
+    finally:
+        hubfacts.ASKS.reset(token)
+    hubfacts.learn(built.REPO, NUMBER, pulled(), asks)
+    assert hubfacts.SHAPES[built.REPO] == (hubfacts.Ask("one", tip_at()),)
 
 
 # ----------------------------------------------------------------------- a check suite that is there but out of form
