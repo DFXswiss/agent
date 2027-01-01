@@ -4410,6 +4410,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Nur die jeweils zuständigen zentralen Executor-Dienste dürfen autorisierte Schreibbefehle an GitHub senden, und sie nutzen dafür die Quellen und die zentralen Schreiboperationen der Plattform.
      Kein Client, keine Session und kein Gerät ruft die GitHub-API selbst auf.
      Der Merge-Executor sendet ausschliesslich den freigegebenen Merge-Befehl, gebunden an genau den geprüften Commit.
+     Sein einziger anderer Schreibbefehl ist der Basis-Merge ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) Abschnitt 4, #4680): Er mergt die Basis in genau den geprüften Commit eines fertigen Pull Requests, höchstens einmal je Commit und Basisstand, und bewegt keine Basis.
   8. **Erfolg nur über die Datenbank.**
      Der Merge-Executor liest nach dem Befehl nichts bei GitHub nach.
      Den Erfolg bestätigen allein die unabhängig synchronisierten Daten in der Agent-Datenbank.

@@ -1,0 +1,10 @@
+{
+  "event": "requeued",
+  "origin": "auto_merge",
+  "state": "queued",
+  "reason": "base_taking",
+  "attempts": 0,
+  "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "base_tip": "cccccccccccccccccccccccccccccccccccccccc",
+  "base_round": 4
+}
