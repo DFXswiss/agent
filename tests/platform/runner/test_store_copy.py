@@ -1,6 +1,6 @@
-"""`migrated_dsn` copies a store that `migrate` migrated once per test process (`storecopy.py`) instead of applying every
-migration for each test: the copy must be the store `migrate` leaves in an empty database - the same schema, the same
-rows and the same applied migrations - and a database of its own."""
+"""`migrated_dsn` copies a store that `migrate` migrated once per test process (`storecopy.py`) instead of applying
+every migration for each test: the copy must be the store `migrate` leaves in an empty database - the same schema, the
+same rows and the same applied migrations - and a database of its own."""
 
 from __future__ import annotations
 

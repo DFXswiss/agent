@@ -19,7 +19,8 @@ from agent_runner.store.migrate import migrate
 
 @contextmanager
 def store_template(admin_dsn: str) -> Iterator[str]:
-    """The name of a fresh migrated store, closed for connections so it can be copied at any time; dropped at the end."""
+    """The name of a fresh migrated store, closed for connections, so it can be copied at any time; dropped at the
+    end."""
     name = "t_run_template_" + uuid.uuid4().hex[:12]
     dsn = create_database(admin_dsn, name)
     try:
