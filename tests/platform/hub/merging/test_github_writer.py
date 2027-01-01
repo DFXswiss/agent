@@ -359,6 +359,33 @@ def test_queued_and_dequeue(answers: list[dict[str, Any]], queued: bool, leaves:
     assert writer(github).dequeue(REQUEST) == leaves
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"data": None},
+        {"data": []},
+        {"data": {"dequeuePullRequest": None}},
+        {"data": {"dequeuePullRequest": "x"}},
+        {"data": {"dequeuePullRequest": {"mergeQueueEntry": None}}},
+        {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": ""}}}},
+        {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": "MQE_2"}}}},  # another entry than the one it held
+        {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}, "errors": "x"},
+    ],
+)
+@pytest.mark.parametrize(("after", "leaves"), [(None, policy.GONE), ("MQE_1", None)])
+def test_a_dequeue_counts_only_with_the_entry_it_removed(
+    answer: dict[str, Any], after: str | None, leaves: str | None
+) -> None:
+    """Review 2 of #5144: HTTP 200 without errors whose data is missing, malformed or names another entry says nothing
+    of the removal. The pull request is read again: out of the queue it is `GONE`, never `REMOVED`, and still in the
+    queue it is not known to be out. Red before: each answer without errors counted as `REMOVED`."""
+    github = GitHub()
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull("MQE_1"), answer, pull(after))))
+    assert writer(github).dequeue(REQUEST) == leaves
+    assert len(github.seen) == 3
+
+
 def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
     github = GitHub()
     github.on("POST", "/graphql", httpx.Response(502))

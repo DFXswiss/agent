@@ -1551,7 +1551,10 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    - an instruction it gave (`subagent.instruct`) is `accepted` or `executing`.
 
    The hub does not name a child to which an open instruction is routed, nor one whose own turn is continued later for the same reasons.
+   It does not name a child either while the child's device reports a job running in one of its work VMs.
    The device likewise keeps a child with an open prompt or a continuation of its own, whatever its parent does.
+   It also keeps every resting child, whatever the hub says, while a job the child started runs, or any job runs in a work VM the child's end would delete: its session VM, and the task VM when no other session of the task is active (ADR-093 addendum PR-5102).
+   It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s and an unreadable answer count as a running job, and the next pass of task `vm-pool` tries again.
    The device still keeps a named child while an instruction is listed for it or being handed over, and for every reason above that it sees itself.
    Without the field - an older hub, no device state yet - such a child holds the VM as before.
    A resting child does not keep the VM
@@ -2849,12 +2852,15 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   `vm/extensions.py`, bounded to 120 s; a stopped VM with due checkpoints is restarted instead of replaced by a newer
   golden).
   A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
-- After the checkpoint of a turn's end the runner reports the session at rest: outbox audit `session.rest {workspace: "git"|"git_unsaved"|"unknown", terminal}` (`contexts/rest.py`, ADR-4681 section 8).
+- After the checkpoint of a turn's end the runner reports the session at rest: outbox audit `session.rest {workspace: "git"|"git_unsaved"|"unknown", terminal, attaches}` (`contexts/rest.py`, ADR-4681 section 8).
   It sends it once per rest and again when an answer changes, and an attached terminal at once.
+  Each report is queued in a transaction that locks the session's `context_session` row and reads it again, so a report never gets a number after the transitions of a later turn.
+  A terminal is counted in the store before it is granted (`context_session.terminal_attaches`, `terminal_open`, `store.terminal_attached`), so neither a restart nor a full round forgets it.
   When a terminal left, a new checkpoint is due before the next report.
+  The report names as `attaches` how many terminals it covers.
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
   A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
-  Only a hub with `contexts.api` 3 gets it.
+  Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
   Every mark of a request numbers it (`runner.context_session.due_seq`).
   A take reads the request again under the session's lock right before the export (`store.current`; one taken or
@@ -3099,6 +3105,10 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
   (`runner.context_pr_involvement` keeps the state of each operation).
+  A `review.verdict` the hub rejects with `not_reviewer` is answered by that state (`store.unreported`, `operations.pipeline`).
+  While a succeeded operation of the task on this device that names the pull request by its number was not registered when the verdict was asked for, the message says so, and that the same verdict is given again in a few minutes without another read.
+  Without one the message is the one of a task without a link, which reads the pull request once.
+  The read takes the newest 1,000 operations of the task by the index `operation_task`; an operation on another device is not seen.
   Target of
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): the links and
   the involvement rows need the workgroup key, which a runner device of the platform no longer holds from P7; who
@@ -5319,6 +5329,7 @@ The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
 upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
 joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`).
+For a main session the device counts the terminal in its store before it sends the key, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
 The hub's terminal channels wait up to 120 s for their other end after their accept; the hub times them to the accept, so the wait is no answer time ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 Only then it runs
 `agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection (its privilege separation
@@ -5645,6 +5656,11 @@ A job of the coordinator that another registered prompt holds waits for the gues
 minutes of the session's rest, added up over its turns (`delivery.pending`).
 The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal
 (`notices.session_state`), and fetches at once after its commit.
+It also fetches at the end of such a wait, not only with the next tick (`delivery._pause`), and when the session begins to rest while a job waits.
+The journal changes a wait only once its transaction is committed (`sessions.consume.VmJournal.after_commit`), so a page rolled back loses no counted rest.
+Each registration of a prompt with jobs carries an attempt, and the refusal of an earlier registration releases none of them (guest change `COORDINATOR-ATTEMPT`, `delivery._keeping`).
+After a report of only some items of a listed notice it fetches the others at once, once per report (`delivery._follow`).
+A report goes at most once per fetch, and a fetch before the hub's `Retry-After` passed neither sends it nor counts as a try.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 

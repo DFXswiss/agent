@@ -37,6 +37,7 @@ The meaning of each live session is stored with it (`hub.session.meaning`, `chan
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -212,9 +213,7 @@ A type that is not named here is a wait (`OPERATION`), never work."""
 RUNNING_OPERATIONS = ("accepted", "executing")
 """The states of an operation that has not ended."""
 WAITS_MAX = 20
-"""The waits a task names at most, the oldest first."""
-OPERATIONS_MAX = 50
-"""The newest operations of a task that have not ended and that one derivation reads."""
+"""The waits a task names at most (`stored`), the oldest first. It bounds what is shown, never what is decided."""
 
 MODEL_STOPS = {
     "rate_limit": "model_rate_limit",
@@ -334,9 +333,11 @@ class Parts:
 
     @property
     def goes_on(self) -> Wait | None:
-        """The oldest wait that makes the task `pending`: every one but the continuation of a refused turn, whose task
-        stays `idle` with the reason of its stop (ADR-4686, `agent_hub.sessions.derive`)."""
-        return next((wait for wait in self.waits if wait.cause not in (*UNKNOWNS, MODEL_RETRY)), None)
+        """The wait that makes the task `pending` and that its reason names: the oldest one. The continuation of a
+        refused turn (`MODEL_RETRY`) is named only when nothing else waits: a task that waits for nothing else is the
+        one the hub continues itself (`agent_hub.sessions.derive.stands_still`)."""
+        waits = [wait for wait in self.waits if wait.cause not in UNKNOWNS]
+        return next((wait for wait in waits if wait.cause != MODEL_RETRY), waits[0] if waits else None)
 
 
 def _interrupted(alias: str) -> str:
@@ -349,16 +350,37 @@ def _interrupted(alias: str) -> str:
 _HELD_LIST = ", ".join(f"'{name}'" for name in HELD_SENDS)
 _OPEN_HOLD = "h.operation_id = o.id AND h.confirm_by IS NOT NULL AND h.decided_at IS NULL"
 """A hold of the operation `o` nobody decided yet (by the primary key of `hub.vault_send`)."""
+LIVE_SQL = "state NOT IN ('stopped', 'failed') AND state <> 'stopping'"
+"""SQL over a `hub.session` row: it has not begun to end, in the literals of the partial indexes."""
+MORE_THAN_RESTS_SQL = (
+    "(state NOT IN ('idle', 'suspended') OR wait_until IS NOT NULL OR github_wait_until IS NOT NULL"
+    " OR retry_wait_until IS NOT NULL OR state_reason = 'model_quota_exhausted'"
+    " OR (interrupted_at IS NOT NULL AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at)))"
+)
+"""SQL over a live `hub.session` row: it may be more than at rest, so `parts_sql` reads it."""
+_COLUMN = re.compile(r"\b(state_reason|state|[a-z_]+_(?:until|at))\b")
+"""The columns `MORE_THAN_RESTS_SQL` names."""
+UNSETTLED_SQL = (
+    f"{LIVE_SQL} AND ({MORE_THAN_RESTS_SQL} OR meaning ->> 'kind' = 'work' OR meaning ->> 'kind' = 'wait'"
+    " OR meaning ->> 'kind' = 'unknown')"
+)
+"""SQL over a `hub.session` row: it is live and may be more than at rest, or its stored meaning says so - the predicate
+of the partial index `session_unsettled`, by which the comparison of the operations' job finds the task of a wait no
+writer derived yet, and of a meaning that could not be written while another transaction held the session
+(`agent_hub.sessions.taskstate`, `_KEEP_ALL`): the outdated meaning itself keeps the task found until it is written."""
 
 
 def parts_sql(task: str) -> str:
     """SQL, two columns of JSON arrays (NULL for none) of the task whose ID is the SQL expression `task`: its live
-    sessions that are more than at rest, and its newest operations that have not ended. The literal states let the
+    sessions that are more than at rest, and every operation of it that has not ended, however many wait beside it: one
+    left out may be the test that runs or the send a person must confirm. A `subagent.request` is not read, since it
+    is no part (`CHILD`). The lookups grow with the open operations of this one task alone. The literal states let the
     planner read the partial indexes `session_task_live` and `operation_task_running`; the attempt of a test that
     started is read by `run_placement_operation_started`, and one that still waits for its start by
     `run_placement_operation_live`. Both are unique per operation, so an operation stays one row."""
     from agent_hub.sessions.derive import instruction_waits_sql  # noqa: PLC0415 - that module reads this one
 
+    more = _COLUMN.sub(r"s.\1", MORE_THAN_RESTS_SQL)
     return (
         "(SELECT jsonb_agg(jsonb_build_array(s.id, s.state, s.device_id IS NOT NULL, s.created_at,"
         f" CASE WHEN {_interrupted('s')} THEN s.interrupted_at END, d.offline_since,"
@@ -374,9 +396,7 @@ def parts_sql(task: str) -> str:
         f" AND q.wait IS NOT NULL AND q.cause ->> 'reason' = '{ACCESS_UNAVAILABLE}')))"
         " FROM hub.session s LEFT JOIN hub.device d ON d.id = s.device_id"
         f" WHERE s.task_id = {task} AND s.state NOT IN ('stopped', 'failed') AND s.state <> 'stopping'"
-        " AND d.retired_at IS NULL AND (s.state NOT IN ('idle', 'suspended') OR s.wait_until IS NOT NULL"
-        " OR s.github_wait_until IS NOT NULL OR s.retry_wait_until IS NOT NULL"
-        f" OR s.state_reason = 'model_quota_exhausted' OR {_interrupted('s')})),"
+        f" AND d.retired_at IS NULL AND {more}),"
         " (SELECT jsonb_agg(jsonb_build_array(o.id, o.session_id, o.type, o.state, o.created_at, r.state,"
         " r.github_wait_until, d.offline_since, p.state, v.offline_since, o.test_vm, w.id IS NOT NULL,"
         # one operation has a hold per mailbox or item it asked for: the one that ends last
@@ -384,7 +404,7 @@ def parts_sql(task: str) -> str:
         f" FROM hub.vault_send h WHERE {_OPEN_HOLD} ORDER BY h.until DESC LIMIT 1) END,"
         f" {instruction_waits_sql('o')}))"
         f" FROM (SELECT id, session_id, type, state, created_at, test_vm FROM hub.operation WHERE task_id = {task}"
-        f" AND state IN ('accepted', 'executing') ORDER BY created_at DESC, id DESC LIMIT {OPERATIONS_MAX}) o"
+        " AND state IN ('accepted', 'executing') AND type <> 'subagent.request' OFFSET 0) o"
         " JOIN hub.session r ON r.id = o.session_id LEFT JOIN hub.device d ON d.id = r.device_id"
         " LEFT JOIN hub.run_placement p ON p.operation_id = o.id AND p.started_at IS NOT NULL"
         " LEFT JOIN hub.device v ON v.id = p.target"
@@ -538,8 +558,15 @@ def changed_meanings(live: Sequence[Sequence[Any]] | None, found: Parts) -> dict
 
 
 def stored(found: Parts) -> list[dict[str, Any]]:
-    """`hub.task.waits` of these parts: the oldest `WAITS_MAX`."""
-    return [wait.as_json() for wait in found.waits[:WAITS_MAX]]
+    """`hub.task.waits` of these parts: the oldest of every cause, filled up with the oldest others to `WAITS_MAX`, in
+    the order of their beginning. So the wait the task's state names, a part that is unknown and a send that waits for
+    a person are always among them, however many older waits stand beside them."""
+    oldest: dict[str, int] = {}
+    for place, wait in enumerate(found.waits):
+        oldest.setdefault(wait.cause, place)
+    rest = (place for place in range(len(found.waits)) if place not in set(oldest.values()))
+    kept = [*oldest.values(), *rest][:WAITS_MAX]
+    return [found.waits[place].as_json() for place in sorted(kept)]
 
 
 MACHINE_TYPES = tuple(sorted(name for name, kind in EXECUTING.items() if kind == MACHINE))

@@ -873,8 +873,9 @@ def test_a_change_and_an_unreadable_repository_name_the_outdated_views_to_the_de
     assert (woken, named) == (["decide"] * 2, keys)
     relayed: list[object] = []
     monkeypatch.setattr(told_area, "_RELAY", [relayed.append])
+    monkeypatch.setattr(told_area, "_RELAY_OUTDATED", [lambda: relayed.append("views")])
     told_area.outdated()
-    assert (relayed, woken) == ([()], ["decide"] * 2)
+    assert (relayed, woken) == (["views"], ["decide"] * 2), "no announcement, which would begin other jobs as well"
 
 
 @pytest.mark.parametrize("brought", [built(), hubfacts.Unbuilt("config_invalid")], ids=["built", "failed"])

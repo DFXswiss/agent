@@ -115,6 +115,7 @@ device can therefore neither cause nor avoid a charge.
   Should a power cut take the commit of a division although it was confirmed, the ticks are not charged twice: a combined item in conflict is first asked for by its first tick.
   The answer `replayed` counts only when the receipt was surely there: the hub's position is the item, or the other of the two bodies, sent after it, still meets a conflict.
   When the receipt was deleted in between, an item written less than half an hour ago cannot be the one it belonged to, and the conflict is repaired or fatal like any other; an older one stops the outbox for an operator, so nothing is left out or charged twice unseen.
+  The exception is an older item that is only met while a conflict of several items is narrowed: answered `replayed`, it counts as acknowledged, because its receipt may have gone long before the conflict.
   Ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
   So may one combined item when, after a power cut, the hub is restored between the two questions about it to a state from before it deleted the receipt.
   Neither is ever charged twice, and the runner's log names the item.

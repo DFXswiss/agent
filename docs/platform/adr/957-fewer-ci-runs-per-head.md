@@ -304,12 +304,20 @@ The groups, their keys and what a push or a close cancels are unchanged.
   The push of 19730dea1 started the canceller run 51585717987, which listed the one skipped row above as its head's only check run.
   Both dispatched runs of the older head a80f9723b, platform-static 51585450999 and platform-pr-check 51585447430, ended `cancelled`, and their commit statuses turned to `error`.
   The workflow files of that older head came from before #2526, so its statuses read the fixed word `cancelled`; the new texts show only on a head that contains #2526.
-- A light run dispatched for a head is not cancelled by the chain of that head's push, because the chain has ended before the dispatch.
+- A light run dispatched for a head is not cancelled by the chain of that head's push when the chain has ended before the dispatch.
   The chain takes seconds: the canceller run of #2775 at 4a30657d and the six canceller runs of #2908 took between 1 s and 9 s from start to end, most of them 1 s or 2 s.
   Those runs went through the chain of eight links described above; since [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) it holds the two light workflows alone and has fewer links to pass.
-  The light runs of a head start only after its Review 1 record: the gate dispatches them then, and the hub refuses an earlier dispatch (`light_not_coordinated`) while the switch `coordinator_light_on_push` is off, as it is in every environment.
-  So minutes lie between the push and the dispatch.
+  A session cannot dispatch the light runs: the hub refuses it (`light_not_coordinated`) while the switch `coordinator_light_on_push` is off, as it is in every environment.
+  For a head that needs a new Review 1 the light runs start only after that record, so minutes lie between the push and the dispatch.
   The push of #2775 at 4a30657d started the canceller run 51940174443, which took 3 s and listed the one skipped row above; the light run of that head, platform-pr-check 51945072520, was dispatched later and ended `success`.
+- Two cases start the light runs seconds after the push also with that switch off, through the hub's own dispatch pass (`agent_hub.prflow`):
+  - A head whose own commits only take the base branch in, or only add, change or remove CSV files such as the rows of the heavy runs, keeps its reviews ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)), and the hub's reader carries the record within seconds.
+  - A later push of a pull request that no task leads gets its light runs without a Review 1 (`agent_hub.prflow.unled`); it counts as unled only some minutes after its opening (`SETTLE`).
+  The dispatch pass runs every 30 s and the chain takes 1 s to 9 s, so the two meet rarely, but they can: a dispatch that comes before the link of its group has started is cancelled by that link, as the limit below says.
+  No second start follows by itself in this repository: the hub counts such a run as red, gives it no re-run because a newer run cancelled it and because it retries no red light run here (`agent_hub.coordinator.light.manual_retry`, ADR-1467), and drops the fix for a pull request no task leads.
+  Such a head then has no green light result, and the hub does not merge it until a new start: a new head, which the job `fix_checks` asks of the task that leads the pull request, or a person who re-runs or dispatches the cancelled runs on GitHub.
+  Not checked: a link that cancels the run before GitHub has created its jobs leaves the head without a light check run, and then the one recovery of a start that brought no run (`agent_hub.prflow.plan.NO_RUN`) may follow.
+  That the two cases above can meet the chain in this way stays open and is no part of this verification.
 - Limit: with the switch `coordinator_light_on_push` on, a session dispatches on push, and a run dispatched before the link of its group has started is cancelled by that link, because the newer entry of a group with `cancel-in-progress: true` cancels the older one.
   Only a dispatch after that link has started cancels the link instead.
   So the dispatch on push must wait for the end of the chain of its push before that switch goes on.

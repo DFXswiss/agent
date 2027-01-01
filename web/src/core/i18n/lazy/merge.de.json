@@ -454,6 +454,7 @@
   "reason.protected_path": "Der Head ändert einen geschützten Pfad, oder der Hub konnte das nicht ausschliessen.",
   "reason.rules_mixed": "Der Head ändert Regeldokumente (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) zusammen mit anderen Dateien, oder der Hub konnte nicht jede geänderte Datei lesen; teile ihn in zwei Pull Requests auf.",
   "reason.rules_release": "Der Head ändert Regeldokumente, und kein Admin des Repositorys hat genau diesen Commit freigegeben; jeder neue Commit braucht eine neue Freigabe.",
+  "reason.files_unread": "Der Hub kennt nicht jede geänderte Datei des Heads und kann darum kein Regeldokument ausschliessen; er liest sie erneut, und ein Pull Request ab 3000 Dateien muss aufgeteilt werden.",
   "reason.merge_method": "GitHub erlaubt auf dieser Basis keine Merge-Methode, die der Hub benutzt.",
   "reason.approvals": "Diesem Head fehlen Freigaben auf GitHub.",
   "reason.named_checks": "Ein für diesen Pull Request genannter Check ist nicht bestanden.",
