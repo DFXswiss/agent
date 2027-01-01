@@ -35,6 +35,7 @@ from agent_hub.events.routes import parse_count
 from agent_hub.gitmirror import grant
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.merging import requests as merge_requests
 from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.operations import read
 from agent_hub.operations.register import Outcome, RegistrationRequest, register
@@ -112,6 +113,8 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
             )
             outcome.body.update(ticket)
             outcome.effects.flush()
+            for ended in outcome.ended_merges:  # the coordinator's next step; a failed note is only logged
+                merge_requests.note_ended(context.pool, ended)
 
         await asyncio.to_thread(committed)
         await publish_rows_async(context, outcome.notices)  # a milestone's transition (ADR-1049 section 8)

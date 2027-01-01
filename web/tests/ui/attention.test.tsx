@@ -1838,6 +1838,42 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     expect(within(group()).queryByTestId('attention.error.load')).toBeNull();
   });
 
+  it('orders by title from the first row on, and hands the focus that waits to the page it waited for', async () => {
+    const t = await taskWorld();
+    const hub = ids(60).reverse();
+    paged(t, hub, 60);
+    serve(t, () => SUMMARY);
+    putEvents(
+      t.store,
+      t.wg,
+      hub.map((task, index) => title(t, index + 1, task, `Title ${task}`)),
+    );
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
+    readOn('attention.list', group());
+    expect(shown()[0]).not.toBe(hub[0]);
+    fireEvent.change(screen.getByTestId('home.situation.sort'), { target: { value: 'title' } });
+    expect(shown()).toEqual(ids(50));
+    cleanupAll();
+    // the last page: by title one of its rows stands first, and a known one last
+    const other = await taskWorld();
+    paged(other, ['k1', 'k2', 'p1', 'p2'], 2);
+    serve(other, () => SUMMARY);
+    const release = holdFurther(other);
+    putEvents(other.store, other.wg, [
+      title(other, 1, 'p2', 'a'),
+      title(other, 2, 'k1', 'b'),
+      title(other, 3, 'p1', 'c'),
+      title(other, 4, 'k2', 'd'),
+    ]);
+    mount(other, `/o/${other.org}/situation?show=answer&sort=title`);
+    await waitFor(() => expect(further(other)).toHaveLength(1));
+    act(() => within(group()).getByTestId('attention.list.older').focus());
+    await release('answers');
+    await waitFor(() => expect(shown()).toEqual(['p2', 'k1', 'p1', 'k2']));
+    expect(document.activeElement!.closest('[data-key]')).toHaveAttribute('data-key', 'p2');
+  });
+
   it('reads the first page again when opened by title over a part of the list an earlier visit left', async () => {
     const t = await taskWorld();
     const all = ids(60);

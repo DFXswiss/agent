@@ -6,7 +6,7 @@ New, all additive:
 
 - `POST /v1/platform/ops-sources` (`platform-ops-sources-create`), `GET /v1/platform/ops-sources` (`platform-ops-sources`) and `POST /v1/platform/ops-sources/{id}/retire` (`platform-ops-sources-retire`).
 - `POST /v1/ops/reports` (`ops-reports`): three closed bodies, `host`, `log_access` and `live_tests`, with a report token.
-- The stream frame `platform_ops_sources` with empty data, only to people with a platform role, for every stored result, also an unchanged one.
+- The stream frame `platform_ops_sources` with empty data, only to platform admins, for every stored result, also an unchanged one.
 - The audit actions `ops_source.create`, `ops_source.retire` and `read.platform.ops_sources`.
 - The view type `platform-ops-sources` of the web app in `enums/ui-views.json` for the page `/platform/operations/sources`.
 

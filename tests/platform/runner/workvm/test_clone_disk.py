@@ -12,7 +12,6 @@ import pytest
 from psycopg.rows import dict_row
 
 from agent_runner import vm_size
-from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records
@@ -26,9 +25,8 @@ BASE_GIB = 50
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     assert created.image is not None
     created.bases[created.image] = BASE_GIB
     return created

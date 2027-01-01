@@ -217,6 +217,26 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
     expect(shown()).toEqual(span(6, 12).reverse());
   });
 
+  it('holds no row of the order before in another one', () => {
+    const place = laidOut();
+    const list = render(view({ items: make(4), order: 'asc' }));
+    place.scrolled = 200;
+    list.rerender(view({ items: make(4).reverse(), order: 'desc' }));
+    expect(window.scrollBy).not.toHaveBeenCalled();
+  });
+
+  it('goes to the lines of a page that stand between the newest known line and a header', () => {
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false, newest: 'end' } as const;
+    const head = { id: 'head' };
+    const rowAttributes = ({ id }: Item) => (id === 'head' ? { 'data-standing': true } : {});
+    const list = render(view({ items: [head, ...make(8).slice(6)], ...paging, rowAttributes }));
+    act(() => screen.getByTestId('list.older').focus());
+    expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
+    list.rerender(view({ items: [head, ...make(8).slice(6)], ...paging, rowAttributes, loading: true }));
+    list.rerender(view({ items: [head, ...make(9).slice(4)], ...paging, rowAttributes }));
+    expect(document.activeElement).toHaveAttribute('data-key', 'r5');
+  });
+
   it('takes another order before it has a row', () => {
     const list = render(view({ items: [], order: 'asc', hasMore: true, onLoadMore: vi.fn(), loading: true }));
     list.rerender(view({ items: [], order: 'desc', hasMore: true, onLoadMore: vi.fn(), loading: true }));
@@ -244,14 +264,17 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
   it('reads on at the end of an order whose next pages stand above it, after the first ones with a pause', () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
+    const place = laidOut();
     const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false, order: 'desc' };
     const turned = (count: number, props: Partial<Props> = {}) =>
       capped(make(count).reverse(), { ...paging, ...props });
     const list = render(turned(4));
+    place.scrolled = 300;
     let count = 4;
     const answer = () => {
       list.rerender(turned(count, { loading: true }));
       list.rerender(turned((count += 2)));
+      place.scrolled = shown().length * 100 - 100;
     };
     for (let page = 1; page <= EAGER_PAGES; page += 1) {
       edge(-1);
@@ -259,7 +282,7 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
       answer();
     }
     // the last row stays where it is, and the rows that came in above it wait there
-    expect(shown()).toEqual(span(0, 4).reverse());
+    expect(shown()).toEqual(span(0, 6).reverse());
     edge(-1);
     expect(paging.onLoadMore).toHaveBeenCalledTimes(EAGER_PAGES);
     act(() => vi.advanceTimersByTime(PAUSE_MS));
@@ -302,15 +325,20 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
     )) {
       const place = laidOut();
       const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false, order, ...size };
-      const list = render(capped(rows(before), paging));
+      const live = { id: 'live' };
+      // as the hub sends them: a live row first, the rows of the page last
+      const sent = [live, ...rows(before), ...rows(after.filter((number) => !before.includes(number)))].map(key);
+      const list = render(capped(rows(before), { ...paging, sent: rows(before).map(key) }));
       // the frame is scrolled to its top, and the end below it is in view
       place.end = 50;
       act(() => screen.getByTestId('list.older').focus());
       expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
       // a row that comes in while the page is read is no answer
-      list.rerender(capped([{ id: 'live' }, ...rows(before)], { ...paging, loading: true }));
+      list.rerender(
+        capped([live, ...rows(before)], { ...paging, sent: [live, ...rows(before)].map(key), loading: true }),
+      );
       expect(screen.getByTestId('list.older')).toHaveFocus();
-      list.rerender(capped(rows(after), { ...paging, hasMore }));
+      list.rerender(capped([live, ...rows(after)], { ...paging, sent, hasMore }));
       expect(document.activeElement).toHaveTextContent(first);
       expect(shown().length).toBeLessThanOrEqual(size.maxRows);
       list.unmount();

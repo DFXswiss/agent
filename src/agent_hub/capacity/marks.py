@@ -79,6 +79,7 @@ import psycopg
 from agent_hub.agents import hosted
 from agent_hub.audit.chain import try_audit_lock
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
@@ -242,16 +243,21 @@ an answer (`expire`: a runner that does not answer `queue_move`, ADR-953): the r
 within `MOVE_COOLDOWN` (`agent_hub.capacity.stuck.consider`, outcome `held`)."""
 
 
-def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[str, Any]]:
-    """The release request of each session among `session_ids` with an open, unanswered mark (`release` of the device
-    state): `requested_at` is the hub time of the request, which tells one request of a session from the next."""
-    found: dict[str, dict[str, Any]] = {}
-    for session_id, cut, prompt, requested in connection.execute(
+def listing_read(session_ids: list[str]) -> kept.Read:
+    """The read of `listing`."""
+    return kept.Read(
         "SELECT s.id, s.release_cut, s.release_event_id, s.release_requested_at FROM hub.session s"
         f" WHERE s.id = ANY(%s::uuid[]) AND {OPEN_SQL} AND s.release_outcome IS NULL"
         " AND s.state NOT IN ('stopping', 'stopped', 'failed')",
         (uuid_array(session_ids),),
-    ).fetchall():
+    )
+
+
+def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """The release request of each session among `session_ids` with an open, unanswered mark (`release` of the device
+    state): `requested_at` is the hub time of the request, which tells one request of a session from the next."""
+    found: dict[str, dict[str, Any]] = {}
+    for session_id, cut, prompt, requested in kept.rows(connection, listing_read(session_ids)):
         item: dict[str, Any] = {
             "reason": REASON,
             "within_s": RELEASE_TIMEOUT,
@@ -266,12 +272,14 @@ def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[st
 
 def held(connection: Connection, session_ids: list[str]) -> set[str]:
     """The sessions among `session_ids` whose prompts the hub holds back (module docstring, `HELD_SQL`)."""
-    return {
-        str(row[0])
-        for row in connection.execute(
-            f"SELECT s.id FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND {HELD_SQL}", (uuid_array(session_ids),)
-        ).fetchall()
-    }
+    return {str(row[0]) for row in kept.rows(connection, held_read(session_ids))}
+
+
+def held_read(session_ids: list[str]) -> kept.Read:
+    """The read of `held`."""
+    return kept.Read(
+        f"SELECT s.id FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND {HELD_SQL}", (uuid_array(session_ids),)
+    )
 
 
 def moving(connection: Connection, task_id: UUID | str) -> bool:

@@ -104,7 +104,7 @@ What existed before this decision:
   Judged (`constraints.judged`, section 5): kept, current, undisputed constraints without passed verdicts and without separate duties.
   The link's organization must also be one the merge writer can write for now (`merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from memory once per report), since the executor claims only their requests (`executor._BASES`); a link of another organization, and every link while the provider is not ready, waits `executor_unavailable` (WP-29a).
   A repository outside the organization's authorized scope waits `out_of_scope`, a workgroup that is not judged `constraints_unjudged`; each is decided again at its next report, and no device gets the order.
-  Only a refusal of exactly the head and a person's cancel count as `refused` (a request that gave way to a person's is `outdated`, section 4), and a refusal or end of the executor never gives the attempt to a device instead.
+  Only a refusal of exactly the head and a person's cancel count as `refused` (a request that gave way to a person's, and one whose head the hub itself moved with its base merge, is `outdated`, section 4), and a refusal or end of the executor never gives the attempt to a device instead.
   A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
   One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
   A report reads its organization's freeze and the live requests on its pull requests at most once each; a link of a held pull request is taken back without a try and uses no turn, so held pull requests never starve a report's later links, and every try counts, a refused one as well.
@@ -181,7 +181,9 @@ What existed before this decision:
   The first of these that applies decides it: with the proof of the hub's facts it ends `merged`; with a cancel mark it waits for those facts (`S` in the table below), at every attempt; else it returns to `queued` with the reason `read_failed` and is taken again after the same wait, and after three attempts it ends `failed` with `read_failed`.
 - When that read cannot begin because the hub does not know the repository scope yet (`scope_unknown`, after a restart), the request returns to `queued` without an attempt and keeps the reason `unclear` or `read_failed` it waited with; every other reason becomes `writer_unavailable`.
   So a restart of the hub during an outage does not turn its end into `attempts_exhausted`, which counts against the head.
-- The last counted attempt names the end: two drops of the merge queue and then one failed read end with `read_failed`.
+- A request whose worker stopped while it ran (its lease ran out) keeps the reason `unclear` or `read_failed` it waited with as well, with one more attempt (`executor._EXPIRED`).
+  Without such a reason it waits with `lease_expired`: the stopped worker recorded nothing, so the hub cannot know more.
+- The last counted attempt the hub learned something from names the end: two drops of the merge queue and then one failed read end with `read_failed`.
 - An end with `unclear` or `read_failed` says nothing about the head, so auto-merge does not count it and orders the head again (`requests.PASSING_ENDS`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10 point 6).
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
   Amended after Review 2 of #4187 at 515e2272 ([E-93](../KONZEPT.md#e-93) points 3 and 8): no refusal reads GitHub, neither where no write was sent nor after one.
@@ -220,7 +222,7 @@ What existed before this decision:
   The states: `W` waits `queued` with `merge_unconfirmed` or `merge_unconfirmed_workflows` (the rows above); `S` is `W` that a cancel marked.
   `P` is the request of a person's own account (ADR-3726) that took the place of `S` or of another `P` and carries their uncertainty on (`unconfirmed_at`), its act not written.
   `P+c` is `P` that a cancel marked; `Pw` is `P` whose act was written, with GitHub's answer.
-  `L` is an ordinary request of the executor whose lease was taken back after its worker stopped (`lease_expired`, an attempt counted), or that went back after another attempt (an unclear answer, a failed read): GitHub may have merged it before the worker recorded that.
+  `L` is an ordinary request of the executor whose lease was taken back after its worker stopped (`lease_expired`, or the `unclear` or `read_failed` it waited with; an attempt counted), or that went back after another attempt (an unclear answer, a failed read): GitHub may have merged it before the worker recorded that.
   `R` is a running request of the executor that a cancel marked while it ran and whose worker stopped before its lease was taken back.
   The wait is 600 seconds: from `unconfirmed_at` for `W`, `S` and `P+c` (`executor.CONFIRM_SECONDS`, `personacts.settle.UNCLEAR`), from GitHub's answer for `Pw` (`settle.UNCLEAR`, `settle.CONFIRM` after a reported merge).
   Proof is the hub's own facts of a merge at exactly the pinned head with its merge commit ([E-93](../KONZEPT.md#e-93)): the reader's row of the pull request merged at that head and the mirror's merge commit for that same head; a merge commit the mirror names for another head is no proof (note 7).
@@ -505,6 +507,11 @@ What existed before this decision:
   Without a waiting request nothing begins: each pass asks the database whether one still waits, and stops asking when none does.
   The first pass after a restart asks as well, and for ten minutes one pass a minute asks again, since during a deploy the process before may still put a request back.
 - **No model turn**: the new head ends the old request `stale_head`, which tells nobody, and the guard of open pull requests leaves the pull request alone meanwhile ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 11).
+  For auto-merge that end is no refusal where the hub sent its call for exactly this request and head (the row `sent` with `sent_at`; `automerge.store._BASE_TAKEN`): the attempt is `outdated`, no refusal is counted, and the new head is decided as every other.
+  A call whose answer was lost stays `sent`, so it counts here as well, although GitHub may have refused it.
+  The old head is not ordered again, also by a report that read its facts before the new head came.
+  The link then shows `outdated` and never a refusal, also after a report without fresh facts or another wait in between.
+  Every other `stale_head`, for example after a person's push or a call GitHub refused, still refuses the head and tells the task.
 - **Audit**: each base merge is a row `pr.merge_request` with its reason, the head, the base tip and its count (`head_sha`, `base_tip`, `base_round`).
 
   | Reason | The request | What the hub does |

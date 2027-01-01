@@ -184,8 +184,9 @@ async def get_merge_requests(
 
 
 def _create_request(context: HubContext, principal: Principal, wg: UUID, body: MergeRequestBody) -> dict[str, Any]:
+    ended: list[UUID] = []
     with context.pool.connection() as connection, connection.transaction():
-        return requests.create(
+        answer = requests.create(
             connection,
             cast(UUID, principal.principal_id),
             wg,
@@ -196,7 +197,11 @@ def _create_request(context: HubContext, principal: Principal, wg: UUID, body: M
             key=body.idempotency_key,
             now=context.clock(),
             session=session_agent(connection, principal),
+            ended=ended,
         )
+    for one in ended:  # the hub's request that gave way
+        requests.note_ended(context.pool, one)
+    return answer
 
 
 @router.post(REQUESTS, auth="browser", right=("wg:write", "org:admin"), feature=MERGE_REQUESTS)

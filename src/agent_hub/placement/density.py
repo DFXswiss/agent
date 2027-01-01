@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_hub.db import kept
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.scheduler.occupancy import OCCUPYING
 from agent_hub.scheduler.sessionroom import OPEN_TARGETS
@@ -191,12 +192,17 @@ def decide(vms: Iterable[VmFacts]) -> dict[str, dict[str, list[str]]]:
     return found
 
 
-def facts(connection: Any, device_id: object, now: datetime) -> list[VmFacts]:
-    """The running VMs of a package with a target on the device with their facts, in one statement (`STATEMENT`)."""
-    rows = connection.execute(
+def facts_read(device_id: object, now: datetime) -> kept.Read:
+    """The read of `facts`."""
+    return kept.Read(
         STATEMENT,
         {"device": device_id, "fresh": now - timedelta(seconds=FRESH_SECONDS), "heavy": HEAVY_SESSION_MIB * MIB},
-    ).fetchall()
+    )
+
+
+def facts(connection: Any, device_id: object, now: datetime) -> list[VmFacts]:
+    """The running VMs of a package with a target on the device with their facts, in one statement (`STATEMENT`)."""
+    rows = kept.rows(connection, facts_read(device_id, now))
     found: list[VmFacts] = []
     for row in rows:
         vm_id, wg_id, cpus, memory, open_, ts, available, reserve, load1, some, full, largest, heavy = row

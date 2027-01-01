@@ -22,7 +22,9 @@ judged like all others.
 All a pass says about connections comes from one read (`inputs.presences`): a change committed later belongs to the next
 pass as a whole, whatever its stamp. The time of the pass is PostgreSQL's (`inputs.clock`), taken under the locks and
 right before that read: a heartbeat the read does not hold may be newer than that time, so its device is not taken for
-silent. All hub processes share that clock, and the history dates the end of a firing period by it. The presences are
+silent. Where a row it judges has a later time stored, the pass judges the states at that one (`evaluate.time_of`);
+whether a heartbeat or a figure is too old, and when a timer is due, it always takes from the clock.
+All hub processes share that clock, and the history dates the end of a firing period by it. The presences are
 stamped by the hub's clock, so the begin of a loss is off by the difference between the two. A loss stamped between
 the time and the read begins a moment after the pass. ADR-4754 lists the orders of events with their results.
 
@@ -102,18 +104,19 @@ def run(context: Any) -> bool:
         if not _turn(connection, EVALUATE_LOCK):
             return False
         window = timedelta(seconds=context.config.device_online_seconds)
-        now = inputs.clock(connection)  # before the read, never after it (module docstring)
-        presences = inputs.presences(connection)
         before = evaluate.load(connection)
-        found = inputs.read(connection, now, context.config, inputs.connections(presences, now, window))
+        clock = inputs.clock(connection)  # before the read, never after it (module docstring)
+        now = evaluate.time_of(clock, before.values())
+        presences = inputs.presences(connection)
+        found = inputs.read(connection, clock, context.config, inputs.connections(presences, clock, window))
         rows = evaluate.store(connection, evaluate.evaluate(rules.RULES, found, before, now), before)
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall()
     wake(ALERTS_JOB)
-    for device in _missed(presences, before, now, window):
+    for device in _missed(presences, before, clock, window):
         LOG.warning("metric %s device=%s: the event path did not tell its change", MISSED_METRIC, device)
     changed = evaluate.changed(before, rows)
     _tell(admins, before, rows, changed=changed)
-    _wait(rows, now)
+    _wait(rows, clock)
     return changed
 
 
@@ -124,15 +127,16 @@ def run_connections(context: Any) -> bool:
             wake(CONNECTIONS, after=BUSY_SECONDS)
             return False
         window = timedelta(seconds=context.config.device_online_seconds)
-        now = inputs.clock(connection)  # before the read, never after it (module docstring)
-        presences = inputs.presences(connection)
         before = evaluate.load(connection)
+        own = {key: row for key, row in before.items() if row.rule == rules.DISCONNECTED.id}
+        clock = inputs.clock(connection)  # before the read, never after it (module docstring)
+        now = evaluate.time_of(clock, own.values())
+        presences = inputs.presences(connection)
         if not before:
             others = [rule for rule in rules.RULES if rule is not rules.DISCONNECTED]
             before = {row.key: row for row in evaluate.unknown(others, now)}
             evaluate.store(connection, before.values(), {})
-        own = {key: row for key, row in before.items() if row.rule == rules.DISCONNECTED.id}
-        found = rules.Inputs(None, {}, rules.Devices(inputs.connections(presences, now, window)))
+        found = rules.Inputs(None, {}, rules.Devices(inputs.connections(presences, clock, window)))
         rows = evaluate.evaluate([rules.DISCONNECTED], found, own, now)
         ended = any(row.listed and row.stale_at < now for row in own.values())  # the page shows these as unknown
         changed = ended or evaluate.changed(own, rows)
@@ -142,7 +146,7 @@ def run_connections(context: Any) -> bool:
     if changed:
         wake(ALERTS_JOB)
         _tell(admins, before, rows, changed=True)
-    _wait(rows, now)
+    _wait(rows, clock)
     return changed
 
 
