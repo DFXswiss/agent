@@ -90,6 +90,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
@@ -1380,6 +1381,18 @@ def key_of(repo: str, number: int) -> str:
     return f"{repo}#{number}"
 
 
+_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
+"""The number of a pull request as `key_of` writes it, small enough for the database's `int`."""
+
+
+def pull_of(key: str) -> tuple[str, int]:
+    """The repository and the number of the pull request the key (`key_of`) names; a malformed one is a `ValueError`."""
+    repo, _, number = key.rpartition("#")
+    if not repo or _NUMBER.fullmatch(number) is None:
+        raise ValueError("the key names no pull request")
+    return repo, int(number)
+
+
 def others(
     connection: Connection,
     task_id: UUID,
@@ -2578,6 +2591,20 @@ def _backs(
     return found, _held_backs(handed, {*failures.found, *(item.key for item in found)}, running, failures)
 
 
+def _named(key: str, failures: failing.Failures) -> bool:
+    """Whether the key of a kept state names a pull request (`pull_of`). A malformed one costs its entry alone: like a
+    state the machine cannot read it stays as it is stored, is counted, and is dropped once it is given up
+    (`failing.Failures.unread`), because no pull request goes on from it."""
+    try:
+        pull_of(key)
+    except ValueError as error:
+        unread = failing.Unread()
+        unread.__cause__ = error
+        failures.unread(key, unread)
+        return False
+    return True
+
+
 def _left(
     kept: Kept,
     failures: failing.Failures,
@@ -2595,7 +2622,9 @@ def _left(
     `close` (`_closed`) from its state in the hub, asked in one statement (`_states_of`), also one whose kept state is
     given up (`failing`). One long closed is not asked about (`_long_closed`): only its marker stays (`_marker`), or its
     whole state when the hub carried its reviews over, which count for its merged head (`carry.covered`). One reopened
-    meanwhile that keeps an undelivered job (`_closed`) holds a hand-back too."""
+    meanwhile that keeps an undelivered job (`_closed`) holds a hand-back too. One under a malformed key is left out
+    (`_named`)."""
+    kept = {key: value for key, value in kept.items() if _named(key, failures)}
     states = failures.read(kept)
     holds = failures.each(
         {key: partial(running, state) for key, state in states.items() if key != newest and _delivered(state)}
@@ -2610,7 +2639,7 @@ def _left(
             continue
         after = state if key in busy or state.carry else _marker(state)
         at = _kept_at(kept[key]) if key in busy else None
-        found.append(Decision(key, {"number": int(key.rpartition("#")[2])}, state, after, at=at))
+        found.append(Decision(key, {"number": pull_of(key)[1]}, state, after, at=at))
     known = states_of(asked)
     ends = {key: partial(close, key, states.get(key), kept[key], known.get(key)) for key in asked}
     ended = failures.each(ends)
@@ -2658,16 +2687,15 @@ def _turn_taken(failures: failing.Failures, base: dict[str, Any], name: str, raw
 def _failed_rows(failures: failing.Failures, own: dict[str, Any], newest: str, kept: Kept) -> list[dict[str, Any]]:
     """The details of the audit rows of the failures that reached `failing.LIMIT` with this pass: the step the pull
     request stays in, the class of the error, and the number of one besides the task's newest (`own`, under the key
-    `newest`): the one its key names, that of a hand-back the one its kept state names, if any. What belongs to the
-    whole task (`failing.SHARED`, `given.KEY`) names the step of the newest one."""
+    `newest`): the one its key names, that of a hand-back or of a malformed key the one its kept state names, if any.
+    What belongs to the whole task (`failing.SHARED`, `given.KEY`) names the step of the newest one."""
     rows: list[dict[str, Any]] = []
     for key in failures.reached:
         mine = key in (newest, failing.SHARED, given.KEY)
         value = own if mine else kept.get(key, {})
         kept_step, number = value.get("step"), value.get("number")
-        if "#" in key:
-            tail = key.rpartition("#")[2]
-            number = int(tail) if tail.isdecimal() else None
+        with suppress(ValueError):
+            number = pull_of(key)[1]
         rows.append(
             {
                 "mode": MODE,
@@ -3286,8 +3314,8 @@ def _states_of(connection: Connection, task_id: UUID, keys: Collection[str]) -> 
     """The state of each of the pull requests `keys` (`key_of`) the hub still keeps as the task's, in one statement."""
     if not keys:
         return {}
-    names = [key.rpartition("#") for key in sorted(keys)]
-    of = {"task": task_id, "repos": [name[0] for name in names], "numbers": [int(name[2]) for name in names]}
+    names = [pull_of(key) for key in sorted(keys)]
+    of = {"task": task_id, "repos": [name[0] for name in names], "numbers": [name[1] for name in names]}
     rows = connection.execute(_STATES, of).fetchall()
     return {key_of(str(repo), int(number)): str(state) for repo, number, state in rows}
 

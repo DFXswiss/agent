@@ -90,6 +90,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    That bound holds for these waits alone: a pass decides its tasks one after another, so with many tasks noted at once the later ones wait for the decisions before them too.
    So ten pull requests of a task whose facts change within 0.3 seconds are one decision, ten that change 0.08 seconds after each other are two, and ten that change a second after each other are ten.
    When the job cannot read the tasks, it puts every note back and tries again after 0.2 seconds, then after twice as long each time, at most a minute; a new note does not wait for that.
+   A pass such a note wakes and that cannot read the tasks either sets no retry of its own while an earlier one is still to come.
    A note lost with a restart costs the time until the sweep reaches its task: a pass decides at most 500 tasks, the first pass of a new process the first 500, and each further pass goes on after them.
 6. **A dropped Ready names its reason in the log**: `ready not recorded … reason=…` and `automerge.hub_decide ready dropped … reason=…`.
    The log is the place, because the decision is rolled back together with its audit rows.

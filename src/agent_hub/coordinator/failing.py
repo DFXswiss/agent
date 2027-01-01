@@ -21,13 +21,15 @@ first pass that could not read it (`UNREAD_SINCE`; failures of another kind befo
 a hub that can read it again finds it whole, and until then it counts as one with a job (`store._holding`). Then the
 next pass goes on without it (`Failures.over`): an open pull request from the state `machine.rebuilt`, which waits for
 the review that may be running instead of ordering one, and a closed one from the same state straight to `closed`. One
-the task no longer has is dropped, and a hand-back is given once more.
+the task no longer has is dropped, and a hand-back is given once more. A state under a malformed key, one that names no
+pull request (`store.pull_of`), is kept, counted and given up in the same way, and is dropped then.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -65,7 +67,8 @@ NAME_MAX = 64
 
 
 class Unread(Exception):
-    """A kept state the machine cannot read; its cause is the error, whose class is counted (`Failures.count`)."""
+    """A kept state the machine cannot read, or one under a key that names no pull request (`store.pull_of`); its cause
+    is the error, whose class is counted (`Failures.count`)."""
 
 
 def state_of(value: Mapping[str, Any] | None) -> State:
@@ -74,6 +77,24 @@ def state_of(value: Mapping[str, Any] | None) -> State:
         return State.of(value)
     except Exception as error:
         raise Unread from error
+
+
+def outage(error: Exception) -> bool:
+    """The database was not there (no connection, or the server ended it), so nothing about the task failed."""
+    state = getattr(error, "sqlstate", None)
+    return isinstance(error, psycopg.OperationalError) and (state is None or state.startswith(("08", "57P")))
+
+
+@contextmanager
+def apart(part: str, task_id: UUID) -> Iterator[None]:
+    """One task's `part` of a pass over several tasks: an error in it is logged with the task's ID, and the pass goes on
+    with the next task. An outage of the database (`outage`) would meet each of them, so it ends the pass."""
+    try:
+        yield
+    except Exception as error:
+        if outage(error):
+            raise
+        LOG.exception("%s task=%s failed", part, task_id)
 
 
 def readable(value: Mapping[str, Any] | None) -> State | None:
@@ -192,9 +213,13 @@ class Failures:
             try:
                 found[key] = state_of(value)
             except Unread as error:
-                if not self.over(key):
-                    self._met(key, error)
+                self.unread(key, error)
         return found
+
+    def unread(self, key: str, error: Unread) -> None:
+        """What is kept under `key` cannot be used: counted until it is given up (`over`)."""
+        if not self.over(key):
+            self._met(key, error)
 
     def each[T](self, actions: Mapping[str, Callable[[], T]]) -> dict[str, T]:
         """What the `actions` answer, by key; one that raises is undone, counted and left out. An action may run twice,

@@ -1133,10 +1133,13 @@ def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(
     old += " WHERE p.changed_at > f.source_read_at ORDER BY 1"
     assert desk.rows(old) == []
     checkpoints.outbox.hub.clock.advance(1)
+    seen: list[list[tuple[int]]] = []  # what a reader of the committed rows finds when the views' job is woken
+    monkeypatch.setattr("agent_hub.pulls.told.outdated", lambda: seen.append(desk.rows(old)))
     run(checkpoints, engine, writer)
     assert state(checkpoints, first)[0] == "merged"
     assert [state(checkpoints, ident)[0] for ident in others.values()] == ["queued"] * 3
     assert desk.rows(old) == outdated
+    assert seen == [outdated], "their pages are told once, after the commit (KONZEPT E-105)"
 
 
 @dataclass

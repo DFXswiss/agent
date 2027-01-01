@@ -7,8 +7,10 @@ for it. Every other reader of the kept states goes on past one it cannot read.""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -27,7 +29,9 @@ from agent_hub.sessions.effects import Effects
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG
 from tests.platform.hub.coordinator.support import lead
-from tests.platform.hub.coordinator.test_carry import _observed
+from tests.platform.hub.coordinator.test_carry import OLD, SCOPE_ON, _observed
+from tests.platform.hub.coordinator.test_carry import ON as CARRY_ON
+from tests.platform.hub.coordinator.test_carry import _context as _reading
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
@@ -201,6 +205,36 @@ def test_an_unreadable_state_of_the_newest_pull_request_moves_as_it_is(ops: Ops)
     assert _counts(ops, task) == {OLDER_KEY: (2, "KeyError")}
 
 
+def test_a_state_without_its_number_passes_nothing_to_another_pull_request_of_the_same_head(ops: Ops) -> None:
+    """Two pull requests of the task with one head: the state of the first has lost its number, so it cannot move to
+    the others when the second becomes the task's newest, and is given up there. Red before: the second one went on with
+    the scope, the carried Review 1 and the closing comment of the first."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    at = store.in_ms(now)
+    first = replace(
+        _state(ops, task),
+        scope=machine.Scope(machine.FULL, "b" * 40, 301, at, reason="wide"),
+        carry=(machine.Carry(1, machine.CARRIED, "b" * 40, 302, at, "tree", "c" * 40),),
+        writes=(machine.Write(UUID(int=3), machine.CLOSING_COMMENT, HEAD, at),),
+    )
+    broken = {key: item for key, item in first.json(at).items() if key != "number"}
+    _keep(ops, task, broken)
+    _another(ops, task, _second_repo(ops), NEWER, HEAD)
+    _sweep(ops, now + MINUTE)
+    beside = (failing.FAILED, store.OTHERS)
+    assert {key: item for key, item in _driver(ops, task).items() if key not in beside} == broken
+    assert _counts(ops, task) == {NEWER_KEY: (1, "KeyError")}
+    _sweep(ops, now + 2 * MINUTE + failing.UNREAD_WAIT)
+    newest = _state(ops, task)
+    assert (store.key_of(str(newest.repo), newest.number or 0), newest.head) == (NEWER_KEY, HEAD)
+    assert (newest.scope, newest.carry, newest.writes) == (None, (), ())
+    assert _counts(ops, task) == {}
+
+
 def test_a_hand_back_that_fails_stops_no_pull_request_of_the_machine(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """An unreadable hand-back is kept and counted under its own key; a failure of the whole part keeps every one."""
     task, _session_id, second = _two(ops)
@@ -325,8 +359,12 @@ def test_a_hand_back_that_dropped_out_stays_while_its_turn_cannot_be_read(
         "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now() WHERE tag = %s", TAG
     )
 
-    def broken(connection: Any, *_args: Any, **_values: Any) -> None:
-        connection.execute("SELECT 1 / 0")
+    real = store._running
+
+    def broken(connection: Any, state: machine.State, **values: Any) -> bool:
+        if store._delivered(state):  # only the turn of a delivered job is read
+            connection.execute("SELECT 1 / 0")
+        return real(connection, state, **values)
 
     with monkeypatch.context() as patched:
         patched.setattr(store, "_running", broken)
@@ -871,6 +909,91 @@ def test_the_carry_over_and_the_scope_leave_out_an_unreadable_state(ops: Ops) ->
         # it became unreadable after `due`: red before, the error ended the whole pass of the reader
         assert not carry.keep(connection, UUID(task), (REPO, NUMBER, HEAD), [judged], now)
     assert _driver(ops, task) == broken
+
+
+@pytest.mark.parametrize("key", ["no number", "#7", f"{REPO}#x", f"{REPO}#9999999999"])
+def test_a_malformed_key_costs_its_entry_alone(ops: Ops, key: str) -> None:
+    """A state under a key that names no pull request is kept, counted and audited like an unreadable one and dropped
+    after the same time. Red before: the decision of the whole task failed in every pass, or, without a repository, the
+    entry vanished without a word."""
+    task, _session_id, second = _two(ops)
+    now = _now(ops)
+    _sweep(ops, now)
+    before = _driver(ops, task)
+    misnamed = machine.State(
+        step="checks", repo="invented-org/invented-gone", number=7, head="c" * 40, since=store.in_ms(now)
+    ).json(now)
+    _keep(ops, task, {**before, store.OTHERS: {**before[store.OTHERS], key: misnamed}})
+    _head(ops, second, "d" * 40)
+    _sweep(ops, now + MINUTE)
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.head) == ("review_1", "d" * 40)
+    others = _driver(ops, task)[store.OTHERS]
+    assert others.keys() == {OLDER_KEY, key}
+    assert others[key] == misnamed  # kept as it is stored
+    assert _counts(ops, task) == {key: (1, "ValueError")}
+    for minute in (2, 3):
+        _sweep(ops, now + minute * MINUTE)
+    row = {"mode": "coordinator", "step": "checks", "reason": "step_failed", "error": "ValueError", "number": 7}
+    assert _failed_audits(ops) == [row]
+    _sweep(ops, now + 2 * MINUTE + failing.UNREAD_WAIT)
+    assert _driver(ops, task)[store.OTHERS].keys() == {OLDER_KEY}
+    assert _counts(ops, task) == {}
+
+
+def _judging(ops: Ops, monkeypatch: pytest.MonkeyPatch, module: Any, broken: Callable[[Any], None]) -> tuple[Any, str]:
+    """A due task behind an invented one for whose `keep` `broken` is called, in the pass of the carry-over or of the
+    scope (`module`), and the context of that pass; GitHub is not asked."""
+    task, _session_id, _repo, now = _observed(ops)
+    at, plain = store.in_ms(now), module.keep
+    with ops.hub.pool.connection() as connection:
+        [item], _after = module.due(connection)
+    first = replace(item, task_id=UUID(int=1))
+    found: Any = machine.Scope("full", OLD, 301, at, reason="wide")
+    if module is carry:
+        found = [machine.Carry(1, "changed", OLD, 301, at, "patch_id")]
+
+    async def judged(*_args: Any) -> Any:
+        return found
+
+    def keep(connection: Any, task_id: UUID, *args: Any) -> Any:
+        if task_id == first.task_id:
+            broken(connection)
+        return plain(connection, task_id, *args)
+
+    monkeypatch.setattr(module, "due", lambda *_args: ([first, item], store.FIRST))
+    monkeypatch.setattr(module, "judge", judged)
+    monkeypatch.setattr(module, "keep", keep)
+    monkeypatch.setattr(module, "_last", [None])
+    monkeypatch.setattr(module, "_after", [store.FIRST])
+    return _reading(ops, now, CARRY_ON if module is carry else SCOPE_ON), task
+
+
+@pytest.mark.parametrize("module", [carry, scope], ids=["carry-over", "scope"])
+def test_a_judgement_that_cannot_be_kept_stops_no_other_task(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, module: Any
+) -> None:
+    """An outage of the database still ends the pass, since it would meet every further task as well. Then a real error
+    of PostgreSQL while the judgement of one task is kept. Red before: that ended the reader's pass too, so the task
+    behind it got no judgement."""
+    outages = [psycopg.OperationalError("no connection")]
+
+    def broken(connection: Any) -> None:
+        if outages:
+            raise outages.pop()
+        connection.execute("SELECT 1 / 0")
+
+    context, task = _judging(ops, monkeypatch, module, broken)
+    with pytest.raises(psycopg.OperationalError):
+        asyncio.run(module.judge_due(context, cast(Any, None)))
+    state = _state(ops, task)
+    assert (state.carry, state.scope) == ((), None)
+    module._last[0] = None  # the next pass is due
+    assert asyncio.run(module.judge_due(context, cast(Any, None))) == 1
+    state = _state(ops, task)
+    assert (len(state.carry), state.scope is not None) == ((1, False) if module is carry else (0, True))
+    assert f"task={UUID(int=1)} failed" in caplog.text
 
 
 def _failures(connection: Any, kept: object = None) -> failing.Failures:
