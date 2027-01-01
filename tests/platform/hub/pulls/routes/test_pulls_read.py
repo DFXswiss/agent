@@ -314,15 +314,13 @@ def test_a_repository_is_blocked_by_the_verdict_on_its_branch(desk: Desk, seed: 
     assert [repo["blocked"] for repo in get(desk, "/summary")["repos"]] == [False, True, True, False]
 
 
-def test_the_branches_and_their_verdicts_are_one_state(
-    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_branches_and_their_verdicts_are_one_state(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     """A verdict that commits on another connection between the read of the branches and the one of the verdicts is in
     neither; the next read has it in both. Red on the old state: the CI of the old head stood beside the new verdict."""
     repo, develop = seed.repo("dfxswiss/agent", reader="ok", reconcile_seconds=60), seed.id()
     light = {"light_state": "green", "light_since": seed.now}
     seed.branch(repo, "develop", id=develop, head_sha=SHA_A, ci="success", **light)
-    original = read.lights
+    original = store.lights
     meanwhile: list[str] = []
 
     def written_between(*args: Any) -> Any:

@@ -41,8 +41,8 @@ SHOWN_MAX = 10
 _FOLLOWED = "r.unlisted_at IS NULL AND b.unlisted_at IS NULL AND b.head_sha IS NOT NULL AND " + IN_EFFECT
 FOLLOWED = (
     "SELECT b.id, b.org_id, b.repo_id, b.name, b.head_sha, b.light_state, h.seen_at, h.green_at, h.kinds, h.unsure,"
-    " h.green_kinds, r.github_id, lower(split_part(r.full_name, '/', 1)), u.id IS NOT NULL, u.tests_check, u.times_check,"
-    " u.list_branches, u.carriers, u.stuck_minutes, u.ignored_checks, u.lists_after_checks"
+    " h.green_kinds, r.github_id, lower(split_part(r.full_name, '/', 1)), u.id IS NOT NULL, u.tests_check,"
+    " u.times_check, u.list_branches, u.carriers, u.stuck_minutes, u.ignored_checks, u.lists_after_checks"
     " FROM hub.core_repo r JOIN hub.core_branch b ON b.repo_id = r.id"
     " LEFT JOIN hub.core_branch_head h ON h.branch_id = b.id AND h.head_sha = b.head_sha"
     " LEFT JOIN LATERAL (SELECT q.* FROM hub.core_branch_rule q WHERE q.repo = lower(r.full_name)"
@@ -741,4 +741,8 @@ def close_unlisted(connection: Any, now: datetime, repos: Sequence[UUID] | None 
     connection.execute(
         "UPDATE hub.core_branch SET light_state = NULL, light_since = NULL WHERE id = ANY(%s)", (list(stored),)
     )
-    return [Unlisted(*row, red=stored[row[0]].red is not None) for row in rows if row[0] in stored]
+    return [
+        Unlisted(branch, org, repo, head, stored[branch].red is not None)
+        for branch, org, repo, head in rows
+        if branch in stored
+    ]

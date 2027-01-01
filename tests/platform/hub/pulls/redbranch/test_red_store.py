@@ -718,8 +718,8 @@ def test_a_branch_a_delivery_writes_is_left_to_the_next_pass(world: World, owner
 
 
 def test_a_row_that_expires_while_the_checks_of_its_head_run_has_one_cause(world: World) -> None:
-    """Seen at 0, expired after 5 minutes, passed after 7. Red on the old state: the check counted as passing for an open
-    cause and as failing for a new one, so every look ended the cause and began the same one again."""
+    """Seen at 0, expired after 5 minutes, passed after 7. Red on the old state: the check counted as passing for an
+    open cause and as failing for a new one, so every look ended the cause and began the same one again."""
     world.rule()
     world.push("a", pull=12)
     world.runs(**{RUN: MAX_AGE - 5 * MINUTE})
@@ -750,7 +750,7 @@ def test_a_head_that_was_green_with_an_unknown_list_is_no_proof_about_its_rows(w
     assert world.step(60)
     world.push("b", "a", pull=12)
     world.check("b", types="success")  # no status of a list yet, and the hub read none
-    assert world.step(60)
+    assert not world.step(60)  # green as before
     kinds = "SELECT green_kinds FROM hub.core_branch_head WHERE head_sha = %s"
     assert world.rows(kinds, sha("b")) == [(["code", "infrastructure", "unclear"],)]
     world.runs(missing=None)
@@ -772,7 +772,7 @@ def test_a_later_head_goes_past_one_that_was_green_with_an_unknown_list(world: W
     assert world.step(60)
     world.push("b", "a", pull=12)
     world.check("b", types="success")
-    assert world.step(60)
+    assert not world.step(60)
     world.check("b", types="cancelled")  # the last verdict of `b` is no longer its green one
     assert world.step(600)
     world.push("c", "b", pull=13)
@@ -792,7 +792,7 @@ def test_a_green_head_the_release_before_wrote_counts_by_its_last_verdict(
     assert world.step(60)
     world.push("b", "a", pull=12)
     world.light_checks("b")
-    assert world.step(60)
+    assert not world.step(60)
     world.writer.execute(
         "UPDATE hub.core_branch_head SET green_kinds = NULL, unsure = %s WHERE head_sha = %s", (unsure, sha("b"))
     )

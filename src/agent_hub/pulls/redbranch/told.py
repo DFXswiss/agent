@@ -2,9 +2,9 @@
 
 Whoever writes a head, a check, a workflow run, a merge or a list of a listed branch, or lists or unlists a branch, says
 so here after its commit (`announce`, `ended` for the mirror of GitHub), and the job judges the branches of these
-repositories at once and ends the red phases of those no longer listed. Where a
-verdict only waits for a known time, `Told.remind` wakes the job then. All of it lives in the hub process only and
-decides nothing: what it loses with a restart, the job's own sweep judges all the same.
+repositories at once and ends the red phases of those no longer listed. Where a verdict only waits for a known time,
+`Told.remind` wakes the job then. All of it lives in the hub process only and decides nothing: what it loses with a
+restart, the job's own sweep judges all the same.
 """
 
 from __future__ import annotations

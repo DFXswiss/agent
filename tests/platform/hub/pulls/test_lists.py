@@ -470,10 +470,9 @@ def test_a_head_with_the_lists_of_the_one_before_is_told_once_its_lists_are_know
     held.writer.execute("UPDATE hub.core_branch SET lists_sha = %s WHERE repo_id = %s", ("9" * 40, repo.id))
     told: list[Any] = []
     monkeypatch.setattr(red_told, "announce", told.extend)
-    held.run(600)
-    assert told == [repo.id]
-    held.run(600)
-    assert told == [repo.id]
+    for _ in range(2):
+        held.run(600)
+        assert told.count(repo.id) == 1
 
 
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:

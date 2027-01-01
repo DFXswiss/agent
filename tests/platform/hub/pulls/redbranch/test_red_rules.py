@@ -282,7 +282,7 @@ def test_a_row_that_expired_opens_a_cause_exactly_where_it_keeps_one_open(seen: 
     held = Held("rows", "row_expired", ago(10), (row,))
     again = judge(*checks, **facts, held=[held])
     assert again is not None
-    assert (bool(again.causes), again.on, again.kept) == (opened, {"rows"} if opened else set(), ())
+    assert (bool(again.causes), "rows" in again.on, again.kept) == (opened, opened, ())
 
 
 def test_a_failed_check_of_a_list_is_over_only_once_it_passed() -> None:

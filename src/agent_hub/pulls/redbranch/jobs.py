@@ -65,11 +65,10 @@ class Passes:
             asked = None if sweep else sorted(announced)
             with transaction(context.pool) as connection:
                 ended = store.close_unlisted(connection, now, asked)
-            for gone in ended:
-                if gone.red:
-                    changed.add(gone.org_id)
-                if sweep and before is not None and gone.repo_id not in announced:
-                    self.finds[gone.id] = Find(gone.repo_id, gone.head, now)
+            changed |= {gone.org_id for gone in ended if gone.red}
+            if sweep and before is not None:
+                missed = [gone for gone in ended if gone.repo_id not in announced]
+                self.finds |= {gone.id: Find(gone.repo_id, gone.head, now) for gone in missed}
             with transaction(context.pool) as connection:
                 found = store.standings(connection, now, asked)
         for one in found:

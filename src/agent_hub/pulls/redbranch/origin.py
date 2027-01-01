@@ -4,9 +4,10 @@ requests merged between them.
 The way back goes over `hub.core_branch_head`, from each head to the one a plain push named before it. It ends at the
 first head that a green verdict proved free of this kind of cause (`hub.core_branch_head.green_kinds`) or whose last
 verdict ruled it out. A head that left the kind open (`hub.core_branch_head.unsure`: behind a stopped run, behind a red
-list, with a list the hub could not read) proves nothing, also where it was green so, and the way goes past it. Where the hub does not know the head before - a forced push, a delivery that got lost,
-a head from before this record - it ends without a last good commit, and then nothing is said about the pull requests
-either: a wrong name would be worse than none.
+list, with a list the hub could not read) proves nothing, also where it was green so, and the way goes past it. Where
+the hub does not know the head before - a forced push, a delivery that got lost, a head from before this record - it
+ends without a last good commit, and then nothing is said about the pull requests either: a wrong name would be worse
+than none.
 
 A head on the way that had a cause of the same kind need not have had this one. Its own checks tell (`rules.has`): where
 those that named the cause passed it is the last good commit, where they failed the same way the cause is that old, and
@@ -42,10 +43,10 @@ _GOOD: LiteralString = (
     " OR (COALESCE(h.head_sha = %(without)s::text, false)"
     " AND NOT (%(kind)s::text = 'rows' AND 'rows' = ANY(h.unsure))))"
 )
-"""Whether a head was free of the cause: a green verdict proved it free of this kind, whatever a later one named, its last
-verdict rules the kind out, or the caller knows it as free of it, for rows only where its verdict left none open: the hub
-read their lists there. A green verdict leaves only the rows open, so where the release before wrote it without the kinds
-it proved (`green_kinds` null) it counts for the rows only while it is still the last one."""
+"""Whether a head was free of the cause: a green verdict proved it free of this kind, whatever a later one named, its
+last verdict rules the kind out, or the caller knows it as free of it, for rows only where its verdict left none open:
+the hub read their lists there. A green verdict leaves only the rows open, so where the release before wrote it without
+the kinds it proved (`green_kinds` null) it counts for the rows only while it is still the last one."""
 CHAIN: LiteralString = (
     "WITH RECURSIVE chain AS ("
     "SELECT h.head_sha, h.before_sha, h.seen_at, h.green_at, " + _GOOD + " AS good, 0 AS step"
