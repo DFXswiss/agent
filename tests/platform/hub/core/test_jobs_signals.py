@@ -145,9 +145,11 @@ def test_the_spacing_bounds_a_pass_asked_for_with_next_pass() -> None:
     """A job with `spacing_seconds` whose pass asks for its next one (`next_pass`): asked for sooner than the spacing,
     the next pass begins the spacing after the beginning of the pass that asked; asked for later, it begins when asked.
     Wakes during the wait for the time asked and during the rest of the spacing are one pass after the spacing, and
-    the time that pass had asked for brings no further one."""
-    spacing = 0.3
-    asks = [0.05, 0.6, 0.6]
+    the time that pass had asked for brings no further one. The times are far apart, so a slow machine confuses none:
+    the last wakes come about 0.9 s before the spacing ends."""
+    spacing = 1.0
+    asked = 3.0
+    asks = [0.05, asked, asked]
     begins: list[float] = []
 
     def work(_context: Any) -> None:
@@ -167,19 +169,20 @@ def test_the_spacing_bounds_a_pass_asked_for_with_next_pass() -> None:
         await until(3)
         await asyncio.sleep(0.05)  # the third pass waits for the time it asked for
         assert job_runner.wake("test.both")
-        await asyncio.sleep(0.1)  # and now for the rest of its spacing
+        await asyncio.sleep(0.05)  # and now for the rest of its spacing
         assert job_runner.wake("test.both")
         assert job_runner.wake("test.both")
         await until(4)
-        await asyncio.sleep(0.6 + 0.2)  # past the time the third pass had asked for
+        while time.monotonic() < begins[2] + asked + 0.2:  # past the time the third pass had asked for
+            await asyncio.sleep(0.05)
         await runner.stop()
 
     asyncio.run(scenario())
     assert len(begins) == 4
     asked_sooner, asked_later, woken = (later - earlier for earlier, later in itertools.pairwise(begins))
-    assert spacing - 0.05 <= asked_sooner < 0.6
-    assert asked_later >= 0.6 - 0.05
-    assert spacing - 0.05 <= woken < 0.6
+    assert spacing - 0.05 <= asked_sooner < asked
+    assert asked_later >= asked - 0.05
+    assert spacing - 0.05 <= woken < asked
 
 
 def alive(threads: list[threading.Thread]) -> list[str]:
