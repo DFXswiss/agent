@@ -2757,6 +2757,7 @@ Accepted, because the same person can push to `develop` or open a pull request t
    The VM also gets the merge base of the head with its base branch, which the hub's synchronizer reads and keeps on the head (`agent_hub.pulls.mergebase`, `hub.ci_head.base_sha`).
    Checks that come into the queue wake that read (job `pulls.ready`), and a kept merge base wakes `cicontrol.links`, so neither waits for an interval.
    It is read again when a check of the head is started again, because the base branch may have taken in commits the head holds.
+   A check that waits with its links then gets a new run with an order of its own, so a device that read the former order cannot claim it any more; one a device claimed before goes on.
    A pull request that gets another base branch is checked again as a new head, since the former checks judged another change.
    Both downloads begin together, because GitHub ends a link after five minutes.
    It lies unpacked in `/base`, beside `/workspace`, and the command finds it by `AGENT_CI_BASE_DIR` and `AGENT_CI_BASE_SHA`, next to the variables of step 5 of section 18.1.

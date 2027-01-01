@@ -49,6 +49,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import io
 import os
 import re
 import shutil
@@ -211,7 +212,7 @@ def _say(line: str) -> None:
     try:
         print(f"agent-platform: {line}", file=sys.stderr, flush=True)
     except (OSError, ValueError):
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - it stays open until the process ends
+        sys.stderr = io.StringIO()  # needs no descriptor, which a process out of them could not open
 
 
 class Late(Exception):

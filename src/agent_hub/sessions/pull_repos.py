@@ -40,6 +40,8 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.db import kept
+
 Connection = psycopg.Connection[Any]
 MAX_REPOS = 100
 """The most repositories of one entry (`contracts/api/device-state.response.json`, `pull_repos`)."""
@@ -56,6 +58,11 @@ task links (ADR-1516 section 2): neither names anything, like the other reads of
 (`agent_hub.openpulls.store`, `agent_hub.prflow.store`)."""
 
 
+def of_tasks_read(orgs: Collection[str]) -> kept.Read:
+    """The read of `of_tasks`."""
+    return kept.Read(OPEN_PULL_REPOS, (sorted(orgs),))
+
+
 def of_tasks(connection: Connection, orgs: Collection[str]) -> dict[str, list[str]]:
     """Per task of `orgs` with at least one, listed or not, its repositories with an open pull request it is responsible
     for, sorted (module docstring): one statement over the open pull requests of `orgs`, none without an organization.
@@ -64,7 +71,7 @@ def of_tasks(connection: Connection, orgs: Collection[str]) -> dict[str, list[st
     if not orgs:
         return {}
     found: dict[str, list[str]] = {}
-    for task, repo in connection.execute(OPEN_PULL_REPOS, (sorted(orgs),)).fetchall():
+    for task, repo in kept.rows(connection, of_tasks_read(orgs)):
         repos = found.get(task)
         if repos is None:
             found[task] = [repo]

@@ -1191,7 +1191,8 @@
   },
   "src/agent_hub/health/backup.py": {
    "MAX_FIGURE": "integer",
-   "MAX_STATUS_BYTES": "size"
+   "MAX_STATUS_BYTES": "size",
+   "MAX_STATUS_OPENS": "retry"
   },
   "src/agent_hub/health/restarts.py": {
    "MAX_EVENTS_BYTES": "size",
