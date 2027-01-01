@@ -4790,13 +4790,12 @@ def _seen(
     if changed is None or changed < held.as_of or built.head_sha != held.sha or pull.get("draft") is not held.draft:
         return None
     final = held.draft or pull.get("mergeable_state") in unchanged.FINAL
-    if not isinstance(mergeable, bool) or not final or built.facts.get("head_at") == _ms(job.at):
-        return None
-    merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
     # the base's listing is always read first: one at another commit that is the default branch's tip proves nothing
     listed = {_listing_ref(held, ask) for ask in asks} - {None}
-    if listed and tip not in listed:
+    elsewhere = bool(listed) and tip not in listed
+    if not isinstance(mergeable, bool) or not final or elsewhere or built.facts.get("head_at") == _ms(job.at):
         return None
+    merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
     tips, default = {base: tip}, _obj(_obj(pull.get("base")).get("repo")).get("default_branch")
     for ask in asks:
         found = _covers(read, ask, job, base, merge, default=default)
