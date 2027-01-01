@@ -2442,6 +2442,26 @@ def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_liste
     assert moves.since(writer, repo, ["develop", "release/next"], 1) == {"release/next"}
 
 
+def test_a_push_is_numbered_once_also_while_its_repository_is_not_listed(writer: Connection) -> None:
+    """A read that began before the repository left the list may write after it came back (follow-up of #5195): only the
+    number tells it of the push in between. Nothing else of the pull requests is written for it, a tag moves no branch,
+    and a repository the hub never listed has no row to number."""
+    repo = listed(writer)
+    opened(writer, base="release/next")
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 2)
+    assert moves.newest(writer, repo) == 1
+    writer.execute("UPDATE hub.core_repo SET unlisted_at = %s", (FIXED_NOW,))
+    before = row(writer)
+    assert hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP, FAR, 1200), 3, at=60) == []
+    assert row(writer) == before
+    assert moves.newest(writer, repo) == 2
+    assert moves.since(writer, repo, ["develop", "release/next"], 1) == {"release/next"}
+    hand(writer, "push", gh.push(double(), "refs/tags/v1", "0" * 40, FAR, 1300), 4)
+    hand(writer, "push", gh.push(double("Other"), "refs/heads/develop", DEVELOP, FAR, 1400), 5)
+    assert moves.newest(writer, repo) == 2
+    assert writer.execute("SELECT count(DISTINCT repo_id) FROM hub.core_base_move").fetchone() == (1,)
+
+
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:
     """A check reads no field of the pull request: its CI is written with a change row of the check's delivery, while
     `read_at`, `written_by` and `delivery_seq` stay; `changed_at` is the time of the new check row (the trigger

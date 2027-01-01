@@ -3,15 +3,19 @@ amendment, point 1).
 
 GitHub's answer of a read may have been computed for the tip a base had when the read began. The head of a branch does
 not tell whether it moved since: it may have moved away and back. So every move gets a number, larger than every one
-before it in the repository, whether the hub lists the branch or not:
+before it in the repository, whether the hub lists the branch or not, and whether it lists the repository or not:
 
-- `move`: a delivered push to the branch (`handoff._push`), or a head the reconciliation found elsewhere
-  (`store.write_branch`), under the lock of the repository's heads (`locks.lock_heads`), held until the commit: so the
-  numbers become visible in their order;
+- `move`: a delivered push to the branch (`handoff._push`, `handoff._move_unlisted`), or a head the reconciliation found
+  elsewhere (`store.write_branch`), under the lock of the repository's heads (`locks.lock_heads`), held until the commit:
+  so the numbers become visible in their order. To list or unlist a branch or its repository is no move: the branch
+  stands where it stood, and a push meanwhile has its own number;
 - `newest`: the largest number, noted before the first request of a read or a reconciliation;
 - `since`: which branches moved after it, read under the same lock before the answer is written. A push whose
   transaction had not committed when `newest` read gets a larger number, so it counts as a move: a read too many, never
-  a stale merge state."""
+  a stale merge state.
+
+A hub of the version before the numbers gives none. While it runs beside this one (a rolling start), what it writes is
+missed here, and the first reconciliation that began after its last write puts it right (ADR-695)."""
 
 from __future__ import annotations
 

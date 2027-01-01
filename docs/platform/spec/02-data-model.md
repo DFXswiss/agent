@@ -1333,7 +1333,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: index (`repo_id`, `moved`) (`core_base_move_newest`)
   - Notes: the newest move of each branch of a core repository, listed or not (hub migration `20261231205000_core_base_move`, `agent_hub.pulls.moves`).
     `moved` counts up over all branches of a repository, given under the lock of its heads, so it never goes back when a branch does.
-    A delivered push writes it, and so does a head the reconciliation finds elsewhere.
+    A delivered push writes it, also while the repository is not listed, and so does a head the reconciliation finds elsewhere.
     A read of the reader compares with it whether a branch moved after it asked GitHub.
     Never deleted (E-66); an overwrite keeps no version, since both columns only say how often the branch moved.
 

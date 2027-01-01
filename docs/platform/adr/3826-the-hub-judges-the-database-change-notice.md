@@ -299,7 +299,8 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
    Now `hub.core_base_move` keeps the number of the newest move of each branch of a core repository, listed or not (`agent_hub.pulls.moves`).
    A delivered push gives the next number, and so does a head the reconciliation finds elsewhere, both under the lock of the repository's heads.
    A read notes the largest number of the repository before it asks GitHub; its answer is the merge state of the base's tip only while the base has no larger one.
-   Nothing else counts as a move: no review, no check, no first read.
+   A push is numbered also while the repository is not listed, because a read that asked before may write after it is listed again.
+   Nothing else counts as a move: no review, no check, no first read, and no listing or unlisting.
    A push whose transaction is still open when the read notes the number gets a larger one, so it costs a read more and never a stale state.
    - **No wait on the healthy path** ([KONZEPT E-105](../KONZEPT.md#e-105)).
      A definite answer is current at once, also the first one of a pull request the hub did not know.

@@ -5,8 +5,8 @@ the request that stored the delivery has committed, outside that request, in the
 delivery's row of the feed (`hub.github_delivery`, whose `seq` it passes) and moves the relay's position - only for a
 delivery new in the feed (never a replay), with the payload it parsed from the stored body
 (`hub.github_delivery_raw`). A delivery of a repository that is no listed core repository (`hub.core_repo` with
-`unlisted_at` NULL, matched by its `full_name`) writes nothing of the core repositories' tables here but the place of a
-pushed branch of one that was listed before (`PLACE`). A `pull_request`
+`unlisted_at` NULL, matched by its `full_name`) writes nothing of the core repositories' tables here but, of one that
+was listed before, the place of a pushed branch (`PLACE`) and the number of its move (`UNLISTED`). A `pull_request`
 delivery of any repository the installation reaches also writes the state it carries on the named links of that pull
 request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2: open, merged or closed with GitHub's `updated_at`, never
 older than the stored one), after the listed repository's pull request, so the repository's claim lock comes before
@@ -1089,12 +1089,36 @@ def _not_current(hand: Hand, pulls: Sequence[Mapping[str, Any]], *, outdated: bo
         connection.execute(CLASS_CHANGES, (repo.org_id, repo.id, hand.now, hand.seq, *changes))
 
 
+def _pushed_branch(payload: Mapping[str, Any]) -> str | None:
+    """The branch a push names; None for a tag and for a name the tables do not take."""
+    ref = payload.get("ref")
+    return _text(ref[11:], BRANCH_MAX) if isinstance(ref, str) and ref.startswith("refs/heads/") else None
+
+
+UNLISTED = "SELECT id, org_id FROM hub.core_repo WHERE full_name = %s AND id <> ALL(%s::uuid[]) ORDER BY id"
+"""The kept rows of a repository's name beside those a push was handed to: of a repository that is not listed now."""
+
+
+def _move_unlisted(
+    connection: Any, full_name: str, payload: Mapping[str, Any], now: datetime, handed: Collection[UUID]
+) -> None:
+    """Number the push for the rows of a repository that is not listed now (`UNLISTED`), as `PLACE` keeps its branch's
+    place there: a read that asked GitHub before the repository left the list may write its answer once it is listed
+    again, and only the number then tells that the branch moved in between (`agent_hub.pulls.moves`). Listing and
+    unlisting move no branch and give none."""
+    branch = _pushed_branch(payload)
+    if branch is None:
+        return
+    for repo_id, org_id in connection.execute(UNLISTED, (full_name, list(handed))).fetchall():
+        locks.lock_heads(connection, repo_id)
+        moves.move(connection, repo_id, org_id, branch, now)
+
+
 def _push(hand: Hand) -> list[Read]:
     connection, repo = hand.connection, hand.repo
-    ref = hand.payload.get("ref")
-    if not isinstance(ref, str) or not ref.startswith("refs/heads/") or _text(ref[11:], BRANCH_MAX) is None:
+    branch, after = _pushed_branch(hand.payload), _sha(hand.payload.get("after"))
+    if branch is None:
         return []  # its signs are kept before (`signs`)
-    branch, after = ref[11:], _sha(hand.payload.get("after"))
     before = _sha(hand.payload.get("before"))
     reads: list[Read] = []
     locks.lock_heads(connection, repo.id)
@@ -1185,8 +1209,11 @@ def hand_off(
     reads: list[Read] = []
     alone: list[told.Key] = [] if unread is None else unread
     moved: list[UUID] = [] if branches is None else branches
-    for repo in listed_repos(connection, full_name):
+    repos = listed_repos(connection, full_name)
+    for repo in repos:
         reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved, effects)))
+    if event == "push":
+        _move_unlisted(connection, full_name, payload, now, [repo.id for repo in repos])
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,

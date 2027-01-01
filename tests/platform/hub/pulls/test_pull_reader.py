@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -747,27 +748,14 @@ def test_a_base_unlisted_pushed_and_listed_again_keeps_no_older_merge_state(
 ) -> None:
     """Review 2 of #5195: the read of a pull request begins while its base is listed; GitHub computes its answer, then
     the base is unlisted, pushed and listed again before the answer is written. The push left the row of the base as it
-    was, so only the time it was listed shows that the merge state of the answer may be that of the head before. Red
-    before: the row said `mergeable_current`."""
+    was, and its number (`agent_hub.pulls.moves`) shows that the merge state of the answer may be that of the head
+    before: it is not current, and the same read asks GitHub again. Red before: the row said `mergeable_current`."""
     scene.run()
     repo = scene.repo()
     assert scene.pull(11, "mergeable_current") == (True,)
-    answer = scene.github._pull
-    done: list[bool] = []
-
-    def late(fake: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
-        found = answer(fake, variables)
-        if not done:
-            done.append(True)
-            _unlisted_pushed_and_listed_again(scene, repo)
-        return found
-
-    scene.clock.advance(60)
-    with monkeypatch.context() as patch:
-        patch.setattr(scene.github, "_pull", late)
-        scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, False))
-    assert done == [True]
-    assert scene.pull(11, "mergeable_current") == (False,), "the merge state of the head before is current again"
+    happens = partial(_unlisted_pushed_and_listed_again, scene, repo)
+    assert overtaken(scene, monkeypatch, 11, happens) == [NOT_CURRENT], "the merge state of the head before is current"
+    assert scene.pull(11, STATE) == ("clean", True, False)  # the answer of a request after the push
 
 
 def test_a_branch_unlisted_pushed_and_listed_again_refuses_the_older_answer(
@@ -787,6 +775,121 @@ def test_a_branch_unlisted_pushed_and_listed_again_refuses_the_older_answer(
     found = scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id)
     assert found == (D_SHA,), "the older answer set the branch's head"
     assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
+
+
+def _list_core(scene: Scene, *entries: CoreRepo) -> None:
+    """The organization's list names the repositories `entries` from now on."""
+    scene.clock.advance(1)
+    with scene.writer.transaction():
+        sync.write_list(scene.writer, ORG, entries, {}, scene.clock())
+
+
+def _cycle(scene: Scene, repo: store.Repo, of: str, *, pushed: bool) -> None:
+    """A whole cycle of the list, back to what it was, with a push to `develop` in the middle or without one."""
+    others = [name for name in repo.branches if name != "develop"]
+    there, gone = partial(_list_develop, scene, repo, *others, "develop"), partial(_list_develop, scene, repo, *others)
+    if of == "repository":
+        there, gone = partial(_list_core, scene, CORE, DOCS, ALIAS), partial(_list_core, scene, DOCS, ALIAS)
+    first, last = (there, gone) if of == "unlisted branch" else (gone, there)
+    first()
+    hand(scene, *([push_to("develop", D_SHA, PUSHED)] if pushed else []))
+    last()
+
+
+@pytest.mark.parametrize("pushed", [True, False], ids=["pushed meanwhile", "not pushed"])
+@pytest.mark.parametrize("of", ["listed branch", "unlisted branch", "repository"])
+def test_a_cycle_of_the_list_keeps_an_answer_out_only_with_a_push_in_it(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, of: str, *, pushed: bool
+) -> None:
+    """Follow-up of #5195, in both directions: while GitHub is asked for a pull request, its base is unlisted and listed
+    again, or listed and unlisted again, or the repository itself leaves the list and comes back. The list moves no
+    branch, so the answer stands without a push; with one it does not, also where the repository was not listed when
+    the push came. Red for the repository while only a listed one numbered a push: no row showed it, and the merge state
+    of the head before was current."""
+    scene.run()
+    repo = scene.repo()
+    if of == "unlisted branch":
+        _list_develop(scene, repo, *(name for name in repo.branches if name != "develop"))
+    scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
+    again = overtaken(scene, monkeypatch, 11, partial(_cycle, scene, repo, of, pushed=pushed))
+    assert again == ([NOT_CURRENT] if pushed else [])
+    assert scene.pull(11, STATE) == ("conflict", True, False)
+
+
+@pytest.mark.parametrize("pushed", [True, False], ids=["pushed meanwhile", "not pushed"])
+@pytest.mark.parametrize("of", ["listed branch", "repository"])
+def test_a_cycle_of_the_list_refuses_a_page_only_with_a_push_in_it(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, of: str, *, pushed: bool
+) -> None:
+    """The same for the page of a reconciliation that names another head than the row: with a push in the cycle it may
+    be the one from before the push and writes nothing, without one it is the branch's head and is written."""
+    scene.run()
+    repo = scene.repo()
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])
+    scene.clock.advance(60)
+    marked = _marks(scene)[1]
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, partial(_cycle, scene, repo, of, pushed=pushed))
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    if pushed:
+        _refused_and_read_again(scene, repo, marked, D_SHA)
+    else:
+        found = scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id)
+        assert found == (ANCESTOR,)
+
+
+@pytest.mark.parametrize("wrote", ["an older answer", "a push"])
+def test_the_next_reconciliation_puts_right_what_an_older_hub_wrote_into_this_one(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, wrote: str
+) -> None:
+    """Follow-up of #5195, a rolling start: a hub of the version before the numbers writes the head of the branch while
+    a reconciliation of this version waits for GitHub, and numbers nothing. An older answer it still had in its hands
+    gives way at once to the head GitHub named to this one. A push it took is set back by this one, which GitHub
+    answered before the push; that counts as a move, so no merge state stands on it, and the next reconciliation, which
+    began after the last write of the older hub, writes the pushed head (ADR-695)."""
+    scene.run()
+    repo, branches = scene.repo(), scene.github.repos[NAME].branches
+    head = "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    written, now_at = (PUSHED, PUSHED) if wrote == "a push" else (ANCESTOR, D_SHA)
+
+    def older_hub_writes() -> None:
+        branches["develop"] = FakeBranch(now_at, "SUCCESS", [check_run("lint", 1)])
+        with scene.writer.transaction():
+            scene.writer.execute(
+                "UPDATE hub.core_branch SET head_sha = %s WHERE repo_id = %s AND name = 'develop'", (written, repo.id)
+            )
+
+    scene.clock.advance(60)
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, older_hub_writes)
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    assert scene.one(head, repo.id) == (D_SHA,)
+    assert scene.pull(11, "mergeable_current") == (False,), "a merge state stands on a head that was set back"
+    scene.run(60)
+    assert scene.one(head, repo.id) == (now_at,)
+    assert scene.pull(11, STATE) == ("clean", True, False)
+
+
+def test_the_next_reconciliation_puts_right_a_merge_state_an_older_relay_s_push_overtook(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same rolling start for the read of a pull request: the relay of the version before takes the push and gives
+    it no number, so the answer for the head before is current until the next reconciliation finds another merge state
+    in GitHub's list and reads the pull request again (ADR-695)."""
+    scene.run()
+    fake = scene.github.repos[NAME]
+
+    def older_relay_takes_a_push() -> None:
+        fake.branches["develop"] = FakeBranch(PUSHED, "SUCCESS", [check_run("lint", 1)])
+        fake.pulls[11].mergeable = "CONFLICTING"
+        with monkeypatch.context() as patch:
+            patch.setattr(handoff, "moves", SimpleNamespace(move=lambda *_given: None))
+            hand(scene, push_to("develop", D_SHA, PUSHED))
+
+    assert overtaken(scene, monkeypatch, 11, older_relay_takes_a_push) == []
+    assert scene.pull(11, STATE) == ("clean", True, False)
+    scene.run(60)
+    assert scene.pull(11, STATE) == ("conflict", True, False)
 
 
 def test_a_branch_listed_again_and_pushed_while_github_was_asked_refuses_the_older_answer(

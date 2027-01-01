@@ -1105,7 +1105,14 @@ A read of a pull request that began before the hub handed a delivery of it over 
 A listed branch is not ordered by a time but by the number of its newest move, which only goes up (`agent_hub.pulls.moves`, ADR-3826, fourth amendment, point 1).
 When it moved between the read's request and the write - a delivered push, also a forced one back to an earlier head, or another read's head - and the answer names another head than the row or no branch, the row keeps its head: the branch is read again, the blob IDs of its lists that the same answer named are not kept, and the reconciliation is not marked (`store.BranchWritten.older`).
 A check of the head is no move and changes only `hub.core_branch.read_at`, so continuous checks refuse no reconciliation, also after a push whose delivery is late or lost (Review 2 of #4838).
-A push to a branch while it is unlisted is numbered as well, so a branch or a base that was unlisted and listed again, or listed and unlisted again, while GitHub was asked counts as moved without a comparison of when it was listed (follow-up of #5195).
+A push is numbered whether the hub lists the branch or not, and also while the repository itself is not listed (`handoff._move_unlisted`).
+So a base that was unlisted, pushed and listed again, or listed, pushed and unlisted again, while GitHub was asked counts as moved without a comparison of when it was listed (follow-up of #5195).
+Listing or unlisting alone moves no branch and gives no number: without a push in between the answer is still the one of the branch's head, and it is written.
+While a hub of the version before the numbers runs beside this one (a rolling start), what it writes has no number, so an answer under way is not refused for it.
+A reconciliation that GitHub answered with the branch's present head then writes that head over the older one that hub stored, and is marked.
+One that GitHub answered before a push that hub took sets the head back, and a pull request read before that push keeps its older merge state as current.
+The first reconciliation that began after the last write of that hub puts both right: it finds the branch at another head, which is a move, or the merge state different from GitHub's list, and reads the pull requests again.
+Nothing holds the older hub back: it stops with the start that replaces it, and a fence for that minute would need a rule in the database that outlives it.
 An answer that names the stored head writes as before, its checks under their own order, and the row keeps the newer time.
 A read that began at the same time as the stored one still writes, so equal facts stay a write without a change.
 This leaves a gap (to-do 221): reads that began at the same time, or in processes whose clocks differ, are not ordered, and of two such reads the later write stands.
