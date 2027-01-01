@@ -52,12 +52,12 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    An expiry that is known stays known for the next pass until the next step, so no pass reads it a second time.
    Amended on 2027-01-01 (#5374): once the last step is 0.35 s ago, a pass that decided something does not run that statement any more: the step comes first, before the next decision or, after the last one, with a pass that begins at once.
    Only a pass that decided nothing still runs it then, unless a known expiry has passed, so that a slow step never brings the next one by itself.
-   Amended on 2027-01-01 (#5392): before the pass reads its batch and before it ends the decisions of ended pull requests, the step comes first already 0.25 s after the last one.
-   So a view that ages during a pass waits at most for 0.1 s and one decision, for 0.35 s and the statement that reads the expiry, or for 0.25 s and the end of the ended decisions, whichever is longest.
-   The merge executor and the job `openpulls.step` store views too, and after their commit each tells the job of its own hub process in memory when that view reaches 600 s (`decide.stored`).
-   So such a view waits at most for the one decision, step or statement of the pass that runs at that time, or for the 0.25 s after the last step, and a job that waits begins its pass at that time.
-   Neither an expiry the job knows nor its knowledge that no view ages outlives such a write; no other process stores views, and a database has one hub process.
-   In every case the step that finds and marks the view comes on top.
+   Amended on 2027-01-01 (#5392): the job knows when each stored view reaches 600 s, and a step no longer ends that knowledge; this replaces the 0.1 s and the 0.35 s above.
+   It reads these times of all views in one statement, before the first step of the process and after a pass, and no longer between two decisions.
+   Whoever stores a view says its time in memory after the commit (`decide.stored`): the job itself, the merge executor and the job `openpulls.step`; no other process stores views, and a database has one hub process.
+   After each look, decision or statement the job compares the times with the clock, and a view that aged meanwhile is looked at before anything else begins; a job that waits begins its pass at the next time.
+   So from the time a view ages, or from its later commit, to its mark it takes at most the greater of 0.25 s and 0.05 s plus the longest single step, plus the look that marks it.
+   That is 0.95 s while a step and a look take at most 0.45 s each, and never the sum of a look, a read, a decision and a wait; `test_no_order_of_events_marks_a_view_a_second_late` holds it over their orders.
    A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
    A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.
