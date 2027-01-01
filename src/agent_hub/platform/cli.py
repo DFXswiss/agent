@@ -21,8 +21,8 @@ Commands (entries they append):
 - `invite-user [--expires-hours H]`: `user_invite` with `pk_inv` (ADR-043); prints the code (the hub sees only
   `invite_id` and `pk_inv`);
 - `invite-device [--expires-hours H]`: `device_invite` with `pk_inv`; prints the code;
-- `certify-pending [--device ID ...]`: one `device_certify` per verified pending enrollment (or the named devices),
-  then `key`;
+- `certify-pending [--device ID ...]`: one `device_certify` per verified pending enrollment (or the named devices), at
+  most `rules.MAX_CERTIFICATIONS` per append and as many appends as they need, then `key`;
 - `key` (ADR-470): appends nothing to the log; creates the first epoch of the platform key, or the next one when a
   `device_decertify` follows the newest certificate, and wraps the newest epoch for every certified platform device
   without a wrap (`GET`/`POST /v1/platform/key`; the device keys from the log verified here, every epoch derived from
@@ -117,6 +117,7 @@ from agent_hub.log.entries import (
     sign_platform_entry,
 )
 from agent_hub.log.platform import CERTIFIED, VerifiedPlatformLog, append_platform, verify_platform_log
+from agent_hub.platform.rules import MAX_CERTIFICATIONS
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -432,19 +433,32 @@ def certify_bodies(pending: list[dict[str, Any]], devices: Sequence[str]) -> lis
     ]
 
 
-def certify_pending(operator: Operator, devices: Sequence[str], out: TextIO) -> None:
-    """Certify pending enrollments; the enrollment signatures are verified locally before signing."""
+def _certify_batch(operator: Operator, devices: Sequence[str], out: TextIO) -> tuple[set[str], bool]:
+    """Certify the first `MAX_CERTIFICATIONS` of the pending enrollments; the devices certified and whether more of
+    them wait."""
     built: list[dict[str, Any]] = []
+    left: list[dict[str, Any]] = []
 
     def build(_log: VerifiedPlatformLog | None, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        built[:] = certify_bodies(pending, devices)
+        chosen = certify_bodies(pending, devices)
+        built[:], left[:] = chosen[:MAX_CERTIFICATIONS], chosen[MAX_CERTIFICATIONS:]
         return list(built)
 
     done = operator.append(build)
-    if not built:
-        print("no pending enrollments", file=out)
     for body, seq in zip(built, done.seqs, strict=True):
         print(f"certified {body['device']} (seq {seq})", file=out)
+    return {body["device"] for body in built}, bool(left)
+
+
+def certify_pending(operator: Operator, devices: Sequence[str], out: TextIO) -> None:
+    """Certify pending enrollments; the enrollment signatures are verified locally before signing. More than the hub
+    takes in one append (`MAX_CERTIFICATIONS`) go in several, each on the head the one before it made."""
+    certified, more = _certify_batch(operator, devices, out)
+    if not certified:
+        print("no pending enrollments", file=out)
+    while more:
+        devices = [device for device in devices if device not in certified]
+        certified, more = _certify_batch(operator, devices, out)
 
 
 def _code_of(user: str, pub: object) -> str:

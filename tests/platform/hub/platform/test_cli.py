@@ -25,7 +25,7 @@ from agent_hub.crypto import identity as identity_codes
 from agent_hub.crypto import invite as invite_codes
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.keys import Identity, ed25519_public_raw, ed25519_seed
-from agent_hub.platform import cli
+from agent_hub.platform import cli, rules
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.users import identity as users_identity
 from tests.platform.hub.conftest import (
@@ -230,6 +230,21 @@ def test_certify_pending_selects_devices(run: Callable[..., tuple[int, str, str]
         0,
         f"certified {first.device_id} (seq 4)\nplatform key epoch 1 kept; wraps stored 1 ignored 0\n",
     )
+
+
+def test_certify_pending_sends_as_many_batches_as_it_needs(
+    run: Callable[..., tuple[int, str, str]], plat: Platform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At most `MAX_CERTIFICATIONS` per append, all pending ones as well as named ones."""
+    for module in (cli, rules):
+        monkeypatch.setattr(module, "MAX_CERTIFICATIONS", 2)
+    named = [plat.enroll().device_id for _ in range(3)]
+    others = [plat.enroll().device_id for _ in range(3)]
+    for devices, options in ((named, [part for device in named for part in ("--device", device)]), (others, [])):
+        code, out, _ = run("certify-pending", *options)
+        lines = [line.split() for line in out.splitlines() if line.startswith("certified ")]
+        assert (code, sorted(line[1] for line in lines)) == (0, sorted(devices))
+    assert plat.query("SELECT count(*) FROM hub.device WHERE state = 'active'") == [(6,)]
 
 
 def test_central_names_a_certified_device(run: Callable[..., tuple[int, str, str]], plat: Platform) -> None:
