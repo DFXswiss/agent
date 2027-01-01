@@ -4405,7 +4405,7 @@ The kind `model.access_none` (2026-12-14) has the detail `{until}`, the release 
 
 The kind `deploy.attention` (ADR-849 section 7) has the `ref` `deploy:<target>:<request ID>` and the detail `{target, request}`, opens the approval page of the request (target kind `deploy` `{org, deploy_target, request}`) and is pushed with the variant `deploy`.
 
-The kind `workgroup.merge_constraints` (ADR-1316 D-7, to the organization's admins, at most once per workgroup and settings event) has the `ref` `<cause>:<scope_seq>` and the detail `{cause, scope_seq}` (`stale` or `disputed`, the newest settings event), opens the settings of the workgroup (target kind `workgroup_settings`), where the step that repairs it is, and is not pushed.
+The kind `workgroup.merge_constraints` (ADR-1316 D-7, to the organization's admins, at most once per workgroup, settings event and cause) has the `ref` `<cause>:<scope_seq>` and the detail `{cause, scope_seq}` (`stale` or `disputed`, the newest settings event), opens the settings of the workgroup (target kind `workgroup_settings`), where the step that repairs it is, and is not pushed.
 
 The kind `measuring.standstill` (ADR-2852) has a measuring run as its `ref` and the detail `{run}`, and opens the page of the organization's measuring runs (target kind `measuring` `{org}`); it is not pushed.
 
@@ -6082,8 +6082,11 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     A minute has the lowest share of the words whose window had not ended, so an idle executor's word of an ended window names no consumption; in an hour without a live minute of the identity each step takes the lowest share the hub's own clients saw in the hour (`hub_share_min`), and without a word of theirs it is null while an idle executor repeats such a word.
     An hour names the lowest share left in it, also when GitHub changed the limit within the hour.
     `now` is `{limit, remaining, percent, reset_at}` of the executors' merged view or of the hub's own newest word, whichever shows more used, or null, `scarcest` the identity with the smallest current share before rounding, `held` the requests held for the quota in the window, all lanes, the hub's own included.
-    `free` is `{limit, remaining, percent, usable, live, reset_at}` of all identities with a live word together, or null unless `kept.state` is `current`.
-    `limit` and `remaining` are the sums over those identities, `percent` the free share of them (rounded as `values`), `live` their number and `reset_at` the reset of the scarcest one.
+    `free` is `{limit, remaining, percent, usable, live, reset_at}` of all identities with a live word, or null unless `kept.state` is `current`.
+    `percent` is the product of their free shares, each before its rounding, and only the product is rounded (as `values`): 40.2 % and 92.6 % make 37.2 %.
+    Every identity counts alike whatever its limit, one that is used up makes it 0, and one without a live word is no factor.
+    `limit` and `remaining` are the plain sums over those identities, for information alone: `percent` does not follow from them.
+    `live` is their number and `reset_at` the reset of the scarcest one.
     `usable` counts those with something left and not below the floor under which a read is held (`view.floors`).
     `kept` is `{state, as_of, valid_until, then, read_at}`: whether these kept figures are the current ones, and the time of the job's last pass (null while there was none).
     `current`: a pass of the last 60 seconds found live windows and none has ended since; `none`: such a pass found no identity with a live window; `renewing`: a window the figures count ended since, and the next pass within ten seconds works them out again; `behind`: no pass for 60 seconds.

@@ -160,7 +160,8 @@ class Book:
             self._loaded = complete
 
     def unload(self) -> None:
-        """Serve nothing and judge no token until the next complete `replace`."""
+        """Serve nothing until the next `replace`, and until a complete one judge no token without an entry: a `replace`
+        that is not `complete` already serves the grants it names."""
         self.replace({}, {}, complete=False)
 
     def amend(self, prefix: str, grants: Mapping[bytes, tuple[str, str]], served: Mapping[str, Served]) -> None:

@@ -48,7 +48,7 @@
       ]
     },
     "free": {
-      "description": "What is left now of the live windows of all identities together, those of the other pages included; null exactly when `kept.state` is not `current`.",
+      "description": "The free share now of all identities with a live window, those of the other pages included; null exactly when `kept.state` is not `current`.",
       "anyOf": [
         {
           "type": "null"
@@ -139,17 +139,17 @@
       "type": "object",
       "properties": {
         "limit": {
-          "description": "The limits of the live windows added up.",
+          "description": "The limits of the live windows added up, for information: `percent` does not follow from it.",
           "type": "integer",
           "minimum": 1
         },
         "remaining": {
-          "description": "What is left of them added up.",
+          "description": "What is left of the live windows added up, for information: `percent` does not follow from it.",
           "type": "integer",
           "minimum": 0
         },
         "percent": {
-          "description": "`remaining` by `limit`, with one decimal.",
+          "description": "The product of the free shares of the identities with a live window, whatever their limits: each share before its rounding, the product with one decimal. 0 exactly when one of them is used up.",
           "$ref": "#/$defs/percent"
         },
         "usable": {

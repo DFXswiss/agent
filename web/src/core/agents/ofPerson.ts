@@ -5,14 +5,16 @@
 //   list reads every page it holds again (`held`) and replaces it at once, so the reader keeps the place; the preview
 //   reads its ten rows again and no more (`first`), also where the person's own list left more in the store. Of two
 //   reads that start the list over, the later one counts; a further page and a failure that were asked for before the
-//   list was replaced belong to the old list and are dropped. The task rows enter the `tasks` slice like the rows of a
+//   list started over belong to the old list and are dropped. The task rows enter the `tasks` slice like the rows of a
 //   task list (a hub must not slip another org's task or another person's task into the list), the attention records
 //   the slice `mainAgents`;
 // - the order the view shows: newest activity first, closed ones left out (a `task` frame may close one while the list
 //   is open; `selectAgentIds`);
 // - the attention record of an agent (`selectAgentAttention`): the newer of the situation view's record (live
 //   `attention` frames) and the one the page brought.
-// Failures are recorded in the list, never thrown; a list that is loading, or has no further page, is left alone.
+// Failures are recorded in the list, never thrown; a list that starts over, or has no further page, is left alone, and
+// while a further page loads only a read that starts the list over is asked for.
+import { nextRead } from '../lists/reads';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type AttentionRow, attentionRow, staleRow } from '../store/slices/attention';
@@ -20,7 +22,7 @@ import { isTaskRow, newestFirst, putTasks, type TaskRow, type TasksState } from 
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
-import { agentList, agentsFailed, agentsLoading, agentsPage, nextRead } from './state';
+import { agentList, agentsFailed, agentsLoading, agentsPage } from './state';
 
 /** What a quiet read after a reconnect asks for again: the first page alone, or every page the list holds. */
 export type Refresh = 'first' | 'held';
@@ -88,13 +90,13 @@ export async function loadMainAgents(
   const held = () => agentList(store.getState().mainAgents, org, owner);
   const list = held();
   const more = further && !list.stale;
-  if (refresh === null && (list.status === 'loading' || (more && list.nextBefore === null))) return 0;
+  // as in `loadPeople`
+  const busy = list.status === 'loading' && (further || list.stale);
+  if (refresh === null && (busy || (more && list.nextBefore === null))) return 0;
   const generation = store.generation;
   const read = more ? list.read : nextRead();
-  // as in `loadPeople`
-  const replaced = () => store.generation !== generation || held().read !== list.read;
   const outdated = () => store.generation !== generation || (more ? held().read !== read : held().read > read);
-  if (refresh === null) agentsLoading(store, org, owner);
+  if (refresh === null) agentsLoading(store, org, owner, more ? null : read);
   try {
     let { items, next } = await readPage(context, org, owner, more ? list.nextBefore : null, limit);
     for (
@@ -122,7 +124,7 @@ export async function loadMainAgents(
     });
     return items.length;
   } catch (error) {
-    if (refresh === null && !replaced()) agentsFailed(store, org, owner, sendErrorCode(error), !more);
+    if (refresh === null && !outdated()) agentsFailed(store, org, owner, sendErrorCode(error));
     return 0;
   }
 }

@@ -156,7 +156,8 @@ export function AttentionGroup({
           <button
             type="button"
             className="min-h-11 underline"
-            onClick={() => void loadGroup(app.tasks, org, category, group.ids.length > 0, false, filter)}
+            // the read that failed again: the further page, or the first one, also over the entries of an earlier visit
+            onClick={() => void loadGroupMore(app.tasks, org, category, filter)}
             data-testid="attention.reload"
           >
             {t('attention.reload')}

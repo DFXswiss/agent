@@ -842,9 +842,10 @@ class _Ssh:
     session: str
 
 
-def _ssh(desk: Desk) -> _Ssh:
+def _ssh(desk: Desk, own: _Own | None = None) -> _Ssh:
+    """`own`: the writer's private organization where the scene has it already."""
     writer = desk.scene.writer
-    own = _own(desk)
+    own = own or _own(desk)
     key = _stored(writer, _record(writer, "cred", writer.id, kind="ssh_key"))
     token = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
     for item in (key, token):
