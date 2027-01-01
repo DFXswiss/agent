@@ -1116,8 +1116,8 @@ class Estate:
                 (new_id(), now, now, now, now, self.session),
             ),
             (
-                # its place in the hub's own queue, over, with the task the trigger `ci_placement_task` set
-                # (migration 20270101185500_ci_placement_task)
+                # its place in the hub's own queue, over before the hub kept the task there: a restore keeps the null
+                # (migration 20270101205000_ci_placement_task_ended)
                 "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, memory_mib, priority, target_id,"
                 " state, result, created_at, placed_at, started_at, ended_at) SELECT %s, c.id, h.session_id, h.wg_id,"
                 " c.cpus, 4096, h.priority, %s, 'ended', '{}', %s, %s, %s, %s FROM hub.ci_check c"

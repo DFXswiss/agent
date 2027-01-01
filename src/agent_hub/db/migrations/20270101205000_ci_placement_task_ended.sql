@@ -1,15 +1,14 @@
--- 20270101205000_ci_placement_task_ended: the task of the hub's own checks that had ended before the hub kept it
+-- 20270101205000_ci_placement_task_ended: a placement that comes in ended keeps the task it names, also none
 -- requires: 20270101185500_ci_placement_task
 --
--- 20270101185500_ci_placement_task filled `hub.ci_placement.task_id` only for the placements that had not ended. A reader
--- who turned to the page behind a check that had ended by then was refused, since the cursor is found by its task
--- (`agent_hub.cicontrol.waits`), and a restore set the value the export did not have, by the trigger `ci_placement_task`.
--- This fills the ended ones as well, so every placement with a check names its task: null stands only for a check a
--- device's controller handed over, which has no head.
---
--- Nothing else writes an ended placement, and the update changes no value that was there: `ci_placement_history` watches
--- the columns it names, and `task_id` is none of them (E-66). The previous hub code runs on this schema unchanged.
+-- 20270101185500_ci_placement_task filled `hub.ci_placement.task_id` only for the placements that had not ended, so one
+-- that had ended before has none. A restore inserts it as the export names it, and the trigger `ci_placement_task` then
+-- set the task of its head, so the restored row was not the exported one. The trigger now sets it only for a placement
+-- that has not ended: a check comes into the queue `requested`, and only such a one can wait. That holds for the
+-- previous hub code as well, which runs on this schema unchanged. The function stays as it is and no row is changed.
 
-UPDATE hub.ci_placement p SET task_id = h.task_id
-  FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id
-  WHERE c.id = p.check_id AND p.task_id IS NULL;
+DROP TRIGGER ci_placement_task ON hub.ci_placement;
+CREATE TRIGGER ci_placement_task BEFORE INSERT ON hub.ci_placement
+  FOR EACH ROW WHEN (NEW.check_id IS NOT NULL AND NEW.task_id IS NULL
+    AND NEW.state IN ('requested', 'placed', 'running'))
+  EXECUTE FUNCTION hub.ci_placement_task();

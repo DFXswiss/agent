@@ -49,7 +49,7 @@
       "a CI check the hub placed on a device with room (ML-20, migration 20261222190103_ci_placement)",
       "hub migration 20261230133000_hub_ci_controller: check_id, priority and result of a check of the hub's own queue",
       "migration 20261231140000_ci_placement_waits: waits, why such a check has no device yet",
-      "migration 20270101185500_ci_placement_task: task_id, the task of its head, also of the ended ones since 20270101205000_ci_placement_task_ended"
+      "migration 20270101185500_ci_placement_task: task_id, the task of its head"
     ],
     "indexes": [
       "migration 20270101185600_ci_placement_waiting: the checks of a task that wait, in the order of the queue",
