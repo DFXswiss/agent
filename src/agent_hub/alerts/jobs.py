@@ -22,7 +22,8 @@ judged like all others.
 All a pass says about connections comes from one read (`inputs.presences`): a change committed later belongs to the next
 pass as a whole, whatever its stamp. The time of the pass is PostgreSQL's (`inputs.clock`), taken under the locks and
 right before that read: a heartbeat the read does not hold may be newer than that time, so its device is not taken for
-silent. All hub processes share that clock, and the history dates the end of a firing period by it. The presences are
+silent. Where a row it judges has a later time stored, the pass takes that one (`evaluate.time_of`).
+All hub processes share that clock, and the history dates the end of a firing period by it. The presences are
 stamped by the hub's clock, so the begin of a loss is off by the difference between the two. A loss stamped between
 the time and the read begins a moment after the pass. ADR-4754 lists the orders of events with their results.
 
@@ -102,9 +103,9 @@ def run(context: Any) -> bool:
         if not _turn(connection, EVALUATE_LOCK):
             return False
         window = timedelta(seconds=context.config.device_online_seconds)
-        now = inputs.clock(connection)  # before the read, never after it (module docstring)
-        presences = inputs.presences(connection)
         before = evaluate.load(connection)
+        now = evaluate.time_of(inputs.clock(connection), before.values())  # before the read (module docstring)
+        presences = inputs.presences(connection)
         found = inputs.read(connection, now, context.config, inputs.connections(presences, now, window))
         rows = evaluate.store(connection, evaluate.evaluate(rules.RULES, found, before, now), before)
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall()
@@ -124,14 +125,14 @@ def run_connections(context: Any) -> bool:
             wake(CONNECTIONS, after=BUSY_SECONDS)
             return False
         window = timedelta(seconds=context.config.device_online_seconds)
-        now = inputs.clock(connection)  # before the read, never after it (module docstring)
-        presences = inputs.presences(connection)
         before = evaluate.load(connection)
+        own = {key: row for key, row in before.items() if row.rule == rules.DISCONNECTED.id}
+        now = evaluate.time_of(inputs.clock(connection), own.values())  # before the read (module docstring)
+        presences = inputs.presences(connection)
         if not before:
             others = [rule for rule in rules.RULES if rule is not rules.DISCONNECTED]
             before = {row.key: row for row in evaluate.unknown(others, now)}
             evaluate.store(connection, before.values(), {})
-        own = {key: row for key, row in before.items() if row.rule == rules.DISCONNECTED.id}
         found = rules.Inputs(None, {}, rules.Devices(inputs.connections(presences, now, window)))
         rows = evaluate.evaluate([rules.DISCONNECTED], found, own, now)
         ended = any(row.listed and row.stale_at < now for row in own.values())  # the page shows these as unknown
