@@ -87,7 +87,7 @@ def test_the_swap_keeps_every_event_while_the_hub_appends_and_removes(store: Sto
             store.execute("SELECT * FROM hub.prune_expired_events(1, %s)", store.now())
 
     writer = threading.Thread(target=append)
-    with run_of(migrated_db, pages=1, keys=3) as run:
+    with run_of(migrated_db, pages=1, keys=30) as run:
         writer.start()
         try:
             swap.swap(run)
@@ -206,6 +206,21 @@ def test_a_copy_that_differs_is_never_exchanged(store: Store, migrated_db: HubDa
         run.sleep = doing(run, damage)
         with pytest.raises(swap.SwapError, match="1 rows of the copy differ"):
             swap.swap(run)
+    untouched(store, migrated_db, before)
+
+
+def test_an_attempt_ends_when_the_log_outruns_the_lock(
+    store: Store, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The appends wait only for a few keys: a log that is longer under the lock gives the attempt up."""
+    filled(store, 5)
+    before = rows(store)
+    with run_of(migrated_db, attempts=1) as run:
+        monkeypatch.setattr(swap, "_apply", lambda _run, _columns: 1)
+        monkeypatch.setattr(swap, "APPLY_SECONDS", 0.01)
+        with pytest.raises(swap.Busy):
+            swap.swap(run)
+    assert [line["reason"] for line in lines(run) if line["step"] == "busy"] == ["Busy"]
     untouched(store, migrated_db, before)
 
 

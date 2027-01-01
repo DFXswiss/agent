@@ -19,7 +19,7 @@ It fits `hub.event` because its rows are never updated: a row is appended, and a
 **The swap** (`_exchange`), one transaction of the first connection:
 
 1. `SHARE ROW EXCLUSIVE` on `hub.event`: the appends wait from here on, the reads go on.
-2. The second connection applies the rest of the log and commits.
+2. The second connection applies the rest of the log and commits. It applied all but a `FEW` keys just before the lock.
 3. A `REPEATABLE READ` transaction whose snapshot is older than the last applied row would miss it in the new table. It
    is awaited (`pg_stat_activity.backend_xmin`) for at most `SNAPSHOT_WAIT_SECONDS`; else the attempt is given up. The
    sessions that wait for this lock are left out: they hold a snapshot only because they wait, and PostgreSQL gives an
@@ -59,7 +59,12 @@ PAGES = 4096
 """Pages of the table per transaction of the copy and of the check (32 MiB without the values stored out of line)."""
 KEYS = 1000
 """Keys of the log applied in one transaction."""
+FEW = 20
+"""So few keys may be left in the log when the appends are made to wait: their work is a few milliseconds."""
+MOST_PASSES = 10_000
 SNAPSHOT_WAIT_SECONDS = 0.1
+APPLY_SECONDS = 0.1
+"""How long the rest of the log may take while the appends wait, before the attempt is given up."""
 RESERVE_BYTES = 10 * 1024**3
 """What must stay free beside the largest possible copy."""
 DEFAULT_LOCK_TIMEOUT_MS = 200
@@ -116,8 +121,8 @@ SELECT count(*) FROM pg_stat_activity a WHERE a.datname = current_database() AND
   AND a.backend_xmin IS NOT NULL AND a.pid <> ALL (%(own)s::int[]) AND age(a.backend_xmin) >= age(%(xid)s::text::xid)
   AND NOT pg_blocking_pids(a.pid) && %(own)s::int[]
 """
-"""The snapshots at least as old as the last row of the copy. A session of another role shows its type to nobody else, so
-the workers of the server are told apart by having no user (`usesysid`)."""
+"""The snapshots at least as old as the last row of the copy. A session shows its type only to its own role, so the
+workers of the server are told apart by having no user (`usesysid`)."""
 
 
 class SwapError(Exception):
@@ -356,13 +361,15 @@ def _apply(run: Swap, columns: list[str]) -> int:
 
 
 def _catch_up(run: Swap, columns: list[str]) -> int:
-    """Apply the log until a pass took less than a full one; the number of keys."""
+    """Apply the log until a pass took only a `FEW` keys, when the copy has caught up with the appends, or until the
+    passes end; the number of keys."""
     applied = 0
-    while True:
+    for _ in range(MOST_PASSES):
         taken = _apply(run, columns)
         applied += taken
-        if taken < run.settings.keys:
-            return applied
+        if taken <= FEW:
+            break
+    return applied
 
 
 def _check(run: Swap, columns: list[str]) -> int:
@@ -450,7 +457,8 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, float]:
         holder.execute("LOCK TABLE hub.event IN SHARE ROW EXCLUSIVE MODE")
         appends = time.monotonic()
         while _apply(run, columns):
-            pass
+            if time.monotonic() - appends > APPLY_SECONDS:
+                raise Busy("more events came than the lock may wait for")
         _await_snapshots(run)
         _triggers(holder)
         _same(describe(holder, LIVE), describe(holder, NEW))
@@ -478,12 +486,12 @@ def swap(run: Swap, free_bytes: int | None = None) -> None:
     columns = copy_or_clean(run, free_bytes)
     try:
         for attempt in range(1, run.settings.attempts + 1):
+            _catch_up(run, columns)
             try:
                 appends, reads = _exchange(run, columns)
             except (Busy, psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected) as error:
                 run.emit("busy", attempt=attempt, reason=type(error).__name__)
                 run.sleep(RETRY_SECONDS)
-                _catch_up(run, columns)
                 continue
             size = int(_one(run.worker, "SELECT pg_total_relation_size('hub.event')"))
             run.emit("swapped", attempts=attempt, appends=round(appends, 3), reads=round(reads, 3), bytes=size)
