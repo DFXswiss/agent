@@ -159,7 +159,7 @@ Rejected:
 Context: a start creates its guest session only after the hub took the session's `vm_ready` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)), so that nothing runs twice.
 That report stood in the device's outbox behind every older item.
 In the runner logs of 2027-01-01, 03:00 to 06:55 UTC, 71 starts on a device with a backlog took a median of 35 minutes from `model` to `sandbox`, at most 112; 65 starts on two devices without one took a median of about 21 seconds.
-At the hub `vm_assigning` and `vm_ready` of such a start were booked in the same instant, more than two hours after the session was made: they came together, as items of one late queue.
+At the hub `vm_assigning` and `vm_ready` of two such starts were each booked in the same instant, about two hours after the session was made: they came together, as items of one late queue.
 
 Decision:
 
