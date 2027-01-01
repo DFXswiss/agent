@@ -148,7 +148,7 @@ def test_what_the_hub_reads_by_itself_is_awaited_and_no_rest() -> None:
             assert shown(found) == ("waiting", step, awaits, None, None)
             assert nextstep.actor(found.json(NOW), ready=False, release=False, task=pull.task) == "ci"
             assert derive(pull, kept, None, NOW).kind == "idle"
-    # what is missing stays named: checks nobody started, a job nobody works on, a finished head's wait for a person
+    # what is missing stays named: checks that are held, a job nobody works on, a finished head's wait for a person
     held = state("checks", ago(minutes=5), wait_reason="checks_held")
     assert derive(Pull(HEAD, awaits="checks"), held, None, NOW).step == "checks_held"
     resting = derive(Pull(HEAD, awaits="checks"), job("fix_review", ago(minutes=20)), None, NOW)
@@ -413,6 +413,12 @@ def test_a_decision_that_keeps_failing_is_the_next_step() -> None:
         task = failed(**{name: entry(3)})
         assert task.failure(store.key_of(REPO, 8), task.of(REPO, 8)) is not None
         assert task.failure(key, task.of(REPO, 7)) is None
+    # a state under a malformed key fails under that key: shown at the pull request the state names. Red before: nowhere
+    misnamed = {**state("checks", ago(minutes=5)), "number": 9}
+    lost = Task({**kept, failing.FAILED: {"no number": entry(3, "ValueError")}}, {"no number": misnamed})
+    found = lost.failure(store.key_of(REPO, 9), lost.of(REPO, 9))
+    assert found == failing.Shown("ValueError", format_time(since))
+    assert lost.failure(key, lost.of(REPO, 7)) is None
 
 
 def test_every_word_of_the_machine_and_of_the_reader_is_a_step() -> None:

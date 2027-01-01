@@ -1105,8 +1105,9 @@ class Order:
     merging: bool = False
     """That request had not ended when the job was given (`Facts.merging`); kept only then."""
     hub_since: datetime | None = None
-    """The `State.hub_since` that ended in this job `NOT_MERGED`: a merge request that starts before a session got the
-    job goes on from it (`_merges_again`); kept only with that reason."""
+    """The `State.hub_since` that ended in this job `NOT_MERGED`, later by the time the facts were stale since
+    (`_fresh`): a merge request that starts before a session got the job goes on from it (`_merges_again`); kept only
+    with that reason."""
 
     def json(self) -> dict[str, Any]:
         return {
@@ -1427,7 +1428,7 @@ class State:
     later by the time its facts were stale; a new step clears it."""
     stale_since: datetime | None = None
     """Since when the facts of the finished head are stale without a break, while the hub leads and the step is `done`
-    (`_fresh`)."""
+    or `asked` with the job `NOT_MERGED` (`_fresh`)."""
     stale_spans: Spans = ()
     """The times the facts of the finished head were stale, each up to the first fresh pass after it, the oldest first:
     an end of a check run or merge request counts later by what of them is after it (`_lost`). Those no known end lies
@@ -2044,11 +2045,17 @@ def _observed(facts: Facts, state: State, now: datetime) -> State:
 def _fresh(facts: Facts, state: State, now: datetime) -> State:
     """The state with since when the facts of the finished head are stale (`State.stale_since`). While they are, the hub
     makes neither its Ready nor its merge, so the first fresh facts move the start of its hour (`State.hub_since`) by
-    that time, and the ends that start the hour again as well (`State.stale_spans`, `_lost`)."""
-    if facts.leads and state.step == DONE and facts.checks_stale:
+    that time, and the ends that start the hour again as well (`State.stale_spans`, `_lost`). The start the job
+    `NOT_MERGED` keeps (`Order.hub_since`) moves in the same way, so the time left for a merge request that takes the
+    job back is one of fresh facts as well (`_merges_again`), also when a session had the job in between."""
+    job = state.order if state.step == ASKED else None
+    due = None if job is None else job.hub_since
+    if facts.leads and facts.checks_stale and (state.step == DONE or due is not None):
         return replace(state, stale_since=state.stale_since or now)
     if state.stale_since is None:
         return state
+    if job is not None and due is not None:
+        return replace(state, order=replace(job, hub_since=due + (now - state.stale_since)), stale_since=None)
     if state.hub_since is None:
         return replace(state, stale_since=None)
     spans = (*_spans(facts, state.stale_spans), (state.stale_since, now))
@@ -2299,7 +2306,7 @@ def _cause_over(facts: Facts, state: State) -> bool:
         defects = any(found is not None and found.result == DEFECTS for found in (facts.review1, facts.review2))
         return now_held or waits or defects or facts.ci in ("failure", ROWS_OPEN)
     if order.reason == CHECKS_REASON:
-        # a job for checks nobody started, or held ones, is over as well once a check of the head runs
+        # a job for light checks that have no run yet, or for held ones, is over as well once a check of the head runs
         runs = state.stuck_since is not None and facts.wait[0] == CHECKS_PENDING
         return runs or facts.ci in ("success", "failure", ROWS_OPEN)
     review = {1: facts.review1, 2: facts.review2}.get(order.run or 0)
@@ -2571,8 +2578,8 @@ def _anew(state: State, now: datetime) -> State:
 def _renewed(facts: Facts, order: Order) -> Order:
     """A job no session has yet, or one offered again, while the records decide: it names the earlier head the facts
     prove in this pass, and none while they prove none, which is the full review; a later pass that proves one again
-    names it again (ADR-3099). A job for a merge that did not come names the merge request as this pass read it. A
-    delivered job never changes."""
+    names it again (ADR-3099). A job for a merge that did not come names the merge request as this pass read it.
+    What a delivered job says never changes."""
     if order.reason in (MERGE_STOPPED, NOT_MERGED) and facts.hold_read:
         return replace(order, code=facts.merge_code, merging=facts.merging)
     if not facts.records or order.kind not in (REVIEW_1, REVIEW_2):
@@ -3289,7 +3296,7 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         return replace(closing, closed_head=True)
     if facts.ci in ("failure", ROWS_OPEN):
         return _red(facts, state, now, make_id)
-    if state.stale_since is not None:
+    if state.step == DONE and state.stale_since is not None:  # beside the job `NOT_MERGED` it moves `hub_since` alone
         return _stale(facts, state, state.stale_since + CHECKS_WAIT, now, make_id)
     return _checking(facts, state, now, make_id)
 
