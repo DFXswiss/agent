@@ -524,6 +524,17 @@ def _stop(run: _Pass, claimed: store.Claimed, walk: _Walk, code: str, *, compare
     _failed(run, code, now)
 
 
+def _tell(run: _Pass, found: list[str], beyond: list[str]) -> None:
+    """Count the gaps a page opened, `found` with those of `beyond` among them, and ask for the heads they concern."""
+    if found:
+        asked.every()  # a lost delivery is a sign against the proofs of a head (`agent_hub.automerge.heads`)
+    for reason in found:
+        STATS.add("opened", run.hook, reason)
+    for reason in beyond:
+        STATS.add("beyond", run.hook, reason)
+    STATS.add("closed", run.hook, "settled", sum(reason in store.SETTLED.values() for reason in found))
+
+
 def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
     """Step 1 and 2 of the module docstring for one pass, the import of step 4 at the walk's end."""
     window = run.now_of() - timedelta(seconds=WINDOW_SECONDS)
@@ -566,13 +577,7 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
         STATS.add("closed", run.hook, "settled", sum(how == "settled" for _, how in refused))
         STATS.add("closed", run.hook, "expired", sum(how == "expired" for _, how in refused))
         found = [*opened, *beyond]
-        if found:
-            asked.every()  # a lost delivery is a sign against the proofs of a head (`agent_hub.automerge.heads`)
-        for reason in found:
-            STATS.add("opened", run.hook, reason)
-        for reason in beyond:
-            STATS.add("beyond", run.hook, reason)
-        STATS.add("closed", run.hook, "settled", sum(reason in store.SETTLED.values() for reason in found))
+        _tell(run, found, beyond)
         walk.missing += sum(reason in store.MISSING for reason in found)
         walk.signature += found.count("signature")
         run.opened_signature = run.opened_signature or "signature" in found
