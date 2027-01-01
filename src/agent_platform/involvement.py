@@ -236,10 +236,6 @@ class _Found:
         self.skipped = 0
         self.truncated = False
 
-    def named(self, repo: object, span: reponames.Span) -> str:
-        """The name a link is shown with: the one in its body, which is the former one after a rename."""
-        return self.pull[0] if not isinstance(repo, str) or repo.lower() == span.repo.lower() else repo
-
     def add(
         self,
         account: Account,
@@ -263,7 +259,9 @@ class _Found:
             if opened is None:
                 self.skipped += 1
             else:
-                self.links.append({**opened, "repo": self.named(opened["repo"], span), "number": self.pull[1]})
+                self.links.append(
+                    {**opened, "repo": span.shown(opened["repo"] or self.pull[0]), "number": self.pull[1]}
+                )
                 self.order.append(str(opened["task_id"]))
         for row in rows_of(answer, "involved"):
             entry = open_entry(place, epoch, tag, row, ring=ring)

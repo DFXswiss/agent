@@ -30,6 +30,13 @@ class Span:
     repo: str
     since: str | None = None
     until: str | None = None
+    present: str | None = None
+    """The name the repository has now where `repo` is a former one."""
+
+    def shown(self, named: str) -> str:
+        """The name a link found under this one is shown with: as its body spells it (`named`), the present one in place
+        of the former one."""
+        return self.present if self.present is not None and named.lower() == self.repo.lower() else named
 
     def holds(self, at: object) -> bool:
         """Whether a row of the time `at` is of the repository. The hub writes every time in one form, so the texts
@@ -60,4 +67,4 @@ def spans(former: Sequence[Former], repo: str) -> tuple[Span, ...]:
     name = present(former, repo)
     lower = name.lower()
     since = max((row.taken_at for row in former if row.repo == lower and row.taken_at is not None), default=None)
-    return Span(name, since), *(Span(row.repo, None, row.taken_at) for row in former if row.present == lower)
+    return Span(name, since), *(Span(row.repo, None, row.taken_at, name) for row in former if row.present == lower)

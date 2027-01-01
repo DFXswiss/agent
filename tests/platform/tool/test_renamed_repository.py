@@ -51,6 +51,23 @@ def test_a_link_from_before_the_rename_is_found_by_either_name(
     assert named(tool, OLD) == by_new
 
 
+def test_a_link_is_shown_as_it_was_sealed_and_under_the_present_name_after_a_rename(
+    tool: Tool, hub: HubFake, account: User, github: GitHub
+) -> None:
+    _org, wg, _device = assign_device(tool, hub, account)
+    linked(hub, account, new_task(tool, wg), OLD, number=1)
+
+    def repos(pull: tuple[str, int]) -> list[str]:
+        code, found = tool.run("pr", "show", ref(pull), "--no-status")
+        assert code == 0, found
+        return [link["repo"] for link in found["links"]]
+
+    assert repos(("octo/before", 7)) == ["Octo/Before"]  # not as it was typed
+    hub.former_repos = (RENAMED,)
+    assert repos(OLD) == ["octo/after"]
+    assert repos(NEW) == ["Octo/After"]
+
+
 def test_the_links_of_both_names_are_the_links_of_one_pull_request(
     tool: Tool, hub: HubFake, account: User, github: GitHub
 ) -> None:

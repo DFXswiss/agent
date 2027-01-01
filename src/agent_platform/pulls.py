@@ -750,8 +750,7 @@ def lookup(account: Account, pull: Pull, wg: str | None = None) -> list[dict[str
                 raise
             opened = open_row(org, place, epoch, tag, row, ring=ring)
             if opened is not None and span.holds(opened["created_at"]):
-                named = str(opened["repo"] or repo)
-                here.append({**opened, "repo": repo if named.lower() == span.repo.lower() else named, "number": number})
+                here.append({**opened, "repo": span.shown(opened["repo"] or repo), "number": number})
         _titled(account, org, place, here)
         found.extend(here)
     return found
