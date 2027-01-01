@@ -585,14 +585,14 @@ def write_pull(
     titled: list[int] | None = None,
     effects: Effects | None = None,
 ) -> bool:
-    """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer, which then loses
+    """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. That row loses
     its IDs alone when the payload names another pull request (`_same_pull`): one of the two is not the present one, and
     only the queued read tells which. That write counts as the delivery's, so a read that began before it is refused
-    and read again (`store.write_pull`). A new pull request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
-    repository's claim lock is taken before the row's (`tasks.lock_claims`). With `count_contained` (switch
-    `task_todos` on) a write that makes a release pull request new or changes its state, base or head, or that links a
-    merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
-    (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a write that only took the
+    and read again (`store.write_pull`). A new pull request or a changed title writes the title's task link in the same
+    transaction (`tasks.link_title`); the repository's claim lock is taken before the row's (`tasks.lock_claims`). With
+    `count_contained` (switch `task_todos` on) a write that makes a release pull request new or changes its state, base
+    or head, or that links a merged pull request to a task by its title, queues the count of the repository's release
+    pull requests at its end (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a write that only took the
     pull request out of draft (`Read.readied`), `titled` the number of one whose title the write tied to a task
     (`Reads.moved`). A pull request of a measuring run that is new or changed its state or
     base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that
