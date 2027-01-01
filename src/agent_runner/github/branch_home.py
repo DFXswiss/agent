@@ -4,8 +4,10 @@
 The platform starts no light checks for a pull request from a fork, so its heavy runs stay refused and the hub never
 merges it. The way through a fork (`fork.route`) is therefore the last one. **The hub decides** which account writes and
 whether a branch stays in a fork (`GET /v1/device/core-writer/{owner}/{name}`, `agent_hub.pulls.device_writer`); this
-module asks and carries the answer out (E-76). Which account writes is never read from GitHub (E-93): GitHub's answer
-that the acting account may only read the repository is the one the pre-check has already.
+module asks and carries the answer out (E-76). GitHub's answer that the acting account may only read the repository is
+the one the pre-check has already. Where the hub keeps no answer of GitHub about the installation of the App it names
+(`installed` false), the device looks with that App whether it may write the repository (`identity.writes`), the look
+every write with an App needs; if not, it asks again and names the record as `passed`.
 
 - `writes_here` before `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` look for
   a fork;
@@ -54,7 +56,7 @@ CHANGE_TYPES = frozenset({UPDATE_TYPE, ISSUE_TYPE})
 UNKNOWN = "unknown"
 FORK, HERE = "fork", "here"
 """The facts where the task's own operations wrote a branch (`_place`)."""
-REASONS = frozenset({"session", "not_core", "fork", "chosen", "author", "no_writer", UNKNOWN})
+REASONS = frozenset({"session", "fork", "chosen", "author", "no_writer", UNKNOWN})
 """The reasons of an answer without a writer (`contracts/api/device-core-writer.response.json`)."""
 RECORD_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 BOT_RE = re.compile(r"[A-Za-z0-9-]{1,100}\[bot\]")
@@ -142,11 +144,24 @@ async def _named(
     request: PrecheckRequest, repo: str, facts: Mapping[str, str]
 ) -> tuple[identity.Writer | None, str | None]:
     """The account the hub names for `facts` (module docstring), or None with the reason of an answer without one; no
-    reason comes from a hub of before the route."""
-    owner, _, name = repo.partition("/")
+    reason comes from a hub of before the route. A named App that may not write the repository is passed over."""
     query = {"session": str(request.session.id), **facts}
     if identity.current().chosen:
         query["chosen"] = "1"
+    while True:
+        writer, reason = await _asked(request, repo, query)
+        if writer is None or writer.installed or await identity.writes(request, writer, repo):
+            return writer, reason
+        if writer.identity <= query.get("passed", ""):  # the hub names them in the order of their IDs
+            raise CheckFailed("upstream_error", message=BROKEN)
+        query["passed"] = writer.identity
+
+
+async def _asked(
+    request: PrecheckRequest, repo: str, query: Mapping[str, str]
+) -> tuple[identity.Writer | None, str | None]:
+    """One answer of the hub (`_named`)."""
+    owner, _, name = repo.partition("/")
     target = TARGET.format(owner=quote(owner), name=quote(name), query=urlencode(query))
     try:
         answer = await cast(SyncRuntime, runtime(request.context)).client.request("GET", target)
@@ -160,9 +175,10 @@ async def _named(
     found, reason = answer.get("writer"), answer.get("reason")
     if found is None and reason in REASONS:
         return None, reason
-    record, login = (found.get("identity"), found.get("login")) if isinstance(found, Mapping) else (None, None)
+    named = found if isinstance(found, Mapping) else {}
+    record, login, installed = named.get("identity"), named.get("login"), named.get("installed")
     if not (isinstance(record, str) and RECORD_RE.fullmatch(record)):
         raise CheckFailed("upstream_error", message=BROKEN)
-    if not (isinstance(login, str) and BOT_RE.fullmatch(login)):
+    if not (isinstance(login, str) and BOT_RE.fullmatch(login) and isinstance(installed, bool)):
         raise CheckFailed("upstream_error", message=BROKEN)
-    return identity.Writer(record, login), None
+    return identity.Writer(record, login, installed), None

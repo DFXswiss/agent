@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.device.access import DeviceView
 from agent_hub.dfx_app import identity
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_read import kept
@@ -110,48 +111,98 @@ def none(reason: str) -> tuple[int, dict[str, Any]]:
     return 200, {"writer": None, "reason": reason}
 
 
-def named(found: str, login: str = LOGIN) -> tuple[int, dict[str, Any]]:
-    return 200, {"writer": {"identity": found, "login": login}}
+def named(found: str, login: str = LOGIN, *, installed: bool = True) -> tuple[int, dict[str, Any]]:
+    return 200, {"writer": {"identity": found, "login": login, "installed": installed}}
 
 
 def test_the_hub_names_the_platforms_app_that_reaches_the_core_repository(ops: Ops, core_org: CoreOrg) -> None:
     client = ops.fleet.client(ops.device)
     _task, session = ops.session()
-    assert error(client.get(path(session))) == none("not_core")  # no core organization
-    repo_id = repo(ops, REPO.lower())
-    core_org(ops.scene.org)
     assert error(client.get(path(session))) == none("no_writer")
-    # a token, another App, and the platform's App where the workgroup may not use it: none of them writes here
+    # a token, and the platform's App where the workgroup may not use it: none of them writes here
     record(ops, app=None)
-    record(ops, app=OTHER_APP, slug="other-app")
     released = record(ops, enabled=False)
     reach(ops, REPO.lower())
     assert error(client.get(path(session))) == none("no_writer")
+    other = record(ops, app=OTHER_APP, slug="other-app")  # the hub knows nothing of its installation
+    assert error(client.get(path(session))) == named(other, "other-app[bot]", installed=False)
     first = record(ops)
     second = record(ops)
     assert error(client.get(path(session))) == named(min(first, second))
     assert released not in (first, second)
     assert error(client.get(path(session, REPO.upper(), branch="work"))) == named(min(first, second))
     assert error(client.get(path(session, act="pull", branch="work", here=1))) == named(min(first, second))
-    # the installation does not reach the repository
-    reach(ops, "example-org/other")
-    assert error(client.get(path(session))) == none("no_writer")
-    reach(ops, REPO.lower())
-    assert error(client.get(path(session, "example-org/unknown"))) == none("not_core")
-    for change in ("coordinated = false", "coordinated = true, unlisted_at = now()"):
+    # coordinated, listed or unknown to the hub: the App writes wherever its installation reaches
+    repo_id = repo(ops, REPO.lower())
+    core_org(ops.scene.org)
+    for change in ("coordinated = true", "coordinated = false", "unlisted_at = now()"):
         ops.desk.execute(f"UPDATE hub.core_repo SET {change} WHERE id = %s", repo_id)
-        assert error(client.get(path(session))) == none("not_core")
-    core_org(new_id())  # a device of no workgroup of the core organization
-    assert error(client.get(path(session))) == none("not_core")
+        assert error(client.get(path(session))) == named(min(first, second))
     assert {row[0] for row in audit_rows(ops.desk, "read.device.core_writer")} == {"device"}
 
 
-def test_only_a_session_of_the_asking_device_gets_an_account(ops: Ops, core_org: CoreOrg) -> None:
+def test_an_app_whose_installation_the_hub_does_not_know_is_named_for_the_device_to_look(ops: Ops) -> None:
+    """A repository the hub coordinates nothing in, of an organization whose installation the hub does not keep: every
+    App the workgroup may use, one after the other, until the device has passed the last one."""
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    apps = {record(ops): LOGIN, record(ops, app=OTHER_APP, slug="other-app"): "other-app[bot]"}
+    record(ops, app=OTHER_APP + 1, slug="third-app", enabled=False)
+    ask = path(session, "someone-else/tool", branch="feature")
+    passed = ""
+    for found in sorted(apps):
+        assert error(client.get(ask + passed)) == named(found, apps[found], installed=False)
+        passed = f"&passed={found}"
+    assert error(client.get(ask + passed)) == none("no_writer")
+    head = path(session, "someone-else/tool", act="pull", branch="feature")
+    assert error(client.get(head)) == none("unknown")
+    assert error(client.get(f"{head}&here=1")) == named(min(apps), apps[min(apps)], installed=False)
+
+
+def test_the_author_of_a_pull_request_outside_the_core_repositories_counts_once_it_is_read(ops: Ops) -> None:
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    opener, other = record(ops, app=OTHER_APP, slug="other-app"), record(ops)
+    ask = path(session, "someone-else/tool", act="change", number=7)
+    assert error(client.get(ask)) == none("author")
+    assert error(client.get(f"{ask}&opened={opener}")) == named(opener, "other-app[bot]")
+    repo_id = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.covered_repo (id, org_id, full_name, state, due_at, first_seen_at)"
+        " VALUES (%s, %s, 'someone-else/tool', 'covered', now(), now())",
+        repo_id,
+        ops.scene.org,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.covered_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, changed_at, platform) VALUES (%s, %s, %s, 7, 'x', 'unknown', false, 'open', 'main',"
+        " 'feature', %s, now(), now(), now(), true)",
+        new_id(),
+        ops.scene.org,
+        repo_id,
+        SHA,
+    )
+    assert error(client.get(f"{ask}&opened={opener}")) == named(opener, "other-app[bot]")  # not read yet
+    for author, expected in (
+        ("other-app[bot]", named(opener, "other-app[bot]")),
+        (LOGIN, named(other)),
+        ("x", none("author")),
+    ):
+        ops.desk.execute("UPDATE hub.covered_pull SET author = %s WHERE repo_id = %s", author, repo_id)
+        assert error(client.get(f"{ask}&opened={opener}")) == expected
+
+
+def test_only_a_session_of_the_asking_device_gets_an_account(
+    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
     core(ops, core_org)
     record(ops)
     client = ops.fleet.client(ops.device)
     _task, session = ops.session()
     assert error(client.get(path(new_id()))) == none("session")
+    with monkeypatch.context() as patched:  # the device is not assigned to the workgroup any more
+        patched.setattr(DeviceView, "reads_wg", lambda _view, _wg: False)
+        assert error(client.get(path(session))) == none("session")
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", new_id(), session)
     assert error(client.get(path(session))) == none("session")
 
@@ -187,8 +238,7 @@ def test_the_head_of_a_new_pull_request_nobody_wrote_in_the_repository_is_unknow
 
 def test_a_branch_of_a_fork_stays_there(ops: Ops, core_org: CoreOrg) -> None:
     """What the device made in a fork, and the head of an open pull request from a fork that the acting account opened
-    while no task wrote the branch in the repository, or that is the asking task's own until the task writes the
-    branch in the repository."""
+    while no task wrote the branch in the repository, or for the asking task's own not the task itself since."""
     repo_id = core(ops, core_org)
     writer = record(ops)
     client = ops.fleet.client(ops.device)
@@ -209,14 +259,17 @@ def test_a_branch_of_a_fork_stays_there(ops: Ops, core_org: CoreOrg) -> None:
     wrote(ops, repo_id, task, at=-60)
     assert error(client.get(mine)) == named(writer)
     link(ops, repo_id, 7, task, role="created", at=1)
-    assert error(client.get(ask)) == none("fork")
+    assert error(client.get(mine)) == none("fork")
+    # another account's pull request the task took over comes from that account's fork
+    for other in (ask, f"{ask}&login=other"):
+        assert error(client.get(other)) == named(writer)
     # another task's later write leaves it there; the task's own later one takes the branch into the repository
     wrote(ops, repo_id, new_id(), at=30)
-    assert error(client.get(ask)) == none("fork")
+    assert error(client.get(mine)) == none("fork")
     wrote(ops, repo_id, task, at=60)
-    assert error(client.get(ask)) == named(writer)
+    assert error(client.get(mine)) == named(writer)
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = now() WHERE repo_id = %s", repo_id)
-    assert error(client.get(ask)) == named(writer)
+    assert error(client.get(mine)) == named(writer)
 
 
 def test_a_pull_request_of_the_repository_keeps_no_branch_in_a_fork(ops: Ops, core_org: CoreOrg) -> None:
@@ -273,6 +326,7 @@ def test_only_the_account_that_opened_a_pull_request_is_named_to_change_it(ops: 
         ({"here": "0"}, ["/here"]),
         ({"login": "octo-app[bot]"}, ["/login"]),
         ({"opened": "x"}, ["/opened"]),
+        ({"passed": "x"}, ["/passed"]),
     ],
 )
 def test_a_malformed_request_is_refused(ops: Ops, query: dict[str, str], pointers: list[str]) -> None:

@@ -255,6 +255,8 @@ class Writer:
 
     identity: str
     login: str
+    installed: bool = True
+    """The hub knows that the App's installation reaches the repository; else `writes` looks first."""
 
 
 class WriterNeeded(Exception):
@@ -784,12 +786,17 @@ def _acting_as(operation: Any, found: Keyed) -> Resolved:
 
 async def _named(request: PrecheckRequest, found: Resolved, cause: str, writer: Writer) -> Resolved:
     """Exactly the record the hub named to write the repository in place of `found` (`branch_home`); no other one is
-    looked for. Where `found` was chosen, the refusal names the record. A record whose key is still on its way to this
-    device holds the operation (`KEY_LATE`); a hub that cannot answer now is `upstream_error`; a record this device may
-    not use or never opens is `repo_read_only` with what is missing."""
+    looked for (`_record`). Where `found` was chosen, the refusal names the record."""
     if found.chosen:
         step = USE_WRITER.format(identity=writer.identity, login=writer.login)
         raise CheckFailed("repo_read_only", message=cause + step)
+    return await _record(request, cause, writer)
+
+
+async def _record(request: PrecheckRequest, cause: str, writer: Writer) -> Resolved:
+    """The record the hub named, as this device may use it. One whose key is still on its way to this device holds the
+    operation (`KEY_LATE`); a hub that cannot answer now is `upstream_error`; a record this device may not use or never
+    opens is `repo_read_only` with what is missing."""
     context, user = request.context, person(request.operation)
     record: Identity | None = None
     try:
@@ -816,6 +823,34 @@ async def _named(request: PrecheckRequest, found: Resolved, cause: str, writer: 
             raise CheckFailed("github_not_connected", message=late) from None
         raise _no_writer(cause) from None
     return Resolved(record.id, record.owner, record.owner_kind, False, source, user, record.version)
+
+
+async def writes(request: PrecheckRequest, writer: Writer, repo: str) -> bool:
+    """Whether the App of the record the hub named may write `repo`, asked with that App alone (`app_writes`) where the
+    hub keeps no answer of GitHub about its installation (`Writer.installed`). A record this device may not use, or
+    never opens, does not. A failure of the moment is no answer: the operation is held, or `upstream_error` without the
+    hub."""
+    context, operation = request.context, request.operation
+    try:
+        found = await _hub_answered(_record(request, "", writer))
+        data = found.data()
+        await check_account(context, operation, data, found.version)
+        async with ops.identity_body(context, operation, data) as body:
+            installed = app.app_of(body)
+            return installed is not None and await app_writes(context, installed, repo)
+    except AccountUnread:
+        quota.unavailable()
+        raise
+    except CheckFailed as failed:
+        if failed.code == "upstream_error" or failed.message == KEY_LATE.format(identity=writer.identity):
+            raise
+    except GitHubError as error:
+        if error.retryable:
+            quota.unavailable()
+            raise CheckFailed("upstream_error", message=ACCOUNT_FAILED) from None
+    except (ops.NotConnected, app.NotInstalled):
+        pass
+    return False
 
 
 def _no_writer(cause: str) -> CheckFailed:

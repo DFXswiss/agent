@@ -23,6 +23,7 @@ import pytest
 from agent_runner.credentials import cache, identities
 from agent_runner.github import branch_home, fork, identity
 from agent_runner.github.branch_home import ISSUE_TYPE, PULL_TYPE, UPDATE_TYPE
+from agent_runner.github.client import GitHubError
 from agent_runner.operations import records
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orgs.db import session
@@ -60,6 +61,8 @@ class WriterHub:
     raw: dict[str, Any] | None = None
     """An answer sent without the contract check (a hub that breaks the contract)."""
     asked: list[dict[str, str]] = field(default_factory=list)
+    installed: bool = True
+    """The hub keeps that the App's installation reaches the repository."""
 
     def install(self) -> WriterHub:
         original = self.hub.route
@@ -84,7 +87,7 @@ class WriterHub:
             return 200, self.raw
         reason = self.reason(query)
         if reason is None:
-            answer: dict[str, Any] = {"writer": {"identity": self.writer, "login": BOT}}
+            answer: dict[str, Any] = {"writer": {"identity": self.writer, "login": BOT, "installed": self.installed}}
         else:
             answer = {"writer": None, "reason": reason}
         self.hub.check("api/device-core-writer.response.json", answer)
@@ -97,7 +100,7 @@ class WriterHub:
             return "fork"
         if query["act"] == "pull" and "chosen" in query:
             return "chosen"
-        if self.writer is None:
+        if self.writer is None or query.get("passed") == self.writer:
             return "no_writer"
         return "unknown" if query["act"] == "pull" and "here" not in query else None
 
@@ -176,6 +179,115 @@ def test_without_an_account_that_may_write_the_fork_is_used_and_says_what_will_n
         assert [asked.get("fork") for asked in hub.asked] == [None, "1", "1", "1"]
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+INSTALLATION = "GET /repos/{owner}/{repo}/installation"
+PASSES = ["not installed", "not released to the workgroup", "no App"]
+
+
+@pytest.mark.parametrize("case", ["it writes", *PASSES])
+def test_the_device_looks_whether_an_app_the_hub_knows_no_installation_of_writes(
+    store_dsn: str, start_github: Any, tmp_path: Path, case: str
+) -> None:
+    """A repository outside the coordinated ones: an App that may write it is used as everywhere, and one that may not
+    is passed over, so the way through the fork stays what it was and says what will not run."""
+    world = forked_world()
+    if case == "not installed":
+        world["installations"].pop()
+    github = start_github(world=world)
+
+    async def body(r: R10) -> None:
+        kit, company, sid, hub = await started(r)
+        hub.installed = False
+        if case == "not released to the workgroup":
+            await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)
+        elif case == "no App":
+            hub.writer = kit.hub.add(identity_body(token=""), owner=ORG_A, kind="org")
+            await choose(kit.env.pool, enabled=[(hub.writer, WG)], session_id=sid, task_id=TASK)
+        op = await r.run(sid, BRANCH_TYPE, CREATE)
+        made = ok(op, BRANCH_TYPE)
+        if case == "it writes":
+            assert (acted(op), hub.asked) == (company, [{"act": "branch"}])
+            assert "fork" not in made
+            assert WORK in refs(github, REPO)
+        else:
+            assert hub.asked == [{"act": "branch"}, {"act": "branch", "passed": hub.writer}]
+            assert {name: made[name] for name in ("fork", "fork_notice")} == fork.notice(REPO, FORK)
+            assert acted(op) != company
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+@pytest.mark.parametrize("route", ["GET /app", INSTALLATION])
+def test_a_look_github_does_not_answer_now_holds_the_operation(
+    store_dsn: str, start_github: Any, tmp_path: Path, route: str
+) -> None:
+    github = start_github(world=forked_world())
+
+    async def body(r: R10) -> None:
+        _kit, _company, sid, hub = await started(r)
+        hub.installed = False
+        github.faults({"route": route, "kind": "error", "status": 502, "times": 5})
+        op = await r.run(sid, BRANCH_TYPE, CREATE)
+        assert (op.state, op.held_reason, op.answer) == ("received", "github_unavailable", None)
+        assert writes(github) == []
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+@pytest.mark.parametrize("case", ["another App's key", "GitHub refuses to show the installation"])
+def test_an_app_that_github_does_not_take_is_passed_over(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    checks = identity.check_account
+
+    async def other_app(context: Any, operation: Any, data: Any, version: int) -> None:
+        if data["identity_kind"] == identities.ORG:
+            raise CheckFailed("identity_unavailable", message=identity.OTHER_APP)
+        await checks(context, operation, data, version)
+
+    async def forbidden(_context: Any, _app: Any, _repo: str) -> bool:
+        raise GitHubError("forbidden", status=403)
+
+    github = start_github(world=forked_world())
+
+    async def body(r: R10) -> None:
+        _kit, _company, sid, hub = await started(r)
+        hub.installed = False
+        if case == "another App's key":
+            monkeypatch.setattr(identity, "check_account", other_app)
+        else:
+            monkeypatch.setattr(identity, "app_writes", forbidden)
+        assert ok(await r.run(sid, BRANCH_TYPE, CREATE), BRANCH_TYPE)["fork"] == FORK
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+def test_an_app_to_look_at_whose_key_is_on_its_way_holds_the_operation(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=forked_world())
+
+    async def body(r: R10) -> None:
+        kit, _company, sid, hub = await started(r)
+        hub.installed = False
+        await without_key(kit, monkeypatch)
+        op = await r.run(sid, BRANCH_TYPE, CREATE)
+        assert (op.state, op.held_reason) == ("received", "github_connection")
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+def test_a_hub_that_names_a_passed_record_again_breaks_the_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def never(_request: Any, _writer: Any, _repo: str) -> bool:
+        return False
+
+    monkeypatch.setattr(identity, "writes", never)
+    hub = Answers({"writer": {**NAMED["writer"], "installed": False}})
+    with pytest.raises(CheckFailed) as refusal:
+        with_hub(monkeypatch, hub, BRANCH_TYPE, {}, created)
+    assert (refusal.value.code, refusal.value.message) == ("upstream_error", branch_home.BROKEN)
+    assert len(hub.targets) == 2
 
 
 def test_an_account_chosen_for_the_task_is_not_replaced_and_the_refusal_names_the_writer(
@@ -513,7 +625,7 @@ READS: dict[str, Any] = {"permissions": {"pull": True, "triage": False, "push": 
 TRIAGES: dict[str, Any] = {"permissions": {"pull": True, "triage": True, "push": False}}
 WRITES: dict[str, Any] = {"permissions": {"pull": True, "triage": True, "push": True}}
 RECORD = "01930006-0000-7000-8000-0000000000a1"
-NAMED = {"writer": {"identity": RECORD, "login": BOT}}
+NAMED = {"writer": {"identity": RECORD, "login": BOT, "installed": True}}
 NOBODY = {"writer": None, "reason": "author"}
 
 
@@ -631,9 +743,10 @@ async def created(request: Any, client: Any) -> None:
         ({}, branch_home.BROKEN),
         ({"writer": None, "reason": "later"}, branch_home.BROKEN),
         ({"writer": "x"}, branch_home.BROKEN),
-        ({"writer": {"identity": "x", "login": BOT}}, branch_home.BROKEN),
-        ({"writer": {"identity": RECORD, "login": "octo-user"}}, branch_home.BROKEN),
-        ({"writer": {"identity": RECORD}}, branch_home.BROKEN),
+        ({"writer": {"identity": "x", "login": BOT, "installed": True}}, branch_home.BROKEN),
+        ({"writer": {"identity": RECORD, "login": "octo-user", "installed": True}}, branch_home.BROKEN),
+        ({"writer": {"identity": RECORD, "installed": True}}, branch_home.BROKEN),
+        ({"writer": {"identity": RECORD, "login": BOT}}, branch_home.BROKEN),
     ],
 )
 def test_an_answer_that_is_none_is_no_account_and_no_fork(

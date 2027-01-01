@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-writer.response.json",
   "title": "GET /v1/device/core-writer/{owner}/{name} response",
-  "description": "The company account that writes a core repository in place of the acting account, which may only read it (docs/platform/decisions/HOT-33.md, addendum of 2026-12-31, agent_hub.pulls.device_writer). writer null: the acting account goes on as before, with the reason (session: another device's or an unknown session; not_core: a device or session outside the organization of AGENT_HUB_CORE_REPOS_ORG, or no listed coordinated core repository; fork: the branch is in a fork and stays there; chosen: a pull request of a chosen account from a branch of the repository; author: no account of the workgroup opened the pull request to change; no_writer: the workgroup has no company account that writes the repository; unknown: nobody is known to have written the head of a new pull request in the repository, so the device looks for it there and asks again with here=1, or takes the way of the acting account).",
+  "description": "The company account that writes a repository in place of the acting account, which may only read it (docs/platform/decisions/HOT-33.md, addendum of 2026-12-31, agent_hub.pulls.device_writer). writer null: the acting account goes on as before, with the reason (session: another device's or an unknown session; fork: the branch is in a fork and stays there; chosen: a pull request of a chosen account from a branch of the repository; author: no account of the workgroup opened the pull request to change; no_writer: the workgroup has no company account left that could write the repository; unknown: nobody is known to have written the head of a new pull request in the repository, so the device looks for it there and asks again with here=1, or takes the way of the acting account).",
   "oneOf": [
     {
       "type": "object",
       "properties": {
         "writer": {
           "type": "object",
-          "description": "identity: the record the device acts with; login: the account GitHub shows for it",
+          "description": "identity: the record the device acts with; login: the account GitHub shows for it; installed: the hub knows that its App's installation reaches the repository. False: the hub keeps no such answer, so the device looks whether exactly this App may write the repository and asks again with passed when it may not",
           "properties": {
             "identity": {
               "$ref": "../common.json#/$defs/uuid"
@@ -17,11 +17,15 @@
             "login": {
               "type": "string",
               "pattern": "^[A-Za-z0-9-]{1,100}\\[bot\\]$"
+            },
+            "installed": {
+              "type": "boolean"
             }
           },
           "required": [
             "identity",
-            "login"
+            "login",
+            "installed"
           ],
           "additionalProperties": false
         }
@@ -41,7 +45,6 @@
           "type": "string",
           "enum": [
             "session",
-            "not_core",
             "fork",
             "chosen",
             "author",
