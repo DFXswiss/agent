@@ -164,7 +164,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.jobs.turns import WAITS_MS, bound
 from agent_hub.notifications import pings, view
 from agent_hub.push import sender, store
-from agent_hub.sessions.derive import unserved_subagents_sql
+from agent_hub.sessions.derive import stands_still, unserved_subagents_sql
 from agent_hub.stream.bus import tell
 from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.tasks import requests
@@ -490,11 +490,15 @@ def task_rule(connection: Connection, task_id: UUID, state: str, wait_ms: int = 
 def _end_to_tell(connection: Connection, task_id: UUID, state: str) -> tuple[UUID, UUID, UUID, datetime] | None:
     """The organization, the workgroup and the owner of a task whose end is to be told, with the time of that end. None
     once the task left `state`: what it does next tells its own end. A close takes nothing back: the agent's own report
-    closes the task in the transaction that ends its turn, and the owner hears of that end."""
+    closes the task in the transaction that ends its turn, and the owner hears of that end. A task that stands still
+    (`stands_still`) rests like an idle one: when its wait `model_retry` ends without a turn, its record says so before
+    its row does, and while that wait lasts the record holds the notice back."""
     task = connection.execute(
-        "SELECT org_id, wg_id, owner_id, state FROM hub.task WHERE id = %s", (task_id,)
+        "SELECT org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task_id,)
     ).fetchone()
-    if task is None or task[3] not in (state, CLOSED) or not _wg_reader(connection, task[1], task[2]):
+    if task is None or not _wg_reader(connection, task[1], task[2]):
+        return None
+    if task[3] not in (state, CLOSED) and not (state == "idle" and stands_still(task[3], task[4])):
         return None
     # a failure with an open question is no decision the record notifies: the question was notified when it opened,
     # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`). A wait

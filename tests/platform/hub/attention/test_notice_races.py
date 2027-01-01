@@ -16,8 +16,10 @@ import pytest
 from agent_hub import signals as hub_signals
 from agent_hub.attention import signals as attention_signals
 from agent_hub.attention import store
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notifications import rules, signals
-from agent_hub.sessions.taskstate import lock_task
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, lock_task, settle
 from agent_hub.sessions.work import RETRY_STARTS
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.lock_waits import LIMIT, STEP, waiting
@@ -105,6 +107,25 @@ def test_a_wait_that_ended_before_the_work_went_on_is_not_told_as_rest(
     assert _told(situation, rules.TASK_IDLE) == [task]
     hub_signals.emit(store.RESTED, task_id=UUID(task))  # the same rest again
     hub_signals.emit("task.state", task_id=UUID(task), state="idle")
+    assert _told(situation, rules.TASK_IDLE) == [task]
+
+
+def test_a_wait_that_ended_without_a_turn_is_told_before_the_row_of_its_task_follows(situation: Situation) -> None:
+    """Red without `stands_still` in the rule: the record says that the task rests, while its row still is `pending`
+    until the job of the operations settles it, and the notice waited for that. The settling tells nothing again."""
+    task, session = _held_back(situation)
+    assert checked(situation.ops, session) == "ok"
+    situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
+    assert attention_signals.follow_times(situation.hub.app.state.hub) == 1
+    row = situation.desk.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task)[0]
+    assert row == ("pending", "model_retry")
+    assert _told(situation, rules.TASK_IDLE) == [task]
+    effects = Effects()
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        wait_audit_lock(connection)
+        settle(connection, task, situation.hub.clock(), HUB, effects)
+    effects.flush()
+    assert _state(situation, task) == "idle"
     assert _told(situation, rules.TASK_IDLE) == [task]
 
 
