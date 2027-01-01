@@ -10,10 +10,12 @@ closes or opens a device wakes the collection as well is tested with the release
 from __future__ import annotations
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -48,6 +50,7 @@ from agent_hub.usage.outbox import REPORTED
 from tests.platform.hub.alerts.test_alerts import FAILING, USED, VOLUME, connections, evaluate, figures
 from tests.platform.hub.alerts.test_alerts import context as alert_context
 from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.core.test_health_backup import gauges, status_text
 from tests.platform.hub.device.support import new_device
 from tests.platform.hub.loki.support import PASSWORD, URL, USER, LogStore, streams_body
 from tests.platform.hub.monitoring.support import Watch
@@ -256,21 +259,48 @@ def test_a_process_with_an_old_figure_never_replaces_the_newer_one_of_another(
     assert collected(older) == GREY
 
 
-def test_a_read_that_began_earlier_and_ended_later_is_the_older_one(
-    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("paused", ["open", "fstat"], ids=["before-the-open", "after-the-open"])
+def test_of_two_reads_of_the_backup_the_one_that_opened_the_file_later_counts(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, paused: str
 ) -> None:
-    """One process reads the status file before the backup fails and is held up; another one reads the failure and is
-    done first. The late result never turns the page green."""
+    """Two processes read the status file while a failed run replaces it, and one of them is held up. Held up before it
+    opens the file it sees the failure, which the other one's earlier read does not hide; held up afterwards it still
+    has the good state, which never turns the page green again."""
     context = context_of(hub, backup_status_dir=tmp_path)
-    last, began = hub.clock() - timedelta(hours=1), hub.clock()
+    at = int(hub.clock().timestamp()) - 3600
     slow, quick = backup.StateStore(), backup.StateStore()
-    failed = BackupState("failed", (), last, None, None, read_from=hub.clock.advance(5))
-    quick.put(tmp_path, (hub.clock.advance(1), failed))
-    slow.put(tmp_path, (hub.clock.advance(10), BackupState("ok", (), last, None, None, read_from=began)))
+
+    def publish(success: int) -> None:
+        part = tmp_path / "part"
+        values = gauges(run_success=success, run_at=at, success_at=at, dump_at=at)
+        part.write_text(status_text(values), encoding="utf-8")
+        part.replace(tmp_path / backup.STATUS_FILE)
+
+    def quick_read() -> None:
+        hub.clock.advance(1)
+        quick.put(tmp_path, backup.compute(tmp_path, hub.clock))
+        hub.clock.advance(1)
+
+    def pause(*args: Any) -> Any:
+        monkeypatch.setattr(backup, "os", os)
+        if paused == "open":
+            quick_read()
+            publish(0)
+        else:
+            publish(0)
+            quick_read()
+        return getattr(os, paused)(*args)
+
+    publish(1)
+    calls: dict[str, Any] = {"open": os.open, "fstat": os.fstat, "read": os.read, "close": os.close, paused: pause}
+    monkeypatch.setattr(backup, "os", SimpleNamespace(**calls))
+    slow.put(tmp_path, backup.compute(tmp_path, hub.clock))
+    read_by = [states.served(tmp_path, hub.clock()).state.status for states in (quick, slow)]
+    assert read_by == (["ok", "failed"] if paused == "open" else ["failed", "ok"])
     for states in (quick, slow):
         monkeypatch.setattr(backup, "STATES", states)
         jobs.collect_items(context)
-        assert colours(hub)["backup"] == RED
+    assert colours(hub)["backup"] == RED
 
 
 @pytest.mark.parametrize("seconds", [20, 61])

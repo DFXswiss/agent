@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import dataclasses
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -656,20 +656,21 @@ def test_job_times_the_state_from_the_end_of_its_read(
     clock = MovingClock()
     write_status(tmp_path, gauges())
 
-    def slow(directory: Path) -> dict[str, int] | None:
+    def slow(directory: Path, opened: Callable[[], None]) -> dict[str, int] | None:
+        found = read_status(directory, opened)
         clock.advance(20)
-        return read_status(directory)
+        return found
 
     monkeypatch.setattr(backup, "read_status", slow)
     health_jobs.refresh_backup_state(job_context(tmp_path, clock))
     assert states.served(tmp_path, clock()) == Served(backup_state(gauges(), clock()), 60)
-    assert states.served(tmp_path, clock()).read_at == NOW  # what tells two reads apart is when each began
+    assert states.served(tmp_path, clock()).read_at == NOW  # two reads are told apart by when each opened the file
 
 
 def test_job_without_setting_reads_nothing(states: StateStore, monkeypatch: pytest.MonkeyPatch) -> None:
     """Without `AGENT_HUB_BACKUP_STATUS_DIR` the job reads no file and stores nothing."""
 
-    def no_read(directory: Path) -> None:
+    def no_read(*_args: Any) -> None:
         raise AssertionError("read without a setting")
 
     monkeypatch.setattr(backup, "read_status", no_read)
@@ -683,7 +684,7 @@ def test_job_an_error_of_the_read_is_unknown(
     """An exception of the read is the stored state `unknown`; the job itself never fails for it, so the runner
     counts a successful run and goes on."""
 
-    def broken(directory: Path) -> None:
+    def broken(*_args: Any) -> None:
         raise OSError("stalled")
 
     monkeypatch.setattr(backup, "read_status", broken)
@@ -728,7 +729,7 @@ def test_route_reads_only_the_store(tmp_path: Path, states: StateStore, monkeypa
     context: Any = job_context(tmp_path, clock)
     health_jobs.refresh_backup_state(context)
 
-    def hung(directory: Path) -> None:
+    def hung(*_args: Any) -> None:
         raise AssertionError("the route read the file")
 
     async def no_thread(*_args: Any) -> None:

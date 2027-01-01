@@ -38,7 +38,7 @@ import math
 import os
 import re
 import stat
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -149,14 +149,17 @@ def parse_gauges(text: str) -> dict[str, int]:
     return gauges
 
 
-def _read_regular(path: Path) -> bytes | None:
+def _read_regular(path: Path, opened: Callable[[], None]) -> bytes | None:
     """At most `MAX_STATUS_BYTES + 1` bytes of the regular file `path`; None when it is missing, unreadable or no
-    regular file (a FIFO, a device, a directory). The open never blocks (`_OPEN_FLAGS`)."""
+    regular file (a FIFO, a device, a directory). The open never blocks (`_OPEN_FLAGS`); `opened` is called directly
+    after it, also when it failed."""
     try:
         descriptor = os.open(path, _OPEN_FLAGS)
     except OSError:
+        opened()
         return None
     try:
+        opened()
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             return None
         chunks: list[bytes] = []
@@ -174,10 +177,10 @@ def _read_regular(path: Path) -> bytes | None:
         os.close(descriptor)
 
 
-def read_status(directory: Path) -> dict[str, int] | None:
+def read_status(directory: Path, opened: Callable[[], None] = lambda: None) -> dict[str, int] | None:
     """The gauges of `<directory>/agent_hub_backup.prom`; None for a missing, unreadable, non-regular, oversized (more
-    than `MAX_STATUS_BYTES`), non-UTF-8 or unparsable file."""
-    raw = _read_regular(directory / STATUS_FILE)
+    than `MAX_STATUS_BYTES`), non-UTF-8 or unparsable file. `opened` is called directly after the file was opened."""
+    raw = _read_regular(directory / STATUS_FILE, opened)
     if raw is None or len(raw) > MAX_STATUS_BYTES:
         return None
     try:
@@ -196,8 +199,8 @@ class BackupState:
     last_dump_at: datetime | None
     generations_fit: float | None
     read_from: datetime | None = field(default=None, compare=False)
-    """When the read it was judged by began: of two reads the one that began later saw the newer file, whichever ended
-    first."""
+    """When the read it was judged by had opened the file. The script replaces the file by a rename, so of two reads the
+    one that opened it later saw the same or a newer one, whichever began or ended first."""
 
     @property
     def healthy(self) -> bool:
@@ -315,15 +318,20 @@ UNREADABLE = BackupState(UNKNOWN, (STATUS_UNREADABLE,), None, None, None)
 
 def compute(directory: Path, clock: Clock) -> tuple[datetime, BackupState]:
     """One read of the status file and the rule at the end of that read (the job `health.backup_state`, in a worker
-    thread): the time of the rule and the state, which names the beginning of the read (`BackupState.read_from`). An
+    thread): the time of the rule and the state, which names when the file was open (`BackupState.read_from`). An
     exception of the read or the rule is a state as well, `UNREADABLE`, so the job never fails for it."""
-    began = clock()
+    read_from = clock()  # of a read that fails before it opens the file
+
+    def opened() -> None:
+        nonlocal read_from
+        read_from = clock()
+
     try:
-        gauges = read_status(directory)
+        gauges = read_status(directory, opened)
         now = clock()
-        return now, replace(backup_state(gauges, now), read_from=began)
+        return now, replace(backup_state(gauges, now), read_from=read_from)
     except Exception:
-        return clock(), replace(UNREADABLE, read_from=began)
+        return clock(), replace(UNREADABLE, read_from=read_from)
 
 
 @dataclass(frozen=True)
@@ -333,7 +341,7 @@ class Served:
     state: BackupState
     keep_seconds: int
     read_at: datetime | None = field(default=None, compare=False)
-    """When the read of the state began, which tells two reads apart; None while no current one is held."""
+    """When the read of it had opened the file, which tells two reads apart; None while no current one is held."""
     until: datetime | None = field(default=None, compare=False)
     """Until when this state is served: `CACHE_SECONDS` after its read ended."""
 
