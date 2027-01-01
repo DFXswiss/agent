@@ -176,7 +176,7 @@ group and the group's ties are still what they were read as (`_SPREAD`).
 The job holds the names lock only for one short statement group (a claim, one repository's result, a hold, one call of
 `unreadable`, the insert of `spread`), never while GitHub answers; a delivery and a device's report hold it only for
 their own few rows, a member's request for a few set-wide statements (`named_by_member`). Every writer that waits for
-the lock behind its longest holder stays within 100 ms at the volume of
+the lock behind its longest holder stays within its maximum at the volume of
 `tests/platform/hub/contexts/test_pr_link_pull_timing.py` (ADR-1191 section 2), also behind the insert of `spread`,
 whose statements look a group up by key, never with an OR over its root and its marks (M-PR2102).
 """
@@ -227,7 +227,7 @@ other organization's rows and at most once more for the job's own, so up to twic
 in the next pass."""
 NAMES_MAX = 50
 """The most links one request of a member names (`POST /v1/workgroups/{wg}/pr-links/pulls`): each stored name is
-one audit row, so a request stays well within 100 ms (ADR-1191)."""
+one audit row, so a request stays well within its maximum (ADR-1191)."""
 LOCK_KEY = 1316_0201
 """The transaction lock of a claim (`claim`): one process claims at a time."""
 NAMES_LOCK = 1316_0202

@@ -1,5 +1,5 @@
 """U-HUB-credentials (timing, rule E-87, ADR-1191 section 6): the two routes that store the second program's
-subscription, each ending a block of the family's key, answer within 100 ms each with a live session of the owner
+subscription, each ending a block of the family's key, answer within the maximum each with a live session of the owner
 pinned to the second program's family and one of the first program, over the session volume of the limit statements'
 timing test and the requests, records and notices of other users (`login_timing.placed`). Each route is measured
 through the hub's application, from the request to the last byte of its answer. A file of its own: the volume fills
@@ -47,7 +47,7 @@ def first(desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db: 
 @AFTER_ONLY
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_routes_that_store_the_second_programs_subscription_answer_within_100_ms_at_production_volume(
+def test_the_routes_that_store_the_second_programs_subscription_answer_within_the_maximum_at_production_volume(
     desk: Desk, first: Json
 ) -> None:
     """The owner's `PUT /v1/me/credentials/openai_subscription` and the device's

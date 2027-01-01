@@ -1,6 +1,6 @@
 """U-HUB-ghmirror (timing, ADR-1191 sections 1, 2 and 6): every route of the owner mapping (ADR-2032 S3b,
-`agent_hub.ghmirror.routes`) answers each single call within 100 ms in the hub's process, on a real PostgreSQL, and so
-does every statement under it.
+`agent_hub.ghmirror.routes`) answers each single call within the maximum in the hub's process, on a real PostgreSQL, and
+so does every statement under it.
 
 The volume: `MAPPINGS` rows of `hub.gh_owner_map` of which every `OPEN_EVERY`th is open (far more GitHub owners than the
 platform's organizations will ever map), and `hub.audit` with the audit rows of the central builds' route timing test
@@ -18,7 +18,7 @@ through the owner's connection before the call and outside the timer (`ROUTES`):
   the operator's role and the member's role), and a platform operator ends one.
 
 The figures are printed (`pytest -s`); every request and every statement of the routes (`agent_hub.http.timing`) is
-asserted below 100 ms."""
+asserted below the maximum."""
 
 from __future__ import annotations
 
@@ -147,7 +147,7 @@ def measure(timer: Timer, prefix: str, call: Callable[[str], Any], reset: Callab
 
 
 @pytest.mark.timing
-def test_every_route_of_the_owner_mapping_stays_below_100_ms(
+def test_every_route_of_the_owner_mapping_stays_below_the_maximum(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

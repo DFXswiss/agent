@@ -963,9 +963,10 @@ def report(
     `agent_hub.tasks.hub_booking`). The statements go out in pipeline mode: a statement whose answer the request does
     not read (a kept row, an audit row, a notice) costs no wait of its own, and the reads that do not depend on one
     another go out together, so the page waits for the database a fixed number of times, whatever the number of its
-    items (ADR-1191: a page of `MAX_ITEMS` items within 100 ms). The links whose outcome changed go into `reported`:
-    the caller stores their states and the figures after the commit (`agent_hub.contexts.linkstates.store_report`), not
-    in this transaction, which holds the global audit lock from its first write on."""
+    items (ADR-1191: a page of `MAX_ITEMS` items within its maximum). The links whose outcome changed go into
+    `reported`: the caller stores their states and the figures after the commit
+    (`agent_hub.contexts.linkstates.store_report`), not in this transaction, which holds the global audit lock from its
+    first write on."""
     with connection.pipeline():
         body, changed = _report(
             connection, view, device, items, now=now, effects=effects, root_key=root_key, booking=booking

@@ -533,7 +533,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b5](../KONZEPT.md#k-6-b5)
   - Requirement: Absolutely delay-free network synchronisation cannot be guaranteed.
   - Decision / interpretation: Expressed as a latency target: SSE p95 < 300 ms on LAN (the terminal target went with the terminal view, KONZEPT E-46).
-    The target is a percentile above 100 ms and is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
+    The target is a percentile of a chain and no maximum: each call of the hub in it stays within the maximum of its endpoint ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
   - Comp: HUB, WEB
   - Spec: 03 §5
   - Tests: PERF-03, E2E-14
@@ -1772,7 +1772,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs the first and the second program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
 - ID: E-83
   - Ref: [E-83](../KONZEPT.md#e-83)
-  - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
+  - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within the maximum of the endpoint; no other device reads GitHub for it.
   - Status: offen
   - Where: [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (design and split into pull requests)
 - ID: E-84
@@ -1806,9 +1806,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
 - ID: E-87
   - Ref: [E-87](../KONZEPT.md#e-87)
-  - Rule (short): No API call of the hub takes longer than 100 ms at the hub, measured as ADR-1191 section 2 defines it, for every request of every route and every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug fixed in its own pull request.
+  - Rule (short): Every endpoint of the hub has its own maximum response time, 500 ms by default, more only with a written reason; every request stays within it, measured at the hub (ADR-1191 section 2), and every database statement within the default or its endpoint's higher maximum; longer work is rebuilt, no call is exempt, and one over its maximum is a bug with a pull request of its own.
   - Status: offen
-  - Where: [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (rule, measure, allowed rebuilds, requirements of the enforcement); the open calls and contradictions at the snapshot of ADR-1191 section 6 in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md) (the maximum per endpoint), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (measure, allowed rebuilds, requirements of the enforcement); the contradictions in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-88
   - Ref: [E-88](../KONZEPT.md#e-88)
   - Rule (short): A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; every other activity is coordination and runs on the hub only, which decides and carries it out with its own GitHub credentials and rate-limit budget, shows every read failure with GitHub's error and the quota, and has no device fallback.
@@ -1849,7 +1849,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-94](../KONZEPT.md#e-94)
   - Rule (short): The hub subscribes to every webhook event GitHub offers the platform without cost, accepts every delivery of them and stores each one completely, unchanged and in the clear in the Agent database, for every repository.
     Accepting and storing comes first; using the stored deliveries is a later step that never decides whether a delivery is accepted or stored.
-    Only a delivery signed for an active hook is accepted, no stored delivery is deleted, and every call stays within 100 ms.
+    Only a delivery signed for an active hook is accepted, no stored delivery is deleted, and every call stays within its maximum.
   - Status: teils
   - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen).
     W1 is built (#1964): every event accepted and stored whole and in the clear in `hub.github_delivery_raw`, the readers fed after the commit by the job `webhooks.relay`.

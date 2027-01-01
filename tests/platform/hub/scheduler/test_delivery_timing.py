@@ -1,6 +1,6 @@
 """U-HUB-scheduler (timing, ADR-1191 sections 2 and 6): the readings of the job `scheduler.delivery` - the prompts that
 wait too long (`delivery.measure`), how far the reports of the devices run behind (`delivery.behind`) and the prompts
-delivered late since the last measurement (`delivery.delivered`) - answer within 100 ms each at a volume like
+delivered late since the last measurement (`delivery.delivered`) - answer within the maximum each at a volume like
 production's, all their statements together, each single call. So does the statement that stores the steps with
 `ready_since` (`sessions.transitions`), for one session and for `CROWD` at once.
 
@@ -130,7 +130,7 @@ def _called(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
+def test_the_late_prompts_are_measured_within_the_maximum_at_production_volume(
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

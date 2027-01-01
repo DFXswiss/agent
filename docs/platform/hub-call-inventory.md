@@ -1,17 +1,17 @@
 # Hub calls under rule E-87: inventory of the known violations
 
 Status: read at `develop` a1345c1 on 2026-12-16; #1370 and #1372 were merged on 2026-12-16 after it, and their figures are named where they change an entry.
-#1379 was merged on 2026-12-16 as well (`develop` 76766ba, merged into this branch): it adds the alarm rules and the dashboard for calls over 100 ms and the list of the open calls `agent_hub.http.open_calls.OPEN_CALLS`, and adds or removes no route.
 The state of a pull request named here (merged, closed without merge) is the state on the date given with it; a repair is named only by the number of a pull request that exists, and as merged only once it is merged.
-Rule [E-87](KONZEPT.md#e-87): every API call of the hub answers within 100 ms, every statement behind it too ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+Rule [E-87](KONZEPT.md#e-87): every API call of the hub answers within the maximum of its endpoint, 500 ms by default, and every statement behind it within the default or a higher maximum of its endpoint ([ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
+Until 2026-12-30 the bound was 100 ms for every call; the entries keep the figures and the words of that time, such as "Cells over 100 ms", and what is a violation today says the section [Violations](#violations).
 This file is the inventory that ADR-1191 section 7 requires: every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
-It states no duty: which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6 alone, and the calls whose nature does not fit a 100 ms answer are named in ADR-1191 section 5 and stay open in [KONZEPT part D](KONZEPT.md#d-offen) until the owner decides.
+It states no duty: what a pull request that touches a call must show is stated in ADR-1191 section 6 alone.
 The places of ADR-1191 section 9 (bounds, waits, locks, timeouts, alarms and tests that do not fit the rule) are listed there and in part D, not here.
 
 All figures here are local measurements of the pull requests named with them, on work VMs with copies of a seeded scene.
 An entry whose figures come from elsewhere names their source: several rest on runs on GitHub's runners, and [V47](hub-call-inventory/V47.md) on the hub's production log lines the owner gave in a task's instructions.
-The hub's own figures of production (`agent_hub.http.timing`, [08-monitoring.md section 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements), [hub-operation.md section 7](runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule)) are part of this inventory only where an entry names them.
-Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget` and the dashboard `agent-platform-hub` show such a call in production; a call they show belongs here with its figures.
+The hub's own figures of production (`agent_hub.http.timing`, [08-monitoring.md section 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements), [hub-operation.md section 7](runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-maximum-of-each-endpoint)) are part of this inventory only where an entry names them.
+The alarm rules `agent-hub-request-over-budget` and `agent-hub-statement-over-budget` and the dashboard `agent-platform-hub` show such a call in production; a call they show belongs here with its figures.
 
 This file is the index: the entries and the routes are files of the directory [hub-call-inventory/](hub-call-inventory/README.md), one file per entry and one per route and method, so two pull requests that change different calls change different files.
 
@@ -24,12 +24,13 @@ This file is the index: the entries and the routes are files of the directory [h
 - The directory `routes/` lists every route of the hub, one file per route and method, as `scripts/hub_routes.py` prints them from the routes the app is built from (`agent_hub.app.collect_routes`, every feature's routes included); each file is the table header and the route's one row with its state, as the section [Routes](#routes) describes.
 - `tests/platform/test_hub_call_inventory.py` (a light consistency test) fails when a route exists that no route file lists, when a route file lists a route that does not exist or with another auth class or kind, when a state is not one of the forms below, when a state names an entry that has no file and when an entry of a call is named by no state.
 - It also fails on a file out of its form: an entry file whose name is no ID or whose first line is not `# <ID>`, an entry without the lines its kind requires (`tests/platform/hub_call_inventory.py`, `REQUIRED`), and a route file that is not the header and one row or not named by its route; and on a link into the inventory that does not resolve.
-- A state is `not measured`, `open, section 5`, `violation Vn`, `holds Mn` or `partly measured Pn`, the last three linking to the entry's file (`[V22](../V22.md)`); an open call that was measured as well carries both, separated by `;`.
-- `open, section 5` marks exactly the open calls of ADR-1191 section 5 at its snapshot fc514f6 that still exist: the test holds them as a frozen list derived from that commit (every route section 5 names, its five WebSockets and every route of the web build of fc514f6), so a route that entered `develop` later can never be marked open here (section 6: only the owner adds one).
-  The test also checks that its list equals `agent_hub.http.open_calls.OPEN_CALLS` (#1379), so the two copies cannot drift.
+- A state is `not measured`, `violation Vn`, `holds Mn` or `partly measured Pn`, the last three linking to the entry's file (`[V23](../V23.md)`).
 - A pull request that repairs a violation, or measures a call, changes the call's route file and entry in the same pull request, with its figures and their source.
 - The volume test (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, marker `volume`) names each of its calls and each of its known violations (`KNOWN_OVER`) by an entry of this inventory; `tests/platform/test_volume_known_over.py` fails when one names an entry this inventory does not have.
-- The timing test of the access decision at 1,000 candidates (`tests/platform/hub/models/test_access_candidates_timing.py`, marker `timing`) lists its known violations per call and state in `KNOWN_OVER` as well (V7 and V33); `tests/platform/test_access_candidates_known_over.py` fails when a row names an entry this inventory does not have or evidence that entry does not hold word for word.
+  Its `KNOWN_OVER` is empty since 2026-12-30.
+- The timing test of the access decision at 1,000 candidates (`tests/platform/hub/models/test_access_candidates_timing.py`, marker `timing`) has such a list per call and state (`KNOWN_OVER`), empty since 2026-12-30: the rows it had were over the former bound of 100 ms, the slowest with 162.9 ms.
+  Its two calls stay violations by other figures of their entries, [V7](hub-call-inventory/V7.md) and [V33](hub-call-inventory/V33.md).
+  `tests/platform/test_access_candidates_known_over.py` fails when a row names an entry this inventory does not have, evidence that entry does not hold word for word, or a slowest figure within the maximum of the call.
 - Every reader of the inventory reads its files through `tests/platform/hub_call_inventory.py`, and no other code parses them.
 
 ## Coverage
@@ -39,9 +40,13 @@ This file is the index: the entries and the routes are files of the directory [h
 
 ## Violations
 
-A violation is a call with at least one request or statement over 100 ms measured on CI or a work VM, in any cell, or a call behind a test's bounded figure that went over 100 ms when no call can be excluded from it; it stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+A violation is a call with at least one request over the maximum of its endpoint or one statement over its own maximum, measured on CI, on a work VM or in production, in any cell, or a call behind a test's bounded figure that went over it when no call can be excluded from it; it stays a violation until a run of CI measures it within the maximum (owner order of 2026-12-19).
+On 2026-12-30 every entry was judged again by the maximum of its endpoint.
+An entry whose recorded figures all lie within it, those before a repair included, left this list: its call stands in [M-PR4525](hub-call-inventory/M-PR4525.md) or [P-PR4525](hub-call-inventory/P-PR4525.md) under its former ID, and a link that shows such an ID leads there.
+An entry with one figure over it stayed.
+A new entry names its cells as "Cells over the maximum".
 Cells (as the pull requests name them): warm, a request to a running hub; audit cold, PostgreSQL and the hub restarted and the page cache emptied, then every table and index of schema hub except hub.audit loaded; fully cold, the same without that load.
-Figures are median, p95 and the slowest request, with the number of requests over 100 ms; "Repair" is the pull request that repairs it, or none yet.
+Figures are median, p95 and the slowest request, with the number of requests over the bound of the time they were measured; "Repair" is the pull request that repairs it, or none yet.
 
 The volume test of #1382 (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, 2026-12-16) measured ten calls on work VMs with 8 CPUs and 15.6 GiB, in two cells: warm, and on fresh connections of the hub's pool (the page cache warm in both).
 An entry gives, per run, "warm / fresh": the requests over 100 ms of those sent, the slowest request and the slowest statement; its "Measured" line names no figure of its own, so it cannot disagree with them.
@@ -64,13 +69,14 @@ The runs and what else their scenes had:
 - Run 10, head 539a5dc: passed; baseline `SELECT 1` median 0.17 ms, worst 0.36 ms, an indexed read median 0.18 ms, worst 0.54 ms; 15,749 MiB; 0 notifications; 12,045,776 audit rows, 5,392,116 session transitions, 1,627 tasks; V7 in the scene's workgroup and measured last, the order asserted; V12 listed, so measured with 370 warm requests.
 - Run 11, head 539a5dc: passed; baseline `SELECT 1` median 0.17 ms, worst 0.42 ms, an indexed read median 0.16 ms, worst 0.44 ms; 15,853 MiB; the same scene as run 10.
 
-Whether a request over 100 ms is the code or the machine is not known for any run; a run on a dedicated runner decides.
+The bound of these runs was 100 ms.
+Whether a request over it is the code or the machine is not known for any run; a run on a dedicated runner decides.
 
 The violations are the files `V<n>.md` of [hub-call-inventory/](hub-call-inventory/README.md).
 
 ## Held
 
-A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
+A call held is a call measured per request with no request over the maximum of its endpoint and no statement over its own in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over it makes it a violation until a run of CI measures the call within the maximum.
 A call without such a request or statement holds only where it was measured at a volume like production's; a figure of the same call on another scene is named in its entry.
 The volume test's scene leaves some tables empty; an entry that rests on it names the tables its call reads on no rows and the kind of read, and holds only where those reads are probes by a key, not ranges or whole-table reads.
 
@@ -78,7 +84,7 @@ The held calls are the files `M<n>.md` of [hub-call-inventory/](hub-call-invento
 
 ## Partly measured
 
-A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
+A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over the maximum recorded: not held at a volume like production's; a recorded request or statement over it makes it a violation instead (owner order of 2026-12-19).
 
 The partly measured calls are the files `P<n>.md` of [hub-call-inventory/](hub-call-inventory/README.md).
 
@@ -97,11 +103,10 @@ The reads of `capacity/stuck.py` and `scheduler/load.py` named in earlier review
 
 The statements are the files `A<n>.md` of [hub-call-inventory/](hub-call-inventory/README.md).
 
-## Candidates the owner must decide
+## Candidates
 
-Calls that look like one of the kinds of ADR-1191 section 5 (a channel that stays open, a held request, a large transfer, a call to another system) but are not named there; listed for the owner's decision, not decided here.
-The open calls were compared with the routes of the snapshot fc514f6 for every kind of name section 5 uses (C4 lists the pages that entered later).
-A search of the routes the app is built from found no other route with a body limit above 1 MiB, a streaming answer, a hold or a file answer beyond the web build's, and no other outbound client in a request path (`httpx` in `src/agent_hub` outside the jobs and workers is used only by `agent_hub.loki`).
+Calls that look like one of the kinds ADR-1191 section 5 names (a channel that stays open, a held request, a large transfer, a call to another system) and that were listed here for a decision on an exemption.
+No decision is open any more: no call is exempt, and each of these has the maximum of its endpoint like every other ([ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 
 The candidates are the files `C<n>.md` of [hub-call-inventory/](hub-call-inventory/README.md).
 
@@ -110,13 +115,13 @@ The candidates are the files `C<n>.md` of [hub-call-inventory/](hub-call-invento
 Every route of the hub, one row per route and method (`HEAD` of a `GET` left out), as `python scripts/hub_routes.py` prints them, with the state described in [How it is kept](#how-it-is-kept).
 Auth is the route's auth class, kind the kind the hub's request timing gives its requests.
 `POST /v1/device/central-checks/route` is changed by #1384 (open on 2026-12-16): its answer names `channel`, the executor's newest archive channel address, read by the statement `channel.NEWEST` on the index (`executor_id`, `id` DESC) of `hub.central_channel`.
-Its figures with that change are [V19](hub-call-inventory/V19.md) (until #1507 the held entry M30).
+Its figures with that change are [V19](hub-call-inventory/P-PR4525.md) (until #1507 the held entry M30).
 `PUT /v1/subscriptions/{id}/addresses` is new and `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed`, `GET /v1/sessions/{id}` and `PUT /v1/device/subscriptions/{id}` (a login with `request_id`) are changed by #2312 (ADR-1892 section 6c).
 Each answer reads the addresses of all its rows together: the shared rows of `GET /v1/me/subscriptions` and the served entries of `GET /v1/sessions/{id}` with `annotate`, the caller's own records in `GET /v1/me/subscriptions` with `own_addresses`, and `addresses` of `GET /v1/orgs/{org}/subscriptions?records=sealed` with `org_addresses`.
 How many statements each of them takes at most, when it takes fewer and which index a statement uses stands in one place: "Reads" in the docstring of `agent_hub.subscriptions.addresses`.
 The write is one insert, a login one insert of cleared rows.
 `PUT /v1/device/credentials/{owner}/{kind}` (a login with `request_id` of a subscription kind) is changed by #2312 the same way: a login one insert of cleared rows.
-`tests/platform/hub/subscriptions/test_subscription_address.py` asserts 100 ms per single request at the hub for both lists and the write, and per single call for the statements the session's answer (1000 served entries, `SERVED_MAX`, of 200 records) and the login add; the time at the client is reported only.
+`tests/platform/hub/subscriptions/test_subscription_address.py` asserts the default maximum (500 ms) per single request at the hub for both lists and the write, and per single call for the statements the session's answer (1000 served entries, `SERVED_MAX`, of 200 records) and the login add; the time at the client is reported only.
 #2312 ran no measurement of its own: `test.run` refuses this public repository, and the person running the task does not allow test runs in a work VM.
 So the figures come from the timing job of `platform-runner`, which a person starts, and the new route stays `not measured` until then.
 #2355 changes `PUT /v1/subscriptions/{id}/addresses`, `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/me/credentials/{kind}` (ADR-1892 section 6c, findings 1 and 3 of the second review of #2312).
@@ -125,7 +130,7 @@ The owner's upload of the primary record with another account adds the clear of 
 The owner's upload of every new version of the second program's record (`openai_subscription`) adds the same insert.
 After Review 2 of #2355 the write also compares the record's signature, read with its version in the same locked row read, and `DELETE /v1/subscriptions/{id}` and `DELETE /v1/me/credentials/{kind}` end the record's addresses in their transaction: one insert of cleared rows for the ID the deletion returns, after the deletion holds its row.
 After the second Review 2 of #2355, `PUT /v1/subscriptions/{id}` and `PUT /v1/me/credentials/{kind}` that create a record of a subscription kind add the same insert in the transaction of the creation, so a record created under a retired ID never inherits its addresses; a write to an existing record adds nothing.
-Two of these calls are open violations of this inventory, [V10](hub-call-inventory/V10.md) (`GET /v1/me/subscriptions`) and [V48](hub-call-inventory/V48.md) (`PUT /v1/me/credentials/{kind}`); #2355 adds work to both and repairs neither.
+Two of these calls were violations of this inventory at the bound of 100 ms, [V10](hub-call-inventory/M-PR4525.md) (`GET /v1/me/subscriptions`) and [V48](hub-call-inventory/M-PR4525.md) (`PUT /v1/me/credentials/{kind}`); #2355 adds work to both and repairs neither.
 #2372 (findings 2 and 4-12 of the same review) changes `PUT /v1/subscriptions/{id}/addresses`, `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed`, `GET /v1/sessions/{id}`, `PUT /v1/device/subscriptions/{id}` and `PUT /v1/device/credentials/{owner}/{kind}`.
 With #2372 the current addresses come from `hub.subscription_address_head` on its primary key (`record_id`, `org_id`), one row per pair kept by an insert trigger, never from the history.
 The write reads that head of the named organizations under its locks and leaves the unchanged items out of its one insert.
