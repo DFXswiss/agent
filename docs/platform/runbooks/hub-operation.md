@@ -38,6 +38,13 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   rotate it, set a new hash and a new token together.
   Without the settings the route answers `404`, without the
   token every request `401`.
+- **Keep the hub's clock right by slewing, and do not pause its host.**
+  The hub says how old an admin's start past the review rule is, and the CI controller tells by it whether the pull request closed after the start (ADR-4463).
+  A wall clock set back alone makes no start younger, nor does a suspended Linux host.
+  Two cases are not covered: a hypervisor that stops every clock of the guest while the wall clock afterwards is behind by less than the start's true age, and clocks of hub and device that run apart by more than 0.2 %.
+  On a system without `CLOCK_BOOTTIME` a suspended host counts like the first one.
+  Then a start given before a closure may run its check without the Review 1.
+  After such a pause restart the hub: every start no controller has read yet is then over (`pull_request_left`), and the admin gives it again.
 - `TEST`-variables (`AGENT_HUB_TEST_*`) are for the test suites only.
 - **Update the hub before the runners.**
   A release may relax a limit the runners rely on; the hub of a release
@@ -701,6 +708,8 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
+| alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
+| alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 | alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
 
 The alert `agent-hub-coordinator-standstill` comes when the count of a cause stayed above 0 for 5 minutes, not always for the same pull request.
@@ -709,6 +718,16 @@ The attention list of the task shows only the late starts, so read the hub's log
 - `silent`: `coordinator task=… pull=… step=… waits without a reason`.
 - `review_late` and `light_late`: `coordinator task=… pull=…` with that word.
 - `step_failed`: `coordinator task=… pull=… failed` with the error; a failure of the whole task reads `coordinator.sweep task=… failed` or `coordinator.step task=… failed`.
+
+The line `access.pending_drained` names the held rows and the longest decision of each drain, its waits for locks included.
+`more` counts the rows whose second was up and that go on in the next drain: many lines in a row with `more=1` are one row with many sessions.
+Without the line no drain ends: look for the work that holds the lock it waits for.
+The table `hub.hub_wait` keeps it, also when the log no longer reaches back that far:
+`SELECT minute, kind, subject, holder, holder_state, place, waiting, waited_seconds, held_seconds FROM hub.hub_wait ORDER BY seen_at DESC LIMIT 50`.
+
+- `lock`: `holder` is the route, job or worker that held the lock `subject` (`advisory:742180101` is the lock of the audit chain), `held_seconds` how long its transaction had run.
+  `idle in transaction` means that it computed or waited elsewhere meanwhile; `place` names where, innermost first.
+- `queue`: nothing was closed for `waited_seconds`; `holder` and `place` name the thread that works on the queue, or what the worker did instead.
 
 ## 7. Durations of requests and statements (the 100 ms rule)
 

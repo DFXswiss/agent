@@ -554,6 +554,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the early-stop check, every step append-only (#2194, 20261223084500_early_stop_event)
     TableRule("early_stop_event", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the hub's continuations after a refusal of the model provider (ADR-4686, 20261231081500_model_wake)
+    TableRule("model_wake", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -1150,6 +1152,10 @@ EXCLUDED: Mapping[str, str] = {
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
+    ),
+    "hub_wait": (
+        "what the hub's own work waited for in the database (agent_hub.db.lockwatch), a ring of 2,000 rows, no org's"
+        " data: a restored hub starts its own ring anew"
     ),
     # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, each row bound to a
     # GitHub owner, none to an organization (S3b, 20261223224127_github_mirror_owner; O-2 decided yes on
