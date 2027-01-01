@@ -64,7 +64,8 @@ def test_the_identity_and_the_trigger_are_stored_and_audited(ops: Ops) -> None:
     row = writer.browser.get(f"/v1/operations/{operation}").json()["operation"]
     assert (row["github_identity"], row["triggered_by"]) == (own, writer.id)
     ops.finish(operation)
-    [(action, _result, _kind, _actor, detail)] = ops.audit(operation)
+    # beside the row of the read above
+    [(action, _result, _kind, _actor, detail)] = [row for row in ops.audit(operation) if row[0] != "read.operation"]
     assert (action, detail["github_identity"], detail["triggered_by"]) == ("operation.succeeded", own, writer.id)
     contracts_registry().validate("audit/operation.succeeded.json", detail)
     # a turn of the reader in the writer's task: a company record of the task's org and the owner's own record act,

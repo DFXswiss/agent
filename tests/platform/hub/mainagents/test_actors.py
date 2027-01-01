@@ -135,7 +135,8 @@ def test_the_audit_api_names_the_agents_and_filters_by_person(ops: Ops) -> None:
     number = ops.desk.rows("SELECT number FROM hub.task WHERE id = %s", task)[0][0]
     child = _register(ops, main, SUBAGENT, triggered_by=reader.id)
     by_child = _register(ops, child, triggered_by=writer.id)
-    _register(ops, main)
+    ops.finish(by_child)
+    ops.finish(_register(ops, main))
     page = _page(ops, actor=main)
     assert {row["actor_id"] for row in page["rows"]} == {main}
     assert {row["actor_kind"] for row in page["rows"]} == {"main_agent"}
@@ -166,7 +167,7 @@ def test_the_audit_api_names_the_agents_and_filters_by_person(ops: Ops) -> None:
         },
     }
     grandchild = _register(ops, child, SUBAGENT)
-    _register(ops, grandchild)
+    ops.finish(_register(ops, grandchild))
     deep = _page(ops, actor=grandchild)["actors"][grandchild]
     assert (deep["agent_path"], deep["handle"], deep["main_handle"]) == ("1.1", f"{main_handle}.1.1", main_handle)
     both = _page(ops, task=task)

@@ -387,15 +387,18 @@ def test_an_accepted_operation_leaves_one_audit_row_and_repeats_its_acceptance(o
     operation = str(body["operation_id"])
     assert ops.register(body).json() == {"state": "accepted"}
     assert ops.desk.rows(rows) == [(0,)]
+    # a row another area wrote about the operation is no decision
+    assert ops.scene.reader.browser.get(f"/v1/operations/{operation}").status_code == 200
+    assert [row[0] for row in ops.audit(operation)] == ["read.operation"]
     assert ops.register(body).json() == {"state": "accepted", "replayed": True}
     ops.finish(operation)
-    [(action, result, _kind, _actor, detail)] = ops.audit(operation)
+    [_read, (action, result, _kind, _actor, detail)] = ops.audit(operation)
     assert (action, result) == ("operation.succeeded", "ok")
     ((accepted, started),) = ops.desk.rows("SELECT decided_at, started_at FROM hub.operation WHERE id = %s", operation)
     assert (detail["accepted_at"], detail["started_at"]) == (format_time(accepted), format_time(started))
     assert [row[1] for row in ops.transitions(operation)] == ["received", "accepted", "executing", "succeeded"]
     assert ops.register(body).json() == {"state": "accepted", "replayed": True}
-    assert len(ops.audit(operation)) == 1
+    assert len(ops.audit(operation)) == 2
 
 
 def test_repetition_with_other_content_is_a_conflict(ops: Ops) -> None:

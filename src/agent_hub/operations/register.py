@@ -376,7 +376,7 @@ REPLAY_AUDIT = (
     " detail->>'review_record_head', detail->>'review_record_task', detail->>'review_record_admin',"
     " detail->>'review_record_moved'"
     " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
-    " AND action NOT IN ('operation.executing', 'operation.succeeded', 'operation.failed', 'operation.expired')"
+    " AND action IN ('operation.accepted', 'operation.rejected', 'operation.denied', 'operation.duplicate')"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
 """The audit row of an operation's decision (none for most accepted ones, `_audited`), which keeps the `local_check` of
