@@ -4821,6 +4821,7 @@ what the runner does: it carries the order out and reports facts.
   A **subagent** whose turn ended with `authentication_failed` is continued the same way: a renewal revokes the former access token at once, and the turn goes on once the gateway holds the new token or the hub's order names another access.
   The hub orders how often and after which waits (KONZEPT E-76): by its one schedule `model_fallback.retry` (ADR-4686), and a hub that sends none by `model_fallback.child_login.backoff_s` of the device state (10, 180 and 600 s; contracts/changes/CHILD-LOGIN-RETRY.md).
   Without either order the runner continues no such turn and logs `decision_missing field=model_fallback.child_login`.
+  A continuation the hub ordered before it stopped ordering them is still carried out once, at its own time and never before the end of the wait its access order names.
   With the hub's schedule the waits go on at the longest one up to the attempts of the class, and `retry.align` starts the turn already at the first wait after the gateway of the session got another credential (`revocation.renewed`, ADR-4686).
   No time goes to such a hub, which tells the person who can sign in; a hub without the schedule gets the time.
   The provider's `Retry-After` holds such a turn only towards a hub without the schedule, because it says nothing about the sign-in.
