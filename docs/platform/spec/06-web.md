@@ -4657,7 +4657,7 @@ A run of the hub between the nights says that it renews values soon too old, and
 
 - Bell with unread badge: the hub's count (rule E-58) – `unread_notifications` of `GET /v1/me`, then the `unread` of
   each SSE `notification` frame and of the answer of `POST /v1/notifications/read`, the latest of them; the client
-  counts nothing itself.
+  counts nothing itself. A frame whose notification has `read_at` marks the known row read and closes its toast.
 - Center (`/notifications`): newest first, content-free texts built client-side from kind, the hub's `detail` (the
   hub splits the reference once, 03-api.md §4.9; the client reads no `ref`) and decrypted target names
   ("New whiteboard entry in workgroup X", "Task Y is waiting for you", "Task Y failed", "Z accepted the invitation",

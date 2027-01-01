@@ -4730,7 +4730,9 @@ limit ended and their continuation (`not_before`, migration `20261210235037_retr
 migration `20261231100500_turn_retry_login`: also the turn of a subagent a refused login ended, `stop_error` `authentication_failed`;
 migration `20261231162100_turn_retry_class`: `attempts_before` integer DEFAULT 0, how many of `attempts` came before the newest refusals of the class `stop_error`, ADR-4686;
 migration `20261231193500_turn_retry_login_attempts`: `login_attempts`, the continuations after a refused login, apart from `attempts`,
-and `undecided`, a refused login read before the first device state, which names the hub's schedule), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
+and `undecided`, a refused login read before the first device state, which names the hub's schedule;
+migration `20270101220500_turn_retry_bounds`: the nullable times `chain_until`, `class_until` and `login_until`, the ends of the continuations by the hub's `within_s`, set with the refusal that begins them, and
+`held_until`, the end of a hold behind the answer of another session, which a parent on the device reads like the hub), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
 usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; ADR-062 §3 (migrations `20261231130500_billing_item`, `20261231165000_billing_item_sharers`):
 `billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`, with every tick it combines in `ticks`)

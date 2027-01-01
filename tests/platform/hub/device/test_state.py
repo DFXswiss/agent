@@ -49,6 +49,12 @@ EMPTY_SECTIONS: dict[str, Any] = {
                 {"after_s": 900, "spread_s": 900},
             ],
             "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67, "authentication_failed": 515},
+            "within_s": {
+                "rate_limit": 691200,
+                "overloaded": 86400,
+                "server_error": 86400,
+                "authentication_failed": 691200,
+            },
             "worked_s": 900,
             "pace": {"answer_s": 60, "refused_s": 300},
         },

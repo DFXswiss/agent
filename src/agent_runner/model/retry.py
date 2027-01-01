@@ -58,14 +58,19 @@ idle until a person wrote again, although the instruction was not done.
   failure, so a restart and `align` find the same time), how many continuations each error class gets, and the time a
   continued turn must have run to start the counts anew. Each class is judged by its own continuations since another one
   refused the turn (`attempts_before`), a refused login by all of its own (`login_attempts`), and all of them together
-  by the largest number of the schedule. The spread is
+  by the largest number of the schedule. The same rows of refusals are bounded by time as well (`within_s`, `Ends`),
+  because a provider that names a long wait makes few of them last for days: their ends are stored with the refusal
+  that begins them, so a restart moves none. Neither the wait nor the provider's time puts a try behind such an end:
+  the last one starts there, and its refusal is given up. The wait the access order names is the hub's own and is
+  followed past it. The spread is
   added after the latest of the wait, the provider's `not_before` and the end the order names, so sessions that wait
   for the same moment start apart. Towards a hub that sends none, `BACKOFF_S`, `MAX_ATTEMPTS` and `LIMIT_ATTEMPTS`
   hold as described above, without a spread.
   One answer tells it for every session on an access (`held`): while one continuation after a rate limit waits for its
   answer (`answer`) the others on the same access stay due, a refusal holds them for `refused` more, and one that goes
   on frees them all. A session is held for a refusal at most the longest wait past its own time, and never when a
-  person's prompt waits. The hub hears the end of every hold (`report_hold`), so the task goes on naming its wait.
+  person's prompt waits. The hub hears the end of every hold (`report_hold`), so the task goes on naming its wait, and
+  the parent of a subagent reads the same time here (`held_until`, `subagents.retries.turn_refused`).
 - `run_once(deliverer)` (from the daemon task `model_fallback`, every `fallback.TICK_S`): every due row whose session
   is still idle (or suspended by the idle timer or a pause, or a subagent whose unit would have reached its runtime
   limit while it waits, `subagents.turns`: it is resumed first, `_wake`) gets the continuation
@@ -204,11 +209,42 @@ class Counts(NamedTuple):
         return self.login_attempts if error == LOGIN_REFUSED else self.attempts
 
 
-def _wait(env: Any, session_id: str, error: str, failed_at: datetime, counts: Counts) -> tuple[float, float] | None:
-    """The wait after the failure and the session's own part of the spread, both in seconds, by the hub's schedule
-    (`policy.continuations`), else `backoff` without a spread; None when the platform gives up: the number of the class
-    is reached by its own continuations - `attempts` without the ones `before` its newest refusals, a refused login's
-    `login_attempts` -, or the largest number by all of them. The wait grows with `Counts.used`."""
+class Ends(NamedTuple):
+    """Until when the platform goes on after the refusals of a session (`runner.turn_retry`), each end set by the hub's
+    bound (`policy.Continuations.within`) with the refusal that begins them; None where no bound is known."""
+
+    chain: datetime | None = None
+    """Of all refusals since the last turn that ended normally."""
+    own_class: datetime | None = None
+    """Of the newest refusals of one class of `RETRYABLE` that no other class interrupted."""
+    login: datetime | None = None
+    """Of the refused logins since the last turn that ended normally."""
+
+    def of(self, error: str) -> datetime | None:
+        """The end that holds for a turn refused with `error`."""
+        known = (self.chain, self.login if error == LOGIN_REFUSED else self.own_class)
+        return min((end for end in known if end is not None), default=None)
+
+
+def _wait(
+    env: Any, session_id: str, error: str, failed_at: datetime, counts: Counts, end: datetime | None
+) -> tuple[float, float] | None:
+    """The wait after the failure and the session's own part of the spread, both in seconds: `_scheduled`, never behind
+    the `end` of these refusals (`Ends.of`); None when the platform gives up, also because that end is reached."""
+    wait = _scheduled(env, session_id, error, failed_at, counts)
+    if wait is None or end is None:
+        return wait
+    left = (end - failed_at).total_seconds()
+    return (min(wait[0], left), wait[1]) if left > 0 else None
+
+
+def _scheduled(
+    env: Any, session_id: str, error: str, failed_at: datetime, counts: Counts
+) -> tuple[float, float] | None:
+    """The wait and the spread by the hub's schedule (`policy.continuations`), else `backoff` without a spread; None
+    when the platform gives up by number: the one of the class is reached by its own continuations - `attempts` without
+    the ones `before` its newest refusals, a refused login's `login_attempts` -, or the largest one by all of them. The
+    wait grows with `Counts.used`."""
     given = policy.continuations(env.desired)
     if given is None:
         delay = backoff(error, counts.used(error), policy.child_login(env.desired))
@@ -235,19 +271,20 @@ class Failed(NamedTuple):
     not_before: datetime | None
     """The provider's earliest time (`note`)."""
     counts: Counts
+    ends: Ends
 
 
 async def _row(conn: AsyncConnection[Any], session_id: str) -> Failed | None:
     cursor = await conn.execute(
-        "SELECT stop_error, failed_at, continued_at, undecided, not_before, attempts, login_attempts, attempts_before"
-        " FROM runner.turn_retry WHERE session_id = %s FOR UPDATE",
+        "SELECT stop_error, failed_at, continued_at, undecided, not_before, attempts, login_attempts, attempts_before,"
+        " chain_until, class_until, login_until FROM runner.turn_retry WHERE session_id = %s FOR UPDATE",
         (session_id,),
     )
     found = await cursor.fetchone()
     if found is None:
         return None
-    stop_error, failed_at, continued_at, undecided, not_before, *counts = found
-    return Failed(stop_error, failed_at, continued_at, undecided, not_before, Counts(*counts))
+    stop_error, failed_at, continued_at, undecided, not_before, *kept = found
+    return Failed(stop_error, failed_at, continued_at, undecided, not_before, Counts(*kept[:3]), Ends(*kept[3:]))
 
 
 waiting = queue.continuation_due
@@ -424,14 +461,16 @@ async def align(
     look and no try follows it: the hub is told once that no time is known, and nothing with the renewals of the order.
     The next order that is no such wait names the time again."""
     cursor = await conn.execute(
-        "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq, login_attempts, attempts_before"
-        " FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL AND NOT undecided FOR UPDATE",
+        "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq, login_attempts, attempts_before,"
+        " chain_until, class_until, login_until FROM runner.turn_retry"
+        " WHERE session_id = %s AND continued_at IS NULL AND NOT undecided FOR UPDATE",
         (session_id,),
     )
     found = await cursor.fetchone()
     if found is None:
         return
-    wait = _wait(env, session_id, found[0], found[2], Counts(found[1], *found[6:]))
+    end = Ends(*found[8:]).of(found[0])
+    wait = _wait(env, session_id, found[0], found[2], Counts(found[1], *found[6:8]), end)
     if wait is None:
         return  # the hub orders no such wait any more: the time it ordered when the turn failed stays
     delay, spread = wait
@@ -445,14 +484,15 @@ async def align(
             (session_id,),
         )
         _line(env, f"retry_released session_id={session_id} seq={seq}")
-    due = _due(found[2], delay, not_before)
+    due = _due(found[2], delay, not_before, end)
     if until is not None and until > due.timestamp():
         due = datetime.fromtimestamp(until, UTC)
     due += timedelta(seconds=spread)
     if found[0] == LOGIN_REFUSED:
         due = _login_due(env, session_id, found[2], wait, until=until, not_before=not_before)
-    if due != found[4]:
-        await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
+    if due != found[4]:  # the new time is the one named from now on, a hold counted from the former one
+        moved = "UPDATE runner.turn_retry SET due_at = %s, held_until = NULL WHERE session_id = %s"
+        await conn.execute(moved, (due, session_id))
     if not _timed(env, found[0]):
         return
     named = _reported(env)
@@ -474,10 +514,13 @@ def _released(observed_seq: int | None, seq: int | None) -> bool:
     return observed_seq is not None and seq is not None and seq > observed_seq
 
 
-def _due(failed_at: datetime, delay: float, not_before: datetime | None) -> datetime:
-    """The continuation's own time: its wait after the failure, and never before the provider's `not_before`."""
+def _due(failed_at: datetime, delay: float, not_before: datetime | None, end: datetime | None = None) -> datetime:
+    """The continuation's own time: its wait after the failure, and never before the provider's `not_before` - but at
+    the `end` of these refusals (`Ends.of`) when the provider names a later time: the last try."""
     due = failed_at + timedelta(seconds=delay)
-    return due if not_before is None or not_before <= due else not_before
+    if not_before is None:
+        return due
+    return max(due, not_before if end is None else min(not_before, end))
 
 
 async def _drop(env: Any, conn: AsyncConnection[Any], session_id: str) -> None:
@@ -504,6 +547,23 @@ def _counted(env: Any, found: Failed | None, error: str, now: datetime) -> Count
         return Counts()
     counts = found.counts
     return counts if found.stop_error == error else counts._replace(before=counts.attempts)
+
+
+def _ends(env: Any, found: Failed | None, error: str, failed_at: datetime) -> Ends:
+    """The ends of the refusals once a turn was refused with `error` at `failed_at`, by the rows `_counted` counts: an
+    end that is known stays, one that begins now lies the hub's bound ahead. A hub that names no bound sets none."""
+    kept = Ends() if found is None or _worked(env, found.continued_at, failed_at) else found.ends
+    if found is not None and found.stop_error != error:
+        kept = kept._replace(own_class=None)
+    given = policy.continuations(env.desired)
+    bound = None if given is None else given.within.get(error)
+    if given is None or bound is None:
+        return kept
+    chain = kept.chain or failed_at + timedelta(seconds=max(given.within.values()))
+    own = failed_at + timedelta(seconds=bound)
+    if error == LOGIN_REFUSED:
+        return kept._replace(chain=chain, login=kept.login or own)
+    return kept._replace(chain=chain, own_class=kept.own_class or own)
 
 
 async def _platform_cause(conn: AsyncConnection[Any], session_id: str, prompt: object) -> str | None:
@@ -561,10 +621,11 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         await _drop(env, conn, session.id)
         return
     now = datetime.fromtimestamp(env.wall(), UTC)
-    counts = _counted(env, await _row(conn, session.id), error, now)
+    before = await _row(conn, session.id)
+    counts, ends = _counted(env, before, error, now), _ends(env, before, error, now)
     undecided = error == LOGIN_REFUSED and env.desired is None
     # undecided: due now, so `run_once` looks at it at once
-    wait = (0.0, 0.0) if undecided else _wait(env, session.id, error, now, counts)
+    wait = (0.0, 0.0) if undecided else _wait(env, session.id, error, now, counts, ends.of(error))
     if wait is None:
         await _give_up(env, conn, session, error, counts.used(error))
         return
@@ -575,16 +636,17 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         _login_waits(env)[session.id] = _LoginWait(refused)
     # the provider's time is kept, but a refused login follows it only towards a hub without the schedule (`_login_due`)
     holds = None if undecided or not _timed(env, error) else not_before
-    due = _due(now, wait[0], holds) + timedelta(seconds=wait[1])
+    due = _due(now, wait[0], holds, ends.of(error)) + timedelta(seconds=wait[1])
     await conn.execute(
         "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at, not_before, not_before_seq,"
-        " undecided, attempts, login_attempts, attempts_before) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-        " ON CONFLICT (session_id) DO UPDATE SET"
+        " undecided, attempts, login_attempts, attempts_before, chain_until, class_until, login_until)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET"
         " stop_error = EXCLUDED.stop_error, failed_at = EXCLUDED.failed_at, due_at = EXCLUDED.due_at,"
         " not_before = EXCLUDED.not_before, not_before_seq = EXCLUDED.not_before_seq, continued_at = NULL,"
         " undecided = EXCLUDED.undecided, attempts = EXCLUDED.attempts, login_attempts = EXCLUDED.login_attempts,"
-        " attempts_before = EXCLUDED.attempts_before",
-        (session.id, error, now, due, not_before, observed_seq, undecided, *counts),
+        " attempts_before = EXCLUDED.attempts_before, chain_until = EXCLUDED.chain_until,"
+        " class_until = EXCLUDED.class_until, login_until = EXCLUDED.login_until, held_until = NULL",
+        (session.id, error, now, due, not_before, observed_seq, undecided, *counts, *ends),
     )
     if undecided:
         _line(env, f"retry_undecided session_id={session.id} stop_error={error}")
@@ -652,14 +714,17 @@ async def held(env: Any, session_id: str, key: str | None = None) -> datetime | 
 async def report_hold(env: Any, session_id: str, until: datetime) -> None:
     """Tell the hub until when a due continuation is held (`held`), once per end: its named time has passed, and without
     a new one the hub would take the turn for one nobody continues (KONZEPT E-106). `due_at` stays, because the longest
-    hold counts from it. A restarted daemon names the end once more. Nothing is named while no access exists (`align`):
-    no try follows the hold then."""
+    hold counts from it; `held_until` keeps the end beside it for a parent on this device
+    (`subagents.retries.turn_refused`). A restarted daemon names the end once more. Nothing is named while no access
+    exists (`align`): no try follows the hold then."""
     named = _reported(env)
     if session_id in named and named[session_id] in (None, until):
         return
     async with env.transaction() as conn:
         found = await _row(conn, session_id)
         if found is not None and found.continued_at is None:
+            held_row = "UPDATE runner.turn_retry SET held_until = %s WHERE session_id = %s"
+            await conn.execute(held_row, (until, session_id))
             await _report(env, conn, session_id, until)
 
 
@@ -699,13 +764,16 @@ async def _follow_first_state(env: SessionEnv, session_id: str) -> None:
             await _drop(env, conn, session_id)
             return
         used = found.counts.used(LOGIN_REFUSED)
-        wait = _wait(env, session_id, LOGIN_REFUSED, found.failed_at, found.counts)
+        ends = _ends(env, found, LOGIN_REFUSED, found.failed_at)
+        wait = _wait(env, session_id, LOGIN_REFUSED, found.failed_at, found.counts, ends.of(LOGIN_REFUSED))
         if wait is None:
             await _give_up(env, conn, session, LOGIN_REFUSED, used)
             return
         due = _login_due(env, session_id, found.failed_at, wait, until=None, not_before=found.not_before)
         await conn.execute(
-            "UPDATE runner.turn_retry SET due_at = %s, undecided = false WHERE session_id = %s", (due, session_id)
+            "UPDATE runner.turn_retry SET due_at = %s, undecided = false, chain_until = %s, class_until = %s,"
+            " login_until = %s WHERE session_id = %s",
+            (due, *ends, session_id),
         )
         if _timed(env, LOGIN_REFUSED):
             await _report(env, conn, session_id, due)
