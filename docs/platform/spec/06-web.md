@@ -8343,10 +8343,11 @@ A row a person works in stays in the document when the window leaves it or never
 The window keeps its bound meanwhile: the rows in the document are at most the window and the kept ones.
 A focused row the window left stays beside it in the same way until the focus leaves it.
 The window grows past `maxRows` only where a move would drop a row in the visible part or within one height of it, and only while the end it moves to, or the focus that came there, is as near.
-So a page that arrives after the reader went back moves nothing; its rows come when they return.
+So a page that arrives after the reader went back drops no such row: where the move would, nothing moves, and its rows come when they return.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
+While a table stands in an order of its own (the heads of the task list), a full window does not grow: each time the reader comes to an end it moves on by one page, and the rows that come and go stand anywhere in that order, also in view.
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.
 The hub does the filter, the order or the grouping wherever it can.

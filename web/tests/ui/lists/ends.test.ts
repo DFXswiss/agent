@@ -170,15 +170,17 @@ describe('watchEnds', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('watches each mark in the box that scrolls it and says which end is near', () => {
+  it('watches each mark in the box that scrolls it and says which end is near and which is not', () => {
     const { get, row, end } = build('inner');
     const onNear = vi.fn(() => false);
+    const onAway = vi.fn();
     const stop = watchEnds(
       new Map([
         ['newer', row('a')],
         ['older', end],
       ]),
       onNear,
+      onAway,
     );
     expect(made.map(({ options }) => options)).toEqual([
       { root: get('inner'), rootMargin: NEAR_END_MARGIN },
@@ -187,9 +189,11 @@ describe('watchEnds', () => {
     expect(made.map(({ targets }) => targets)).toEqual([[row('a')], [end]]);
     made[0]!.report(false);
     expect(onNear).not.toHaveBeenCalled();
+    expect(onAway.mock.calls).toEqual([['newer']]);
     made[0]!.report(false, true);
     made[1]!.report(true);
     expect(onNear.mock.calls).toEqual([['newer'], ['older']]);
+    expect(onAway).toHaveBeenCalledTimes(1);
     stop();
     for (const { disconnect } of made) expect(disconnect).toHaveBeenCalledTimes(1);
   });
@@ -197,7 +201,7 @@ describe('watchEnds', () => {
   it('reports nothing more once a report led to something', () => {
     const { end } = build('page');
     const onNear = vi.fn(() => true);
-    watchEnds(new Map([['older', end]]), onNear);
+    watchEnds(new Map([['older', end]]), onNear, vi.fn());
     made[0]!.report(true);
     made[0]!.report(true);
     expect(onNear).toHaveBeenCalledTimes(1);
@@ -206,7 +210,7 @@ describe('watchEnds', () => {
   it('watches nothing in a browser without the observer', () => {
     vi.stubGlobal('IntersectionObserver', undefined);
     const onNear = vi.fn(() => true);
-    expect(watchEnds(new Map([['older', build('page').end]]), onNear)()).toBeUndefined();
+    expect(watchEnds(new Map([['older', build('page').end]]), onNear, vi.fn())()).toBeUndefined();
     expect(made).toEqual([]);
     expect(onNear).not.toHaveBeenCalled();
   });
