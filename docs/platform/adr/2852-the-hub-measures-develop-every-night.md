@@ -68,6 +68,7 @@ Amended on 2027-01-01 ([#4984](https://github.com/DFXswiss/agent/pull/4984)): a 
    So `.agent/measuring.json` may name a command `ready`, which the VM runs once after a red test run, for at most 30 seconds.
    When it fails or takes longer, the row gets no result and the VM counts as lost with the reason `setup_failed`, so the rule above for a lost VM holds, with no count of its own.
    When it passes, or the repository names none, the red result stands; a green test run and an endpoint are never asked.
+   So a `ready` that always fails, or a test run that breaks its own VM every time, never gives a red row: the row stays as it was and is named as not finished.
 7. A run with at least one result opens a pull request; a run without any, or whose rows are all newer on develop by then or stay out (point 8), fails and opens none.
    It is ready for the person who merges it from the start, and its text comes from a template that names rows and values of the two lists alone.
    A repository has one branch for it, `measuring/results`, and at most one open pull request.

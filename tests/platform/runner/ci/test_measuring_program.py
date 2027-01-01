@@ -181,7 +181,7 @@ def test_a_red_run_in_a_vm_that_works_is_a_result(tmp_path: Path) -> None:
 
 
 def test_only_a_red_test_run_asks_whether_the_vm_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = asking(tmp_path / "repo", "touch asked; exit 1", green=GREEN, slow="echo '1 took ms=100.1'")
+    root = asking(tmp_path / "repo", "touch asked; exit 1", green=GREEN, slow="echo '1 took ms=500.1'")
     assert program.work(order("test", "green"), root) == {"outcome": "done", "reason": None, "rows": [GREEN_ROW]}
     monkeypatch.setattr(program, "own_work", lambda _root: 1.0)
     found = program.work(order("time", "slow", name="response-times"), root)
