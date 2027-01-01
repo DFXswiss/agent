@@ -39,6 +39,11 @@ that an open question (rule 3a) comes before the record of every other rule but 
       resumes it; 2026-12-19: such tasks showed "Paused" while their prompts waited), unless the org's credit is used
       up, which keeps it suspended on the device (credit first, ADR-081 section 4 point 6) →
       `needs_decision/credit_empty` (ref: the session);
+2b. an operation of the task is a send the hub holds until a person confirms it (`Inputs.confirm_by`: a wait
+   `confirmation` in `hub.task.waits`, ADR-4759) → `needs_decision/confirmation` (ref: the user who decides, who need
+   not be the task's owner) with the end of the hold as `wait_until`, also while another part of the task works or is
+   unknown: only that person ends the wait early. The `needs_decision` records of rule 2a come before it, a quota wait
+   or a hold by urgency does not;
 3. a. the task has an open question (`Inputs.asked`, read by `store.read_inputs_all`): a `human.question` /
       `human.approval` of one of its main sessions that `succeeded` (`QUESTION_TYPES`) after the last input of a
       person and was not asked in the turn the main session works in now → `needs_decision/question` /
@@ -102,7 +107,7 @@ The overview of the open tasks (`OVERVIEW`, `overview_of`) reads only these reco
 The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
 task assigned to a person who has not begun), `merge` (its pull requests are finished and wait for a person's merge),
-`decision` (another decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked`
+`decision` (another decision of a person: a connection, credit, a device, model quota, a held send), `stuck` (every other `blocked`
 record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
 card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
 low, ADR-1148; `blocked/wake_pending` and `blocked/wake_unknown`: its agent is being woken for the end of a step,
@@ -132,11 +137,14 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
-from agent_hub.sessions.work import CAUSES, DEVICE_SILENT, QUEUED, STARTING, UNKNOWNS
+from agent_hub.sessions.work import CAUSES, CONFIRMATION, DEVICE_SILENT, QUEUED, STARTING, UNKNOWNS
 
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
 PENDING, UNKNOWN = "pending", "unknown"
 """The task waits for something other than a person, and the hub cannot know what it does (ADR-4759)."""
+GOES_ON = tuple(cause for cause in CAUSES if cause != CONFIRMATION)
+"""The causes of a wait that is no person's: the reasons of `pending`. The one for a person's confirmation is a reason
+of `needs_decision` (rule 2b)."""
 ASCENDING, DESCENDING = "since_asc", "since_desc"
 PULL_LATE = (
     "pull_late_silent",
@@ -183,6 +191,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "assigned",
                 "merge",
                 "model_refused",
+                CONFIRMATION,
             ),
         ),
         BLOCKED: (
@@ -209,7 +218,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
             ),
         ),
         WORKING: (DESCENDING, ("working", "operation", "subagents")),
-        PENDING: (DESCENDING, CAUSES),
+        PENDING: (DESCENDING, GOES_ON),
         UNKNOWN: (DESCENDING, UNKNOWNS),
         DONE: (DESCENDING, ("idle", "closed", "unstarted", *PULL_LACKS)),
     }
@@ -302,6 +311,10 @@ BEFORE_ANSWER = frozenset({"credit_empty", "device_missing", "quota_choice"})
 question - credit, a device, model quota: without them the answer cannot run."""
 ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
 """Rules 1a (ADR-2911) and 6 (ADR-351): a task captured for a person waits for that person (ref kind `user`)."""
+CONFIRMATION_ASKED: Outcome = (NEEDS_DECISION, CONFIRMATION)
+"""Rule 2b (ADR-4759): a send of the task waits for the confirmation of a person (ref kind `user`)."""
+NAMED_PERSON = (ASSIGNED[1], CONFIRMATION_ASKED[1])
+"""The reasons of `needs_decision` whose record waits for the person its ref names, not for the task's owner."""
 IDLE = "idle"
 """Rule 6: the agent ended its turn and nothing is open."""
 UNSTARTED = "unstarted"
@@ -590,8 +603,9 @@ def waiting_action(state: str, reason: str | None) -> str | None:
 
 def waits_for(owner: UUID | str, reason: str, ref_id: UUID | str | None) -> UUID | str | None:
     """The person a record waits for (the list filter `mine`): the person a task captured for another person is
-    assigned to (`needs_decision/assigned`, ADR-351), else the task's owner."""
-    return ref_id if reason == ASSIGNED[1] else owner
+    assigned to (`needs_decision/assigned`, ADR-351), the one a held send needs the confirmation of
+    (`needs_decision/confirmation`), else the task's owner."""
+    return ref_id if reason in NAMED_PERSON else owner
 
 
 def served(category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str | None) -> dict[str, Any]:
@@ -714,6 +728,10 @@ class Inputs:
     included and whatever its status, or its owner while nobody is assigned; None for every other task."""
     wait_until: datetime | None = None
     """The known end of the wait a `pending` task names (`hub.task.waits`, ADR-4759), else None."""
+    confirm_by: UUID | None = None
+    """The person whose confirmation a send of the task waits for (rule 2b), else None."""
+    confirm_until: datetime | None = None
+    """The end of that hold."""
     pull: str | None = None
     """What the open pull request of the task that is furthest from its merge lacks (rule 6, read only for an idle
     task): one of `PULL_LACKS`, `merge` when every one only waits for a person's merge, None without an open one
@@ -876,7 +894,7 @@ def _by_state(inputs: Inputs) -> Attention:
             return _working(inputs)
         case "pending":
             # a state always carries its cause; one a later hub knows is still a wait
-            cause = inputs.task_reason if inputs.task_reason in CAUSES else "operation"
+            cause = inputs.task_reason if inputs.task_reason in GOES_ON else "operation"
             return Attention(PENDING, cause, wait_until=inputs.wait_until)
         case "unknown":
             return Attention(UNKNOWN, inputs.task_reason if inputs.task_reason in UNKNOWNS else DEVICE_SILENT)
@@ -895,9 +913,10 @@ def _ended(inputs: Inputs) -> Attention | None:
     elif waits(inputs.main_state, inputs.main_reason, inputs.main_wait_until, inputs.main_order_waits):
         found = _quota(inputs)
     if found is not None:
-        # another part of the task works, or is unknown: the wait stands beside it in `hub.task.waits` (ADR-4759)
-        other = found.category == BLOCKED and inputs.task_state in (WORKING, UNKNOWN)
-        return None if other else found
+        # another part of the task works, is unknown or waits for a person: the wait stands beside it in
+        # `hub.task.waits` (ADR-4759)
+        beside = inputs.task_state in (WORKING, UNKNOWN) or inputs.confirm_by is not None
+        return None if beside and found.category == BLOCKED else found
     if inputs.credit_exhausted and quota_paused(inputs.main_state, inputs.main_reason):
         # credit first (ADR-081 section 4 point 6): the quota wait is lifted, but the runner keeps the session
         # suspended while the organization's credit is used up
@@ -905,11 +924,18 @@ def _ended(inputs: Inputs) -> Attention | None:
     return None
 
 
+def _confirmation(inputs: Inputs) -> Attention | None:
+    """Rule 2b."""
+    if inputs.confirm_by is None:
+        return None
+    return Attention(*CONFIRMATION_ASKED, "user", inputs.confirm_by, inputs.confirm_until)
+
+
 def derive(inputs: Inputs) -> Attention:
     """The attention record of a task (module docstring)."""
     if inputs.task_state == "closed":
         return Attention(DONE, CLOSED)
-    rest = _ended(inputs) or _last_turn(inputs) or _by_state(inputs)
+    rest = _ended(inputs) or _confirmation(inputs) or _last_turn(inputs) or _by_state(inputs)
     needed = rest.category == NEEDS_DECISION and rest.reason in BEFORE_ANSWER
     if inputs.step_of is not None:
         return Attention(*ASSIGNED, "user", inputs.step_of, need=rest.reason if needed else None)

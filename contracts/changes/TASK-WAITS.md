@@ -24,7 +24,10 @@ All changes are additive (ADR-027 section 3).
 - New category `pending` with the causes of a wait as its reasons, and new category `unknown` with the reasons `device_silent` and `test_unreported`.
 - The reasons `queued`, `starting`, `github_wait` and `model_retry` leave the category `working` and stand in `pending`.
 - `model_refused` moves from `blocked` to `needs_decision`: nothing goes on by itself, so a person decides.
-- `wait_until` stands on every record of `pending` whose wait names a time.
+- New reason `confirmation` of `needs_decision`: a `mail.send` or `telegram.send` waits until a person confirms it.
+  `ref_kind` is `user`, and `ref_id` and `waits_for` name that person, who need not own the task.
+  The same word is the cause of the wait in `waits`, and the task is `pending` while nothing else of it works.
+- `wait_until` stands on every record of `pending` whose wait names a time, and on `confirmation` as the end of the hold.
 - `agent_state` and `since_kind` have the new words `waits` and `unknown`.
 - `overview`, `situation` and `work_state` have the new values `pending` and `unknown`.
 - A record written before this change keeps its old reason until the job `attention.recheck` derives it again.

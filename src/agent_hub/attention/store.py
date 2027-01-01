@@ -24,7 +24,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), of `needs_decision/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581), of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), of
+   ADR-4581), of `needs_decision/confirmation` the time the hub began to hold the send (ADR-4759; another send is
+   another occasion), of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), of
    `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
    (ADR-4685; `blocked/wake_undelivered` keeps it), and of `pending` and `unknown` the beginning of the wait or of the
    device's silence (ADR-4759). A new row starts with `seq` 1 and `since` = the task's last state change. The `since`
@@ -63,6 +64,7 @@ from agent_hub.attention.derive import (
     BLOCKED,
     BLOCKING_CODES,
     CLOSED,
+    CONFIRMATION_ASKED,
     DONE,
     MODEL_REFUSED,
     NO_AGENT_STEP,
@@ -93,7 +95,7 @@ from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
-from agent_hub.sessions.work import GITHUB_WAIT, MODEL_RETRY, machine_runs_sql
+from agent_hub.sessions.work import CONFIRMATION, GITHUB_WAIT, MODEL_RETRY, machine_runs_sql
 
 Connection = psycopg.Connection[Any]
 FRAME = "attention"
@@ -111,9 +113,9 @@ ROW_FIELDS = (
     "updated_at",
     "wait_until",
 )
-QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT, MODEL_RETRY})
+QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT, MODEL_RETRY, CONFIRMATION})
 """The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52; `model_retry`, FIX-02
-amendment 2026-12-11); every other row leaves the field out."""
+amendment 2026-12-11; `confirmation`, the end of the hold, ADR-4759); every other row leaves the field out."""
 ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + ", a.owner_id"
 """The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner."""
 ROW_WIDTH = len(ROW_FIELDS) + 1
@@ -155,6 +157,8 @@ class Read:
     captured_at: datetime | None = None
     waits_since: datetime | None = None
     """Since when the task waits or is unknown (`_named_wait`), None while it has no such wait."""
+    confirm_since: datetime | None = None
+    """Since when the send of rule 2b waits for its confirmation."""
 
 
 # The lookups of one task's or session's rows below are correlated subqueries: the planner estimates their rows from the
@@ -253,7 +257,12 @@ _INPUTS = (
     " EXISTS (SELECT 1 FROM hub.device v WHERE v.id = m.device_id"
     " AND (v.offline_since IS NOT NULL OR v.retired_at IS NOT NULL)),"
     # rule 6 (ADR-1517 section 10): since when the device of the main session takes no notice of the guard
-    f" {silent('t.id', 'm.id')}"
+    f" {silent('t.id', 'm.id')},"
+    # rule 2b (ADR-4759): who decides on the oldest send of the task that waits for a confirmation, found by the
+    # operation its wait names (by the primary key of `hub.vault_send`); nothing is read for a task without such a wait
+    """ CASE WHEN t.waits @> '[{{"cause": "confirmation"}}]' THEN (SELECT h.confirm_by FROM hub.vault_send h"""
+    """ WHERE h.operation_id = (jsonb_path_query_first(t.waits, '$[*] ? (@.cause == "confirmation")')"""
+    " ->> 'operation_id')::uuid AND h.confirm_by IS NOT NULL AND h.decided_at IS NULL ORDER BY h.until DESC LIMIT 1) END"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, device_id FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -520,6 +529,7 @@ def _read(
     wake_undelivered, wake_since, device_away, silent_since = row[28:32]
     wait = _named_wait(state, main_id, row[20])
     until = None if wait is None or wait["until"] is None else datetime.fromisoformat(wait["until"])
+    held_send = next((found for found in row[20] if found["cause"] == CONFIRMATION), None) if row[32] else None
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -541,6 +551,8 @@ def _read(
         assigned_to=assigned_to,
         step_of=step_of,
         wait_until=until,
+        confirm_by=row[32],
+        confirm_until=None if held_send is None else datetime.fromisoformat(held_send["until"]),
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
@@ -553,7 +565,8 @@ def _read(
         inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
     captured = None if step_of is None else created_at
     since = None if wait is None else datetime.fromisoformat(wait["since"])
-    return Read(inputs, int(total), int(active), state_at, captured, since)
+    asked_at = None if held_send is None else datetime.fromisoformat(held_send["since"])
+    return Read(inputs, int(total), int(active), state_at, captured, since, asked_at)
 
 
 def _named_wait(state: str, main_id: UUID | None, waits: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
@@ -618,6 +631,11 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
         # since the wait began or the device went away, also when the task comes back to it (ADR-4759)
         seq = 1 if new else current.seq + (derived.category != current.category)
         since = read.waits_since or read.state_at
+    elif (derived.category, derived.reason) == CONFIRMATION_ASKED and not step:
+        # since the hub began to hold the send (ADR-4759); another send is another occasion
+        since = read.confirm_since or now
+        same = (current.category, current.reason, current.ref_id) == (*CONFIRMATION_ASKED, derived.ref_id)
+        seq = 1 if new else current.seq + int(not same or since != current.since)
     elif new:
         seq, since = 1, captured if step else read.state_at
     elif (derived.category, derived.reason) == MODEL_REFUSED and _refused_before(current):
@@ -677,6 +695,8 @@ def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
         return []
     own = (stored.category, stored.reason, stored.ref_kind, stored.ref_id)
     entered = new or own != (current.category, current.reason, current.ref_kind, current.ref_id)
+    if (stored.category, stored.reason) == CONFIRMATION_ASKED:
+        entered = entered or stored.seq != current.seq  # another send waits for the same person
     started = [] if stored.need is None or stored.need == current.need else [stored.need]
     return [stored.reason, *started] if entered else started
 

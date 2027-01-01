@@ -76,6 +76,7 @@ def _operation(
     target_offline: datetime | None = None,
     test_vm: str | None = None,
     placed: bool = False,
+    held: tuple[datetime, datetime] | None = None,
 ) -> list[Any]:
     """An operation as the second column of `work.parts_sql` names it."""
     return [
@@ -91,6 +92,7 @@ def _operation(
         _iso(target_offline),
         test_vm,
         placed,
+        None if held is None else [_iso(value) for value in held],
     ]
 
 
@@ -269,6 +271,22 @@ def test_what_changes_the_meaning_of_an_operation(
     assert found.works is works
     expected = () if cause is None or since is None else (Wait(cause, since, None, SESSION, OPERATION),)
     assert found.waits == expected
+
+
+@pytest.mark.parametrize("op_type", work.HELD_SENDS)
+@pytest.mark.parametrize("state", work.RUNNING_OPERATIONS)
+@pytest.mark.parametrize("session", ["idle", "working"])
+def test_a_send_held_for_a_confirmation_waits_for_that_person(op_type: str, state: str, session: str) -> None:
+    """From the beginning of the hold, also beside the turn that asked for it; without an open hold it is as before."""
+    row = _operation(op_type, state, session=session, held=(SINCE, LATER))
+    assert work.parts(None, [row], NOW) == Parts(False, (Wait("confirmation", SINCE, LATER, SESSION, OPERATION),))
+    # the hold ran out: the device that carries it out ends the send the next time it asks
+    passed = _operation(op_type, state, session=session, held=(SINCE, PASSED))
+    assert work.parts(None, [passed], NOW) == work.parts(None, [_operation(op_type, state, session=session)], NOW)
+    silent = _operation(op_type, state, session=session, held=(SINCE, LATER), offline=SINCE)
+    # nobody knows what a silent device does; during a turn the session itself says so
+    named = ["device_silent"] if session == "idle" else []
+    assert [wait.cause for wait in work.parts(None, [silent], NOW).waits] == named
 
 
 def test_a_working_part_does_not_hide_the_waiting_ones() -> None:

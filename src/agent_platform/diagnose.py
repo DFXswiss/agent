@@ -244,6 +244,11 @@ REASONS |= {
         " continue the task (`agent-platform task prompt`); if the reason of the stop is a login or a bill, fix that"
         " first."
     ),
+    "task_confirmation": (
+        "A mail or a Telegram message of the task waits until the person whose account sends it confirms it. That"
+        " person sees it with `agent-platform vault held` and decides with `agent-platform vault decide`. Without a"
+        " decision within 15 minutes it is not sent, and the task goes on by itself."
+    ),
     "session_queued": (
         "A session of the task has waited for more than five minutes for a place on a device. It starts by itself as"
         " soon as a device has room; `agent-platform device list` shows the devices and their load."
@@ -318,9 +323,11 @@ WAKE_RECORDS = {
     "wake_pending": "task_waking",
     "wake_unknown": "task_wake_unknown",
     "wake_undelivered": "task_wake_undelivered",
+    "confirmation": "task_confirmation",
 }
 """The finding of a task whose agent the hub is waking for the end of a step, or could not wake for it, by the reason of
-its attention record (ADR-4685): such a task neither runs nor is it finished (KONZEPT E-106)."""
+its attention record (ADR-4685): such a task neither runs nor is it finished (KONZEPT E-106). `confirmation`: a send of
+the task waits for a person (ADR-4759), also while another part of it works."""
 GOES_ON = frozenset({"task_running", "task_waking"})
 """The findings of a task that works or whose agent goes on in a moment."""
 PROMPT_WAIT_SECONDS = 120

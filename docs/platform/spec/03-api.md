@@ -1957,7 +1957,7 @@ had a session, written before HOT-53, which `attention.recheck` re-derives once 
 tiles of HOT-53) of an open task (both null for a closed one), `next_action` the next step a person may take (`answer`,
 `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`; null: none but opening the task; a
 `blocked/device_failed` task moves by itself, also with a device chosen by hand, rule E-78) and `waits_for` the person
-it waits for (the person of `needs_decision/assigned`, else the task's owner; the filter `mine`).
+it waits for (the person of `needs_decision/assigned` and of `needs_decision/confirmation`, else the task's owner; the filter `mine`).
 A change of the
 task's chosen device (`PUT /v1/tasks/{task}/placement`) sends the record again with a later `updated_at` (nothing of
 the record depends on the chosen device since rule E-78).
@@ -1972,6 +1972,8 @@ The `state` of a task is `pending` while nothing of the task works and something
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative).
+The record `needs_decision/confirmation` (ADR-4759) says that the hub holds a `mail.send` or `telegram.send` of the task until a person confirms it: its ref is that person (`user`), its `since` the beginning of the hold and its `wait_until` the end of it.
+It is the record also while another part of the task works, comes before an open question and a quota wait, and its `task.attention` goes to that person.
 The record `blocked/urgency_hold` (ADR-1148 §7) carries no `wait_until`: its main session is held by the urgency rule while its organization's free subscription figure is below the threshold of the task's urgency, and it continues by itself; its `agent_state` and `situation` are `paused`, its `next_action` is `urgency` (raise the task's urgency).
 While the organization's credit is used up such a task is `needs_decision/credit_empty` instead (credit first, ADR-081 §4 point 6).
 Both have the main session as their ref and come before the quota wait (`blocked/quota_wait`, `needs_decision/quota_choice`): a live main session with an open hold gives one of them, whatever its `wait_until` and its reason `model_quota_exhausted` say (rule 2a a of `agent_hub.attention.derive`); the hold is read only while the switch `urgency_quota_pause` is on.
@@ -4399,7 +4401,7 @@ a record that shows an open question or approval (`needs_decision/question`, `ne
 an open step (`needs_decision/assigned`) holds back `task.idle` and `task.failed` only while the agent on it waits for credit, a computer or model quota (`task_attention.need`, ADR-2911 decision 5);
 while unread, the `task.attention` of an open step and the one of what its agent waits for each hold back only a further one of their own kind (ADR-2911 decision 5);
 `task.attention` (KOR-39) to the task owner when the task's attention record enters `needs_decision` or `blocked` (not for a `blocked` record of a failed task, which `task.failed` covers), once per occasion and, for a further occasion of the same task, only once the previous `task.attention` of that task was read (`ref` = `<category>:<reason>:<seq>`;
-workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once per owner, workgroup and reason while the previous one is unread, `ref` = `<category>:<reason>:wg`), while the owner reads the workgroup (for `needs_decision/assigned` to the person the task was captured for instead, ADR-351);
+workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once per owner, workgroup and reason while the previous one is unread, `ref` = `<category>:<reason>:wg`), while the owner reads the workgroup (for `needs_decision/assigned` to the person the task was captured for instead, ADR-351, and for `needs_decision/confirmation` to the person who confirms the send, ADR-4759);
 `task.reply` (ADR-351) on a task assigned to another person than its owner: a new task-level whiteboard entry without `notify` (`ref` = the entry, in the storing transaction) and the close of the task (`ref` = `completed`) reach owner and assignee except the author or closer (the user of an agent), each while it reads the workgroup; `invite.accepted` to the inviting admin;
 `subscription.attention` (SUB-NEED, account level, `org_id` null) to the owner of a subscription whose measuring device reports a new `blocker` in `quota.need` – only a person can go on (a check for humans, a login in the subscription's own way, a mailbox) – `ref` = `<blocker>:<subscription record ID>:<cause>`, not again while the same one is unread;
 the web client opens the subscription's login with one click.

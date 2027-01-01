@@ -69,7 +69,8 @@ One of a session on an offline device is unknown, except a test that runs on ano
 | the `github.*` types of that list while their session waits for the GitHub quota | wait | `session.github_wait_until` | `github_wait` |
 | `github.get_checks` | wait | `operation.type` | `checks` |
 | `mail.find` | wait | `operation.type` | `mail` |
-| `host.*` | wait: nothing proves that the laptop answers | `operation.type` | `host` |
+| `mail.send`, `telegram.send` held for a person's confirmation, also `accepted` | wait, also beside a working turn | `hub.vault_send`: `confirm_by` set, `decided_at` null, `until` ahead | `confirmation`, since `asked_at` |
+| `host.*`, also while the owner is asked on the laptop | wait: nothing proves that the laptop answers | `operation.type` | `host` |
 | `workvm.request`, `browser.open`, `mac.request` | wait: the machine is only on its way | `operation.type` | `work_vm` |
 | `test.run` with an attempt the hub placed that runs | work; unknown while the device of the attempt is offline | `hub.run_placement` with `state` `running`, and its `target` | `device_silent`, since `offline_since` |
 | `test.run` whose runner says that its command runs | work | `operation.test_vm` `running` | |
@@ -88,8 +89,33 @@ The runner carries these types out itself:
 - `milestone.*`, `monitor.*`, `pull.*`, `task.*`, `review.verdict`, `security.report`
 - `subagent.stop`, `browser.close`, `mac.release`, `workvm.release`
 
+Every operation type was checked for a wait for a person (a confirmation, an approval, a passkey, a release or an answer) while it is `accepted` or `executing`:
+
+| Operation types | Does it wait for a person? | What the hub stores | Shown as |
+|---|---|---|---|
+| `mail.send` with the mailbox setting `confirm` | yes, at most 15 minutes | `hub.vault_send` | wait `confirmation` |
+| `telegram.send` with an item that asks for a confirmation | yes, at most 15 minutes | `hub.vault_send` | wait `confirmation` |
+| `host.*` | yes, the owner's question on the laptop, about 3 minutes | `hub.host_request` | wait `host` |
+| `human.question`, `human.approval`, `person.request` | no: recorded or refused at once | the end of the operation | end |
+| `task.capture`, `task.complete`, the other `task.*` | no: done at the registration | the end of the operation | end |
+| `mail.draft`, `mail.label`, `telegram.find` | no: allowed or refused at once | no hold | work |
+| `mail.find` | no: it waits for a mail | `operation.type` | wait `mail` |
+| `web.request`, `test.run` and work VM jobs with a vault item | no: the release is checked at once | no hold | as without an item |
+| `github.merge` | no: a missing condition, order or grant refuses it at once | no hold | work |
+| the other `github.*`, `ci.rerun`, `review.verdict` | no, once registered (note below) | no hold | work, `checks` or `github_wait` |
+| `cloudflare.*` | no: a missing approval refuses it at once | no hold | work |
+| `mac.request`, `workvm.request`, `browser.open` | no: they wait for a machine | `operation.type` | wait `work_vm` |
+| `subagent.request`, `subagent.instruct` | no: they wait for the subagent | the subagent's session | its session, wait `subagent` |
+| `dfx.debug`, `loki.query`, `security.report` | no | no hold | work |
+| `milestone.*`, `monitor.*`, `pull.*` | no | no hold | work |
+| `subagent.stop`, `browser.close`, `mac.release`, `workvm.release` | no | no hold | work |
+
 Notes:
 
+- A step that needs the confirmation of a person with a passkey is refused (`confirmation_required`) and asked for again after it, so no operation stays open for it.
+  Merge requests, deploy requests and the release of rules documents are rows of their own and no operation waits in them.
+- A `github.*` operation that the device holds for the task owner's GitHub connection or access (at most 15 minutes, `agent_runner.operations.pipeline`) is not registered meanwhile.
+  It is therefore never shown as work, but the hub knows nothing of this wait either and cannot name it; [KONZEPT part D](../KONZEPT.md#d-offen) lists that.
 - A question to a person (`human.question`, `human.approval`) succeeds as soon as it is recorded; the wait for the answer is the `needs_decision` record with its `since`.
 - The hub sees no attempt of a `test.run` that a runner carries out on the device of its session, so that runner reports it (`agent_runner.operations.test_vm`).
   It says `waiting` with the step to `executing` and `running` at the moment the command starts in the VM.
@@ -131,12 +157,16 @@ The names `pending` and `unknown` are chosen because installed command line clie
 ### 5. The attention record
 
 - The category `pending` holds the waits the platform or an outside system ends: `queued`, `starting`, `operation`, `test_vm`, `work_vm`, `github_wait`, `checks`, `mail`, `host`, `subagent`, `model_retry`, `quota_wait`, `urgency_hold`, `device`.
+- The cause `confirmation` is no reason of `pending`, because a person ends that wait: its record is `needs_decision/confirmation`.
+  Its ref is the person who decides, who need not be the task's owner; its `since` is the beginning of the hold, and `wait_until` its end.
+  It stays the record while another part of the task works or is unknown, and comes before an open question, a quota wait and a hold by urgency.
+  It is an occasion: that person gets one `task.attention`, and the lists and counters of what waits for a person count it for them.
 - The category `unknown` has the reasons `device_silent` and `test_unreported`.
 - `working` keeps `working`, `operation` and `subagents`, each only for something that runs.
 - `since` of a record of `pending` or `unknown` is the `state_at` of the task: the beginning of the wait, not the time of a write.
 - `subagents_active` counts the subagents whose turn runs, no longer every one that is not `stopped` or `failed`.
   One that waits, rests or is `stopping` does not count, so a closed task has none as soon as the close stopped its sessions.
-- Neither category is an occasion: no notification is sent, and no orchestrator is woken, whatever the reason and the state word of the record.
+- Neither `pending` nor `unknown` is an occasion: no notification is sent, and no orchestrator is woken, whatever the reason and the state word of the record.
 - Each has an overview, a situation, a task state of the design DFX Work and a counter of its own (`open_pending`, `open_unknown`).
 - The state words are `starting` and `paused` as before, `waits` for every other wait, and `unknown`.
 - The records `blocked/quota_wait` and `blocked/urgency_hold` of a main session stay in their category with their own word (`paused`), situation and counter.
@@ -152,11 +182,12 @@ The state is derived at every write that can change it, and its frame is sent at
 
 - a transition or a wait of a session, and a registration, a step or an expiry of an operation, as before;
 - the word of a runner about the VM of its test (`operation.test_vm`), in the transaction that stores it;
+- the beginning of a hold for a confirmation and the decision of the person, each in the transaction that stores it (`agent_hub.vault.hold.waits_changed`);
 - the placement, the start, the end and the cancellation of a test attempt (`run.placement`), after the commit that stores it;
 - the presence of a device (`device.presence`, `device.retired`), for every task with a working session or a running operation on it, or a test attempt that runs there.
 
 The job of the operations compares the stored states every 30 seconds beside this path in batches, logs each difference as a defect of the path and repairs it.
-Only the known end of a wait for GitHub or for a continued turn passes without an event, so the same job ends that wait without the log entry.
+Only the known end of a wait for GitHub, for a continued turn or for a confirmation nobody gave passes without an event, so the same job ends that wait without the log entry.
 It leaves the entry out only when that passed end is the whole difference: the same rows, derived just before it, give exactly what is stored.
 A lost change beside a passed end is logged.
 A heartbeat that clears an offline time left on the row of its device sends no signal (ADR-4581 section 1), so the comparison brings the tasks of that device along, with the log entry.
@@ -210,6 +241,8 @@ The first passes after the release bring the stored tasks to the new states, and
 | `supervision/facts.py`, `supervision/rules.py` | an open operation still means wait; `needs_decision/model_refused` is supervised as `blocked/model_refused` was |
 | `notifications/rules.py`, `notifications/signals.py` | `task.idle` needs `idle` and is not sent while something is pending |
 | `notifications/steps.py` (ADR-4685) | wakes by the ended step and the main session's state: a `pending` task is woken as a working one |
+| `vault/hold.py`, `vault/store.py`, `mailboxes/writing.py` | derive the task when a hold begins and when it is decided |
+| `notifications/rules.py`, `attention/read.py` (`mine`) | `needs_decision/confirmation` belongs to the person it names |
 | `contexts/watch.py` | derives the records of `idle` tasks; a waiting task is derived when its wait ends |
 | `scheduler/waiting.py` | reads `scheduling` only: unchanged |
 | `sessions/model_retry.py`, `autofix/store.py`, `subscriptions/orders.py`, `pulls/tasks.py` | read the sessions, or only whether the task is closed: unchanged |
@@ -255,6 +288,8 @@ The derivation of the task writes it in the statement that stores the waits of t
 - A transition has recorded the `session` frame already, and that frame takes the new meaning.
   Only a meaning that changes without a transition (a device that goes silent or returns, a wait that begins or ends) reads the frame of its session: the three statements of `rows.session_frames`, by the session's ID.
   They run in the background for a device, and in the device's own push for a reported wait.
+- A hold is read by the primary key of `hub.vault_send`, only for a running `mail.send` or `telegram.send`, in the same statement.
+  The request that begins a hold and the one that decides it derive the task once each; the device's repeated asks in between derive nothing.
 - No read endpoint gets a statement; `waits` is a column of the task row and `meaning` one of the session row.
 - A runner sends one more item per test it carries out itself: when the command starts.
   The hub stores it with one update by the primary key of the operation and derives the task as every step of an operation does.

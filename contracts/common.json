@@ -1063,7 +1063,7 @@
     },
     "wait_cause": {
       "type": "string",
-      "description": "what a part of a task waits for or why the hub cannot see it (contracts/enums/attention.json: the reasons of the categories pending and unknown; ADR-4759). device_silent: its device does not answer; test_unreported: the runner that carries a test out does not report whether it runs",
+      "description": "what a part of a task waits for or why the hub cannot see it (contracts/enums/attention.json: the reasons of the categories pending and unknown; ADR-4759). device_silent: its device does not answer; test_unreported: the runner that carries a test out does not report whether it runs; confirmation: a send waits until a person confirms it, which is shown as needs_decision/confirmation and not as pending",
       "enum": [
         "queued",
         "starting",
@@ -1079,6 +1079,7 @@
         "quota_wait",
         "urgency_hold",
         "device",
+        "confirmation",
         "device_silent",
         "test_unreported"
       ]

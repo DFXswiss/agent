@@ -4888,7 +4888,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-105](#e-105): its time limit and its push hold for a change of this state like for every other event.
   Changes [ADR-076](adr/076-situation-view-and-attention-categories.md) and [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) as far as they count a wait as work.
   Keeps the aim of ADR-4581: nobody may believe a task has ended that the platform is going to resume; what such a task shows from now on is its wait.
-- **Umsetzung:** gebaut bis auf einen Test, dessen Runner eine ältere Version hat ([Offene Abweichungen](#d-offen)) – [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+- **Umsetzung:** gebaut bis auf einen Test, dessen Runner eine ältere Version hat, und eine GitHub-Operation, die ihr Gerät zurückhält ([Offene Abweichungen](#d-offen)) – [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
   The hub stores it with the task and with each of its sessions, and every surface reads it there.
   The rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
 
@@ -5295,6 +5295,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: A runner of a version before [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) does not report whether a test it carries out on its own device waits for its VM or runs.
     While the hub has no live attempt of the test, it therefore shows such a task as unknown with the cause `test_unreported`, neither as waiting nor as working, although the test may run
   - Schließt: every runner on the version of ADR-4759 or a later one
+- Regel / Stelle: [E-106](#e-106) A GitHub operation held on its device
+  - Gebauter Stand heute: A `github.*` operation that waits for the task owner to connect GitHub or to give access is held by its device for at most 15 minutes and reaches the hub only afterwards ([ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) section 3).
+    The hub therefore never shows this operation as work, but it cannot name this wait, its cause or its beginning either; the task shows what the rest of it does
+  - Schließt: the operation is registered before its device holds it, or the device reports the hold and its end to the hub
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt

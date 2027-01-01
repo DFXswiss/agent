@@ -97,6 +97,7 @@
   "reason.urgency_hold": "Paused by its urgency – the organization's free subscription quota is low",
   "reason.pulls_unfinished": "The agent stopped although work of this task is open – the platform's reminders did not finish it",
   "reason.model_refused": "Stopped – the model provider refused the request (a rate limit, an overload or a refused access) and nothing continues by itself",
+  "reason.confirmation": "A message waits for a person to confirm it",
   "reason.pulls_unheard": "The computer has not taken the platform's reminder – whether the agent still works cannot be seen",
   "reason.wake_undelivered": "Stopped – a step the task waited for ended, but the platform could not wake the agent",
   "reason.wake_pending": "A step has ended – the platform is waking the agent",

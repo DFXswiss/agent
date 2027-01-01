@@ -88,6 +88,7 @@ BY_RECORD = {
     "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
     "blocked/wake_unknown": "paused",  # the same while its device is away: never working
     "needs_decision/model_refused": "failed",  # ADR-4581: the provider refused, nothing continues it
+    "needs_decision/confirmation": "question",  # ADR-4759: a send waits until a person confirms it
     "working/working": "working",
     "working/operation": "working",
     "working/subagents": "working",
@@ -186,6 +187,7 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("pending", "queued", None),
         ("unknown", "device_silent", None),
         ("needs_decision", "model_refused", None),
+        ("needs_decision", "confirmation", None),
         ("done", "idle", None),
         ("done", "pull_review_missing", None),
     ],
@@ -211,8 +213,9 @@ def test_the_step_of_a_task_that_waits_for_a_place(state: str, reason: str | Non
     assert waiting_action(state, reason) == expected
 
 
-def test_a_record_waits_for_the_owner_or_the_assigned_person() -> None:
+def test_a_record_waits_for_the_owner_or_the_person_it_names() -> None:
     assert waits_for(OWNER, "question", None) == OWNER
+    assert waits_for(OWNER, "confirmation", PERSON) == PERSON
     assert waits_for(OWNER, "assigned", PERSON) == PERSON
     assert waits_for(OWNER, "assigned", None) is None
 

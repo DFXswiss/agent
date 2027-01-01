@@ -13,7 +13,8 @@
         "quota_choice",
         "assigned",
         "merge",
-        "model_refused"
+        "model_refused",
+        "confirmation"
       ]
     },
     {

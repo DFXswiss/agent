@@ -37,6 +37,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
     // itself (ADR-4581, ADR-4759): a person decides; the "since" line names the time of the stop
     'model_refused',
+    // the hub holds a mail or a Telegram message until the person it names confirms it, at most 15 minutes (ADR-4759)
+    'confirmation',
   ],
   blocked: [
     'session_failed',

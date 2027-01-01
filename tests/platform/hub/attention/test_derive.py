@@ -359,7 +359,7 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
                 _inputs("pending", main_state="idle", task_reason=cause, wait_until=WAIT_UNTIL),
                 Attention("pending", cause, wait_until=WAIT_UNTIL),
             )
-            for cause in CAUSES
+            for cause in derive.GOES_ON
         ],
         (_inputs("pending", main_state="idle", task_reason="later_cause"), Attention("pending", "operation")),
         (_inputs("unknown", main_state="working", task_reason="device_silent"), Attention("unknown", "device_silent")),
@@ -604,12 +604,34 @@ def test_nothing_that_waits_is_shown_as_work() -> None:
 
 
 def test_the_words_of_a_wait() -> None:
-    words = {cause: derive.agent_state("pending", cause) for cause in CAUSES}
+    words = {cause: derive.agent_state("pending", cause) for cause in derive.GOES_ON}
     assert {cause for cause, word in words.items() if word == "starting"} == {"queued", "starting"}
     assert {cause for cause, word in words.items() if word == "paused"} == {"quota_wait", "urgency_hold", "model_retry"}
     assert set(words.values()) == {"starting", "paused", "waits"}
     assert derive.agent_state("unknown", "device_silent") == "unknown"
     assert {"pending", "unknown"}.isdisjoint(derive.OCCASIONS)
+
+
+def test_a_held_send_waits_for_the_person_who_confirms_it() -> None:
+    """Rule 2b (ADR-4759): `needs_decision/confirmation` names that person and the end of the hold, also beside a part
+    that works or is unknown, before a question and a quota wait, after a decision the main session itself needs."""
+    held = {"confirm_by": PERSON, "confirm_until": WAIT_UNTIL}
+    found = Attention("needs_decision", "confirmation", "user", PERSON, WAIT_UNTIL)
+    assert set(CAUSES) - set(derive.GOES_ON) == {"confirmation"}
+    assert derive.derive(_inputs("pending", main_state="idle", task_reason="confirmation", **held)) == found
+    assert derive.derive(_inputs("working", main_state="working", main_working=True, **held)) == found
+    assert derive.derive(_inputs("unknown", main_state="idle", task_reason="device_silent", **held)) == found
+    asked = _op("human.question", "succeeded")
+    assert derive.derive(_inputs("pending", main_state="idle", asked=asked, **held)) == found
+    waiting = {"main_state": "suspended", "main_wait_until": WAIT_UNTIL}
+    assert derive.derive(_inputs("pending", **waiting, **held)) == found
+    assert derive.derive(_inputs("pending", main_state="idle", main_held=True, **held)) == found
+    assert derive.derive(_inputs("pending", main_dfx_choice=True, **waiting, **held)).reason == "quota_choice"
+    assert derive.derive(_inputs("closed", main_state="stopped", **held)) == Attention("done", "closed")
+    # decided between the two reads: the wait is no person's any more, and never work
+    gone = _inputs("pending", main_state="idle", task_reason="confirmation")
+    assert derive.derive(gone) == Attention("pending", "operation")
+    assert derive.agent_state(*derive.CONFIRMATION_ASKED) == "question"
 
 
 def test_a_stop_by_the_model_provider_asks_a_person_and_is_never_a_plain_idle() -> None:

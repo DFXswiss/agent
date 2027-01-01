@@ -444,7 +444,8 @@ SPEC_ATTENTION = {
         "since_asc",
         # ADR-351 (assigned), HOT-53 (merge)
         "question approval connection_missing credit_empty device_missing quota_choice assigned merge"
-        " model_refused",  # ADR-4581, moved here by ADR-4759 (contracts/changes/TASK-WAITS.md)
+        " model_refused"  # ADR-4581, moved here by ADR-4759 (contracts/changes/TASK-WAITS.md)
+        " confirmation",  # ADR-4759: a send waits until a person confirms it
     ),
     "blocked": (
         "since_desc",

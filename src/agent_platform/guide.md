@@ -1280,6 +1280,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `idle` with a stop by the model provider as `state_reason` means that the provider refused the turn and no continuation is due: the task waits for a person.
 - `idle` with `agent_reason` `wake_pending` is the one exception: a step the task waited for has ended and the platform is waking its agent, usually within seconds (`agent_state` `paused`, ADR-4685).
 - `agent_reason` `wake_unknown` says the same while the device of the agent is not reachable: whether the agent works is unknown.
+- `agent_reason` `confirmation` (`agent_state` `question`) says that a mail or a Telegram message of the task waits until the person in `waits_for` confirms it (`agent-platform vault held`, `vault decide`); undecided after 15 minutes it is not sent.
 - `agent_reason` `wake_undelivered` says that the platform gave that wake up: a new prompt starts the next turn.
 - For 60 seconds after a rate limit, an overload or a server error the platform expects the report of a continuation, so `stop.continues` is true with that time as `stop.retry_at` until the report or the time decides.
 - A main session that ended its turn while a subagent still works leaves the task `working`, never `idle`.

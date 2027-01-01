@@ -18,6 +18,9 @@ The meaning of each live session is stored with it (`hub.session.meaning`, `chan
 - `subagent.request` is no part of its own: the session it made says whether the subagent waits or works.
 - An operation the runner carries out itself (`MACHINE`) is part of the turn while its session is in one, and is not
   listed beside it: a turn with many short operations writes the task no more often for them.
+- A send the hub holds until a person confirms it (`HELD_SENDS`, an open row of `hub.vault_send`) waits for that person
+  (`CONFIRMATION`) from the beginning of the hold to the decision or the end of the hold. It is listed beside a working
+  turn too: it is no step of the agent, and only that person can end it early.
 - An attempt the hub placed that has not started yet waits for its VM, whatever the runner says or does not say.
 - A test without an attempt the hub placed runs on the device of its session, or joined the run of another operation;
   the runner names in `operation.test_vm` whether that run waits for its VM or its command runs there. A runner that
@@ -70,6 +73,7 @@ OPERATIONS: Mapping[str, str] = MappingProxyType(
 QUEUED, STARTING, OPERATION, TEST_VM, WORK_VM = "queued", "starting", "operation", "test_vm", "work_vm"
 GITHUB_WAIT, CHECKS, MAIL, HOST, SUBAGENT = "github_wait", "checks", "mail", "host", "subagent"
 MODEL_RETRY, QUOTA_WAIT, URGENCY_HOLD, DEVICE = "model_retry", "quota_wait", "urgency_hold", "device"
+CONFIRMATION = "confirmation"
 DEVICE_SILENT, TEST_UNREPORTED = "device_silent", "test_unreported"
 UNKNOWNS = (DEVICE_SILENT, TEST_UNREPORTED)
 """Why the hub cannot know about a part: its device does not answer, or its runner is of a version that does not report
@@ -92,10 +96,14 @@ CAUSES = (
     QUOTA_WAIT,
     URGENCY_HOLD,
     DEVICE,
+    CONFIRMATION,
 )
 """The causes of a wait: a place, a start, an operation to be carried out or its result, the VM of a test, a work VM (or
 browser VM or Mac), the GitHub quota, checks, a mail, the laptop of a person, a subagent, the model provider (a refused
-turn, the quota, the hold by urgency) and the return of a failed device."""
+turn, the quota, the hold by urgency), the return of a failed device and a person's confirmation of a send."""
+HELD_SENDS = ("mail.send", "telegram.send")
+"""The operation types the hub may hold until a person confirms them (`agent_hub.vault.hold`): the only ones that stay
+`executing` while a person decides and that the runner carries out itself otherwise."""
 
 MACHINE, PLACED, CHILD = "machine", "placed", "child"
 """`EXECUTING`: the runner carries the operation out itself; the attempt of the test decides, or without one what the
@@ -327,6 +335,11 @@ def _interrupted(alias: str) -> str:
     )
 
 
+_HELD_LIST = ", ".join(f"'{name}'" for name in HELD_SENDS)
+_OPEN_HOLD = "h.operation_id = o.id AND h.confirm_by IS NOT NULL AND h.decided_at IS NULL"
+"""A hold of the operation `o` nobody decided yet (by the primary key of `hub.vault_send`)."""
+
+
 def parts_sql(task: str) -> str:
     """SQL, two columns of JSON arrays (NULL for none) of the task whose ID is the SQL expression `task`: its live
     sessions that are more than at rest, and its newest operations that have not ended. The literal states let the
@@ -349,7 +362,10 @@ def parts_sql(task: str) -> str:
         " OR s.github_wait_until IS NOT NULL OR s.retry_wait_until IS NOT NULL"
         f" OR s.state_reason = 'model_quota_exhausted' OR {_interrupted('s')})),"
         " (SELECT jsonb_agg(jsonb_build_array(o.id, o.session_id, o.type, o.state, o.created_at, r.state,"
-        " r.github_wait_until, d.offline_since, p.state, v.offline_since, o.test_vm, w.id IS NOT NULL))"
+        " r.github_wait_until, d.offline_since, p.state, v.offline_since, o.test_vm, w.id IS NOT NULL,"
+        # one operation has a hold per mailbox or item it asked for: the one that ends last
+        f" CASE WHEN o.type IN ({_HELD_LIST}) THEN (SELECT jsonb_build_array(h.asked_at, h.until)"
+        f" FROM hub.vault_send h WHERE {_OPEN_HOLD} ORDER BY h.until DESC LIMIT 1) END))"
         f" FROM (SELECT id, session_id, type, state, created_at, test_vm FROM hub.operation WHERE task_id = {task}"
         f" AND state IN ('accepted', 'executing') ORDER BY created_at DESC, id DESC LIMIT {OPERATIONS_MAX}) o"
         " JOIN hub.session r ON r.id = o.session_id LEFT JOIN hub.device d ON d.id = r.device_id"
@@ -410,6 +426,9 @@ def _operation(  # noqa: PLR0911 - one answer per row of the table of ADR-4759 s
         if target_offline is None:
             return True, None
         return False, Wait(DEVICE_SILENT, target_offline, None, session, operation)
+    asked_at, held_until = (_at(value) for value in row[12] or (None, None))
+    if offline is None and asked_at is not None and held_until is not None and held_until > now:
+        return False, Wait(CONFIRMATION, asked_at, held_until, session, operation)
     if kind == MACHINE and session_state == "working":
         return False, None  # part of the turn, whose session is a part of its own
     if op_type.startswith("github.") and github_until is not None and github_until > now:
@@ -503,10 +522,13 @@ MACHINE_TYPES = tuple(sorted(name for name, kind in EXECUTING.items() if kind ==
 
 def machine_runs_sql(operation: str) -> str:
     """SQL, a boolean over a `hub.operation` row aliased `operation`: a machine is busy with it as far as its own rows
-    say - the reason `operation` of a task that works, never the decision whether it works."""
+    say - the reason `operation` of a task that works, never the decision whether it works. A send a person has not
+    decided on yet (`HELD_SENDS`) keeps no machine busy."""
     types = ", ".join(f"'{name}'" for name in MACHINE_TYPES)
+    hold = _OPEN_HOLD.replace("o.id", f"{operation}.id")
     return (
         f"({operation}.state = 'executing' AND ({operation}.type IN ({types})"
+        f" AND NOT ({operation}.type IN ({_HELD_LIST}) AND EXISTS (SELECT 1 FROM hub.vault_send h WHERE {hold}))"
         f" OR {operation}.test_vm = '{VM_RUNNING}') OR EXISTS (SELECT 1"
         f" FROM hub.run_placement p WHERE p.operation_id = {operation}.id AND p.state = 'running'))"
     )

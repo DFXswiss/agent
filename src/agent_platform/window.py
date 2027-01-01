@@ -927,6 +927,10 @@ RECORDS = {
         "The model provider refused the session's last request, and nothing continues it by itself; a prompt continues"
         " the task."
     ),
+    ("needs_decision", "confirmation"): (
+        "A message of the session waits until the person whose account sends it confirms it (`agent-platform vault"
+        " held`, `agent-platform vault decide`). Without a decision within 15 minutes it is not sent."
+    ),
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
     ("blocked", "urgency_hold"): (
         "The session is paused by its task's urgency while its organization's free subscription quota is low; it"

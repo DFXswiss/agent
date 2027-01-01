@@ -1307,6 +1307,8 @@ def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
         ("wake_unknown", "task_wake_unknown", "whether the agent works is unknown"),
         # the hub gave the wake up: page and API show the task as stuck, and so does diagnose
         ("wake_undelivered", "task_wake_undelivered", "The task is stuck: a step it waited for has ended"),
+        # a send waits for a person, who need not be the one who asks here (ADR-4759)
+        ("confirmation", "task_confirmation", "waits until the person whose account sends it confirms it"),
     ],
 )
 @pytest.mark.parametrize("since", ["2026-12-31T10:00:00.000Z", "garbage", None])

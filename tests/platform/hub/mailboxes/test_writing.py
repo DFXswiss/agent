@@ -6,9 +6,11 @@ confirmation - audited without content."""
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -17,6 +19,7 @@ import pytest
 
 from agent_hub.central import store as central
 from agent_hub.crypto.ids import uuid7
+from agent_hub.operations import jobs as operation_jobs
 from agent_hub.vault import hold
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.kept import history
@@ -448,6 +451,65 @@ def test_held_mails_and_telegram_messages_share_one_hold_one_list_and_one_decisi
         session,
     )
     assert rows == [("vault_item", tg.item, None), ("mailbox", None, mailbox)]
+
+
+def _shown(desk: Desk, task: str) -> tuple[Any, ...]:
+    """The stored state of the task, the causes of its waits, and its record with the person it names."""
+    [row] = desk.world.rows(
+        "SELECT t.state, t.state_reason, t.waits, a.category, a.reason, a.ref_id::text, a.since, a.wait_until"
+        " FROM hub.task t JOIN hub.task_attention a ON a.task_id = t.id WHERE t.id = %s",
+        task,
+    )
+    return (row[0], row[1], [wait["cause"] for wait in row[2]], *row[3:])
+
+
+def test_a_held_send_is_a_wait_for_the_confirming_person_and_never_work(
+    desk: Desk, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-4759 (KONZEPT E-106), for both kinds of a held send: the request that begins the hold and the one that
+    decides it store what the task shows; the end of a hold nobody decided is brought along by the job."""
+    writer = desk.scene.writer
+    tg = telegram_scene(desk)
+    own, session, task = tg.own, tg.session, tg.task
+    context = desk.hub.app.state.hub
+    assert telegram_send(writer, tg.item, True).status_code == 200
+    mailbox = _mailbox(desk, writer, [own.wg])
+    assert _write(writer, mailbox, confirm=True).status_code == 200
+    desk.fleet.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+    working = ("working", None, [], "working", "operation")
+    for kind in ("mail.send", "telegram.send"):
+        subject = mailbox if kind == "mail.send" else tg.item
+
+        def ask(operation: str, kind: str = kind) -> httpx.Response:
+            if kind == "mail.send":
+                return _use(desk, own.device, mailbox, session, operation)
+            return telegram_use(desk, own.device, tg.item, session, operation)
+
+        desk.hub.clock.advance(1)
+        send, begun = _operation(desk, session, kind), desk.hub.clock()
+        assert ask(send).json()["held_until"] is not None
+        held = ("pending", "confirmation", ["confirmation"], "needs_decision", "confirmation", writer.id, begun)
+        assert _shown(desk, task) == (*held, begun + timedelta(seconds=hold.CONFIRM_SECONDS))
+        # decided: the device carries it out, and the task works from the decision on
+        assert writer.browser.put(_decision(subject, send), json={"allow": True}).status_code == 200
+        assert _shown(desk, task)[:5] == working
+        desk.fleet.execute("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s", send)
+        # beside a turn of the agent the task works, and the record still asks the person
+        desk.fleet.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", session)
+        late = _operation(desk, session, kind)
+        assert ask(late).json()["held_until"] is not None
+        beside = ("working", None, ["confirmation"], "needs_decision", "confirmation", writer.id)
+        assert _shown(desk, task)[:6] == beside
+        assert operation_jobs.settle_lagging(context) == 0  # the event path lost nothing
+        # nobody decided in time: the job ends the wait and logs no defect of the event path
+        desk.hub.clock.advance(hold.CONFIRM_SECONDS)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+            assert operation_jobs.settle_lagging(context) == 1
+        assert operation_jobs.LAGGING_METRIC not in caplog.text
+        assert _shown(desk, task)[:5] == ("working", None, [], "working", "working")
+        desk.fleet.execute("UPDATE hub.operation SET state = 'failed' WHERE id = %s", late)
+        desk.fleet.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
 
 
 def test_switching_confirm_off_never_releases_a_held_declined_or_expired_send(desk: Desk) -> None:

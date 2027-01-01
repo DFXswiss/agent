@@ -71,6 +71,7 @@ WAIT_CAUSES = frozenset(
         "quota_wait",
         "urgency_hold",
         "device",
+        "confirmation",
         "device_silent",
         "test_unreported",
     }

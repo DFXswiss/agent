@@ -97,6 +97,7 @@
   "reason.urgency_hold": "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp",
   "reason.pulls_unfinished": "Der Agent hat aufgehört, obwohl Arbeit dieses Tasks offen ist – die Erinnerungen der Plattform haben sie nicht erledigt",
   "reason.model_refused": "Angehalten – der Modellanbieter hat die Anfrage abgelehnt (Ratenlimit, Überlastung oder verweigerter Zugang), und nichts läuft von selbst weiter",
+  "reason.confirmation": "Eine Nachricht wartet darauf, dass eine Person sie bestätigt",
   "reason.pulls_unheard": "Der Rechner hat die Erinnerung der Plattform nicht abgeholt – ob der Agent noch arbeitet, ist nicht zu sehen",
   "reason.wake_undelivered": "Angehalten – ein Schritt, auf den die Aufgabe gewartet hat, ist zu Ende, aber die Plattform konnte den Agenten nicht wecken",
   "reason.wake_pending": "Ein Schritt ist zu Ende – die Plattform weckt den Agenten",
