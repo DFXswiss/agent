@@ -25,6 +25,7 @@ from agent_runner.login.automation import AutomationFailed, DeviceCode, Driver, 
 from agent_runner.login.pages import Page
 from agent_runner.login.relay import LoginOptions
 from agent_runner.login.sandbox import HelperSandbox, Picture, ProcessSandbox, SandboxError
+from agent_runner.requests.service import RequestClosed
 from agent_runner.workvm.jobs import ShellResult
 
 BOX = Mailbox(host="h", user="u", password="p", port=993)
@@ -1377,36 +1378,59 @@ def test_the_page_recognition_never_reads_the_markers_of_the_double() -> None:
     assert "data-page" not in pages.CLASSIFY
 
 
-def test_consents_sent_by_the_users_agent_are_ignored() -> None:
-    """The consents of a new account count from a person only (`Incoming.person`): the owner, or for the login of an
-    organization's subscription an active admin with its own identity (ADR-1892), never an agent."""
+def test_consents_count_from_the_person_and_the_persons_agent_with_full_access_alone() -> None:
+    """The consents of a new account count from a person (`Incoming.person`): the owner, or for the login of an
+    organization's subscription an active admin with its own identity (ADR-1892) - and from that person's agent with
+    full access (ADR-4749 D10, ADR-5431), after the hub said once more that it still serves the request. From every
+    other agent they are dropped, and for an agent revoked meanwhile the login fails before anything is registered."""
     lines: list[str] = []
     log = SimpleNamespace(write=lines.append, flush=lambda: None)
     config = SimpleNamespace(login_automation=True)
     stored = requests.Stored("a@x.example", (BOX, "a@x.example"))
     account = {"name": "Ada", "consents": ["terms", "age"]}
+    asked: list[str] = []
 
-    def flow(user: str, owner: str = "alice") -> Any:
+    def flow(user: str, owner: str = "alice", *, full: bool = False, closed: bool = False) -> Any:
+        async def confirm() -> None:
+            asked.append(user)
+            if closed:
+                raise RequestClosed("key_revoked")
+
         return SimpleNamespace(
             id="req-1",
             user=owner,
-            request=SimpleNamespace(user=user, person=user in ("alice", "admin")),
+            request=SimpleNamespace(user=user, person=user in ("alice", "admin"), agent_of="alice"),
             context=SimpleNamespace(config=config, log=log),
+            full_agent=lambda: full,
+            confirm=confirm,
         )
 
-    async def main() -> tuple[Any, Any, Any]:
+    async def main() -> tuple[Any, ...]:
         wanted = {"account": account}
-        return (
+        found = [
             await requests._plan(flow("agent"), wanted, stored),
             await requests._plan(flow("alice"), wanted, stored),
             await requests._plan(flow("admin", owner="org"), wanted, stored),
-        )
+            await requests._plan(flow("full-agent", full=True), wanted, stored),
+            await requests._plan(flow("full-agent", owner="org", full=True), wanted, stored),
+        ]
+        with pytest.raises(requests.Failed) as refused:
+            await requests._plan(flow("revoked-agent", full=True, closed=True), wanted, stored)
+        return (*found, refused.value.code)
 
-    by_agent, by_user, by_admin = asyncio.run(main())
+    by_agent, by_user, by_admin, by_full, by_full_admin, revoked = asyncio.run(main())
     assert by_agent.account == {"name": "Ada"}
-    assert by_user.account == account
-    assert by_admin.account == account
-    assert lines == ["runner.login consents_ignored request_id=req-1\n"]
+    assert by_user.account == by_admin.account == account
+    assert by_full.account == by_full_admin.account == account
+    assert revoked == "forbidden"
+    # only an agent's consents make the device ask the hub again, and the journal names the agent and its person
+    assert asked == ["full-agent", "full-agent", "revoked-agent"]
+    assert lines == [
+        "runner.login consents_ignored request_id=req-1\n",
+        "runner.login consents_by_agent agent=full-agent person=alice request_id=req-1\n",
+        "runner.login consents_by_agent agent=full-agent person=alice request_id=req-1\n",
+        "runner.login consents_refused reason=closed request_id=req-1\n",
+    ]
 
 
 def test_an_e_mail_page_seen_again_keeps_the_mailbox() -> None:

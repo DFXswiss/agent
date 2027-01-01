@@ -264,12 +264,12 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks: the agent of a support person reaches no workgroup released to support.
   Set by: [ADR-096](096-support-release.md) section 6, which left the case open.
 - **D10, the consents of a new provider account.**
-  Place: `src/agent_runner/login/requests.py:594`.
-  Blocks: the consents in an agent's request are dropped, and only the runner's log says so.
+  Place: `src/agent_runner/login/requests.py`, `_plan`, opened by [ADR-5431](5431-a-device-serves-the-consents-and-the-process-profile-of-an-agent-with-full-access.md).
+  Blocks today: nothing for an agent with full access that the device's own verified log proves; before, the consents in an agent's request were dropped, and only the runner's log said so.
   Set by: [ADR-100](100-parallel-subscription-logins.md) section 5, [ADR-1892](1892-subscriptions-owned-by-an-organization.md).
 - **D11, a process profile.**
-  Place: `src/agent_runner/profiling/requests.py:73`.
-  Blocks: the device request `process.profile` of an operator's agent.
+  Place: `src/agent_runner/profiling/requests.py`, `is_operator`, opened by ADR-5431.
+  Blocks today: nothing for an operator's agent with full access that the device's own verified log proves; before, the device request `process.profile` of every agent ended `forbidden`.
   Set by: [ADR-465](465-operator-profiles.md) decision 2.
 - **D12, the messages of the linked Telegram account.**
   Place: `src/agent_runner/telegram/bridge.py:160`.

@@ -123,7 +123,7 @@ from agent_runner.login.sandbox import (
 from agent_runner.model.provision import owner_account, owner_secret
 from agent_runner.model.selection import load_catalog
 from agent_runner.quota import program_account
-from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp
+from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp, RequestClosed
 from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vnc.screens import Offer, screens_for
@@ -593,10 +593,26 @@ async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None)
     account = wanted.get("account")
     if isinstance(account, dict) and account.get("consents") and not flow.request.person:
         # consents are the account holder's, declared by the user - or an admin of the organization that owns the
-        # subscription (ADR-1892) -, never by an agent (ADR-100 section 5)
-        _line(flow, "consents_ignored")
-        account = {name: value for name, value in account.items() if name != "consents"}
+        # subscription (ADR-1892) -, or by that person's agent with full access on the person's order (ADR-4749 D10,
+        # ADR-5431: proven by this device's own verified log); from every other agent they are dropped
+        if flow.full_agent():
+            await _still_served(flow)
+            _line(flow, f"consents_by_agent agent={flow.request.user} person={flow.request.agent_of}")
+        else:
+            _line(flow, "consents_ignored")
+            account = {name: value for name, value in account.items() if name != "consents"}
     return Plan(mailbox, email, account if isinstance(account, dict) else None)
+
+
+async def _still_served(flow: Flow) -> None:
+    """Ask the hub once more whether it still serves the request before the consents of an agent are used for a new
+    account, which lasts (`Flow.confirm`, ADR-4880 section 8): `Failed("forbidden")` when it does not, for example
+    because the agent was revoked since the device fetched the request, or when the hub gives no answer."""
+    try:
+        await flow.confirm()
+    except RequestClosed:
+        _line(flow, "consents_refused reason=closed")
+        raise Failed("forbidden") from None
 
 
 async def _address(

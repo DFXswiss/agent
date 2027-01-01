@@ -2394,9 +2394,11 @@ A platform operator takes a profile of a platform process without a shell in the
 `agent-platform device profile` sends the device request `process.profile` (E2E sealed like every device request).
 
 - **Who.**
-  The runner serves only a request the user signed itself (not one of the user's agents, so no session and
-  no hosted orchestrator) of a user with the platform role `operator` in the verified platform log; anyone else gets
-  `failed` `forbidden`.
+  The runner serves only a request of a user with the platform role `operator` in the verified platform log, signed
+  by the user itself or by the user's agent with full access (ADR-5431): the device's own verified log of the user's
+  private organization names the agent with the kind of access `full`, no verified log shows it revoked, and the hub
+  still serves the request right before the capture.
+  An agent of a session and every other agent get `failed` `forbidden`, like anyone else.
   The guest serves the capture only on the control socket (root:`agent-ctl` 0660, control
   token, `POST /v1/profile`); `api.sock` and the API port have no such route or op, nftables and the peer checks
   are unchanged.
@@ -5231,6 +5233,9 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a login of either program without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28 and 2026-12-29).
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
+  The consents count from the person and from the person's agent with full access (ADR-5431: proven by the device's own
+  verified log, and the hub still serves the request; journal `consents_by_agent`); those of every other agent are
+  dropped (`consents_ignored`).
 - **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
   its frame, not final, plaintext `{frame, image}`), goes to the hub's relay (`POST /v1/device/requests/{id}/picture`)
   and then the response `verify {frame}`, which carries no picture (ADR-100 amendment of 2026-12-12: the hub stores no
