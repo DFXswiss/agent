@@ -1228,6 +1228,7 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 
 1. The run is completed and GitHub concluded it `skipped`.
 2. Its workflow file is not in the tree of the base branch at the commit the branch points to now, the tip, and that read succeeded.
+   Where the default branch is another branch than the base, the same holds at the tip of the default branch: a workflow it still has is not deleted.
 3. The comparison of exactly that commit with the head does not name the path, also not as the old path of a rename, and is complete and in form.
    It is complete when it names as many files, added and deleted lines as GitHub counts for the pull request; the same function judges it for the build's own list of files (`hubfacts._file_facts`).
    GitHub's file list of the pull request does not say which commit of the base it was made against, so it proves nothing here.
@@ -1238,6 +1239,7 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 5. Every listed check run of the suite is completed and skipped, there is at least one, and each is proven to be a job of a workflow run of the suite (`hubfacts._jobs_alone`).
    GitHub adds a check run a workflow creates with its token to any suite of GitHub Actions on the commit ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)), so a failed, cancelled, running or skipped one of a workflow that still exists may stand in the suite of a skipped run.
    The proof is GitHub's list of the jobs of exactly that run and attempt: it names the ID of the check run with the address of a job, `https://github.com/{repo}/actions/runs/{run}/job/{id}`, and every entry of the list is a skipped job in that form.
+   Where the suite has several workflow runs, the list of each one must read in that form, so a valid one never hides what another did not say.
    The ID alone proves nothing, since GitHub lists a check run written with a token among those jobs too, but with the address `https://github.com/{repo}/runs/{id}`.
    Read on 2026-12-31 at commit `00b6a912` of DFXswiss/agent, the trial of ADR-2111: 159388083975 is a job of run 51570587480, and 159388167555 a check run which that job wrote and GitHub lists under run 51566923268.
    The writer chooses the `details_url`, never this address (`html_url`): it is no parameter of the API, and in that trial it named the check run although a `details_url` was set.
@@ -1255,10 +1257,14 @@ The head stays held, is built again after 0, 4, 15 and 60 seconds and then at it
 A head whose merge base moved without a push to it, so that the comparison and GitHub's figures differ, stays held until they agree again.
 A listing counts as read only when each entry names a file of its own by its bare name and by the path of exactly that name.
 A path of the comparison, the listing or a run counts only in the one form GitHub writes it: relative, without an empty, `.` or `..` part, a backslash or a control character (`hubfacts._is_path`).
+The path of a run may have a space in its file name, and only printable ASCII without `%`, since another way to write the name would make a file of the listing look deleted.
 An ID counts only as a whole number above zero (`hubfacts._github_id`), so a check run and a workflow run never meet at a value that names no suite, and a workflow run without a known suite leaves nothing out.
 A check suite that is there but out of form is never taken for an absent one (`hubfacts.ODD_SUITE`): only a check run GitHub names no suite of reaches the older exception for the cancellers' skipped job `nothing to run`, any other stays a check.
+The mirror of the deliveries refuses a check run with such a suite instead of keeping it without one, so its commit stays unknown and GitHub is asked.
 A run whose own ID does not read has no place in an order by ID, so it neither replaces another run of its name nor is replaced by one (`rules.checks.undisplaced`), and of workflow runs the same holds within one second (`rules.checks.latest`).
-Each such run is judged beside the newest one with an ID, and the worst result counts.
+A workflow run whose `created_at` is missing or out of form has no place in the order by time either.
+Each such run is judged beside the newest one that has a place, and the worst result counts.
+The light-check rule of every merge (`rules.light`, `rules.gate`) and the required checks of a release (`mergepolicy.inputs`) judge such a run in the same way.
 A list of jobs that does not read or does not prove point 5 is asked again by each later build, like the comparison.
 A skipped run in general stays no pass.
 
@@ -1269,7 +1275,7 @@ A skipped run in general stays no pass.
   That row is synchronized apart from the facts, and a failed check suite keeps its name on the page.
 - **Reads:** the hub asks for the tip of the base and the listing of `.github/workflows` at that commit only for a head with a skipped run that may be left out, and for the comparison and the configuration only where the workflow is gone.
   All are read at the commit and not by the branch's name, whose answer may be up to 30 seconds old.
-  At a commit they never change, so all pull requests of the base share one read of the listing and of the configuration per commit, and each head costs one comparison per commit, one more for each build while it proves nothing.
+  At a commit they never change, so all pull requests of the base share one read of the listing and of the configuration per commit, one listing more per commit of a default branch that is not the base, and each head costs one comparison per commit, one more for each build while it proves nothing.
   The jobs of point 5 are read last, only where all else holds: one request per workflow run and attempt, kept once it proves them.
   The hub's own rows of the check runs hold no address, so the list of the jobs serves both ways to read a head.
 - **A base that moves during the build:** the end of a build that left such a run out reads the tips of point 8 again (`hubfacts._still`).
