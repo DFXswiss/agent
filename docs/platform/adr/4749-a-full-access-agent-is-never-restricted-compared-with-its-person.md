@@ -200,7 +200,9 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 Opened on 2027-01-01 by pull request #4990.
 One act of this kind is not opened yet: the merge of a release into a production branch, which goes with the approval of the release (`release_approval_required`) for the person and the agent alike.
-It is open work for an agent with full access, and the pull request of group B opens it together with that approval (B1); it is no rule that stays.
+It is open work for an agent with full access and no rule that stays: the pull request of group B opens it together with the approval of a release (B1), the approval of a deploy (B4) and the canary of a release (B5).
+That pull request is not opened yet.
+That an agent merges a release only when its person orders it is a working rule and stays (section 2).
 
 - C1, the person's own act on GitHub: an agent with full access signs it itself.
   It seals `github.person_act` to the central executor, signs it with its own key and sends it to `POST /v1/orgs/{org}/person-acts` (`agents.scope.SELF_SIGNED`).

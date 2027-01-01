@@ -83,8 +83,8 @@ It rests on searches over every package named below and on reading the code of t
   - Agent: only an agent that acts as a session is refused.
   - Verdict: `not full access`.
 - `personacts/store.py:588` (`release_approval_required`)
-  - A release of the platform's own repository needs the release approval for the person and the agent alike.
-  - Verdict: `equal`; it follows from the release approval below.
+  - A release of the platform's own repository needs the release approval for the person and the agent alike, but only the person can give that approval today.
+  - Verdict: `kept for the person today, to be opened`, group B (B1), together with the release approval below.
 
 ### release
 
