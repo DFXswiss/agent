@@ -497,6 +497,45 @@ def test_a_failure_of_the_store_leaves_no_item_uncharged_and_none_charged_twice(
     run(body)
 
 
+@pytest.mark.parametrize("age", [0, 3000], ids=["young", "old"])
+@pytest.mark.parametrize("name", ["set_asked", "set_narrowed"])
+def test_a_conflict_the_store_failed_to_keep_is_kept_with_the_next_push(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, name: str, age: int
+) -> None:
+    """The finding of Review 1 of #5263: the write failed once, the same process met the conflict again, and only then
+    the runner restarted and the receipts went. The later process knows of the conflict all the same."""
+    key, value = (outbox.ASKED, "2 first") if name == "set_asked" else (outbox.NARROWED, "3")
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            sent = await behind_two_lost(env)
+            if name == "set_narrowed":
+                await env.enqueue("metrics", METRICS)
+            fail_once(monkeypatch, name, committed=False)
+            with pytest.raises(psycopg.OperationalError):
+                await env.sync.pusher.push_once()
+            env.hub.tamper = [LOST]  # kept before the push, not by its answer
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            async with env.pool.connection() as conn:
+                assert await outbox.get_state(conn, key) == value
+            await env.sync.pusher.push_once()
+            restart(env)
+            await written_ago(env, age)
+            env.hub.prune()
+            if age:
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                assert "runner.sync conflict_fatal reason=unproven\n" in env.log()
+                assert charged() == []
+            else:
+                await env.sync.pusher.drain()
+                assert charged() == expected(sent)
+
+    run(body)
+
+
 def test_a_conflict_of_several_items_is_settled_once_the_hub_stored_something(harness: Harness) -> None:
     """Every item is too old for its receipt, so none of them says which one it was: the next conflict is another."""
 

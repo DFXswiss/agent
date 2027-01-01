@@ -115,8 +115,9 @@ Answer handling:
   this runner saw: a missing receipt alone is no proof against it, since the hub's clock may have been set forward and
   back. After an answered push of this process a conflict asks nothing and is fatal: the store lost nothing since then.
 - The number of the item that is asked for is stored (`outbox.ASKED`) with whether it met a conflict, so a later process
-  asks for it as well, from the beginning. It holds while the item is the first one after `pushed_origin_seq`; a
-  restored hub that no longer has the item and a fatal condition end it.
+  asks for it as well, from the beginning. When that write fails, or the one of a conflict of several items, it goes
+  with the next batch, before anything else is sent (`_questions`). It holds while the item is the first one
+  after `pushed_origin_seq`; a restored hub that no longer has the item and a fatal condition end it.
 - When a power cut takes the commit that wrote the other measurements after some item behind them was pushed, the
   position lies beyond the item as if the hub had the combined one. Which of the others the hub has cannot be proved, so
   nothing follows: those not pushed before stay uncharged, and none is charged twice. The log line
@@ -367,6 +368,8 @@ class Pusher:
         self._met = outbox.UNMET
         # the last number of those items that met a conflict together: one of them has it (`outbox.NARROWED`)
         self._narrowed: int | None = None
+        # whether the store may not have one of the two, because the write failed (`_questions`)
+        self._unsaved = False
         # whether what an earlier process left in the store about both was read (`outbox.asked`, `outbox.narrowed`)
         self._asked_read = False
         self.wake = asyncio.Event()
@@ -509,11 +512,7 @@ class Pusher:
                 await conn.commit()
                 pushed = await outbox.pushed_origin_seq(conn)
                 assert pushed is not None
-            if not self._asked_read:
-                left, self._narrowed = await outbox.asked(conn, pushed), await outbox.narrowed(conn, pushed)
-                self._asked_read = True  # only now: a failed read is repeated
-                if left is not None:
-                    self._asked, self._met = left
+            await self._questions(conn, pushed)
             try:
                 await self._release(conn)
                 batch = await self._walk(conn, pushed)
@@ -527,7 +526,7 @@ class Pusher:
             if corrupt:
                 await conn.rollback()
                 raise await self._fail(CORRUPT)
-        self._acked = None  # committed with the batch
+        self._acked, self._unsaved = None, False  # committed with the batch
         return pushed, batch
 
     async def _store_acked(self) -> bool:
@@ -668,9 +667,23 @@ class Pusher:
         return await self._weigh(pushed, origin_seq, answer)
 
     async def _remember(self, origin_seq: int, met: str) -> None:
-        self._met = met
+        self._met, self._unsaved = met, True
         async with self.pool.connection() as conn:
             await outbox.set_asked(conn, origin_seq, met)
+        self._unsaved = False
+
+    async def _questions(self, conn: Any, pushed: int) -> None:
+        """Read once what an earlier process left about an item in conflict, and write in the transaction of the batch
+        what this one could not store before (`_unsaved`): nothing is sent until a later process knows it as well."""
+        if not self._asked_read:
+            left, self._narrowed = await outbox.asked(conn, pushed), await outbox.narrowed(conn, pushed)
+            self._asked_read = True  # only now: a failed read is repeated
+            if left is not None:
+                self._asked, self._met = left
+        if self._unsaved and self._asked == pushed + 1:
+            await outbox.set_asked(conn, self._asked, self._met)
+        if self._unsaved and self._narrowed is not None:
+            await outbox.set_narrowed(conn, self._narrowed)
 
     async def _weigh(self, pushed: int, origin_seq: int, answer: str) -> PushOutcome:
         """The next step after `answer` to the open question (module docstring): three answers in a row that agree
@@ -739,10 +752,10 @@ class Pusher:
     async def _narrow(self, last: int | None) -> None:
         """Keep in the store that one of the items up to `last` met a conflict, or that this is settled. While the
         store fails, this process goes on as if one did."""
-        self._narrowed = last or self._narrowed
+        self._narrowed, self._unsaved = last or self._narrowed, True
         async with self.pool.connection() as conn:
             await outbox.set_narrowed(conn, last)
-        self._narrowed = last
+        self._narrowed, self._unsaved = last, False
 
     async def _end_narrowing(self, replayed: bool) -> None:
         """Once the hub stored something of this process, an earlier conflict of several items is settled."""
