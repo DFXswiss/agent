@@ -377,10 +377,9 @@ class Checkpointer:
             tar = scratch / "context.tar"
             # the session folder's key: an ended session's folder is locked after a restart of its VM (ADR-776 4)
             folder_key = await folders.folder_key(env.db, session)
-            if not await self._export_with(
+            exported = await self._export_with(
                 due, vm, tar, folder_key, body=body, repos=len(tips), exclude=ordered, proof=proof
-            ):
-                counted = False
+            )
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
                 found = await offload.inspect(tar, limits, seal=sealfile.seal_for(tar))
@@ -414,7 +413,7 @@ class Checkpointer:
             # no workspace, no file history, the reference of the repositories (ADR-072 addendum 2026-12-12); the
             # conversation of a guest without the hub's rule without its pictures (the same day's addendum)
             sealed_tar = scratch / "stripped.tar"
-            stripping = await _strip(tar, sealed_tar, tips, limits, count=counted, exclude=applied)
+            stripping = await _strip(tar, sealed_tar, tips, limits, count=counted and exported, exclude=applied)
             state = archive.git_state(stripping.unsaved)
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:

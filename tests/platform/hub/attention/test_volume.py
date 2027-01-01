@@ -262,10 +262,13 @@ def test_the_judgement_of_rested_tasks_stays_within_the_bound(
         def waits() -> dict[UUID, str]:
             return completion.waits_sent(connection, many, early=now, proof=completion.ALL)()
 
+        def earlier() -> dict[UUID, str]:
+            return completion.waits_sent(connection, many, proof=completion.EARLIER)()
+
         inputs = timed("inputs_50_ms", lambda: store.read_inputs_all(connection, many, now))
         kept = timed("waits_50_ms", waits)
         # the booking of the agent's own report at the end of its turn asks the earlier main sessions alone
-        before = timed("earlier_50_ms", lambda: completion.waits_sent(connection, many, proof=completion.EARLIER)())
+        before = timed("earlier_50_ms", earlier)
         found = timed("candidates_ms", lambda: delivered.candidates(connection, now))
     assert sum(entry.inputs.end_unchecked for entry in inputs.values()) > 0
     words = {task: RESTED[rested[str(task)]][1] for task in many}
