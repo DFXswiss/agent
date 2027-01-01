@@ -17,6 +17,10 @@ the runner made alone has no `session_ping` row: its delivery is audited without
 is a hub ping of that session of another kind (`404 not_found`; other sessions' pings are not looked at, so a device
 learns nothing about them). The device is trusted for its own sessions here as for every runner-side audit row.
 
+`session.prompt_refused` of a session takes a waiting prompt without a turn (`agent_hub.sessions.prompts`), so no
+transition tells it: the state and the attention record of the session's task follow in the same push
+(`ItemContext.settles`, ADR-4783).
+
 A read row (`read.*`, a session's read of the platform such as `read.session.get_operation`) goes through the read
 windows of ADR-063 section 3 like a read over HTTP (`agent_hub.http.readlog`): the first read of a key in its window
 (everything the row says except its time) is appended in the push's transaction, so it is committed with the push's
@@ -27,6 +31,7 @@ not one row per poll. A push that is rolled back leaves neither a row nor a coun
 
 from __future__ import annotations
 
+from typing import cast
 from uuid import UUID
 
 from agent_hub.attention import store as attention
@@ -39,6 +44,8 @@ from agent_hub.outbox.base import ItemContext, session_on_device
 from agent_hub.outbox.bodies import AuditBody
 
 PING_DELIVERED = "ping.delivered"
+PROMPT_REFUSED = "session.prompt_refused"
+"""The guest refused a prompt, or it could not be delivered: it waits no longer."""
 RUNNER_ALERT = "runner.alert"
 """A device's alert: the one about a former operator root leaves one row for the job that carries it over (ADR-820,
 `agent_hub.device.decisions.ask_carry`)."""
@@ -123,6 +130,8 @@ def handle(item: ItemContext, body: AuditBody) -> None:
     log = item.push.read_log
     if log is None or not body.action.startswith(READ_PREFIX):
         append_audit(item.connection, row)
+        if body.action == PROMPT_REFUSED and session is not None:
+            item.settles.append(cast(UUID, task))  # a session's row names its task (`_scope`)
         former = decisions.carried_value(body.detail) if body.action == RUNNER_ALERT else None
         if former is not None:
             # one primary-key insert; the job `device.decision_carry` writes the override (ADR-1191 section 4)

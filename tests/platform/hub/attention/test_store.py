@@ -104,7 +104,7 @@ def test_a_question_needs_a_decision_until_the_next_prompt(
     situation.prompt(task)  # the answer, in the transaction that stores the prompt
     answered = situation.record(task)
     assert answered is not None
-    assert (answered.kind, answered.seq, answered.ref_id) == (("done", "idle"), 4, None)
+    assert (answered.kind, answered.seq, answered.ref_id) == (("pending", "device"), 4, None)  # not taken yet
     assert len(occasions) == 1
 
 
@@ -163,7 +163,7 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
     assert situation.record(task) == again
     assert [item["reason"] for item in occasions] == ["question", "approval"]  # once per question
     situation.prompt(task)  # the person's answer ends both
-    assert situation.kind(task) == ("done", "idle")
+    assert situation.kind(task) == ("pending", "device")
 
 
 def test_a_turn_a_person_typed_into_the_pane_answers_the_question(situation: Situation) -> None:

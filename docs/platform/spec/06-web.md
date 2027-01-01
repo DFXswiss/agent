@@ -1781,6 +1781,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - English: Waits and goes on by itself
     - Deutsch: Wartet und läuft von selbst weiter
     - When (the hub's record): every `pending` record except those of `starting` and `paused` below (ADR-4759); the reason beside the word names the cause
+    - When (the hub's record): so also `pending/device` of a resting task whose prompt its computer has not handed to the agent yet (ADR-4783 section 2)
   - State: `unknown`
     - English: Unknown
     - Deutsch: Unbekannt
@@ -1789,7 +1790,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich
-    - When (the hub's record): `done/idle`
+    - When (the hub's record): `done/idle`, never while a prompt of the task waits for its computer
   - State: `question`
     - English: Question for you
     - Deutsch: Frage an dich

@@ -157,6 +157,7 @@ The names `pending` and `unknown` are chosen because installed command line clie
 ### 5. The attention record
 
 - The category `pending` holds the waits the platform or an outside system ends: `queued`, `starting`, `operation`, `test_vm`, `work_vm`, `github_wait`, `checks`, `mail`, `host`, `subagent`, `quota_wait`, `urgency_hold`, `device`.
+  `device` is also the record of a resting task, which stays `idle`, whose computer has not handed a waiting prompt to the agent yet ([ADR-4783](4783-a-task-says-why-it-stands-still.md) section 2).
 - The wait `model_retry` keeps the stored form and the attention record of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md): the task stays `idle` with the class of its stop as its reason, and its record is `blocked/model_retry` with `wait_until` and `since`, state word `paused`.
   That decision finds the tasks it continues, bounds and hands on by that state and that reason, so this wait alone makes no task `pending`; the record, its notifications and the tools that read it stay as that decision built them.
   The wait is listed in `hub.task.waits` and is the meaning of its session like every wait, so the task never shows work and names what it waits for and until when.
@@ -171,6 +172,7 @@ The names `pending` and `unknown` are chosen because installed command line clie
 - The category `unknown` has the reasons `device_silent` and `test_unreported`.
 - `working` keeps `working`, `operation` and `subagents`, each only for something that runs.
 - `since` of a record of `pending` or `unknown` is the `state_at` of the task: the beginning of the wait, not the time of a write.
+  The record of a resting task with a waiting prompt begins with that prompt instead (ADR-4783 section 2).
 - `subagents_active` counts the subagents whose turn runs, no longer every one that is not `stopped` or `failed`.
   One that waits, rests or is `stopping` does not count, so a closed task has none as soon as the close stopped its sessions.
 - Neither `pending` nor `unknown` is an occasion: no notification is sent, and no orchestrator is woken, whatever the reason and the state word of the record.

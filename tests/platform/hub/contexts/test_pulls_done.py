@@ -117,6 +117,8 @@ def test_a_resting_task_the_hub_is_about_to_book_never_says_that_nothing_happens
     assert outcomes(checkpoints, outcome(session))[0] == 200
     settle(checkpoints, task, session)
     assert (next_step(checkpoints, task), candidates(checkpoints)) == ("continues", [UUID(task)])
+    found = checkpoints.outbox.desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
+    assert found == [("done", "idle")]  # its result is there: unlike a prompt that waits, a due close is no wait
     assert jobs.pulls_done(context) == 1
     assert next_step(checkpoints, task) is None
 

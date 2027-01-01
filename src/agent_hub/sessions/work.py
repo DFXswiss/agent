@@ -104,7 +104,9 @@ CAUSES = (
 )
 """The causes of a wait: a place, a start, an operation to be carried out or its result, the VM of a test, a work VM (or
 browser VM or Mac), the GitHub quota, checks, a mail, the laptop of a person, a subagent, the model provider (a refused
-turn, the quota, the hold by urgency), the return of a failed device and a person's confirmation of a send."""
+turn, the quota, the hold by urgency), the return of a failed device and a person's confirmation of a send. The record
+of a resting task whose prompt no turn took yet names `device` too, without a wait here
+(`agent_hub.attention.derive.PROMPT_WAITS`)."""
 HELD_SENDS = ("mail.send", "telegram.send")
 """The operation types the hub may hold until a person confirms them (`agent_hub.vault.hold`): the only ones that stay
 `executing` while a person decides and that the runner carries out itself otherwise."""
