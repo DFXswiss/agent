@@ -1445,6 +1445,9 @@
    "MAX_ANSWERS": "retry",
    "SCAN_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/notices/model_wake.py": {
+   "DUE_PAGE_LIMIT": "page"
+  },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
   },
@@ -1964,7 +1967,8 @@
    "RAISED_MAX": "page"
   },
   "src/agent_hub/sessions/model_wake.py": {
-   "HISTORY_LIMIT": "page",
+   "HISTORY_PAGE_LIMIT": "page",
+   "LOGIN_PAGE_LIMIT": "page",
    "PAGE_LIMIT": "page"
   },
   "src/agent_hub/sessions/of_task.py": {
@@ -4160,8 +4164,8 @@
    "/properties/creations/maxItems": "answer"
   },
   "contracts/api/device-github-mirror-ci-reports-post.response.json": {
-   "/properties/creations/items/properties/attempts/maximum": "integer",
-   "/properties/creations/items/properties/run/anyOf/0/maximum": "integer",
+   "/$defs/attempts/maximum": "integer",
+   "/$defs/holds_back/properties/run/anyOf/0/maximum": "integer",
    "/properties/creations/maxItems": "answer"
   },
   "contracts/api/device-github-mirror-ci-reports.response.json": {

@@ -2026,6 +2026,10 @@
       "group": "task"
     },
     {
+      "action": "task.standstill",
+      "group": "task"
+    },
+    {
       "action": "read.modes",
       "group": "read"
     },

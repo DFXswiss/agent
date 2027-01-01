@@ -85,7 +85,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    with both states, HOT-44); the sequence continues. The step of a start the hub took before, ahead of the queue
    (`agent_hub.outbox.ahead`), is acknowledged `replayed` with its receipt and changes nothing. A single item's
    content never fails the whole push; a failure of the hub's own state (any other exception, also a plain
-   `ValueError`) always does.
+   `ValueError`) always does. The route runs a part first without these savepoints (`bare`): each costs two
+   statements while the part holds the audit lock that the pushes of all devices wait for, and it is needed only for
+   an item that is refused. Such an item ends the part (`SavepointsFirst`), which is rolled back and runs again with
+   a savepoint per item, so it is answered, logged and audited as before; an item whose chain runs no statement is
+   refused in its place.
 3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged,
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
@@ -138,7 +142,7 @@ from agent_hub.events.store import Ready, StoredEvent, append_events, check_alon
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import handlers_event, handlers_session, runtime
-from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushContext
+from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushContext, SavepointsFirst
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.derive import FINAL
@@ -753,16 +757,20 @@ stored by its part). A chain of only such handlers needs no savepoint, which wou
 def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> Refusal | None:
     """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
     logged with the hub's and the reported state and the code (IDs and states only, HOT-44). `parsed` is the item's
-    entry of `parse_all` (None parses its body here)."""
+    entry of `parse_all` (None parses its body here). In a part that runs its items without a savepoint each
+    (`PushContext.bare`) a refusal of an item that ran statements is `SavepointsFirst` instead: nothing is logged or
+    answered for it before the part has run again."""
+    silent = True
     try:
         body = parse(raw.item_kind, raw.body) if parsed is None else body_of(parsed)
         chain = chains()[raw.item_kind]
         silent = raw.origin_seq in item.push.quiet or NO_STATEMENTS.issuperset(chain)
-        with nullcontext() if silent else item.connection.transaction():
+        with nullcontext() if silent or item.push.bare else item.connection.transaction():
             for handler in chain:
                 handler(item, body)
     except TransitionRefused as error:
         code = _content_refusal(error)
+        _undone(item, silent, error)
         LOG.warning(
             "session transition refused device_id=%s origin_seq=%d from=%s to=%s code=%s",
             item.device,
@@ -773,10 +781,21 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
         )
         return Refusal(code, error.current)
     except HubError as error:
-        return Refusal(_content_refusal(error))
+        code = _content_refusal(error)
+        _undone(item, silent, error)
+        return Refusal(code)
     except DATA_REFUSALS as error:
+        _undone(item, silent, error)
         return Refusal(_poison(item.device, item.origin_seq, raw.item_kind, error))
     return None
+
+
+def _undone(item: ItemContext, silent: bool, error: Exception) -> None:
+    """`SavepointsFirst` for a content refusal of an item that ran statements outside a savepoint (`PushContext.bare`):
+    only a rollback of the whole part undoes what the item wrote, and a statement the database refused has ended the
+    transaction. An item whose chain runs no statement left nothing and is refused in its place."""
+    if item.push.bare and not silent:
+        raise SavepointsFirst from error
 
 
 RECEIPTS = (
@@ -1077,6 +1096,7 @@ def process(
     admin: bool = False,
     apart: bool = False,
     audited: bool = False,
+    bare: bool = False,
     turn: bool = True,
     limit: int | None = None,
     refused: Collection[int] = (),
@@ -1091,9 +1111,11 @@ def process(
     runs it again shorter. With `apart` no event shares its part with another item. Without `audited` it may raise
     `AuditFirst` (rule 2c), only for a part without events, and the caller runs it again with it, which may make it
     shorter (`own_rows`); one item alone never raises it, so no part runs again without end. Without `turn` it may
-    raise `TurnFirst` (rule 2d): the caller goes on with the part in the turn of the push. `limit` is the most new
-    items the part takes (a resend does not count), and an item of `refused` is rejected without its handlers: the
-    database refused the rows it left when it was the only new item of the part. `clock`: `PushContext.clock`."""
+    raise `TurnFirst` (rule 2d): the caller goes on with the part in the turn of the push. With `bare` the items run
+    without a savepoint each and a refused one raises `SavepointsFirst` (rule 3): the caller rolls the part back and
+    runs it again without `bare`. `limit` is the most new items the part takes (a resend does not count), and an item
+    of `refused` is rejected without its handlers: the database refused the rows it left when it was the only new item
+    of the part. `clock`: `PushContext.clock`."""
     begun = 0 if before is None or before.following is None else before.following
     rest = items[begun:]
     found = seen(connection, device, rest)
@@ -1112,6 +1134,7 @@ def process(
         online_seconds=online_seconds,
         read_log=read_log,
         admin=admin,
+        bare=bare,
         turn=turn,
         reads=set() if before is None else set(before.reads),
         clock=clock,

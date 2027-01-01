@@ -79,7 +79,7 @@ from agent_platform import refusals, screenlink, sessions, tasks, terminal, webl
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
-from agent_platform.diagnose import REASONS, chosen_access, resume_stuck, start_stuck, task_next
+from agent_platform.diagnose import REASONS, chosen_access, hub_next, resume_stuck, start_stuck, task_next
 from agent_platform.errors import PlatformError, unanswered
 from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
@@ -896,6 +896,10 @@ STATES = {
 }
 WORKS = "The session works."
 PENDING = "Nothing of the task works now: it waits ({reason}) since {since} and goes on by itself."
+PENDING_UNKNOWN = (
+    "Nothing of the task works now: it waits ({reason}) since {since}. Whether it goes on is unknown: the computer it"
+    " depends on does not answer, or the hub has not derived the next step yet."
+)
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
 PULL_LACKS = {
     "pull_late_silent": "the hub is late with the review of its pull request and names no reason",
@@ -996,6 +1000,9 @@ CATEGORIES = {
     "blocked": "The task is stuck ({reason}): somebody must push it; the browser shows what.",
 }
 """The words for every other reason of the two categories that need a person."""
+GOES_ON = frozenset({"quota_wait", "urgency_hold", "model_retry", "wake_pending"})
+"""The `blocked` reasons whose words say that the task goes on by itself: nobody knows that while the record's next step
+is `unknown` (KONZEPT E-106, ADR-4783)."""
 
 
 def _record(row: dict[str, Any], record: object) -> str | None:
@@ -1004,6 +1011,8 @@ def _record(row: dict[str, Any], record: object) -> str | None:
     if not isinstance(record, dict) or record.get("task_id") != row.get("task_id"):
         return None
     key = (str(record.get("category")), str(record.get("reason")))
+    if key[0] == "blocked" and key[1] in GOES_ON and record.get("hub_next") == "unknown":
+        return REASONS["task_unknown"]
     found = RECORDS.get(key) or CATEGORIES.get(key[0])
     return None if found is None else found.format(task=row.get("task_id"), reason=key[1])
 
@@ -1030,8 +1039,11 @@ def situation(answer: dict[str, Any], access: str | None = None) -> str:  # noqa
     if resume_stuck(answer, now):
         return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
     if state == "pending":
-        return PENDING.format(reason=row.get("state_reason") or "unknown cause", since=row.get("state_at"))
-    return STATES.get(str(state), WORKS)
+        words = PENDING_UNKNOWN if hub_next(answer) == "unknown" else PENDING
+        return words.format(reason=row.get("state_reason") or "unknown cause", since=row.get("state_at"))
+    # a resting task may go on by itself, and what nobody knows is said as such (KONZEPT E-106, ADR-4783)
+    stands = {"continues": "task_continues", "unknown": "task_unknown"}.get(str(hub_next(answer)))
+    return REASONS[stands] if stands is not None and state == "idle" else STATES.get(str(state), WORKS)
 
 
 def window_log(account: Account, local: Local, task: str, rounds: int | None = None) -> dict[str, Any]:

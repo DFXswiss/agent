@@ -181,8 +181,9 @@ def test_a_value_the_database_refuses_in_the_pipeline_rejects_its_item_alone(
         (4, "rejected", "not_found"),
         (5, "ok", None),
     ]
-    # three parts: four items, two, item 2 alone; the three behind it, item 3 alone and refused; the last two
-    assert sent.runs == [WHOLE, (2, ()), (1, ()), WHOLE, (1, ()), (1, (3,)), WHOLE]
+    # three parts: four items, two, item 2 alone; the three behind it, item 3 alone and refused; the last two. Each
+    # part holds item 4, which its handler refuses: it runs once without savepoints and then again with them (#5136)
+    assert sent.runs == [WHOLE, WHOLE, (2, ()), (1, ()), WHOLE, WHOLE, (1, ()), (1, (3,)), WHOLE, WHOLE]
     assert outbox.desk.rows(f"SELECT requests FROM hub.{table} WHERE session_id = %s", session) == [(FULL + 4,)]
     # the rejected item left nothing in the other tables either, and each rejection its one audit row
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", other) == [(3,)]
@@ -424,7 +425,7 @@ def test_a_push_run_again_with_the_audit_lock_first_takes_the_row_of_its_first_i
     assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [at + 1]
 
 
-def test_an_item_refused_behind_the_shared_row_it_wrote_runs_once(
+def test_an_item_refused_behind_the_shared_row_it_wrote_runs_once_with_its_savepoint(
     outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Its savepoint gave the row back: the push may wait for the audit lock and does not run again for it."""
@@ -445,7 +446,7 @@ def test_an_item_refused_behind_the_shared_row_it_wrote_runs_once(
         until_waiting(outbox.hub.pool, what="the push (for the audit lock)")
     pushing.join(30)
     assert answers == [[(3, "rejected", "not_found")]]
-    assert sent.runs == [WHOLE]
+    assert sent.runs == [WHOLE] * 2  # without savepoints (rule 3), then with them
 
 
 @pytest.mark.parametrize("kind", ["usage", "run_usage"])
@@ -463,7 +464,7 @@ def test_a_usage_item_with_an_impossible_date_is_refused_alone(
     impossible["body"]["at"] = "2026-02-31T00:00:00.000Z"
     items = [outbox.usage(1, session), impossible, outbox.usage(3, session)]
     assert outbox.statuses(*items) == [(1, "ok", None), (2, "rejected", "request_invalid"), (3, "ok", None)]
-    assert sent.runs == [WHOLE]
+    assert sent.runs == [WHOLE, WHOLE]  # without savepoints, then with them for the refused item (#5136)
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(2,)]
     assert outbox.rejected_audit() == [{"origin_seq": 2, "item_kind": kind, "code": "request_invalid"}]
     assert outbox.statuses(*items) == [(seq, "replayed", None) for seq in (1, 2, 3)]
@@ -537,9 +538,9 @@ def test_a_part_runs_again_after_a_deadlock_once_also_across_the_turn(
 
     def run(*args: Any, **kwargs: Any) -> Any:
         calls.append(kwargs["turn"])
-        if len(calls) == 3:
+        if len(calls) == 4:
             third.set()
-        if len(calls) in (1, 3):
+        if len(calls) in (1, 4):
             raise psycopg.errors.DeadlockDetected("a deadlock")
         return process.process(*args, **kwargs)
 
@@ -551,7 +552,8 @@ def test_a_part_runs_again_after_a_deadlock_once_also_across_the_turn(
         assert third.wait(30), calls
     pushing.join(30)  # the audit row of the failed write needs the lock
     assert answers[0].status_code == 503
-    assert calls == [False, False, True]  # the deadlock, the refused item behind the held lock, the second deadlock
+    # the deadlock, the refused item without savepoints, the same behind the held lock, the second deadlock
+    assert calls == [False, False, False, True]
     assert outbox.position() == 0
 
 
@@ -563,7 +565,7 @@ def test_any_other_failure_inside_the_pipeline_fails_the_push_and_stores_nothing
     with monkeypatch.context() as patch:
         _failing(patch, "23503", 1)  # a foreign key: the hub's own state, never an item's content
         assert outbox.push(*items).status_code >= 500
-    assert sent.runs == [WHOLE]
+    assert sent.runs == [WHOLE, WHOLE]  # the refused item ended the run without savepoints; the second one failed
     assert (outbox.position(), outbox.receipts(), outbox.rejected_audit()) == (0, [], [])
     assert outbox.desk.rows("SELECT count(*) FROM hub.usage_counter WHERE session_id = %s", session) == [(0,)]
     # the connection went back to the pool usable, and the retry stores the items

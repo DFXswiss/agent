@@ -1825,6 +1825,8 @@ WORK merge_owners.attention_follows,0,0,,500,
 
 WORK merge_owners.decide_row,0,0,,500,
 
+WORK merge_owners.deep_proofs,0,0,,500,
+
 WORK merge_owners.default_pushed,0,0,,500,
 
 WORK merge_owners.device_reviews,0,0,,500,
@@ -1870,6 +1872,14 @@ WORK merge_releases.reviewed_once,0,0,,500,
 WORK merge_releases.store,0,0,,500,
 
 WORK merge_releases.unlinked_reviewed,0,0,,500,
+
+WORK models.refused_logins,0,0,,500,
+
+WORK models.unserved_child,0,0,,500,
+
+WORK notices.held_page,0,0,,500,
+
+WORK operations.child_waits,0,0,,500,
 
 WORK ops.alerts,0,0,,500,
 
