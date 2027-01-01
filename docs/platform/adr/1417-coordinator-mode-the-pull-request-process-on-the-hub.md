@@ -891,6 +891,8 @@ This amends the addendum "The hub leads every pull request": what it says for th
   From the third on, the next step of the pull request is `step_failed` with that class, and one audit row `task.mode_driver` with that reason is written.
   The count stops at three, so a failure that stays writes nothing more, and the first decision that works removes the entry.
   The one exception is the start of a session while several jobs of the task wait for one: each failed try writes its time, at most one write per pass.
+  Since 2026-12-31 the alert rule `agent-hub-coordinator-standstill` (addendum "A review needs no fresh read") also reads these entries as the cause `step_failed`, because the kept state of a failing pull request does not show the failure.
+  Each entry that reached three counts once, also the one of the whole task; a pull request that has another cause as well counts for each.
 - **The whole decision.**
   A failure of what all pull requests of the task share is rolled back, counted in a transaction of its own (`store.failed`) and shown on every pull request the hub leads for the task.
   This holds in both jobs that take the step, `coordinator.sweep` and `coordinator.step` (ADR-3487 point 5).
