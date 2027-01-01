@@ -390,8 +390,7 @@ LINEAR = (
 """Since when the base only moved by pushes that were not forced (`agent_hub.pulls.handoff.LINEAR`), and whether the
 reader keeps another head than the newest delivered push left; no row for a branch that is not listed."""
 _BUILD = (
-    "f.built_at, f.source_read_at FROM hub.core_pull_facts f"
-    " WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
+    "f.built_at, f.source_read_at FROM hub.core_pull_facts f WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
 )
 LIFECYCLE = f"SELECT f.facts -> '{checks.LIFECYCLE_OPEN}', {_BUILD}"
 """What the trusted lifecycle still waits for and which workflows ran, by the kept facts of exactly the head (`_ran`),
