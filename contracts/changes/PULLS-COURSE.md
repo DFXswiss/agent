@@ -19,7 +19,7 @@ The answer is `{slot_seconds, days, counts, state, counted_at, failed_since, hel
 | `state` | `ready`, `building` or `none` |
 | `counted_at` | when the hub counted the page's total, null before its first count |
 | `failed_since` | since when the read of a past the course waits for fails; null while none does and unless `state` is `building` |
-| `held_since` | since when the hub's budget of requests to GitHub holds such a read; null while it holds none and unless `state` is `building` |
+| `held_since` | since when the hub's budget of requests to GitHub holds such a read; null under the same rule |
 | `points` | `[{at, open}]`, oldest first; empty unless `state` is `ready` |
 
 - `ready`: one point at the start of each slot of 30 minutes of the window, and the page's total as the last point, at `counted_at`.

@@ -149,9 +149,9 @@ def test_an_answer_of_another_repository_than_the_hub_s_is_refused(story: Story)
     assert state(story, COVERED)[0]
 
 
-def _link(story: Story, past: Past, task: str) -> None:
+def _link(story: Story, past: Past, wg: str, task: str) -> None:
     """A link of the task that names the pull request now."""
-    key = {"wg_id": past.wg, "epoch": 1, "tag": "B" * 42 + "A"}
+    key = {"wg_id": wg, "epoch": 1, "tag": "B" * 42 + "A"}
     now = story.desk.hub.clock()
     story.seed.insert("pr_link", {**key, "task_id": task, "session_id": story.seed.id(), "created_at": now})
     named = {"org_id": story.seed.org, "repo": past.repo, "number": past.number, "source": "device", "named_at": now}
@@ -162,13 +162,12 @@ def _link(story: Story, past: Past, task: str) -> None:
 def test_a_task_of_the_repository_that_had_the_name_before_is_not_taken(story: Story, source: str) -> None:
     """A record or a link names a pull request by the repository's name: one from before the repository took it is of
     the pull request with that number in the repository before (`agent_hub.pulls.covered.store.SINCE`)."""
-    past = next(past for past in story.pasts if past.repo == COVERED and past.wg is not None and not past.kept)
-    assert past.wg is not None
-    assert past.person is not None
-    task = story.task(past.wg, past.person)
-    if source == "link":
-        story.seed.run("DELETE FROM hub.pull_record_pull WHERE number = %(number)s", {"number": past.number})
-        _link(story, past, task)
+    linked = source == "link"  # one without a record, of which the story has one
+    past = next(past for past in story.pasts if past.repo == COVERED and (past.wg is None) == linked and not past.kept)
+    wg = past.wg or str(story.desk.scene.wg)
+    task = story.task(wg, past.person or str(story.desk.scene.writer.id))
+    if linked:
+        _link(story, past, wg, task)
 
     def owner(taken: timedelta) -> str | None:
         """The stored task when the repository took its name this long after the record or the link."""
