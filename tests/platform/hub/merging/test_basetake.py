@@ -557,6 +557,29 @@ def test_a_cancel_after_the_second_check_is_settled_by_the_check_of_the_base(
     assert (world_.calls, world_.takes(), world_.writer.calls) == ([], [], [])
 
 
+def test_a_cancel_and_the_proof_after_the_second_check_end_merged_in_that_pass(
+    world_: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4997: after an attempt, the cancel and the hub's facts of the merge both come after the second check
+    passed, before `executor._based` takes the row lock. The same pass ends the request `merged` with the commit of the
+    facts, without a read or a write at GitHub after that. Red where `_based` gives its settlement back without
+    `executor._proven`: the request stays `running` with the reason of its wait."""
+    ident = _behind(world_, "a.py")
+    running(world_.checkpoints, ident, timedelta(seconds=-1))  # its worker stopped: one attempt
+    applies, head = basetake.applies, world_.pulls[1].head
+
+    def cancelled(row: tuple[Any, ...]) -> bool:
+        world_.desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+        merged_in_facts(world_.checkpoints, 1, commit="e" * 40, head=head)
+        return applies(row)
+
+    monkeypatch.setattr(basetake, "applies", cancelled)
+    world_.step()
+    assert state(world_.checkpoints, ident)[:3] == ("merged", None, 1)
+    assert world_.desk.rows("SELECT merge_sha FROM hub.merge_request WHERE id = %s", ident) == [("e" * 40,)]
+    assert (world_.calls, world_.takes(), world_.writer.calls) == ([], [], [])
+
+
 def test_a_request_a_person_replaced_while_the_token_is_minted_is_never_sent(world_: World) -> None:
     ident = _behind(world_, "a.py", many=True)
     writer = world_.checkpoints.scene.writer
