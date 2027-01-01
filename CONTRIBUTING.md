@@ -1361,7 +1361,7 @@ Ready for review requires all of:
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
 8. The hub's executor merges, only with every check of the head green and the reviews a merge needs (**Merge** above): by itself for a pull request in a class or under a merge order (**Auto-merge** above), and on request of an authorized agent or a person under that person's merge grant (ADR-1905).
-   A person merges by hand, or has their agent with full access merge, only what the hub may not merge.
+   Beyond that, a person merges by hand only what the hub may not merge, or has their agent with full access merge it.
    An admin's own request into a base that is no release branch needs no merge grant ([ADR-1660](docs/platform/adr/1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of 2026-12-29).
    A rules pull request waits for an admin's release of exactly its head on each of these ways ([Rules documents](#rules-documents)).
    A person, or their agent with full access on that person's word, may merge past open conditions (**A person's own act** above).
