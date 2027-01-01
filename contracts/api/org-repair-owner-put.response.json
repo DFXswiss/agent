@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-repair-owner-put.response.json",
+  "title": "PUT /v1/orgs/{org}/repair-owner response",
+  "description": "Who owns the tasks the hub creates to repair a red branch of the repository, as stored (ADR-4983): owner_id and wg_id, both null without the setting. GET /v1/orgs/{org}/pulls/summary shows it as repair_owner.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+    },
+    "owner_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "wg_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "repo",
+    "owner_id",
+    "wg_id"
+  ],
+  "additionalProperties": false
+}

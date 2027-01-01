@@ -13,7 +13,8 @@ were lost with the process - and nothing for an event whose announcement was onl
 
 A pass reads all its branches in the same few statements without a lock and judges them in the process. Only a branch
 whose verdict differs from what is stored is judged again under its lock and written, in a transaction of its own. One
-that fails is logged and the pass goes on; the next sweep judges it again.
+that fails is logged and the pass goes on; the next sweep judges it again. What changed wakes the job that orders the
+repairs (`agent_hub.redrepair`, ADR-4983).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from agent_hub import redrepair
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames
@@ -84,6 +86,7 @@ class Passes:
                 self.finds[one.id] = Find(one.repo_id, one.head, now)
         if changed:
             frames.send(sorted(changed, key=str))
+            redrepair.announce()
         return len(found)
 
     def _report(self, announced: set[UUID], now: datetime) -> None:

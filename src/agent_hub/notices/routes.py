@@ -32,13 +32,21 @@ from agent_hub.monitorops.notices import LIST_MAX
 from agent_hub.records import outside, outside_read
 from agent_hub.workgroups.routes import path_id
 
-from . import coordinator, early_stop, monitor, moved_target, note, pull, supervision
+from . import coordinator, early_stop, monitor, moved_target, note, pull, repair, supervision
 
 router = HubRouter()
 NOTICE_HINT = "notice_now"
 """The content-free hint to the device that is to hand a notice now (`03-api.md` section 6.2)."""
 KINDS = (monitor.KIND, coordinator.KIND, pull.KIND, supervision.KIND, moved_target.KIND, early_stop.KIND, note.KIND)
 OUTCOMES = ("delivered", "held", "refused")
+
+
+def _note(connection: Any, device: UUID, key: UUID, outcome: str, **named: Any) -> dict[str, Any]:
+    """The outcome of a notice of the kind `note`: an order of the repair of a red branch, or notes of other tasks."""
+    kind = repair if repair.takes(connection, key) else note
+    return kind.outcome(connection, device, key, outcome, **named)
+
+
 OUTCOMES_OF: dict[str, Callable[..., dict[str, Any]]] = {
     monitor.KIND: monitor.outcome,
     coordinator.KIND: coordinator.outcome,
@@ -46,7 +54,7 @@ OUTCOMES_OF: dict[str, Callable[..., dict[str, Any]]] = {
     supervision.KIND: supervision.outcome,
     moved_target.KIND: moved_target.outcome,
     early_stop.KIND: early_stop.outcome,
-    note.KIND: note.outcome,
+    note.KIND: _note,
 }
 """The function of each kind that takes the device's outcome of one of its notices."""
 CODE_MAX = 64
@@ -90,8 +98,8 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     # guard's notices of open pull requests (ADR-1517) the room left after both, the supervision's wakes (ADR-1490) the
     # room left after all three, the answers of the moved-target check (ADR-1316 P9b) the room left after all four, the
     # continuations of the early-stop check (#2194) the room left after all five, the notes of other tasks about a
-    # task's pull requests (ADR-2925) the room left after all six, and the rest are listed with a later fetch once these
-    # are delivered
+    # task's pull requests (ADR-2925) the room left after all six, the orders of the repair of a red branch (ADR-4983)
+    # the room left after all seven, and the rest are listed with a later fetch once these are delivered
     found = monitor.listed(connection, device, now)
     found += coordinator.listed(
         connection,
@@ -109,7 +117,8 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     found += supervision.listed(connection, device, LIST_MAX - len(found), now)
     found += moved_target.listed(connection, device, LIST_MAX - len(found), now)
     found += early_stop.listed(connection, device, LIST_MAX - len(found), now, switches)
-    return [*found, *note.listed(connection, device, LIST_MAX - len(found))]
+    found += note.listed(connection, device, LIST_MAX - len(found))
+    return [*found, *repair.listed(connection, device, LIST_MAX - len(found))]
 
 
 @router.post("/v1/device/notices/{id}", auth="device", right="device:any")

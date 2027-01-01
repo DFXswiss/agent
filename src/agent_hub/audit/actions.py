@@ -119,6 +119,8 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.github_quota_identities",  # ADR-1914: its identities in order
         "read.platform.alerts",  # ADR-4754: the platform's alert rules with their stored states
         "branch.red",  # ADR-4679: a listed branch turned red, for another cause, or green again
+        "branch.repair",  # ADR-4983: a step of the repair the hub orders for a cause of a red branch
+        "org.repair_owner",  # ADR-4983: who owns the tasks the hub creates for it
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",

@@ -26,6 +26,10 @@ The same user with the same `idempotency_key` and the same fields gets the first
 stored request `requested`; the acting agent is named by the request pipeline (`agent_hub.audit.chain.ACTING_AGENT`) and
 kept with the request for the rows the job writes.
 
+The hub itself asks as well, for the cause of a red branch (`request_red`, ADR-4983): the same table, judgement and job,
+without a user and so without a right to check, and only for the failed jobs of a light run at the head of develop,
+staging or main, once per commit and workflow.
+
 `view` answers a request with the run it made as the hub keeps it, never of one outside the list; `overview` the
 permitted workflows of a repository and its newest kept runs. Neither writes anything.
 """
@@ -74,6 +78,13 @@ INSERT = (
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s, %s, %s)"
     f" RETURNING {COLUMNS}, false"
 )
+INSERT_RED = (
+    "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, head_sha, heavy, run_id,"
+    " run_attempt, failed_only, red_cause_id, idempotency_key, state, created_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, false, %s, %s, true, %s, %s, 'queued', %s)"
+    " ON CONFLICT (org_id, repo, head_sha, workflow) WHERE red_cause_id IS NOT NULL DO NOTHING RETURNING id"
+)
+"""The hub's own request (`request_red`); the unique index lets one commit and workflow have one."""
 ONE = " UNION ALL ".join(
     f"SELECT {columns} FROM {table} WHERE id = %(id)s AND org_id = %(org)s" for columns, table in _PLACES
 )
@@ -167,7 +178,7 @@ def view(connection: Connection, row: tuple[Any, ...]) -> dict[str, Any]:
         "head_sha": head,
         "run_id": run_id,
         "failed_only": failed_only,
-        "actor_id": str(actor),
+        "actor_id": None if actor is None else str(actor),
         "state": state,
         "reason": reason,
         "created_at": format_time(created),
@@ -181,7 +192,7 @@ def audit(
     connection: Connection,
     *,
     org: UUID,
-    user: UUID,
+    user: UUID | None,
     event: str,
     action: str,
     reason: str | None,
@@ -190,12 +201,13 @@ def audit(
     agent: UUID | None = None,
 ) -> None:
     """One `pr.workflow_run` row: `requested`, `sent`, `refused` or `unsettled`. No repository, branch or workflow name
-    (02-data-model.md section 2.9): the request names them. `agent` is the agent that asked, for a row of the job."""
+    (02-data-model.md section 2.9): the request names them. `agent` is the agent that asked, for a row of the job;
+    without a `user` the hub itself asked (`request_red`)."""
     append_audit(
         connection,
         AuditRow(
             at=now,
-            actor_kind="user",
+            actor_kind="hub" if user is None else "user",
             actor_id=user,
             agent_id=agent,
             action=AUDIT,
@@ -242,7 +254,7 @@ def kept_run(connection: Connection, found: target.Repository, run_id: int, *, f
 
 def judge(
     connection: Connection,
-    user: UUID,
+    user: UUID | None,
     org: UUID,
     found: target.Repository,
     *,
@@ -257,7 +269,7 @@ def judge(
 ) -> tuple[catalog.Workflow, target.Target, Run | None]:
     """The permitted workflow, its target and the run of a re-run, with the slot of the branch taken for the rest of the
     transaction; `target.Refused` otherwise. For a new request, and again for a stored one (`without`) before it is
-    sent."""
+    sent. Without a `user` the hub itself asks (`request_red`), and the run must be one of the branch's head now."""
     run = head = None
     if run_id is not None:
         run, head = kept_run(connection, found, run_id, failed_only=failed_only)
@@ -267,7 +279,7 @@ def judge(
     aim = target.check(
         connection, user, org, found, place, workflow=entry, action=action, records=switches.records, now=now
     )
-    if head is not None and aim.number is not None and head != aim.head_sha:
+    if head is not None and (aim.number is not None or user is None) and head != aim.head_sha:
         raise target.Refused("not_the_head")
     if head is not None:
         aim = target.Target(aim.repository, aim.branch, head, aim.number, aim.base)
@@ -357,6 +369,43 @@ def create(
     row = cast(tuple[Any, ...], connection.execute(INSERT, values).fetchone())
     audit(connection, org=org, user=user, event="requested", action=body.action, reason=None, request=ident, now=now)
     return view(connection, row)
+
+
+def request_red(
+    connection: Connection, org: UUID, repo: str, run_id: int, cause: UUID, *, switches: Switches, now: datetime
+) -> UUID | str:
+    """Store the hub's own request to run the failed jobs of the light run `run_id` again, for the cause of a red branch
+    (`agent_hub.redrepair`, ADR-4983): its ID, else why there is none - the reason of `judge`, or `asked_before` when
+    the hub asked for this commit and workflow already (`workflow_run_request_red_once`)."""
+    found = target.kept(connection, org, repo)
+    if found is None:
+        return "not_permitted"
+    try:
+        entry, aim, run = judge(
+            connection,
+            None,
+            org,
+            found,
+            action=catalog.RERUN,
+            workflow=None,
+            branch=None,
+            run_id=run_id,
+            failed_only=True,
+            switches=switches,
+            now=now,
+        )
+    except target.Refused as refusal:
+        return refusal.reason
+    attempt = cast(Run, run).attempt  # `judge` read the run of every re-run
+    ident = UUID(uuid7(int(now.timestamp() * 1000)))
+    place = (ident, org, found.name, catalog.RERUN, entry.file, aim.branch, aim.head_sha)
+    stored = connection.execute(INSERT_RED, (*place, run_id, attempt, cause, f"red-run-{run_id}", now)).fetchone()
+    if stored is None:
+        return "asked_before"
+    audit(
+        connection, org=org, user=None, event="requested", action=catalog.RERUN, reason=None, request=ident, now=now
+    )
+    return ident
 
 
 def _outside(
