@@ -110,12 +110,12 @@ The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 sec
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
 task assigned to a person who has not begun), `merge` (its pull requests are finished and wait for a person's merge),
 `decision` (another decision of a person: a connection, credit, a device, model quota, a held send), `stuck` (every
-other `blocked` record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
-card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
-low, ADR-1148; `blocked/wake_pending` and `blocked/wake_unknown`: its agent is being woken for the end of a step,
-ADR-4685), `pull` (`done/pull_*`: its pull request lacks something other than a person's merge, which the reason
-names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo`
-(`done/unstarted`: nobody started an agent on it), `pending`, `unknown` and `working`. Each lies in exactly one
+other `blocked` record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues
+by itself, the card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free
+subscription quota is low, ADR-1148; `blocked/wake_pending` and `blocked/wake_unknown`: its agent is being woken for
+the end of a step, ADR-4685), `pull` (`done/pull_*`: its pull request lacks something other than a person's merge,
+which the reason names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done),
+`todo` (`done/unstarted`: nobody started an agent on it), `pending`, `unknown` and `working`. Each lies in exactly one
 overview, so the start page, the task overview and the tools count the same tasks.
 
 The task state of the web client's design DFX Work (`WORK_STATES`, `work_state_of`) joins both for every record:
