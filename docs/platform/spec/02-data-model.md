@@ -3140,7 +3140,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `counted`: open, of a repository of the overview setting with a current count; an ended pull request keeps its last row, no longer counted.
     This table and those five are derived (§2.10, class `3c`) and in no export: a restored hub works them out again.
 - Table: `core_pull_counted` **(new, ADR-1516 section 13)**
-  - Columns: `org_id` PK (no FK), `repos` jsonb (`[{name, id, current, worked_at, uncounted}]` in the setting's order), `size`, `uncounted`, `known`, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE
+  - Columns: `org_id` PK (no FK), `repos` jsonb (`[{name, id, current, worked_at, uncounted, settled_at}]` in the setting's order), `size`, `uncounted`, `known`, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE
   - Notes: the repositories of the setting and whether each has a current count; `size` is their number, `uncounted` the number of those without one, and `known` says that at least one has one, so the totals are known.
     The entry's own `uncounted` says whether the entry is one of that number, so `GET /v1/orgs/{org}/pulls/open-counts?show=uncounted` names exactly these from the stored row (contracts/changes/PULLS-UNCOUNTED-REPOS.md).
     An entry that stands after the setting's only for the pull requests the platform created is none of them, and an entry a hub from before stored has no such key until the next pass of the job.
@@ -3148,6 +3148,7 @@ The backup exports none of them: a restored hub projects its audit again.
     It keeps the count while its read is current and `worked_at` is at most 10 minutes back; once lost, only such a pass gives it back.
     So the last facts of a pull request the hub cannot work out again are shown as present ones no longer than that.
     `counted_at` is when a pass last worked out every open pull request of the repositories with a current read and checked the figures against the rows.
+    The entry's own `settled_at` is when a pass last checked the figures against the rows, also while a repository is behind: the time of the total at which the chart over time ends (section 17); an entry a hub from before stored has none, and `counted_at` holds.
     The first save of a setting writes the row, and the migration did for the settings before it; the job `coordinator.next_steps` keeps it.
     After every change of the setting the job `coordinator.saved_settings` writes it at once from the stored state (CONTRIBUTING E-105): a repository with an open pull request keeps its entry, its count by the rule above and its `worked_at`, so `counted_at` stays while one has.
     A core repository without a current count in its entry, for example at the first save of a setting, takes one from `core_repo_worked` when a pass worked out all of it at most 10 minutes back and each of its open pull requests has a row of `core_pull_shown` of its present facts; its `worked_at` is that pass's.
