@@ -214,6 +214,9 @@ def _cancel(context: HubContext, principal: Principal, wg: UUID, request: UUID) 
         )
     if answer["state"] == "cancelled":
         requests.note_ended(context.pool, request)
+    elif requests.stopped(answer):  # after the commit: the facts may be there already, or come from now on
+        basewait.waits()
+        basewait.moved()
     return answer
 
 
