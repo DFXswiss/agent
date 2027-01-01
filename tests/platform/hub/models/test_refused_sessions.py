@@ -339,8 +339,8 @@ def test_the_refusals_of_a_subagent_that_resumes_on_its_only_subscription_make_a
     keys: Keys, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
 ) -> None:
     """A subagent waits with an order that names no access and is stored as not applied. It provisions nothing, so the
-    order back onto the same subscription starts no new grace and no other access came before. Red before: that order was
-    taken for another access, so every refusal after the first was graced and no mark was ever made."""
+    order back onto the same subscription starts no new grace and no other access came before. Red before: that order
+    was taken for another access, so every refusal after the first was graced and no mark was ever made."""
     keys.kind = subscription_kind
     monkeypatch.setattr(access, "SPREAD", timedelta(0))  # the session resumes at the end of its wait, not later
     only = _further(keys, keys.bill.scene.writer.id, 20)
@@ -388,8 +388,8 @@ def test_a_move_after_a_wait_without_an_access_has_the_grace_of_its_own_order(
     assert _stored(keys, child) == [("subscription", first, True), (None, None, False), ("subscription", second, True)]
     _wait(keys, 5)
     assert _observe(keys, child, status, seq=3) == ("ok", None)
-    assert _put(keys, child, 3) == (second, [3], True)
     assert _effects(keys, child) == ["deferred", "grace"]
+    assert _put(keys, child, 3) == (second, [3], True)
     assert _held(keys, second) == []
 
 
@@ -411,8 +411,8 @@ def test_a_first_placement_after_an_order_without_an_access_blocks_a_dead_token(
     assert _stored(keys, session) == [(None, None, False), ("subscription", only, True)]
     _wait(keys, 5)
     assert _observe(keys, session, status, seq=2) == ("ok", None)
-    assert _put(keys, session, 2) == (only, [2], False)
     assert _effects(keys, session) == ["blocked"]
+    assert _put(keys, session, 2) == (only, [2], False)
     assert ("blocked", None, None) in _held(keys, only)
 
 
