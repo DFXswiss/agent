@@ -63,6 +63,23 @@ def test_a_delayed_device_takes_no_new_session_while_another_can() -> None:
     assert f"{A}:delayed({LATE})" in found.detail
 
 
+def test_a_device_whose_reports_run_behind_takes_no_new_session_while_another_can() -> None:
+    """2027-01-01: no prompt waits on it, since the hub has not heard of its starts yet, and its machine is free."""
+    slow = replace(dev(A, load=10), reports_behind=7253.4)
+    found = choose([slow, dev(B, load=60)], now=NOW)
+    assert isinstance(found, Placement)
+    assert found.device_id == B
+    assert f"{A}:behind(7253s)" in found.detail
+    for other in (dev(B, host_free=0), late(B, load=60), replace(dev(B, load=60), reports_behind=301.0)):
+        only = choose([slow, other], now=NOW)
+        assert isinstance(only, Placement)
+        assert only.device_id == A
+    edge = choose([replace(slow, reports_behind=float(delivery.BEHIND_SECONDS)), dev(B, load=60)], now=NOW)
+    assert isinstance(edge, Placement)
+    assert edge.device_id == A
+    assert [item.device_id for item in workplace.ranked([slow, dev(B, load=60)], NOW)] == [B, A]
+
+
 def test_a_device_with_fewer_late_prompts_still_takes_work() -> None:
     """One or two sessions whose agent hangs are no delay of the runner."""
     found = choose([late(A, LATE - 1), dev(B, load=60)], now=NOW)
@@ -185,6 +202,11 @@ def test_a_measurement_counts_for_three_intervals_and_then_says_nothing() -> Non
     assert delivery.STATE.counts(NOW + timedelta(seconds=delivery.FRESH_SECONDS + 1)) == {}
     delivery.STATE.keep(None)
     assert delivery.STATE.counts(NOW) == {}
+    assert delivery.STATE.behind(NOW) == {}
+    delivery.STATE.keep(delivery.Measured(NOW, {}, behind={A: 900.0}))
+    assert delivery.STATE.behind(NOW + timedelta(seconds=delivery.FRESH_SECONDS)) == {A: 900.0}
+    assert delivery.STATE.behind(NOW + timedelta(seconds=delivery.FRESH_SECONDS + 1)) == {}
+    assert delivery.STATE.worst(NOW) == {}  # no late prompt, so no alarm of one
 
 
 def test_every_late_prompt_stays_in_the_textfile_longer_than_the_rule_needs() -> None:
@@ -866,6 +888,38 @@ def test_the_job_measures_and_the_placement_and_the_textfile_read_it(
         two.transition(ended, "working", device=device)
     assert jobs.measure_delivery(context) == 0
     assert delivery.STATE.counts(two.hub.clock()) == {}
+
+
+def test_the_job_finds_a_device_whose_reports_run_behind(two: Desk, caplog: pytest.LogCaptureFixture) -> None:
+    """The newest report of the device is `BEHIND_SECONDS` old or older when the hub takes it: a new session goes to the
+    other device, until a report comes in time or the device is gone."""
+    context = two.hub.app.state.hub
+    _task, first = two.started()
+    device = placed_on(two, first)
+    other = two.scene.other_device if device.id == two.scene.device.id else two.scene.device
+    pass_time(two, 3600)
+    edge = two.hub.clock() - timedelta(seconds=delivery.BEHIND_SECONDS)
+    two.transition(first, "vm_assigning", device=device, at=edge)
+    assert jobs.measure_delivery(context) == 0
+    two.transition(first, "vm_ready", device=device, at=edge - timedelta(seconds=1))
+    assert jobs.measure_delivery(context) == 1
+    assert delivery.STATE.counts(two.hub.clock()) == {}
+    assert delivery.STATE.behind(two.hub.clock()) == {device.id: delivery.BEHIND_SECONDS + 1.0}
+    with two.hub.pool.connection() as connection:
+        found = {item.device_id: item for item in load.candidates(connection, two.wg, two.hub.clock(), 30)}
+    assert (found[device.id].reports_behind, found[other.id].reports_behind) == (delivery.BEHIND_SECONDS + 1.0, 0.0)
+    caplog.set_level(logging.INFO)
+    _task, session = two.started()
+    reschedule(context, [UUID(two.wg)])
+    assert two.session(session)["device_id"] == other.id
+    assert f"{device.id}:behind({delivery.BEHIND_SECONDS + 1}s)" in caplog.text
+    two.hub.clock.advance(60)  # no device is connected
+    assert jobs.measure_delivery(context) == 0
+    online(two)
+    assert jobs.measure_delivery(context) == 1
+    two.transition(first, "sandbox_ready", device=device)
+    assert jobs.measure_delivery(context) == 0
+    assert delivery.STATE.behind(two.hub.clock()) == {}
 
 
 def test_the_job_is_registered() -> None:
