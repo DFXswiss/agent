@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["pull_id", "uuid"],
+    ["org_id", "uuid"],
+    ["level", "text"],
+    ["releasable", "boolean"],
+    ["release", "jsonb"],
+    ["stored_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["pull_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "by which level Review 2 follows the merge of a core pull request, worked out outside the request (ADR-1153, KONZEPT",
+      "E-101, migration 20261231233800_merge_after_stored)"
+    ]
+  }
+}

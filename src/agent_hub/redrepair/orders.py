@@ -274,6 +274,9 @@ def failure(connection: Connection, case: Case, order: Attempt, now: datetime) -
         connection.execute("SELECT state, state_at FROM hub.task WHERE id = %s", (order.task_id,)).fetchone(),
     )
     if state == CLOSED:
+        _open, pull, ended = _pulls(connection, case, order)
+        if pull == "merged":  # the hub books the task with the merge, before the checks of the branch say anything
+            return STILL_RED if max(state_at, ended or state_at) <= now - REPEAT_AFTER else None
         return TASK_CLOSED if state_at <= now - GUARD_AFTER else None
     newest = connection.execute(_NEWEST, (order.task_id,)).fetchone()
     if newest is not None and newest[1] in ENDED:
@@ -287,11 +290,15 @@ def failure(connection: Connection, case: Case, order: Attempt, now: datetime) -
     return _rested(connection, case, order, max(newest[3], order.delivered_at), now)
 
 
+def _pulls(connection: Connection, case: Case, order: Attempt) -> tuple[Any, ...]:
+    """What became of the pull requests of the task since the order (`_PULLS`)."""
+    place = (order.task_id, case.repo_id, list(watch.WORKING_ROLES), order.ordered_at)
+    return cast(tuple[Any, ...], connection.execute(_PULLS, place).fetchone())
+
+
 def _rested(connection: Connection, case: Case, order: Attempt, since: datetime, now: datetime) -> str | None:
     """Why an attempt whose task rests `since` then failed: by what became of its newest pull request."""
-    roles = list(watch.WORKING_ROLES)
-    place = (order.task_id, case.repo_id, roles, order.ordered_at)
-    is_open, state, ended = cast(tuple[Any, ...], connection.execute(_PULLS, place).fetchone())
+    is_open, state, ended = _pulls(connection, case, order)
     if is_open:
         return None  # the guard of open pull requests wakes the task (ADR-1517)
     if state == "closed":

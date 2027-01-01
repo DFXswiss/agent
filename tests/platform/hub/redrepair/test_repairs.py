@@ -503,6 +503,27 @@ def test_a_repair_whose_pull_request_closed_without_a_merge_goes_to_the_same_tas
     assert "This is attempt 2 of 3" in red.handed(task, "idle")
 
 
+def test_a_task_closed_with_the_merge_of_its_repair_gets_no_successor_while_the_checks_run(red: Red) -> None:
+    """The hub books a task as completed when its pull request is merged, long before the checks of `develop` ran."""
+    task, _ = red.task(12, state="idle")
+    red.broken(12)
+    red.pass_()
+    red.handed(task, "idle")
+    red.worked(50, task)
+    red.move(red.main(task), "stopped")
+    red.ops.desk.execute(
+        "UPDATE hub.core_pull SET state = 'merged', merged_at = %s WHERE number = 50 AND repo_id = %s",
+        *(red.clock(), red.repo),
+    )
+    red.close(task)
+    assert red.pass_(OVER_HOUR - OVER_TEN) == {}
+    assert red.repair() == FAILED_CHECK
+    assert red.pass_(OVER_TEN) == {"paused": 1}
+    assert red.repair() == ("paused", "still_red", 1)
+    assert red.pass_(OVER_PAUSE) == {"ordered": 1}
+    assert red.orders()[-1][2] != task  # a closed task is not woken again
+
+
 def test_a_task_that_only_rests_has_failed_after_an_hour(red: Red) -> None:
     task, _ = red.task(12, state="idle")
     red.broken(12)

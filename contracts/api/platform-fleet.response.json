@@ -1077,6 +1077,17 @@
           ],
           "description": "contracts/changes/FEATURE-DIFFERENCE.md: the features by which a platform device differs from the others (rule E-78); null for a device that does not differ or is not compared (an organization's device, one that is not active, one that never connected); absent from an older hub"
         },
+        "storage_notice": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/device_storage_notice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/STORAGE-NOTICE.md: what the device's disk holds that nobody uses, and a disk that takes no further VM start or, on a device the hub places image builds on, not the build of the next image; null for a device with neither; absent from an older hub"
+        },
         "capacity": {
           "$ref": "../common.json#/$defs/capacity_served"
         },
@@ -1395,6 +1406,7 @@
             "start_failures": {},
             "operations_waiting": {},
             "feature_difference": {},
+            "storage_notice": {},
             "capacity": {},
             "capacity_low": {},
             "capacity_reasons": {},
@@ -1438,6 +1450,7 @@
             "start_failures": {},
             "operations_waiting": {},
             "feature_difference": {},
+            "storage_notice": {},
             "capacity": {},
             "capacity_low": {},
             "capacity_reasons": {},

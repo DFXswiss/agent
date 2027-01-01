@@ -158,10 +158,11 @@ notices follow "Again".
 **Locks.** The row `hub.core_pull_wait` of an own pull request, which only the guard writes (`wakes.seen`), comes before
 every lock below and is held until the transaction ends. It names the pull request without a foreign key, so writing it
 takes no lock on `hub.core_pull`: the registration of a review record takes the audit lock first and then that row
-(`agent_hub.pulls.records.PULL`), while an order below waits for the audit lock last. That wait, and every other one of
-a step, is bounded (`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock is tried first
-(`tasks.service.PROMPT_LOCK`, the first lock of every writer of a task's prompts), then the task row without waiting
-(`watch._task_free`): a pull request whose task another writer holds is decided by the next pass, nothing waits
+(`agent_hub.pulls.records.PULL`). The global audit lock follows and is waited for, since the order is audited. That
+wait, and every other one of a step, is bounded, and a refused one comes first in a pass that follows soon
+(`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock comes after it, so that no writer of a prompt waits
+behind that wait, and is only tried (`tasks.service.PROMPT_LOCK`), then the task row without waiting
+(`watch._task_free`): a pull request whose task another writer holds is decided by the next pass
 (ADR-1191 section 3). While the switch `pull_supervision` is on, the lock of
 the pull request follows, tried as well (`agent_hub.supervision.facts.pull_lock`, keyed by its row), and rule 5 reads
 the supervision's rows only under it. The supervision takes the same lock of every pull request of the task it decides
@@ -183,7 +184,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import personwaits
 from agent_hub.attention.derive import CREDIT_EMPTY, MODEL_QUOTA, QUOTA_CHOICE, QUOTA_WAIT, SUSPENDED, URGENCY_HOLD
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.automerge import ignores, owners
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
@@ -973,6 +974,8 @@ def step(
     found = _unlocked(connection, pull, now)
     if isinstance(found, Step):
         return found
+    # waited for and not only tried, as `watch._task_free` would: a queue of other writers would leave every step `busy`
+    wait_audit_lock(connection)
     if not prompt_lock(connection, found) or not watch._task_free(connection, found, write=True):
         return Step("busy")
     # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned

@@ -117,8 +117,9 @@ def _worst(states: set[str]) -> str:
 def _one(context: str, runs: Sequence[Mapping[str, Any]], statuses: Sequence[Mapping[str, Any]], gate: bool) -> str:
     """The state of one required context on the head: the worse of the newest check run of that name and its newest
     status (the combined status lists the newest per context first); `missing` without either, and for a release gate
-    (`gate`) without its status. A run that does not prove who posted it (`checks.APART`) counts beside the newest one,
-    and only against the context: its success proves nothing."""
+    (`gate`) without its status. A run without an ID has no place in that order and counts beside the newest one
+    (`checks.undisplaced`). So does one that does not prove who posted it (`checks.APART`), and only against the
+    context: its success proves nothing."""
 
     def state_of(run: Mapping[str, Any]) -> str:
         if run.get("status") != "completed":
@@ -128,8 +129,7 @@ def _one(context: str, runs: Sequence[Mapping[str, Any]], statuses: Sequence[Map
     named = [run for run in runs if run.get("name") == context]
     found = {state_of(run) for run in named if run.get(check_rules.APART)} - {"success"}
     proven = [run for run in named if not run.get(check_rules.APART)]
-    if proven:
-        found.add(state_of(max(proven, key=lambda run: run.get("id") or 0)))
+    found |= {state_of(run) for run in check_rules.undisplaced([dict(run) for run in proven])}
     status = next((item for item in statuses if item.get("context") == context), None)
     if status is not None:
         state = status.get("state")

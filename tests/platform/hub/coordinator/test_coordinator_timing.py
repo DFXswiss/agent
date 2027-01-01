@@ -406,11 +406,12 @@ for them."""
 @pytest.mark.timing
 def test_the_count_of_what_stands_still_is_measured_at_volume(ops: Ops, migrated_db: HubDatabase) -> None:
     """The one statement of the gauge `agent_hub_coordinator_standstill`, which the job `storage.textfile` runs every
-    minute (ADR-1191 section 6): `JOBS` open tasks in the mode, each late with its newest pull request and with the
-    older one kept beside it and each with two failures that are shown, beside `CLOSED` closed ones of the same form,
-    which count nothing. The slowest of `CALLS` calls, each with the wait for the pool's connection, is the row `WORK
-    coordinator.standstill` of the response times, which alone judges it (ADR-3753)."""
+    minute (ADR-1191 section 6): `JOBS` open tasks in the mode of a workgroup the hub leads, each late with its newest
+    pull request and with the older one kept beside it and each with two failures that are shown, beside `CLOSED` closed
+    ones of the same form, which count nothing. The slowest of `CALLS` calls, each with the wait for the pool's
+    connection, is the row `WORK coordinator.standstill` of the response times, which alone judges it (ADR-3753)."""
     _jobs(ops)
+    lead(ops.desk)  # only then do the kept states count
     failure = {"count": failing.LIMIT, "error": "KeyError", "since": "2026-12-31T08:00:00.000Z"}
     ops.desk.execute(
         "UPDATE hub.task_mode SET driver_state = driver_state || %s",

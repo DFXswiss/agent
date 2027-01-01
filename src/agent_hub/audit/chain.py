@@ -490,12 +490,12 @@ BRIEF_WAIT = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
 """The bound of every lock wait for the rest of the transaction."""
 
 
-def brief_audit_lock(connection: psycopg.Connection[Any]) -> None:
-    """Take the global audit lock for the transaction, waiting in its queue for at most `BRIEF_WAIT_MS`, else raise
+def brief_audit_lock(connection: psycopg.Connection[Any], wait_ms: int = BRIEF_WAIT_MS) -> None:
+    """Take the global audit lock for the transaction, waiting in its queue for at most `wait_ms`, else raise
     `AuditHeld` (the caller rolls back). For a job's step that must get its turn while the lock is busy, where a try
     finds it held nearly every time. Only as the first lock of a transaction, before any row, so the wait closes no
     circle. The bound stays for the later locks of the transaction (`psycopg.errors.LockNotAvailable`)."""
-    connection.execute(BRIEF_WAIT, (f"{BRIEF_WAIT_MS}ms",))
+    connection.execute(BRIEF_WAIT, (f"{wait_ms}ms",))
     try:
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     except psycopg.errors.LockNotAvailable as held_by_another:

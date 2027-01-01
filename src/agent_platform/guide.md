@@ -1604,6 +1604,17 @@ agent-platform repo merge-rule list --org <org_id>                   # the rules
 agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off, --database-notice on|off
 ```
 
+**Release one pull request or one task to merge after Review 1** (ADR-1153, amendment of 2026-12-30): what `review1` says for a repository, an admin says for one pull request or for every pull request of one task, now and later.
+First the pull request's release counts, then its task's, then the organization's setting; `inherit`, the default, takes a release back.
+Review 2 of the same head still runs and what it finds is repaired in a follow-up pull request; every other condition above stays, and `staging`, `main` and release pull requests take no release.
+Without a value the commands show what holds, on which level, who set it and when; `pr show` names it as `merge_release_line`.
+Release only on your user's order; an agent acting as a session is refused (`mode_needs_instruction`).
+
+```sh
+agent-platform pr merge-after --pr <owner>/<name>#<n> review1        # org admins: release this pull request; inherit takes it back, no value shows it; --org <org_id>
+agent-platform task merge-after --task <task_id> review1             # org admins: release every pull request of this task; inherit takes it back
+```
+
 **The release branches** (ADR-3800, amendment of 2026-12-29) are a setting of the organization: a session never re-runs a workflow run on one of them, unless the run belongs to a pull request of its own task.
 An organization starts with `main`, `master` and `staging`; a branch whose name holds `deploy`, `release`, `prd`, `prod` or `publish` is one with every list, and without a stored setting every branch is one.
 A change counts with the next re-run.
@@ -2967,6 +2978,7 @@ platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 Each device has one `status` (ADR-3035): its `state` is `offline`, `paused`, `restricted` or `online`, in that precedence, and `reasons` names every reason that applies; `summary.states` counts the devices per state and always adds up to `summary.devices`.
 Each device's `load_use` is its one load figure: `pct` is 100 less the hub's free figure of its newest measurement, with the resource that binds it (`binding`), or null while the device reports no disk figures; `free_pct` beside it is what is free, 100 less `pct`, and `free_shares` the free parts 0 to 1 of its CPU, memory and disk.
+Each device's `storage_notice` is null or names what fills its disk: `held_vms`, the stopped VMs held for longer than `after_seconds` with their bytes and per reason the VMs and the oldest `since`, and `low_disk`, the free and the needed bytes of a disk that takes no further VM (`need` `start`) or not the next image build (`need` `build`).
 `free` is the free capacity of the whole platform now (`pct`, the newest 300-second step of its series; null without a current measurement), and `summary.usable` counts the devices usable by their state alone: online, or restricted by low capacity alone, also one whose starts keep failing.
 `platform fleet-series --range` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`) gives per step the platform's load weighted by CPU cores and what it leaves free (`load_pct`, `free_pct`), the devices measured and the CPU core-hours of the sessions and work VMs.
 With `--device` it gives one device's CPU, memory and disk use and its load figure, each with its free counterpart (`free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, `free_pct`).

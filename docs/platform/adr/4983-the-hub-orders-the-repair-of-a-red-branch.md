@@ -70,6 +70,8 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
     After ten minutes the repair names that wait as its reason, `waits_for_start`, on the page and in the CLI.
     Any pull request the task opened in the repository since the order counts as the repair, because the hub cannot tell from stored facts what a pull request is for.
     An end counts after ten minutes, because other parts of the hub restart a session first.
+    A task the hub closes with the merge of its repair has an hour from that merge, because the checks of the branch end later than the task.
+    A task that answered without a pull request is closed by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) after 15 minutes, so its attempt ends as `task_closed` and the next one goes to a new task.
     An open pull request at rest is left to the guard of ADR-1517.
     There are three attempts with 30 minutes between them; then the cause shows `gave_up`, and a person is needed.
     A task that only rested is asked again; one that ended or did not take the order is not.

@@ -26,6 +26,7 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
+from agent_hub.automerge import asked
 from agent_hub.deliveryledger import contents, jobs, ledger, listing, redelivery, sources, store
 from agent_hub.features import (
     FEATURES,
@@ -289,6 +290,22 @@ def test_a_delivery_that_never_comes_is_found_shown_and_closed_once_it_arrives(s
     assert scene.reasons() == []
     assert scene.health()["open_failed"] == 0
     assert ledger.STATS.closed == {(HOOK, "stored"): 1}
+
+
+def test_a_gap_and_its_closing_ask_what_the_pull_request_pages_show(scene: Scene) -> None:
+    """A lost delivery is a sign against the proofs of a head (`agent_hub.automerge.heads`), so the stored answers that
+    rest on them are asked for after the commit (`agent_hub.automerge.asked`); a pass that finds none asks for none."""
+    every = ((asked.EVERY,), frozenset[UUID]())
+    lost = scene.push(drop=True)
+    asked.ASKED.clear()
+    scene.run()
+    assert (asked.ASKED.take(), asked.ASKED.take()) == (every, None)
+    scene.later()
+    assert asked.ASKED.take() is None
+    scene.arrive(lost)
+    asked.ASKED.clear()
+    scene.later()
+    assert (asked.ASKED.take(), asked.ASKED.take()) == (every, None)
 
 
 def test_the_cursor_of_the_stored_deliveries_passes_only_settled_ones(scene: Scene) -> None:
@@ -821,6 +838,42 @@ def test_the_ledger_s_own_bound_stands_in_for_a_missing_reading(scene: Scene, mo
     assert scene.source.pages > 4
     health = scene.health()
     assert (health["error"], health["walk_cursor"], health["open_failed"]) == (None, None, 100)
+
+
+def test_a_job_that_changes_hands_sends_no_more_than_the_distance_of_its_passes_allows(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a reading, a walk that never ends and a new holder every 5 seconds for 10 minutes, each with a count of
+    its own that begins at zero while the last one's is at its bound: a pass begins only once the hook rested after the
+    last one, whoever ran it, so the 120 holders send what one process alone would have sent."""
+    monkeypatch.setattr(listing, "PER_PAGE", 1)
+    monkeypatch.setattr(ledger, "WALK_PAGES", 2)
+    monkeypatch.setattr(ledger, "OWN_PER_HOUR", 2)
+    monkeypatch.setattr(sources, "of", lambda config: [scene.source])
+    hub = scene.watch.hub.app.state.hub
+    on = SimpleNamespace(
+        config=SimpleNamespace(features=Switches("prd", frozenset({GITHUB_DELIVERY_LEDGER}))),
+        pool=hub.pool,
+        clock=hub.clock,
+    )
+    scene.push()
+    ledger.run_job(on)
+    scene.down = True
+    for index in range(1, 61):
+        scene.push(after=f"{index:040x}")
+    scene.source.left = None
+    before, at_the_bound = scene.source.pages, 0
+    for _ in range(120):
+        scene.watch.hub.clock.advance(5)
+        ledger.STATS = ledger.Stats()  # the next holder
+        ledger.run_job(on)
+        at_the_bound += ledger.STATS.sent_within_hour(HOOK, hub.clock()) == ledger.OWN_PER_HOUR
+    assert scene.health()["walk_cursor"] is not None  # there was always more to list
+    assert (at_the_bound, scene.source.pages - before) == (20, 40)
+    scene.watch.hub.clock.advance(-10)  # a clock set back keeps no hook from being compared
+    ledger.STATS = ledger.Stats()
+    ledger.run_job(on)
+    assert scene.source.pages - before == 42
 
 
 def test_the_own_requests_are_counted_per_identity_and_forgotten_after_an_hour(stats: ledger.Stats) -> None:

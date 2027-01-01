@@ -32,7 +32,8 @@
     ["unconfirmed_at", "timestamp with time zone"],
     ["waits_for", "uuid"],
     ["facts_since", "timestamp with time zone"],
-    ["base_since", "timestamp with time zone"]
+    ["base_since", "timestamp with time zone"],
+    ["review2_follows", "boolean"]
   ],
   "indexes": [
     "(org_id, repo, number, created_at DESC, id DESC)",
@@ -57,7 +58,8 @@
       "20261228123000_person_acts (ADR-3726): the act of a person whose own account merges",
       "20261229120000_owner_head_writes (ADR-695): whether the last assessment lifted a merge owner's exemption",
       "20261229183000_merge_request_unconfirmed_at (ADR-1660 section 4): when the wait after a refusal that may hide a merge began",
-      "20261231040500_base_take (ADR-1660 section 4): the base merge the request waits for, from when its wait for the facts of its head counts, and from when it waits for a base merge that cannot be ordered yet"
+      "20261231040500_base_take (ADR-1660 section 4): the base merge the request waits for, from when its wait for the facts of its head counts, and from when it waits for a base merge that cannot be ordered yet",
+      "20261231233800_merge_after_stored (ADR-1153): whether the last assessment passed because Review 2 follows the merge"
     ],
     "indexes": [
       "the newest request of a pull request (migration 20261224120100_merge_tree_indexes)",
