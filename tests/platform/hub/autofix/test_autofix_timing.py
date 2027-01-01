@@ -1,15 +1,15 @@
 """U-HUB-autofix (timing, ADR-1088 section 14, ADR-1191): the routes of auto-fix and the pr-watch reads that carry
-`auto_fix` answer each call within 100 ms in the hub's process, on a real PostgreSQL, over ADR-1137's real tables at the
-volume of the core pull requests' own timing test (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50
-repositories with 1,000 pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks) and 220,000 rows
-of `hub.pr_fix` (200,000 ended orders of other pull requests, 20,000 settled ones of the measured task).
+`auto_fix` answer each call within the maximum in the hub's process, on a real PostgreSQL, over ADR-1137's real tables
+at the volume of the core pull requests' own timing test (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`:
+50 repositories with 1,000 pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks) and 220,000
+rows of `hub.pr_fix` (200,000 ended orders of other pull requests, 20,000 settled ones of the measured task).
 
 Each call is measured as ADR-1191 section 2 says, by a timer around the hub app's whole ASGI stack (`Timer`): from the
 hand-over of the request to the app to the hand-over of the answer's last byte, so the signature and rights check, the
 worker thread, the read log and audit, every statement and the encoding are inside; the test client's own work is
-not. The bound is the rule's own (ADR-1191 section 1: one request over 100 ms breaks it): every one of the `CALLS`
-measured calls of each route, its maximum, stays below 100 ms. The 99th percentile and the median are printed only as
-an aid for reports (section 2). Noise the routes do not cause is kept out of the measurement, never out of the bound:
+not. The bound is the rule's own (ADR-1191 section 1: one request over the maximum breaks it): every one of the `CALLS`
+measured calls of each route, its slowest, stays below the maximum. The 99th percentile and the median are printed only
+as an aid for reports (section 2). Noise the routes do not cause is kept out of the measurement, never out of the bound:
 `WARM` calls of each route first, then a full collection of the garbage of the seeding (`gc.collect`), the same timer
 for every call.
 
@@ -35,7 +35,7 @@ import pytest
 from agent_hub.audit import chain
 from agent_hub.autofix import detect
 from agent_hub.db.pool import transaction as pool_transaction
-from agent_hub.http import limits
+from agent_hub.http import limits, maximum
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.pulls_double import BASE, HEAD
 from tests.platform.hub.conftest import HubDatabase
@@ -46,7 +46,7 @@ from tests.platform.hub.quiet import quiet
 
 CALLS = 200
 WARM = 20
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
 """ADR-1191 section 1, for every single call."""
 ENDED, SETTLED = 200_000, 20_000
 REPO, NUMBER = "dfxswiss/repo-25", 501
@@ -261,7 +261,7 @@ def figures(durations: list[float]) -> tuple[float, float, float]:
 
 
 @pytest.mark.timing
-def test_every_route_of_auto_fix_stays_below_100_ms(
+def test_every_route_of_auto_fix_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench = prepare(checkpoints, owner, monkeypatch)
@@ -282,7 +282,7 @@ STEPS = 100
 
 
 @pytest.mark.timing
-def test_a_sweep_step_holds_the_audit_lock_far_below_100_ms(
+def test_a_sweep_step_holds_the_audit_lock_far_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 section 3 (ADR-1088 sections 11 and 14): a step of `autofix.sweep` holds the global audit lock, which
@@ -290,7 +290,7 @@ def test_a_sweep_step_holds_the_audit_lock_far_below_100_ms(
     rows are appended, or before a wake creates the session) to the end of its commit. At the test's volume that hold is
     measured for `STEPS` decide steps that order (each pass a new head: the old order `superseded`, a new one
     `ordered`) and `STEPS` wake steps (the task's newest main session failed: a new main session is started); every
-    hold stays below 100 ms."""
+    hold stays below the maximum."""
     bench = prepare(checkpoints, owner, monkeypatch)
     quiet(migrated_db, *SEEDED)
     hub = checkpoints.outbox.hub

@@ -1,5 +1,5 @@
-"""ADR-1191 section 6 (owner rule of 2026-12-14, "ein api call bei agent hub darf nie länger brauchen als 100ms"): the
-two hub calls ADR-1153 adds to or changes answer every single request within 100 ms at a volume like production's.
+"""ADR-1191 section 6 (owner's rule of 2026-12-30: every request within the maximum response time of its endpoint): the
+two hub calls ADR-1153 adds to or changes answer every single request within the maximum at a volume like production's.
 
 - `POST /v1/device/pr-outcomes` (`agent_hub.tasks.completion.report` with `agent_hub.tasks.obligations`): a page of
   `MAX_ITEMS` (50) merged items of `REPORT_TASKS` tasks, each with its review facts, under the task locks - the first
@@ -42,6 +42,7 @@ from __future__ import annotations
 import functools
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -53,14 +54,14 @@ from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 from agent_hub.contexts import jobs
 from agent_hub.db.pool import configure_warm
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.tasks import completion
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, link_pass
 from tests.platform.hub.quiet import quiet
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 LINKS = 6000
 """The links the workgroup ever had (as `test_pr_links_timing`)."""
 TASKS = 2000
@@ -350,7 +351,7 @@ def tag(number: int) -> str:
 
 
 @pytest.mark.timing
-def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms(
+def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     scene = checkpoints.scene
@@ -447,7 +448,7 @@ def _without_access(
 
 @pytest.mark.timing
 @pytest.mark.parametrize("live", [False, True], ids=["recorded", "live"])
-def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
+def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -574,7 +575,7 @@ def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
 
 
 @pytest.mark.timing
-def test_every_page_of_the_pull_requests_with_their_obligations_answers_within_100_ms(
+def test_every_page_of_the_pull_requests_with_their_obligations_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     scene = checkpoints.scene
@@ -639,12 +640,8 @@ def reads_only_candidates(owner: psycopg.Connection[Any]) -> None:
     """Both statements of the job `contexts.pulls_done` - `completion._ENDED_TODOS`, which `pulls_ended` runs while an
     open to-do keeps a task open, and `completion._ENDED` - read the transitions of their candidates alone, each by its
     task, at the volume of `VOLUME`: never those of every task the hub ever had (ADR-1191)."""
-    parameters = {
-        "final": list(completion.FINAL_OUTCOMES),
-        "running": list(completion.RUNNING),
-        "calm": list(completion.NO_AGENT),
-        "limit": completion.RECONCILE_MAX,
-    }
+    parameters = completion.ended_params(datetime.now(UTC))
+
     for statement in (completion._ENDED_TODOS, completion._ENDED):
         row = owner.execute("EXPLAIN (FORMAT JSON) " + statement, parameters).fetchone()
         assert row is not None
@@ -671,7 +668,7 @@ def closed_by_the_job(checkpoints: Checkpoints, tasks: set[str]) -> None:
 
 
 @pytest.mark.timing
-def test_a_page_whose_tasks_complete_answers_within_100_ms(
+def test_a_page_whose_tasks_complete_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A page of `MAX_ITEMS` merged items whose every task the system books as completed (HOT-53): the reviews clean
@@ -776,7 +773,7 @@ SELECT %(wg)s::uuid, 1, t, 1, now(), NULL, NULL FROM unnest(%(tags)s::text[]) t
 
 
 @pytest.mark.timing
-def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms(
+def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """A page of `MAX_ITEMS` merged items whose every merge the hub booked from the watch before (`WATCHED`): each item
@@ -953,7 +950,7 @@ ANALYZE hub.pr_link, hub.pr_link_outcome_booking
 
 
 @pytest.mark.timing
-def test_a_page_of_links_the_hub_booked_answers_within_100_ms(
+def test_a_page_of_links_the_hub_booked_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """ADR-1316 P8, second slice: a page of `MAX_ITEMS` merged items whose every link the hub booked (`BOOKED`), half of

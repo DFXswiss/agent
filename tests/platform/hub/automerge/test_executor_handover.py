@@ -11,7 +11,7 @@ nothing over or whose writer cannot write for the organization `executor_unavail
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, cast
@@ -28,6 +28,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.mergepolicy.kept import told
 from agent_hub.merging import executor, policy
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import requests as merge_requests
@@ -232,14 +233,17 @@ def test_an_end_without_an_answer_of_github_never_stops_the_link(checkpoints: Ch
 
 class Outage(Writer):
     """GitHub during an outage: a write gets no clear answer (`answer` `unclear`), then `unread` reads whether it merged
-    fail, and the next read is answered: not merged."""
+    fail, and the next read is answered: not merged. `answering` runs inside that answered read (a cancel meanwhile)."""
 
     unread = 0
+    answering: Callable[[], None] | None = None
 
     def merged_at(self, request: policy.Pinned) -> str | None:
         if self.unread:
             self.unread -= 1
             raise WriterError("timeout")
+        if self.answering is not None:
+            self.answering()
         return super().merged_at(request)
 
 
@@ -263,6 +267,20 @@ def outlast(checkpoints: Checkpoints, engine: Engine, writer: Outage) -> tuple[A
     return found[-1]
 
 
+def cancelled_at_the_last_read(checkpoints: Checkpoints, engine: Engine, writer: Outage) -> None:
+    """The live request through the same outage, cancelled while its last read runs, which shows no merge (Review 2 of
+    #4825): it waits for the hub's facts and ends `cancelled` after that wait, never `failed` with `read_failed`."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    writer.answering = lambda: desk.execute(
+        "UPDATE hub.merge_request SET cancel_requested = true WHERE state = 'running'"
+    )
+    assert outlast(checkpoints, engine, writer) == ("queued", executor.MERGE_UNCONFIRMED, executor.MAX_ATTEMPTS)
+    hub.clock.advance(executor.CONFIRM_SECONDS + 1)
+    assert executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer) == 1
+    ended = desk.rows("SELECT state, reason FROM hub.merge_request WHERE cancel_requested")
+    assert ended == [("cancelled", "cancelled")]
+
+
 def test_a_write_and_reads_that_failed_never_count_against_the_link(checkpoints: Checkpoints) -> None:
     """Follow-up of #4697: every cause of the end passes by itself - the write timed out, two reads failed -, and the
     last read shows no merge. Red before: the request ended `attempts_exhausted`, which counted against the head, and
@@ -278,6 +296,28 @@ def test_a_write_and_reads_that_failed_never_count_against_the_link(checkpoints:
         assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
         assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == merge_requests_rounds() + 1
+
+
+def test_a_cancel_during_the_last_answered_read_stops_the_link(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4825: two requests of the head ended counted, and the third one is cancelled while its last read
+    runs (`cancelled_at_the_last_read`): the cancel counts, and the link stops. Red before: that request ended
+    `read_failed`, which counts nothing, and the next report ordered the cancelled head again."""
+    engine, writer = Engine(), Outage(answer="unclear")
+    merging_policy_configure(engine)
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    for _ in range(automerge_store.MAX_REFUSALS - 1):
+        desk.execute(
+            "UPDATE hub.merge_request SET state = 'failed', reason = 'attempts_exhausted', ended_at = now()"
+            " WHERE state = 'queued'"
+        )
+        assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    cancelled_at_the_last_read(checkpoints, engine, writer)
+    for _ in range(2):  # and no later report orders the head again
+        assert decided(checkpoints, merge_item(facts()))[0]["state"] == "stopped"
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == automerge_store.MAX_REFUSALS
 
 
 def test_a_freeze_orders_nothing_and_never_reaches_the_device(
@@ -1056,21 +1096,22 @@ def test_a_stale_read_marks_a_request_once(checkpoints: Checkpoints) -> None:
 
 
 @pytest.mark.parametrize(
-    "workgroup",
+    ("workgroup", "cause"),
     [
-        {"verdicts": 1},  # passed verdicts, which the hub never counts (`merge_verdicts_unread`)
-        {"separate": True},  # separate duties, which the hub cannot show (`separate_duties_unread`)
-        {"disputed": True},  # a dispute of the same settings event (`merge_criteria`)
-        None,  # nothing kept for the workgroup
-        "stale",  # kept for an older settings event than the newest
+        ({"verdicts": 1}, None),  # passed verdicts, which the hub never counts (`merge_verdicts_unread`)
+        ({"separate": True}, None),  # separate duties, which the hub cannot show (`separate_duties_unread`)
+        ({"disputed": True}, "disputed"),  # a dispute of the same settings event (`merge_criteria`)
+        (None, "unpublished"),  # nothing kept for the workgroup
+        ("stale", "stale"),  # kept for an older settings event than the newest
     ],
 )
 def test_a_workgroup_the_executor_cannot_judge_waits_constraints_unjudged(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, workgroup: Any
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, workgroup: Any, cause: str | None
 ) -> None:
     """ADR-1316 D-7: the hand-over is decided per link. A workgroup whose own constraints the executor would refuse
     whatever the head is never handed over: it waits `constraints_unjudged` (WP-29a: no device order), and the
-    report read the workgroups once (`Prefetched.judged`)."""
+    report read the workgroups once (`Prefetched.judged`). The link and its audit row name why the hub keeps no current
+    constraints; settings that leave the merge to a person name no cause."""
     ready(checkpoints)
     core_repo(checkpoints, keep=workgroup is not None)
     desk = checkpoints.outbox.desk
@@ -1102,6 +1143,13 @@ def test_a_workgroup_the_executor_cannot_judge_waits_constraints_unjudged(
     assert desk.rows("SELECT 1 FROM hub.merge_request") == []
     assert assignment(checkpoints)["attempt"] is None
     assert [entry.judged for entry in seen] == [{str(desk.wg): False}]
+    assert shown(checkpoints).get("detail") == (None if cause is None else told(cause))
+    assert events(checkpoints)[-1] == ("waiting", "constraints_unjudged", cause)
+    # the same wait again writes nothing and keeps its cause
+    written = events(checkpoints)
+    assert decided(checkpoints, merge_item(facts()))[0]["reason"] == "constraints_unjudged"
+    assert events(checkpoints) == written
+    assert shown(checkpoints).get("detail") == (None if cause is None else told(cause))
 
 
 @pytest.mark.parametrize("change", [{"disputed": True}, {"verdicts": 1}, {"separate": True}])

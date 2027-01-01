@@ -250,13 +250,17 @@ def test_a_socket_that_ends_waits_for_none_of_its_heartbeats_and_keeps_their_mea
 ) -> None:
     """The first heartbeat stands before the end of the connection in the device lane, the second one behind it. The
     second makes the score of the device fresh again, which is announced also after the end; the first is stale itself
-    when it is recorded. Neither counts as a sign of the device once more then."""
+    when it is recorded. Neither counts as a sign of the device once more then. Neither changes the capacity either,
+    which would be announced as well, but only by a heartbeat recorded before the end, and the two race."""
     placement = _running(scene)
     source, device = _device(live, scene, scene.short), uuid.UUID(scene.short.id)
-    _settled(live, source, placement)
     announced: list[uuid.UUID] = []
     signs: list[datetime] = []
     monkeypatch.setattr(presence, "announce_capacity", announced.append)
+    source.send(_beat())
+    assert wait_for(lambda: announced == [device])  # follows the commit of the capacity
+    announced.clear()
+    _settled(live, source, placement)
     real = store.served
 
     def sign(now: datetime) -> datetime:
@@ -846,6 +850,7 @@ def test_rows_are_kept_in_their_order_until_they_are_written(
     monkeypatch.setattr(backlog, "HELD_SECONDS", 0.01)
     monkeypatch.setattr(backlog, "RETRY_SECONDS", 0.01)
     monkeypatch.setattr(backlog, "ROWS_WAITING", 3)
+    monkeypatch.setattr(backlog, "WAITS_MS", (80, 80, 160, 320))  # four refusals reach and repeat the last
     waits: list[int] = []
 
     async def body() -> None:

@@ -1,7 +1,7 @@
 """U-HUB-orgs unique name (timing, ADR-2813, ADR-1191): `PUT /v1/orgs/{org}/unique-name` and `GET /v1/me` with the
-names answer every single call within 100 ms in the hub's process, and every database statement of them stays within
-100 ms, on a real PostgreSQL with `ORGS` organizations that each had `unique_name.MAX_NAMES` names, a caller who is a
-member of `MINE` of them, and `WAITING` rows of `hub.audit_read_wait` that wait for the audit lock.
+names answer every single call within the maximum in the hub's process, and every database statement of them stays
+within the maximum, on a real PostgreSQL with `ORGS` organizations that each had `unique_name.MAX_NAMES` names, a caller
+who is a member of `MINE` of them, and `WAITING` rows of `hub.audit_read_wait` that wait for the audit lock.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`); every statement is taken from the hub's own figures (`agent_hub.http.timing.TIMINGS`, a fresh instance
@@ -94,7 +94,7 @@ def held(database: HubDatabase, org: str, statements: Sequence[LiteralString]) -
 
 
 @pytest.mark.timing
-def test_the_unique_name_and_the_names_of_me_stay_below_100_ms(
+def test_the_unique_name_and_the_names_of_me_stay_below_the_maximum(
     world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

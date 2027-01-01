@@ -42,8 +42,8 @@ show, as in S1a.
    closes `settled` with that reason in the same transaction (`store.settle_listed`): the route would refuse every
    further redelivery too. So a delivery that failed first, while the hub was not reachable, and that the hub then
    refuses for its owner keeps no gap open (amendment of 2026-12-31). Where the mirror holds the repository of such a
-   delivery the hub reads it, so the refusal settles nothing: that gap closes `expired` with the reason it had and
-   stays a loss for every reader (`store.OURS`, amendment of 2027-01-01).
+   delivery, or GitHub's list named none, the hub reads it or may read it, so the refusal settles nothing: that gap
+   closes `expired` with the reason it had and stays a loss for every reader (`store.OURS`, amendment of 2027-01-01).
 3. **The closing.** A gap closes `stored` when its delivery arrives (`store.close_stored`, reading the stored deliveries
    after the hook's cursor in the order they arrived): GitHub does not deliver a failed delivery again by itself, so
    the redelivery of step 5 (or a person's from GitHub's list) brings it, after the last of them the read of its
@@ -81,9 +81,20 @@ window of the provider's own answers): the ledger then sends nothing either. Wit
 GitHub's rate headers, or none yet) the hub's own bound takes the place of the floor: `STATS` counts the ledger's own
 requests per identity (`Source.identity`: list pages, reads of the address, redeliveries, reads of a content, each
 right before it is sent), and the ledger sends nothing while the last 60 minutes hold `OWN_PER_HOUR` of them
-(`throttled` as well). The count is the process's and begins anew with it. So a missing reading slows nothing the
-design allows and is no reason of an unhealthy hook; the hook's row records whether the last reading of the pass was
-missing (`budget_unknown`). A rate limit answer to its own request holds only the ledger.
+(`throttled` as well). So a missing reading slows nothing the design allows and is no reason of an unhealthy hook; the
+hook's row records whether the last reading of the pass was missing (`budget_unknown`). A rate limit answer to its own
+request holds only the ledger.
+
+**The bound across a takeover.** That count is the process's and begins anew with it, and the mirror process and the hub
+may take the job from each other at any time (ADR-4716), each beginning a pass at once. What holds then is the distance
+of the passes, kept in the database: the job begins a pass of a hook only `REST_SECONDS` after the last one ended,
+whichever process ran it (`store.claim`, `rested`: the end of a pass stands in the hook's row, and a pass that was cut
+keeps its lease for `LEASE_SECONDS`). Within one process nothing changes, since a lane begins a job's next pass
+`PASS_SECONDS` after the end of the last one. So any 60 minutes meet at most `3600 / REST_SECONDS + 1` passes of a hook,
+rounded down, each with at most `WALK_PAGES + 1` pages and `redelivery.PER_PASS` redeliveries and reads of a content
+together, however often the job changes hands: `HANDED_PER_HOUR` = 2 125 requests, 85 more than `OWN_PER_HOUR`. The read
+of the address lies within it, as within `OWN_PER_HOUR`: the redeliveries and reads of a content of 60 minutes are
+fewer than `2 * redelivery.PER_HOUR` = 480, a count the database keeps, while the bound allows 500.
 
 Requests: one list request per page with the App's JWT (the App's own limit, not the installation's `core`), counted by
 `agent_hub.github_calls` (`caller` `job deliveryledger.compare`, endpoint `GET /app/hook/deliveries`). For a hook
@@ -118,6 +129,7 @@ from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
+from agent_hub.automerge import asked
 from agent_hub.db.pool import transaction
 from agent_hub.deliveryledger import listing, redelivery, signing, sources, store
 from agent_hub.features import GITHUB_DELIVERY_LEDGER, GITHUB_DELIVERY_REDELIVERY, GITHUB_HOOK_KINDS
@@ -159,6 +171,12 @@ OWN_PER_HOUR = int(3600 / PASS_SECONDS) * (WALK_PAGES + 1 + redelivery.PER_PASS)
 its own design sends, 120 passes with `WALK_PAGES + 1` pages (1 560) and `redelivery.PER_PASS` redeliveries (480, more
 than any 60 minutes hold); the one read of the address an hour lies within it. Of the 5 000 requests an hour assumed
 for the App's JWT it leaves 2 960 to the token mints and the verification, nearly three times `BUDGET_FLOOR`."""
+REST_SECONDS = PASS_SECONDS - 1
+"""How long a hook rests after a pass of any process before the job begins the next one: a second less than the lane's
+own wait, so the hub's clock and the lane's timer never disagree about a pass that is due."""
+HANDED_PER_HOUR = (int(3600 / REST_SECONDS) + 1) * (WALK_PAGES + 1 + redelivery.PER_PASS)
+"""The most requests of one hook's passes in any 60 minutes, whichever processes run them (2 125; module docstring, "The
+bound across a takeover")."""
 REQUEST_SECONDS = 5 * int(TIMEOUT_SECONDS)
 """The longest one list request of a source lasts (100 s): the provider's client takes up to its timeout of 20 seconds
 for each of the pool, the connect, the send, the headers and the first piece of the body before its body's deadline is
@@ -166,7 +184,7 @@ checked; the reader App's client lasts at most 60 s (`github_access.HOOK_PAGE_SE
 DEADLINE_SECONDS = int(2 * PASS_SECONDS)
 """A pass sends no request and starts no closing round after this many seconds from its claim."""
 SLACK_SECONDS = 40
-"""The pass's statements after the deadline (each within 100 ms, at most a few) and a pause of the process."""
+"""The pass's statements after the deadline (each within its maximum, at most a few) and a pause of the process."""
 LEASE_SECONDS = DEADLINE_SECONDS + REQUEST_SECONDS + SLACK_SECONDS
 """How long a pass holds its hook (200 s): its last request starts before the deadline and ends within
 `REQUEST_SECONDS`, its last statements within `SLACK_SECONDS`."""
@@ -523,6 +541,17 @@ def _stop(run: _Pass, claimed: store.Claimed, walk: _Walk, code: str, *, compare
     _failed(run, code, now)
 
 
+def _tell(run: _Pass, found: list[str], beyond: list[str]) -> None:
+    """Count the gaps a page opened, `found` with those of `beyond` among them, and ask for the heads they concern."""
+    if found:
+        asked.every()  # a lost delivery is a sign against the proofs of a head (`agent_hub.automerge.heads`)
+    for reason in found:
+        STATS.add("opened", run.hook, reason)
+    for reason in beyond:
+        STATS.add("beyond", run.hook, reason)
+    STATS.add("closed", run.hook, "settled", sum(reason in store.SETTLED.values() for reason in found))
+
+
 def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
     """Step 1 and 2 of the module docstring for one pass, the import of step 4 at the walk's end."""
     window = run.now_of() - timedelta(seconds=WINDOW_SECONDS)
@@ -565,11 +594,7 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
         STATS.add("closed", run.hook, "settled", sum(how == "settled" for _, how in refused))
         STATS.add("closed", run.hook, "expired", sum(how == "expired" for _, how in refused))
         found = [*opened, *beyond]
-        for reason in found:
-            STATS.add("opened", run.hook, reason)
-        for reason in beyond:
-            STATS.add("beyond", run.hook, reason)
-        STATS.add("closed", run.hook, "settled", sum(reason in store.SETTLED.values() for reason in found))
+        _tell(run, found, beyond)
         walk.missing += sum(reason in store.MISSING for reason in found)
         walk.signature += found.count("signature")
         run.opened_signature = run.opened_signature or "signature" in found
@@ -667,6 +692,8 @@ def _close(run: _Pass, after: int) -> None:
                 assert found.settled_seq is not None
                 after = found.settled_seq
                 store.set_stored(connection, hook, after, now)
+        if found.closed:
+            asked.every()  # its arrival is one as well
         STATS.add("closed", hook, "stored", len(found.closed))
         STATS.redelivered(hook, found.redelivered)
         if found.read < store.STORED_BATCH or not moved or run.late():
@@ -697,10 +724,11 @@ def pass_hook(
     address: str | None = None,
     spent: redelivery.Spent | None = None,
     kinds: bool = False,
+    rest: float | None = None,
 ) -> bool:
     """One pass of one hook (module docstring), with the redelivery of step 5 while `redeliver` (`address` this hub's
     webhook address, `spent` the asks of the job's run per identity, `kinds` the switch `github_hook_kinds`); False
-    when another pass holds its lease."""
+    when another pass holds its lease, and with `rest` when one ended less than that many seconds ago."""
     holder, started = uuid4(), now_of()
     with transaction(pool) as connection:
         claimed = store.claim(
@@ -710,6 +738,7 @@ def pass_hook(
             holder=holder,
             until=started + timedelta(seconds=LEASE_SECONDS),
             now=started,
+            rested=None if rest is None else started - timedelta(seconds=rest),
         )
     if claimed is None:
         return False
@@ -817,8 +846,9 @@ def lines(connection: Any, now: datetime, hooks: frozenset[str], expected: froze
 
 def run_job(context: Any) -> None:
     """The job `deliveryledger.compare`: one pass of every hook while the switch is on, one after another, with the
-    redelivery while `github_delivery_redelivery` is on; a pass that fails is logged and the next hook's pass runs
-    (module docstring). The asks of every pass of one run share one count per identity (`redelivery.Spent`)."""
+    redelivery while `github_delivery_redelivery` is on; a pass that fails is logged and the next hook's pass runs, and
+    a hook another process compared less than `REST_SECONDS` ago waits for the next run (module docstring). The asks of
+    every pass of one run share one count per identity (`redelivery.Spent`)."""
     config = context.config
     if not config.features.enabled(GITHUB_DELIVERY_LEDGER):
         return
@@ -828,7 +858,14 @@ def run_job(context: Any) -> None:
     for source in sources.of(config):
         try:
             pass_hook(
-                context.pool, source, context.clock, redeliver=redeliver, address=address, spent=spent, kinds=kinds
+                context.pool,
+                source,
+                context.clock,
+                redeliver=redeliver,
+                address=address,
+                spent=spent,
+                kinds=kinds,
+                rest=REST_SECONDS,
             )
         except Exception:
             LOG.exception("deliveryledger.compare hook=%s pass failed", source.hook)

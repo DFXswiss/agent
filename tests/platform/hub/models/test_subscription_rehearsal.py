@@ -86,9 +86,9 @@ def test_a_request_sends_no_read_the_rehearsal_did_not_send(
     sent: list[timing.Shape] = []
     statement = timing.TIMINGS.statement
 
-    def on_statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def on_statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         sent.append(shape)
-        statement(owner, shape, seconds)
+        statement(owner, shape, seconds, *limit)
 
     monkeypatch.setattr(timing.TIMINGS, "statement", on_statement)
     _run(keys, rehearsal.Rehearsal(keys.hub.config, keys.hub.clock))

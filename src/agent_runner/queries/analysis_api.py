@@ -49,6 +49,7 @@ from agent_runner.queries.device_api import (
     OPERATION_TYPE_RE,
     SESSION_STATES,
     TIME_RE,
+    meaning,
 )
 from agent_runner.queries.rights import ReadRefused
 from agent_runner.queries.tools.list_operations import ERROR_CODES
@@ -479,6 +480,14 @@ def refused_arguments(detail: Mapping[str, object]) -> ReadRefused:
 # -- the four reads --------------------------------------------------------------------------------------------------
 
 
+def _usage_row(value: object, by: str) -> Json | None:
+    """A usage row with the fields of the contract, and for a session what it does where the hub says so
+    (`device_api.meaning`, ADR-4759)."""
+    row = checked(value, USAGE_CHECKS[by], USAGE_FIXES[by])
+    does = meaning(value.get("meaning")) if by == "session" and isinstance(value, Mapping) else None
+    return row if row is None or does is None else {**row, "meaning": does}
+
+
 async def usage(
     context: Any, wg_id: str, *, since: str, until: str | None, by: str, before: str | None, limit: int
 ) -> Json:
@@ -501,7 +510,7 @@ async def usage(
     if frame != (wg_id, by, since) or not _time(hub_until) or until not in (None, hub_until):
         raise HUB_INVALID.at(wg_id)
     total = None if before is not None else checked(answer.get("total"), TOTAL_CHECKS)
-    page = _page(answer, "rows", lambda value: checked(value, USAGE_CHECKS[by], USAGE_FIXES[by]), limit, wg_id)
+    page = _page(answer, "rows", lambda value: _usage_row(value, by), limit, wg_id)
     return {"workgroup_id": wg_id, "since": since, "until": hub_until, "by": by, "total": total, **page}
 
 

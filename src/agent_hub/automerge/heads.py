@@ -150,6 +150,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.automerge import asked
+
 Connection = psycopg.Connection[Any]
 WRITES = frozenset({"github.push", "github.rebase", "github.create_branch"})
 """The operation types that move a branch (`agent_runner.contexts.involvement.WRITTEN`)."""
@@ -368,7 +370,7 @@ _EXPIRE = (
     " OR r.ancestry_doubt_at + make_interval(secs => %(window)s) <= r.ancestry_read_at)"
     " ORDER BY r.id FOR NO KEY UPDATE)"
     " UPDATE hub.core_repo r SET ancestry_doubt_at = r.ancestry_read_at - make_interval(secs => %(window)s)"
-    " + interval '1 microsecond' FROM due WHERE r.id = due.id"
+    " + interval '1 microsecond' FROM due WHERE r.id = due.id RETURNING r.id"
 )
 """The repositories whose newest kept read began more than `MAX_AGE_S` seconds ago and are not suspended yet (`expire`):
 the sign `WINDOW_S` seconds less a microsecond before that read began, by the reader's own clock, so that read counts no
@@ -570,8 +572,8 @@ def answered(
         bases, pulls = [base for base, _ in ask.found], [pull for _, pull in ask.found]
         connection.execute(_WANTED, {"repo": repo, "bases": bases, "pulls": pulls, "now": now})
     if confirmed:
-        asked = [commit for commit in ask.asked if commit in states]
-        answer = {"repo": repo, "began": began, "bases": asked, "states": [states[commit] for commit in asked]}
+        bases = [commit for commit in ask.asked if commit in states]
+        answer = {"repo": repo, "began": began, "bases": bases, "states": [states[commit] for commit in bases]}
         connection.execute(_ANSWER, answer | {"stale": STALE_S, "most": BACKOFF_MAX_S})
     connection.execute(_TRIM, {"repo": repo, "keep": ANSWERS_MAX})
     return confirmed
@@ -585,20 +587,25 @@ def doubted(
     plain: bool,
     github_id: int | None,
     now: datetime,
-) -> None:
+) -> bool:
     """Keep the hub's time of a delivery that may mean the default branch went back (module docstring;
     `agent_hub.pulls.handoff`, in the delivery's transaction): a push to `branch`, the repository's default branch, that
     is not `plain` (`forced` exactly false, a head before and a head left), or a push whose repository names another
-    GitHub ID than the hub keeps (`github_id` of the payload; none named counts as another)."""
+    GitHub ID than the hub keeps (`github_id` of the payload; none named counts as another). Whether it was such a
+    delivery: after the commit the stored answers of the repository are asked for (`agent_hub.automerge.asked`)."""
     values = {"repo": repo, "branch": branch, "plain": plain, "github_id": github_id, "now": now}
-    connection.execute(_DOUBTED, values)
+    return connection.execute(_DOUBTED, values).rowcount > 0
 
 
-def expire(connection: Connection, now: datetime) -> None:
-    """The reader's pass (`agent_hub.pulls.reader`, every second, also while GitHub or the guard holds the reads) and
-    every pass of the hub's decision (`hubdecide.decide_finished`, before it reads), each at its own clock: a sign on
-    every repository whose newest kept read began more than `MAX_AGE_S` seconds before `now` (`_EXPIRE`)."""
-    connection.execute(_EXPIRE, {"now": now, "window": WINDOW_S, "age": MAX_AGE_S})
+def expire(connection: Connection, now: datetime) -> list[UUID]:
+    """The reader's pass (`agent_hub.pulls.reader`, every second, also while GitHub or the guard holds the reads),
+    every pass of the hub's decision (`hubdecide.decide_finished`, before it reads), the merge executor
+    (`owners.holds`) and the hub's Ready (`prflow.ready`), each at its own clock: a sign on
+    every repository whose newest kept read began more than `MAX_AGE_S` seconds before `now` (`_EXPIRE`); the
+    repositories it marked, whose stored answers every caller asks for after its commit
+    (`agent_hub.automerge.asked`)."""
+    rows = connection.execute(_EXPIRE, {"now": now, "window": WINDOW_S, "age": MAX_AGE_S}).fetchall()
+    return [row[0] for row in rows]
 
 
 _RELAY: list[Callable[[UUID], object] | None] = [None]
@@ -612,11 +619,13 @@ def relay(to: Callable[[UUID], object] | None) -> None:
 
 def decide_again(repo: UUID) -> None:
     """After the commit of a new row or answer: the pull requests of `repo` that waited for the proof of their head are
-    decided again at once (`hubdecide.again`, memory only, no statement), by the hub (`relay`)."""
+    decided again at once (`hubdecide.again`), and what their pages show is stored anew (`asked.repos`); memory only, no
+    statement, by the hub (`relay`)."""
     to = _RELAY[0]
     if to is not None:
         to(repo)
         return
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - auto-merge imports the outbox's neighbours
 
+    asked.repos([repo])
     hubdecide.again(repo=repo)

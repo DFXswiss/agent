@@ -43,14 +43,14 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   nothing. A change derives the task again (its attention record shows `quota_wait` / `quota_choice` while its main
   session waits). With `cause: github_quota` (HOT-52) the item is instead the GitHub quota wait of the session's
   operations: `session.github_wait_until` / `github_wait_at` the same way (the model-quota wait stays as it is); the
-  task shows `working/github_wait` with that time while a live session of it waits. Every report that names a new end
+  task shows `pending/github_wait` with that time while a live session of it waits. Every report that names a new end
   of that wait is a defect (ADR-1914): the audit row `github.quota_wait` and the counter of the lane `operation`
   (`agent_hub.github_budgets.defects`). With `cause: model_retry` (FIX-02
   amendment 2026-12-11) it is the time the platform continues by itself the turn a model error ended
-  (`agent_runner.model.retry`; null: none is due any more): `session.retry_wait_until` / `retry_wait_at` the same way;
-  the task shows `working/model_retry` with that time while a live session of it waits. A session that ended
-  (`stopped`, `failed`) keeps the continuation the hub had at its end (`LIVE_ONLY`): the runner reports null when it
-  drops the continuation of a failed session, and the hub's task state reads the stored time of a failed main session
+  (`agent_runner.model.retry`; null: none is due any more, `HANDED`): `session.retry_wait_until` / `retry_wait_at` the
+  same way; the task shows `blocked/model_retry` with that time while a live session of it waits. A session that
+  ended (`stopped`, `failed`) keeps the continuation the hub had at its end (`LIVE_ONLY`): the runner reports null when
+  it drops the continuation of a failed session, and the hub's task state reads the stored time of a failed main session
   (`agent_hub.sessions.recovery.rests`, addendum of 2026-12-14 to ADR-076).
 - `audit` (an extension after the outbox area's handler): a stored `session.model_switched` notifies the task's
   owner (`agent_hub.notifications.rules.switch_rule`, published after the commit) - except the cause `renewed`
@@ -92,7 +92,7 @@ that fails there is logged and leaves the stored fact. What decides again then:
 **A session without an access** has an order that names none: it is no placement (`access.applies`) and has no access
 key, so `limits.sessions_on` never finds it. A reading may end what left it without an access (the block of a record, a
 subscription used up without a known release), so every reading - and every success that ended a block - also leaves the
-decision for the live sessions without an access that its access may serve (`_serve`, `occasions.serving`: the owner's
+decision for the live sessions without an access that its access may serve (`_serve`, `occasions.unserved`: the owner's
 sessions for an own subscription, the sessions of the organizations a further subscription is released for) - only while
 such a session exists, and after a look without locks.
 """
@@ -124,6 +124,7 @@ from agent_hub.outbox.bodies import (
     UsageBody,
 )
 from agent_hub.scheduler import settings as scheduler_settings
+from agent_hub.sessions.derive import continued_stop_sql
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.stream.publish import hint
 from agent_hub.subscriptions import order, store
@@ -140,6 +141,14 @@ KEPT_APART: Mapping[str, tuple[str, str]] = {
 LIVE_ONLY = " AND state NOT IN ('stopped', 'failed')"
 """SQL: the condition under which a `model_retry` report changes the session - only while it has not ended (module
 docstring): whether a failed main session owed a continuation is a fact of its failure, which no later report undoes."""
+HANDED = (
+    "CASE WHEN %(until)s::timestamptz IS NULL AND retry_wait_until IS NOT NULL AND state IN ('idle', 'suspended')"
+    f" AND {continued_stop_sql('hub.session.id')}"
+    " THEN LEAST(retry_wait_until, %(now)s::timestamptz) ELSE %(until)s::timestamptz END"
+)
+"""SQL: what a `model_retry` report stores. The null of a refused session that still rests says that its continuation
+was handed over now; the turn begins with a later transition, which clears the time. Until then it stands as a time that
+just passed (`agent_hub.sessions.derive.RETRY_STARTS_S`), so the task does not show a wait for a person in between."""
 
 
 Reading = tuple[str, list[dict[str, Any]], datetime]
@@ -166,6 +175,8 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
         full = quotas.subscription_state(windows, fetched) is not None
         taken = min(fetched, item.now)
         ended = limits.read(item.connection, key, taken, full=full, windows=limits.full_until(windows, taken))
+        if ended:
+            item.push.took_shared_row()
         used = any(window["used_percent"] >= quotas.FULL for window in windows)
         (changed if used or ended else other).append(key)
     found = {
@@ -179,7 +190,7 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
 def _serve(item: ItemContext, keys: Sequence[str], *, trigger: str = access.READING) -> None:
     """Leave for right after the answer of the push the decision for the live sessions without an access that a
     reading of the accesses `keys` - or a success that ended a block of one (`trigger` `observation`) - may serve
-    (`occasions.serving`, one open row per access, `agent_hub.models.pending.accesses`): an order without an access
+    (`occasions.unserved`, one open row per access, `agent_hub.models.pending.accesses`): an order without an access
     names no access key, so `limits.sessions_on` never finds its session. Nothing is left while no live session is
     without an access."""
     if keys and limits.unserved(item.connection):
@@ -323,6 +334,10 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         before,
     )
     made = limits.observe(item.connection, seen, item.now)
+    if made:
+        item.push.took_shared_row()
+    if limits.BLOCKED in made:
+        pending.announce(item.effects)  # also when no live session is on the access any more
     if key is None:
         return
     limited = bool(set(made) - {limits.DEFERRED})
@@ -352,6 +367,8 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
             raise HubError("not_found")  # an order the hub never made, as for every reason
     elif not limits.refuse(item.connection, limits.Refused(session, body.seq, org, item.device, body.reason), item.now):
         raise HubError("not_found")
+    else:
+        item.push.took_shared_row()
     _again(item, access.REFUSAL, [session])
 
 
@@ -374,6 +391,7 @@ def usage_item(item: ItemContext, body: UsageBody) -> None:
         item.push.took_shared_row()  # the limit of an access, and the pending decisions below
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
         _serve(item, [key], trigger=access.OBSERVATION)
+        pending.announce(item.effects)  # also when neither left a row: the end of the block is a change by itself
 
 
 def dfx_key_state(item: ItemContext, body: DfxKeyStateBody) -> None:
@@ -416,12 +434,12 @@ def session_wait(item: ItemContext, body: SessionWaitBody) -> None:
     until = None if body.wait_until is None else moment(body.wait_until)
     if body.cause in KEPT_APART:
         until_column, at_column = KEPT_APART[body.cause]
-        live = LIVE_ONLY if body.cause == MODEL_RETRY else ""
+        live, value = (LIVE_ONLY, HANDED) if body.cause == MODEL_RETRY else ("", "%(until)s::timestamptz")
         changed = item.connection.execute(
-            f"UPDATE hub.session SET {until_column} = %s, {at_column} = %s WHERE id = %s"
-            f" AND ({at_column} IS NULL OR {at_column} <= %s)"
-            f" AND {until_column} IS DISTINCT FROM %s::timestamptz{live} RETURNING id",
-            (until, moment(body.at), session, moment(body.at), until),
+            f"UPDATE hub.session SET {until_column} = {value}, {at_column} = %(at)s WHERE id = %(session)s"
+            f" AND ({at_column} IS NULL OR {at_column} <= %(at)s)"
+            f" AND {until_column} IS DISTINCT FROM {value}{live} RETURNING id",
+            {"until": until, "at": moment(body.at), "session": session, "now": item.now},
         ).fetchone()
         if changed is not None:
             if body.cause == GITHUB_QUOTA and until is not None:

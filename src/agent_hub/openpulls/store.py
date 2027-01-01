@@ -158,10 +158,11 @@ notices follow "Again".
 **Locks.** The row `hub.core_pull_wait` of an own pull request, which only the guard writes (`wakes.seen`), comes before
 every lock below and is held until the transaction ends. It names the pull request without a foreign key, so writing it
 takes no lock on `hub.core_pull`: the registration of a review record takes the audit lock first and then that row
-(`agent_hub.pulls.records.PULL`), while an order below waits for the audit lock last. That wait, and every other one of
-a step, is bounded (`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock is tried first
-(`tasks.service.PROMPT_LOCK`, the first lock of every writer of a task's prompts), then the task row without waiting
-(`watch._task_free`): a pull request whose task another writer holds is decided by the next pass, nothing waits
+(`agent_hub.pulls.records.PULL`). The global audit lock follows and is waited for, since the order is audited. That
+wait, and every other one of a step, is bounded, and a refused one comes first in a pass that follows soon
+(`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock comes after it, so that no writer of a prompt waits
+behind that wait, and is only tried (`tasks.service.PROMPT_LOCK`), then the task row without waiting
+(`watch._task_free`): a pull request whose task another writer holds is decided by the next pass
 (ADR-1191 section 3). While the switch `pull_supervision` is on, the lock of
 the pull request follows, tried as well (`agent_hub.supervision.facts.pull_lock`, keyed by its row), and rule 5 reads
 the supervision's rows only under it. The supervision takes the same lock of every pull request of the task it decides
@@ -173,7 +174,7 @@ for a refused row ("Refused rows").
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -183,7 +184,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import personwaits
 from agent_hub.attention.derive import CREDIT_EMPTY, MODEL_QUOTA, QUOTA_CHOICE, QUOTA_WAIT, SUSPENDED, URGENCY_HOLD
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.automerge import ignores, owners
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
@@ -216,6 +217,8 @@ COORDINATOR = "coordinator"
 FIRST = (UUID(int=0), 0)
 """The position before every pull request (`candidates`)."""
 NOTICE, START, GAVE_UP = "notice", "start", "gave_up"
+BUSY = "busy"
+"""The kind of a step that decided nothing: another writer holds the task or the pull request."""
 WAITS, NO_TASK = "waits", "no_task"
 """The kinds that count a pull request the guard leaves alone (module docstring, "Counted"), once per head."""
 REPEAT_AFTER = timedelta(hours=1)
@@ -367,6 +370,9 @@ class Step:
     why: str | None = None
     recorded: str | None = None
     """The kind of the count this step recorded (`waits`, `no_task`), None when it recorded none."""
+    due: datetime | None = field(default=None, compare=False)
+    """From when on the rule may answer otherwise without an event, None where only an event changes it
+    (`agent_hub.openpulls.noted`, "Deadlines")."""
 
 
 def candidates(connection: Connection, limit: int, after: tuple[UUID, int] = FIRST) -> list[tuple[UUID, int]]:
@@ -700,10 +706,12 @@ def _held(
         return None, None
     recent = newest[3] is not None and newest[3] > now - GUARD_AFTER
     if newest[1] == STOPPING or (recent and not _told_at_once(connection, pull, newest)):
-        return Step("left", why="recent"), newest
+        ends = None if newest[1] == STOPPING else cast(datetime, newest[3]) + GUARD_AFTER
+        return Step("left", why="recent", due=ends), newest
     waits = newest[5] or (newest[4] is not None and newest[4] > now)
     if pull.own and newest[1] in TURN_ENDED and waits:
-        return Step("left", why="waiting"), newest
+        ends = newest[4] if newest[4] is not None and newest[4] > now else None
+        return Step("left", why="waiting", due=ends), newest
     return None, newest
 
 
@@ -732,12 +740,12 @@ def supervised(connection: Connection, pull: Pull) -> bool:
     return bool(cast(tuple[bool], row)[0])
 
 
-def _rule_5(connection: Connection, pull: Pull) -> Step | None:
+def _rule_5(connection: Connection, pull: Pull, now: datetime) -> Step | None:
     """Rule 5 while the switch `pull_supervision` is on (module docstring): `busy` while the supervision holds the
     pull request's lock (it decides a task of this pull request now), `left` for a head it woke or escalated and the
     guard ordered nothing for, else None; the lock, once taken, is held until the caller's transaction ends."""
     if not pull_lock(connection, pull.pull_id):
-        return Step("busy")
+        return Step(BUSY, due=now)
     if supervised(connection, pull) and _newest_order(connection, pull, (NOTICE, START)) is None:
         return Step("left", why="supervision")
     return None
@@ -758,18 +766,22 @@ def _known(pull: Pull, review2_model: str | None) -> wakes.Known | None:
     return found if review2_model is None else replace(found, again=True)
 
 
-def _unread(pull: Pull, now: datetime) -> bool:
-    """The stored next step is outdated since less than `GUARD_AFTER`: the hub works it out again within seconds, so
+def _unread(pull: Pull, now: datetime) -> datetime | None:
+    """Until when an order waits for the stored next step, None when it does not. While that step is outdated since less
+    than `GUARD_AFTER` the hub works it out again within seconds, so
     an order now would name no step, or wake a session for one that a person has or that runs. One that stays outdated
     holds no order back any longer (`_known`)."""
     since = None if pull.known is None else pull.known.outdated
-    return since is not None and since > now - GUARD_AFTER
+    return since + GUARD_AFTER if since is not None and since > now - GUARD_AFTER else None
 
 
-def _runs(found: wakes.Known | None, now: datetime) -> bool:
-    """Something has the next step since less than `REPEAT_AFTER` (`wakes.began`)."""
+def _runs(found: wakes.Known | None, now: datetime) -> datetime | None:
+    """Until when something that has the next step holds an order back, `REPEAT_AFTER` after it began (`wakes.began`);
+    None when nothing does."""
     began = wakes.began(found)
-    return wakes.holder(found) == wakes.RUNS and began is not None and began > now - REPEAT_AFTER
+    if began is None or wakes.holder(found) != wakes.RUNS or began <= now - REPEAT_AFTER:
+        return None
+    return began + REPEAT_AFTER
 
 
 def _rests(
@@ -788,8 +800,9 @@ def _rests(
         return None
     if wakes.holder(found) == wakes.PERSON:
         return Step("left", why="person_next")
-    if _runs(found, now):
-        return Step("left", why="runs")
+    until = _runs(found, now)
+    if until is not None:
+        return Step("left", why="runs", due=until)
     word = wakes.step(found)
     used_up, limited = wakes.given(connection, pull.repo_id, pull.number, task.id, word or wakes.UNKNOWN)
     if not used_up:
@@ -851,16 +864,17 @@ def _unheard(
     head (module docstring, "A silent device"), and never before the present notice was on offer for `GUARD_AFTER`. A
     session already silent keeps the beginning of that silence."""
     ordered_at, delivered = order
-    if not pull.own or delivered or ordered_at > now - GUARD_AFTER:
-        return Step("told")
+    if not pull.own or delivered:
+        return Step("told", due=ordered_at + REPEAT_AFTER if delivered else None)
+    if ordered_at > now - GUARD_AFTER:
+        return Step("told", due=ordered_at + GUARD_AFTER)
     since = wakes.untaken_since(connection, pull.repo_id, pull.number, newest[0]) or ordered_at
     if newest[4] is not None:
         since = max(since, cast(datetime, newest[4]))
+    if since <= now - REPEAT_AFTER:  # only then the end of the last turn is read
+        since = max(since, wakes.turn_ended(connection, newest[0]) or since)
     if since > now - REPEAT_AFTER:
-        return Step("told")
-    since = max(since, wakes.turn_ended(connection, newest[0]) or since)
-    if since > now - REPEAT_AFTER:
-        return Step("told")
+        return Step("told", due=since + REPEAT_AFTER)
     recorded = _newest_order(connection, pull, (wakes.UNHEARD,), newest[0])
     if recorded is not None and recorded[0] > since:
         return Step("left", why=wakes.UNHEARD)
@@ -914,7 +928,7 @@ def _notice(
         review2_model=review2_model,
         next_step=wakes.step(found),
     )
-    return Step(NOTICE, device=newest[2])
+    return Step(NOTICE, device=newest[2], due=now + REPEAT_AFTER)
 
 
 def _review2_first(
@@ -935,7 +949,7 @@ def _review2_first(
     open step, so it counts as a wake of that state like any other ("The limit")."""
     found = _known(pull, model)
     word = wakes.step(found)
-    if word in wakes.BEFORE_REVIEW2 and _runs(found, now):
+    if word in wakes.BEFORE_REVIEW2 and _runs(found, now) is not None:
         return None
     if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED:
         waiting = _newest_order(connection, pull, (NOTICE, START), newest[0])
@@ -945,7 +959,7 @@ def _review2_first(
     else:
         kind, session, device = START, start_main(connection, task, now, online_seconds, effects), None
     _order(connection, pull, task, kind=kind, session=session, now=now, review2_model=model, next_step=word)
-    return Step(kind, device=device)
+    return Step(kind, device=device, due=now + REPEAT_AFTER)
 
 
 def step(
@@ -971,13 +985,15 @@ def step(
     found = _unlocked(connection, pull, now)
     if isinstance(found, Step):
         return found
+    # waited for and not only tried, as `watch._task_free` would: a queue of other writers would leave every step `busy`
+    wait_audit_lock(connection)
     if not prompt_lock(connection, found) or not watch._task_free(connection, found, write=True):
-        return Step("busy")
+        return Step(BUSY, due=now)
     # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned
     # a task, so the pull request was read and is not None - the casts only narrow the types
     task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
-    guarded = _rule_5(connection, pull) if supervision else None
-    if guarded is not None and (guarded.kind == "busy" or not pull.refused):
+    guarded = _rule_5(connection, pull, now) if supervision else None
+    if guarded is not None and (guarded.kind == BUSY or not pull.refused):
         return guarded
     held, newest = _held(connection, task, now, pull)
     if held is not None:
@@ -990,7 +1006,7 @@ def step(
         connection, org=pull.org_id, repo=pull.repo, number=pull.number, pull=pull.pull_id, now=now
     )
     return (
-        Step("left", why="base")
+        Step("left", why="base", due=basetake.place_ends(connection, pull.pull_id, now))
         if based
         else _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
     )
@@ -1012,8 +1028,9 @@ def _ordered_step(
     ended or a takeover, each naming that model while the head stays so."""
     if pull.own and _stopped(connection, task, newest):
         return Step("left", why="stopped")
-    if _unread(pull, now):
-        return Step("left", why="outdated")
+    until = _unread(pull, now)
+    if until is not None:
+        return Step("left", why="outdated", due=until)
     model = review2_due(connection, pull)
     if model is not None and not _told_review2(connection, pull):
         first = _review2_first(
@@ -1044,10 +1061,10 @@ def _takeover(
     newest = _newest_order(connection, pull, (START,))
     if newest is not None and not _ordered(connection, pull, GAVE_UP):
         _order(connection, pull, task, kind=GAVE_UP, session=None, now=now)
-        return Step(GAVE_UP)
+        return Step(GAVE_UP, due=now)
     untold = _untold(connection, pull)
-    if not untold and not _due(newest, now):
-        return Step("told")
+    if newest is not None and not untold and not _due(newest, now):
+        return Step("told", due=newest[0] + REPEAT_AFTER)
     found = _known(pull, review2_model)
     rests = None if untold else _rests(connection, pull, task, now, found=found, effects=effects)
     if rests is not None:
@@ -1055,4 +1072,4 @@ def _takeover(
     session = start_main(connection, task, now, online_seconds, effects)
     word = wakes.step(found)
     _order(connection, pull, task, kind=START, session=session, now=now, review2_model=review2_model, next_step=word)
-    return Step(START)
+    return Step(START, due=now + REPEAT_AFTER)

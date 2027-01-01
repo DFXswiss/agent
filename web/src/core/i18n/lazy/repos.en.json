@@ -183,7 +183,7 @@
   "setting.readonly": "Only an admin of the organization changes this list.",
   "setting.page": "Go to the open pull requests",
   "rules.title": "When the hub merges",
-  "rules.intro": "When the hub merges a finished pull request by itself, per repository and target branch. Without a rule it merges after both reviews. For main a rule can require that the release gate has passed. A change counts with the hub's next decision, one of the release gate within minutes; conflicts, checks and every other condition stay. A rule can also ask that an ignored test run names its repair task, or its overrun of 100 ms, and that the hub judges the database change notice in the text of a pull request into this branch itself; that setting counts with the next build of a pull request's facts. Finally, a rule can ask for every pull request of a repository that its light checks have judged the rows of the heavy test runs themselves; without that verdict none becomes Ready or is merged.",
+  "rules.intro": "When the hub merges a finished pull request by itself, per repository and target branch. Without a rule it merges after both reviews. For main a rule can require that the release gate has passed. A change counts with the hub's next decision, one of the release gate within minutes; conflicts, checks and every other condition stay. A rule can also ask that an ignored test run names its repair task or, for a red run, a measured value above the default maximum of 500 ms, and that the hub judges the database change notice in the text of a pull request into this branch itself; that setting counts with the next build of a pull request's facts. Finally, a rule can ask for every pull request of a repository that its light checks have judged the rows of the heavy test runs themselves; without that verdict none becomes Ready or is merged.",
   "rules.list": "Rules",
   "rules.all": "All rules",
   "rules.sort.repo": "Repository",
@@ -236,6 +236,8 @@
   "open.repo.uncounted": "The Agent holds no current read of this repository, so it shows no pull request.",
   "open.person": "Responsible person",
   "open.person.mine": "Mine",
-  "open.person.hint": "A pull request counts when its responsible task is the chosen person's and stands in the chosen workgroup. If none is chosen, it is the default workgroup.",
+  "open.person.none": "Without a responsible person",
+  "open.person.hidden": "In a workgroup you cannot read",
+  "open.person.hint": "A pull request counts when its responsible task is the chosen person's, in every workgroup you can read. The chart over time counts those of the one workgroup its title names.",
   "open.repo.capped": "Only the newest open pull requests are loaded; the order covers those."
 }

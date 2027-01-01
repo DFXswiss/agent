@@ -1,5 +1,5 @@
 """U-HUB-stream (timing, rule E-87, ADR-1191 sections 2 and 6): the calls the free figure of ADR-2020 D-2020-15 (package
-ML-21) adds or changes, each single one at a volume like production's, within 100 ms (`BOUNDED`).
+ML-21) adds or changes, each single one at a volume like production's, within the maximum (`BOUNDED`).
 
 The estate of `tests/platform/hub/scheduler/test_runner_version_timing.py` (`DEVICES` devices of one organization,
 assigned to its workgroup and online, 100,000 tasks, 500,000 ended and 20,000 resting main sessions), the ended ones
@@ -37,6 +37,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.failover import watchdog
+from agent_hub.http import maximum
 from agent_hub.scheduler import diskroom
 from agent_hub.stream import presence
 from tests.platform.hub.conftest import HubDatabase
@@ -59,8 +60,8 @@ from tests.platform.hub.tasks.support import Desk
 
 BASE = os.environ.get("E87_BASE") == "1"
 """Measure a hub from before the free figure (module docstring)."""
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 HISTORY = 2_000
 """Measurements per device in `hub.device_load`: 8 hours and 20 minutes of heartbeats, 600,000 rows at 300 devices."""
 WAITING_STARTS = 1_000
@@ -371,7 +372,7 @@ def fleet(world: World) -> Fleet:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_free_figure_answers_within_100_ms_at_production_volume(
+def test_the_free_figure_answers_within_the_maximum_at_production_volume(
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

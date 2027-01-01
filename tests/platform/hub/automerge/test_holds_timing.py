@@ -1,11 +1,11 @@
 """U-HUB-automerge (timing, ADR-695 addendum of 2026-12-25, ADR-1191): the statement that reads the kept facts of a
-whole report with the two holds (`hubfacts.kept_many`, `holds.FACTS`) runs within 100 ms each time, the first call
+whole report with the two holds (`hubfacts.kept_many`, `holds.FACTS`) runs within the maximum each time, the first call
 included, on a real PostgreSQL over the volume of `test_hubdecide_timing.py` (50 repositories
 with 1,000 open pull requests each).
 
 The report is the largest a device may send (`LINKS`), and each of its pull requests costs the holds the most they can:
 a wait for a person and `holds.NUMBERS_MAX` earlier pull requests, of which only the last is still open. Every hub
-statement is also held to 100 ms by `tests/platform/hub/statement_budget.py`."""
+statement is also held to the maximum by `tests/platform/hub/statement_budget.py`."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('after_pulls'
 
 
 @pytest.mark.timing
-def test_the_holds_of_the_largest_report_are_read_below_100_ms(
+def test_the_holds_of_the_largest_report_are_read_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     hub, scene = checkpoints.outbox.hub, checkpoints.scene

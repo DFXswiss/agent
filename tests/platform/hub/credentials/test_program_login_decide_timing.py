@@ -1,9 +1,9 @@
 """U-HUB-credentials (timing, rule E-87, ADR-1191 section 6): the routes that decide the access of the owner's live
 sessions again - the owner's settings, a task's consent and model and the further subscriptions
-(`PUT /v1/subscriptions/{id}` is an open call of ADR-1191 section 5) - answer within 100 ms each with a live session of
-the owner pinned to the second program's family and one of the first program, over the session volume of the limit
-statements' timing test and the requests, records and notices of other users (`login_timing.placed`). Each route is
-measured through the hub's application, from the request to the last byte of its answer. A file of its own: the
+(`PUT /v1/subscriptions/{id}` is an open call of ADR-1191 section 5) - answer within the maximum each with a live
+session of the owner pinned to the second program's family and one of the first program, over the session volume of the
+limit statements' timing test and the requests, records and notices of other users (`login_timing.placed`). Each route
+is measured through the hub's application, from the request to the last byte of its answer. A file of its own: the
 volume fills a run of its own (`login_timing.py`). The volume is an estimate of production's: no
 production row was read."""
 
@@ -44,7 +44,7 @@ def pinned(desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_routes_that_decide_again_for_a_pinned_session_answer_within_100_ms_at_production_volume(
+def test_the_routes_that_decide_again_for_a_pinned_session_answer_within_the_maximum_at_production_volume(
     desk: Desk, pinned: str
 ) -> None:
     """The routes after whose write the hub decides the access of the owner's live sessions again - among them the
