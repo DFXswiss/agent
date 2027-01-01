@@ -177,9 +177,11 @@ def observed(owner: Connection, database: HubDatabase) -> tuple[set[str], set[st
 
 
 def directory(target: Path, *, leave_out: set[str]) -> Path:
-    """The package migrations in `target` without `leave_out` and without every migration that requires one of them;
-    `ENDED_BY` is always left out."""
-    out = {ENDED_BY} | set(leave_out) | {item.stem for item in load_migrations() if set(leave_out) & set(item.requires)}
+    """The package migrations in `target` without `leave_out` and without every migration that requires one of them,
+    itself or through another one; `ENDED_BY` is always left out."""
+    out = {ENDED_BY} | leave_out
+    while more := {item.stem for item in load_migrations() if out & set(item.requires)} - out:
+        out |= more
     target.mkdir(parents=True)
     for path in sorted(MIGRATIONS.glob("*.sql")):
         if path.stem not in out:

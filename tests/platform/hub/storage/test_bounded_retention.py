@@ -269,10 +269,10 @@ def operation(store: Store, op_type: str = "test.run", state: str = "succeeded")
     return found
 
 
-def contents(store: Store, ref: object, age: timedelta = timedelta(days=15), **given: bool) -> list[int]:
+def contents(store: Store, ref: object, age: timedelta = timedelta(days=15), covered: bool = True) -> list[int]:
     """The two events of an operation stored `age` ago, their places."""
     return [
-        store.event(None, kind, 20, ref=str(ref), received_at=ago(age), **given)
+        store.event(None, kind, 20, ref=str(ref), received_at=ago(age), covered=covered)
         for kind in sorted(expired.OPERATION_KINDS)
     ]
 

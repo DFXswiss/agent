@@ -230,7 +230,6 @@ def test_a_ci_vm_known_late_moves_to_ci_on_the_next_pass_without_a_new_sample(wa
 
 PASS_TABLES = (
     "metric_sample",
-    "metric_sample_removed",
     "metric_rollup",
     "metric_rollup_2h",
     "device_capacity_step",
@@ -332,7 +331,7 @@ def test_a_backlog_of_the_fold_goes_in_steps_and_the_raw_samples_wait_for_it(
     """#2752: a pass folds at most about `FOLD_BATCH` rollups. The passes that fold the history step by step leave the
     totals, the egress and the raw samples one pass leaves, and no raw sample goes before its bucket was folded."""
     pass_scene(watch)
-    tables = ("metric_total", "reservation_counter", "cost_hour", "metric_sample", "metric_sample_removed")
+    tables = ("metric_total", "reservation_counter", "cost_hour", "metric_sample")
     through = "SELECT folded_through FROM hub.metric_rollup_cursor"
 
     def passes() -> tuple[list[rollup.RollupPass], dict[str, list[str]]]:

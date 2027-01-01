@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, LiteralString, cast
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -37,7 +37,7 @@ def copy_removed_samples(owner: psycopg.Connection[Any]) -> None:
     text = path.read_text(encoding="utf-8")
     found = re.search(r"CREATE OR REPLACE FUNCTION hub\.metric_sample_removed\(\).*?\n\$\$;", text, re.S)
     assert found is not None
-    owner.execute(cast("LiteralString", found.group(0)))
+    owner.execute(found.group(0))
     owner.execute(
         "CREATE TRIGGER metric_sample_removed AFTER DELETE ON hub.metric_sample"
         " FOR EACH ROW EXECUTE FUNCTION hub.metric_sample_removed()"

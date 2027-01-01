@@ -284,6 +284,7 @@ event: events | scope_id:uuid scope_seq:number id:uuid scope:code org_id:uuid wg
   session_id:uuid author_id:uuid author_kind:code kind:code ref:code epoch:number ts:time lh:number header_text:json
   ct:bytes@ciphertext sig:bytes size:number origin_device_id:uuid origin_seq:number received_at:time
 event_audit_cover: audit | scope_id:uuid covered_seq:number
+event_expiry_cursor: events | id:number received_at:time scope_id:uuid scope_seq:number
 event_pruned: events | scope_id:uuid events:number seq_xor:number bytes:number updated_at:time
 agent_profile: profiles | scope:code scope_id:uuid org_id:uuid name:code operations:codes reads:code updated_by:uuid
   updated_at:time

@@ -2783,12 +2783,6 @@ class Estate:
             ),
             ("DELETE FROM hub.outbox_receipt WHERE origin_seq = 2", ()),
             (
-                "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, reachable, state, received_at)"
-                " VALUES ('device', %s, %s, %s, true, 'active', %s)",
-                (device.id, now - timedelta(days=1), device.id, now),
-            ),
-            ("DELETE FROM hub.metric_sample WHERE ts < %s", (now - timedelta(hours=7),)),
-            (
                 "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state)"
                 " VALUES ('device', %s, %s, %s, 1, true, 'active')",
                 (device.id, datetime(2026, 8, 13, 12, 0, tzinfo=UTC), device.id),  # a bucket start 100 days back
@@ -2844,6 +2838,12 @@ class Estate:
             "INSERT INTO hub.request_nonce_removed (key_id, nonce, seen_at, owner_kind, owner_id)"
             " VALUES ('platform-root', 'old-nonce', %s, 'hub', NULL)",
             (now - timedelta(hours=1),),
+        )
+        # a raw sample leaves no copy since ADR-3022 (migration 20270101210200_metric_sample_archive_ends): the same
+        self._archived(
+            "INSERT INTO hub.metric_sample_removed (entity_kind, entity_id, ts, device_id, reachable, state,"
+            " received_at) VALUES ('device', %s, %s, %s, true, 'active', %s)",
+            (device.id, now - timedelta(days=1), device.id, now),
         )
         self._nonces()
 
