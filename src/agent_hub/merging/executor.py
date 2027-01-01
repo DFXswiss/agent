@@ -132,13 +132,14 @@
   `hub.pull_record_pull` (`requests.OUTSIDE_PULL` in `_facts`), and the assessor judges it on the hub's own build of
   that row (`agent_hub.records.outside_merge`).
 
-What stays open between the second check and the write (a cancel, a revoke, a freeze or a merge blocker recorded in that
-moment) is not honoured but for what the write rests on, asked again right before every send (`_proof`), nor is a push
-of the base the hub has not heard of when the write is sent, nor one while the request waits in GitHub's merge queue;
-GitHub's expected head still refuses a moved head. Where the check right before the send stops the write, that send
-never goes out, and a cancel that came meanwhile ends the request, or after an attempt leaves it to the hub's facts
-(`_settle`). Nothing here runs inside a request; every statement is keyed by an
-index (`20261218170000_merge_requests`).
+What stays open between the second check and the write (a revoke, a freeze or a merge blocker recorded in that moment)
+is not honoured but for what the write rests on, asked again right before every send (`_proof`), nor is a push of the
+base the hub has not heard of when the write is sent, nor one while the request waits in GitHub's merge queue; GitHub's
+expected head still refuses a moved head. A cancel in that moment is honoured where a check still follows: for a request
+of the hub's own paths the check of the base reads it, and nothing is written (`_based`); where the check right before
+the send stops the write, that send never goes out, and the cancel ends the request, or after an attempt leaves it to
+the hub's facts (`_settle`). One that comes after the last of these checks is not honoured for that write. Nothing here
+runs inside a request; every statement is keyed by an index (`20261218170000_merge_requests`).
 """
 
 from __future__ import annotations
