@@ -224,6 +224,23 @@ def test_a_cancelled_run_is_told_to_nobody_until_another_cause_joins(world: Worl
     ]
 
 
+def test_a_held_phase_stays_held_while_only_another_run_is_cancelled(world: World) -> None:
+    admin = member(world, "admin")
+    world.green("a")
+    world.push("b", "a")
+    world.check("b", types="cancelled")
+    assert world.step(600)
+    world.push("c", "b")
+    world.check("c", types="success", tests="cancelled")
+    assert world.step(600)
+    assert world.rows("SELECT checks, ended_at IS NULL FROM hub.core_branch_red_cause ORDER BY since") == [
+        (["types"], False),
+        (["tests"], True),
+    ]
+    assert states(world) == [("red", "held", 0)]
+    assert (heard(world, admin), audited(world)) == ([], [])
+
+
 def test_the_same_side_of_a_phase_is_written_once(world: World) -> None:
     """The key decides, not a look before the writing."""
     admin = member(world, "admin")
@@ -359,6 +376,88 @@ def test_nobody_to_tell_is_audited_and_ends_there(world: World, context: Any, fr
 
 
 # --- sending ---
+
+
+def test_an_announced_repository_is_told_at_once_between_two_sweeps(
+    world: World, context: Any, frames: MemoryPublisher
+) -> None:
+    admin = member(world, "admin")
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)  # the sweep; the next one is a minute away
+    world.push("b", "a")
+    world.check("b", types="failure")
+    world.clock.advance(1)
+    told.announce([world.repo])
+    passes.run(context)
+    assert sent(frames) == [(BRANCH_RED, admin)]
+    assert states(world) == [("red", "sent", 1)]
+
+
+def test_a_notice_whose_sending_raises_is_tried_again(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def raising(_rows: Sequence[Any], _pool: Any) -> bool:
+        raise RuntimeError("invented")
+
+    admin = member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    with monkeypatch.context() as failing:
+        failing.setattr(rules, "publish_rows", raising)
+        red_jobs.Passes().run(context)
+    assert (states(world), sent(frames)) == ([("red", "open", 1)], [])
+    assert "notice not sent" in caplog.text
+    world.clock.advance(60)
+    red_jobs.Passes().run(context)
+    assert (states(world), sent(frames)) == ([("red", "sent", 2)], [(BRANCH_RED, admin)])
+
+
+@pytest.mark.parametrize(("failures", "state", "attempts"), [(1, "sent", 2), (5, "failed", 5)])
+def test_a_green_notice_waits_until_the_red_one_is_sent_or_given_up(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: int,
+    state: str,
+    attempts: int,
+) -> None:
+    admin = member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    repaired(world, "c", "b")
+    publish, asked = rules.publish_rows, list[str]()
+
+    def first_failing(rows: Sequence[Any], pool: Any) -> bool:
+        asked.append(rows[0].kind)
+        return len(asked) > failures and publish(rows, pool)
+
+    monkeypatch.setattr(rules, "publish_rows", first_failing)
+    for attempt in range(1, attempts):
+        red_jobs.Passes().run(context)
+        assert states(world) == [("red", "open", attempt), ("green", "open", 0)]
+        world.clock.advance(60)
+    red_jobs.Passes().run(context)
+    assert asked == [BRANCH_RED] * attempts + [BRANCH_GREEN]
+    assert states(world) == [("red", state, attempts), ("green", "sent", 1)]
+    assert sent(frames)[-1] == (BRANCH_GREEN, admin)
+
+
+def test_the_notices_of_a_branch_that_flapped_unsent_go_out_in_their_order(
+    world: World, context: Any, frames: MemoryPublisher
+) -> None:
+    admin = member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    repaired(world, "c", "b")
+    broken(world, "d", "c")
+    red_jobs.Passes().run(context)
+    assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin), (BRANCH_RED, admin)]
 
 
 def test_a_restart_and_a_second_job_send_nothing_again(world: World, context: Any, frames: MemoryPublisher) -> None:

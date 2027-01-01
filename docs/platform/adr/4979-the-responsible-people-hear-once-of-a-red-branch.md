@@ -30,6 +30,7 @@ A notice per commit would be no help either, because a red branch gets many comm
    A branch that turns red again is a new phase with two notices of its own.
 4. **A phase that is over before its first notice was sent sends both**, the red one first.
    The rows of both are written by then, and a person who finds only the green one in the list would not know what it ends.
+   A notice of a branch goes out only once every earlier one of that branch is sent or has failed, so the last one a person gets says how the branch stands.
 5. **A cancelled run alone is told to nobody.**
    Such a phase is `held`; when another cause joins, it is told then, once.
    If none does, its end is told to nobody either.
@@ -60,7 +61,8 @@ A notice per commit would be no help either, because a red branch gets many comm
   The same holds for the pull requests of a cause that joins later.
 - Without work management a person cannot change the preference; a choice stored before still holds.
 - A try counts as sent once the frames are published; a browser that is closed reads the row from the list.
-- Load, calculated from the code: one statement more per sweep, so one per minute.
+- A notice that cannot be sent holds back the later ones of its branch until it has failed, about four minutes at the most.
+- Load, calculated from the code: one statement more per sweep, so one per minute, and one more after each round that sent something.
   A red phase costs about six statements and one insert per person when it opens, and about four and one count per person to send; its end costs the same.
   No model takes part.
 

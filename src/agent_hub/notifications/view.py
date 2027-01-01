@@ -1,9 +1,10 @@
 """The structured detail and the target of a notification row (03-api.md section 4.9, rule E-58 of KONZEPT: a business
 figure, state or rule is computed once, by the hub).
 
-A row keeps its content-free reference `ref` (for clients of before E-58); the hub splits it once into `detail`, an
-object of checked IDs and words per kind, and names `target`, where opening the row leads. Clients show the hub's
-values and split nothing themselves.
+A row keeps its reference `ref` (for clients of before E-58), which holds IDs and fixed words and nothing a person wrote;
+only that of `branch.red` and `branch.green` also holds the names of a repository and a branch (ADR-4979). The hub
+splits it once into `detail`, an object of checked IDs and words per kind, and names `target`, where opening the row
+leads. Clients show the hub's values and split nothing themselves.
 
 | kind | `ref` | `detail` |
 |---|---|---|
@@ -321,7 +322,15 @@ def _task_or_org(org: str, task: str | None) -> Detail:
 
 
 TASK_KINDS = frozenset(
-    {"task.idle", "task.failed", "model.switched", "prompt.waiting_for_device", "monitor.alert", "host.waiting"}
+    {
+        "task.idle",
+        "task.failed",
+        "task.reply",
+        "model.switched",
+        "prompt.waiting_for_device",
+        "monitor.alert",
+        "host.waiting",
+    }
 )
 """Kinds that open their task (the org's home without one)."""
 ORG_PAGES = {
@@ -341,15 +350,10 @@ def _org_target(kind: str, org: str, wg: str | None, task: str | None, ref: str 
         return (
             {"kind": "workgroups", "org": org} if wg is None else {"kind": "workgroup_settings", "org": org, "wg": wg}
         )
-    if kind == "whiteboard.entry":
+    # the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-351)
+    conversation = kind == "task.reply" and ref != COMPLETED and task is not None and wg is not None
+    if kind == "whiteboard.entry" or conversation:
         return _board(org, wg, task)
-    if kind == "task.reply":
-        # the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-351)
-        return (
-            _board(org, wg, task)
-            if task is not None and ref != COMPLETED and wg is not None
-            else _task_or_org(org, task)
-        )
     if kind == "task.attention":
         # a task assigned to the user opens at the task, where it is answered; every other occasion at the situation
         # view (the org's home)

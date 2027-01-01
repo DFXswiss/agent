@@ -1,6 +1,8 @@
 """In-app notifications (03-api.md section 4.9, 02-data-model.md section 2.6, ADR-020): the rules that create them.
 
-A `notification` row is content-free: recipient, kind, org, workgroup, task, a reference ID and two times. Rules:
+A `notification` row holds no content of a task: recipient, kind, org, workgroup, task, a reference and two times. The
+reference is made of IDs and fixed words; only that of `branch.red` and `branch.green` also names a repository and a
+branch. Rules:
 
 - `whiteboard.entry` (`notify_whiteboard`, inside the transaction that stores and projects a new entry sent with
   `notify:true`): one row for every user who reads the entry's level - org level: the active user members of the org;

@@ -575,9 +575,9 @@ def _close(connection: Any, red: Episode, reason: str, green: str | None, now: d
     connection.execute(
         "UPDATE hub.core_branch_red SET ended_at = %s, green_sha = %s WHERE id = %s", (now, green, red.id)
     )
-    _audit(connection, (red.branch_id, red.org_id), red.id, "closed", reason, _words(red.causes), "none", now=now)
     if green is not None:
         notices.closed(connection, red.id, now)
+    _audit(connection, (red.branch_id, red.org_id), red.id, "closed", reason, _words(red.causes), "none", now=now)
 
 
 def _open(connection: Any, one: Standing, verdict: rules.Verdict, now: datetime) -> None:
@@ -589,9 +589,9 @@ def _open(connection: Any, one: Standing, verdict: rules.Verdict, now: datetime)
     )
     for cause in verdict.causes:
         _begin(connection, one, red, cause, now)
+    notices.opened(connection, UUID(red), now)
     reason = _opened_by(verdict.causes)
     _audit(connection, (one.id, one.org_id), red, "opened", reason, "none", _words(verdict.causes), now=now)
-    notices.opened(connection, UUID(red), now)
 
 
 def _came(cause: Cause) -> set[tuple[str, str]]:
@@ -660,8 +660,8 @@ def _change(connection: Any, one: Standing, red: Episode, verdict: rules.Verdict
     before, after = _words(red.causes), _words(causes)
     if before == after and not begun and not gone:  # a new cause may read as the old one of its kind did
         return changed
-    _audit(connection, (one.id, one.org_id), red.id, "changed", "causes_changed", before, after, now=now)
     notices.changed(connection, red.id, now)
+    _audit(connection, (one.id, one.org_id), red.id, "changed", "causes_changed", before, after, now=now)
     return True
 
 

@@ -15,7 +15,11 @@ green again, each once per phase.
   told to, by the same two rules at that moment.
 - **Sent**: after the commit the job calls `deliver`, which gives the rows to the browsers
   (`agent_hub.notifications.rules.publish_rows`), and every sweep calls it for what is left. After `ATTEMPTS` tries a
-  notice ends as `failed` with a second audit row; its rows stay in the list of each person.
+  notice ends as `failed` with a second audit row; its rows stay in the list of each person. The notices of one branch
+  go out in their order, each once the one before it is sent or has failed.
+
+`store` calls the three before it writes its own audit row: the first audit row of a transaction takes the lock of the
+whole chain, and no read for a notice runs while it is held.
 """
 
 from __future__ import annotations
@@ -71,10 +75,14 @@ _CLAIM = (
     "UPDATE hub.core_branch_notice n SET attempts = least(n.attempts + 1, %(last)s), tried_at = %(now)s"
     " FROM (SELECT o.red_id, o.side, e.branch_id FROM hub.core_branch_notice o"
     " JOIN hub.core_branch_red e ON e.id = o.red_id WHERE o.state = 'open'"
-    " AND (o.tried_at IS NULL OR o.tried_at <= %(before)s) FOR UPDATE OF o SKIP LOCKED) d"
+    " AND (o.tried_at IS NULL OR o.tried_at <= %(before)s) AND NOT EXISTS (SELECT 1 FROM hub.core_branch_notice p"
+    " JOIN hub.core_branch_red q ON q.id = p.red_id WHERE p.state = 'open' AND q.branch_id = e.branch_id"
+    " AND (p.red_id, p.side = 'green') < (o.red_id, o.side = 'green')) FOR UPDATE OF o SKIP LOCKED) d"
     " WHERE n.red_id = d.red_id AND n.side = d.side"
     " RETURNING n.red_id, n.org_id, d.branch_id, n.side, n.ref, cardinality(n.told), n.attempts, n.at"
 )
+"""Take the oldest open notice of each branch. A later one waits until it is sent or given up, so the last a person
+hears of a branch is how it stands; the ID of a phase begins with its time."""
 
 
 class About(NamedTuple):
@@ -120,7 +128,13 @@ def _audit(
 ) -> None:
     """One audit row of a notice; `about` is its phase, organization and branch."""
     red, org, branch = about
-    detail = {"side": side, "reason": reason, "red_id": str(red), "causes": causes, "recipients": told}
+    detail: dict[str, str | int | bool | None] = {
+        "side": side,
+        "reason": reason,
+        "red_id": str(red),
+        "causes": causes,
+        "recipients": told,
+    }
     append_audit(
         connection,
         AuditRow(
@@ -196,24 +210,34 @@ def _sent(pool: Any, notice: Open) -> bool:
         return False
 
 
-def deliver(pool: Any, now: datetime) -> None:
-    """Send every open notice nobody tried within `AGAIN`, the older ones first (module docstring)."""
+def _taken(pool: Any, now: datetime) -> list[Open]:
     with transaction(pool) as connection:
-        taken = connection.execute(_CLAIM, {"now": now, "before": now - AGAIN, "last": ATTEMPTS + 1}).fetchall()
-    for notice in sorted((Open(*row) for row in taken), key=lambda one: (one.at, one.side == GREEN)):
-        if notice.attempts == 1 and now - notice.at > AGAIN:
-            LOG.warning("pulls.red_branches red=%s side=%s notice found by the sweep", notice.red, notice.side)
-        sent = notice.attempts <= ATTEMPTS and _sent(pool, notice)
-        if not sent and notice.attempts < ATTEMPTS:
-            continue
-        with transaction(pool) as connection:
-            connection.execute(
-                "UPDATE hub.core_branch_notice SET state = %s WHERE red_id = %s AND side = %s",
-                ("sent" if sent else "failed", notice.red, notice.side),
-            )
-            if not sent:
-                phase = (notice.red, notice.org, notice.branch)
-                causes = notice.ref.split(":")[1]
-                _audit(connection, phase, notice.side, "undelivered", causes=causes, told=notice.told, now=now)
+        found = connection.execute(_CLAIM, {"now": now, "before": now - AGAIN, "last": ATTEMPTS + 1}).fetchall()
+    return sorted((Open(*row) for row in found), key=lambda one: one.at)
+
+
+def _try(pool: Any, notice: Open, now: datetime) -> None:
+    """Send a notice and write how that ended; before the last try one that failed stays open."""
+    if notice.attempts == 1 and now - notice.at > AGAIN:
+        LOG.warning("pulls.red_branches red=%s side=%s notice found by the sweep", notice.red, notice.side)
+    sent = notice.attempts <= ATTEMPTS and _sent(pool, notice)
+    if not sent and notice.attempts < ATTEMPTS:
+        return
+    with transaction(pool) as connection:
+        connection.execute(
+            "UPDATE hub.core_branch_notice SET state = %s WHERE red_id = %s AND side = %s",
+            ("sent" if sent else "failed", notice.red, notice.side),
+        )
         if not sent:
-            LOG.error("pulls.red_branches red=%s side=%s notice given up", notice.red, notice.side)
+            phase = (notice.red, notice.org, notice.branch)
+            causes = notice.ref.split(":")[1]
+            _audit(connection, phase, notice.side, "undelivered", causes=causes, told=notice.told, now=now)
+    if not sent:
+        LOG.error("pulls.red_branches red=%s side=%s notice given up", notice.red, notice.side)
+
+
+def deliver(pool: Any, now: datetime) -> None:
+    """Send every open notice nobody tried within `AGAIN`, those of one branch one after the other (`_CLAIM`)."""
+    while taken := _taken(pool, now):
+        for notice in taken:
+            _try(pool, notice, now)
