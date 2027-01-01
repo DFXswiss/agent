@@ -30,9 +30,11 @@ LIST = (
     "SELECT a.rule, a.labels, a.state, a.since, a.value, a.reason, a.evaluated_at, a.stale_at,"
     " coalesce(d.host_name, d.name_hint)"
     " FROM (SELECT * FROM hub.alert_state WHERE listed ORDER BY rank, rule, labels LIMIT %s) a"
-    " LEFT JOIN hub.device d ON d.id = (a.labels ->> 'device')::uuid"
+    " LEFT JOIN hub.device d ON d.id = CASE WHEN a.labels ->> 'device'"
+    " ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' THEN (a.labels ->> 'device')::uuid END"
     " ORDER BY a.rank, a.rule, a.labels"
 )
+"""The listed rows with the name of their device; a label `device` that is no ID of one names none and fails nothing."""
 _BY_ID = {rule.id: rule for rule in rules.RULES}
 
 

@@ -279,16 +279,19 @@ def test_the_devices_count_by_their_connection_and_their_fresh_samples(watch: Wa
 
 
 def test_a_label_that_is_no_device_of_the_hub_has_no_name(watch: Watch, tmp_path: Path) -> None:
+    """Neither an ID the hub does not know nor a value that is no ID at all keeps the list from being read."""
     reader = admin(watch)
     gone = new_id()
     figures(
         watch,
         "# TYPE agent_hub_device_start_failures gauge",
         f'agent_hub_device_start_failures{{device="{gone}"}} 3',
+        'agent_hub_device_start_failures{device="device-a"} 4',
+        'agent_hub_device_start_failures{device=""} 5',
     )
     evaluate(watch, tmp_path)
-    [failing] = of(read(reader), FAILING)
-    assert (failing["labels"], failing["device_name"]) == ({"device": gone}, None)
+    found = {row["labels"]["device"]: row["device_name"] for row in of(read(reader), FAILING)}
+    assert found == {gone: None, "device-a": None, "": None}
 
 
 def test_a_rule_that_left_the_catalogue_is_not_in_the_answer(watch: Watch, tmp_path: Path) -> None:
