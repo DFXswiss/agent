@@ -57,6 +57,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
 from agent_hub.pulls import core_repos, derive, leftovers, overview
 from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.pulls")
 LOCK_KEY = 1137_0001
@@ -79,6 +80,9 @@ class SyncResult:
     turned: tuple[str, ...] = ()
     moved: tuple[UUID, ...] = field(default=(), compare=False)
     """The rows of the repositories of which a branch was listed or unlisted, for `redbranch.told.announce`."""
+    changed: bool = field(default=False, compare=False)
+    """Whether the pass changed the list at all, also only whether a repository is coordinated or one of its
+    branches."""
 
 
 def new_id(now: datetime) -> str:
@@ -434,11 +438,14 @@ def write_list(
                 moved.append(row_id)
             unlisted.append(_row_key(pair))
     came: dict[str, list[str]] = {"listed": [], "relisted": [], "turned": [], "kept": []}
+    changed = bool(unlisted)
     for entry, pair in wanted:
         row_id, how = _list_repo(connection, org_id, pair, listed, now, coordinated=coordinated[pair])
         came[how].append(entry.key)
-        if _list_branches(connection, org_id, row_id, entry.branches, now):
+        relisted = _list_branches(connection, org_id, row_id, entry.branches, now)
+        if relisted:
             moved.append(UUID(row_id))
+        changed = relisted or how != "kept" or changed
     unmapped = tuple(entry.key for entry, (_, full_name) in wanted if full_name is None)
     return SyncResult(
         tuple(came["listed"]),
@@ -447,6 +454,7 @@ def write_list(
         unmapped,
         turned=tuple(came["turned"]),
         moved=tuple(moved),
+        changed=changed,
     )
 
 
@@ -458,22 +466,35 @@ def _tell(result: SyncResult) -> None:
     told.announce(result.moved)
 
 
+def _measured(connection: Any, org_id: UUID | str, result: SyncResult, now: datetime, effects: Effects) -> None:
+    """A changed list changes which repositories are measured, and under which name: store the rows of the measuring
+    runs that need a person anew (`agent_hub.measuring.renewal.keep`), last in the pass that wrote the list."""
+    from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+
+    if result.changed:
+        renewal.keep(connection, UUID(str(org_id)), now, effects=effects)
+
+
 def sync_repos(context: Any) -> SyncResult | None:
     """One pass of the job `pulls.sync_repos`; None without `AGENT_HUB_CORE_REPOS_ORG`."""
     org_id = context.config.core_repos_org
     if org_id is None:
         return None
     entries = core_repos.load()
+    effects = Effects()
     with transaction(context.pool) as connection:
+        now = context.clock()
         result = write_list(
             connection,
             org_id,
             entries,
             context.config.core_repo_aliases,
-            context.clock(),
+            now,
             overview_names=_locked_setting(connection, org_id),
         )
+        _measured(connection, org_id, result, now, effects)
     _tell(result)
+    effects.flush()
     _written(org_id, result)
     return result
 
@@ -518,6 +539,7 @@ def sync_overview(context: Any) -> SyncResult | None:
     org_id = context.config.core_repos_org
     if org_id is None:
         return None
+    effects = Effects()
     with transaction(context.pool) as connection:
         if not _lags(connection, org_id):
             return None
@@ -526,15 +548,18 @@ def sync_overview(context: Any) -> SyncResult | None:
         if taken[0] is not True or not _lags(connection, org_id):
             return None
         names = overview.setting(connection, org_id)  # under the lock of the list (`_locked_setting`)
+        now = context.clock()
         result = write_list(
             connection,
             org_id,
             core_repos.load(),
             context.config.core_repo_aliases,
-            context.clock(),
+            now,
             overview_names=names,
         )
+        _measured(connection, org_id, result, now, effects)
     _tell(result)
+    effects.flush()
     _written(org_id, result)
     return result
 

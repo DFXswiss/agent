@@ -1,4 +1,9 @@
-"""The expiry job of the operations area (03-api.md section 12, ADR-027 section 4 `<area>/jobs.py:JOBS`).
+"""The jobs of the operations area (03-api.md section 12, ADR-027 section 4 `<area>/jobs.py:JOBS`).
+
+`operations.waiting` counts and stores the operations of each device that wait for their start and sends each change to
+the open pages (`agent_hub.operations.waiting.run`). What changes the figures wakes it; every `INTERVAL_SECONDS` it
+looks for the operations accepted since. It is a job of its own, so a failed pass of the other one never leaves a
+backlog unseen.
 
 `operations.expire` runs every `INTERVAL_SECONDS` and ends operations that cannot finish any more:
 
@@ -78,7 +83,7 @@ from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.jobs import Job
 from agent_hub.macbooking import store as mac_store
 from agent_hub.notifications import steps
-from agent_hub.operations import reviews
+from agent_hub.operations import reviews, waiting
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.sessions.derive import moded_sql, works_sql
@@ -238,6 +243,8 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
         # each task once: its state follows its running operations, then its record is refreshed (ADR-4581)
         settle_all(connection, [row[3] for row in found], now, HUB, effects)
     effects.flush()
+    if any(row[7] == "accepted" for row in found):  # it counted as waiting until now
+        waiting.left()
     return {row[0] for row in found}
 
 
@@ -331,4 +338,7 @@ def expire(context: Any) -> int:
     return total
 
 
-JOBS = (Job("operations.expire", INTERVAL_SECONDS, expire, initial_delay_seconds=30.0),)
+JOBS = (
+    Job("operations.expire", INTERVAL_SECONDS, expire, initial_delay_seconds=30.0),
+    Job(waiting.JOB, INTERVAL_SECONDS, waiting.run, initial_delay_seconds=15.0, wakeable=True),
+)

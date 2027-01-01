@@ -37,6 +37,7 @@ const RUN_REASONS: ReadonlySet<string> = new Set([
   'lists_moved',
   'lists_refused',
   'nothing_changed',
+  'night_began',
 ]);
 /** The reasons of a run that stands still with a sentence of their own. */
 const STANDS_REASONS: ReadonlySet<string> = new Set([
@@ -64,7 +65,9 @@ function Facts({ item }: { readonly item: Item }) {
       {t(key)} <TimeLabel at={Date.parse(at)} />
     </span>
   );
-  const start = item.night !== null ? t('measuring.run.night') : t('measuring.run.hand');
+  // neither a night nor a person: the hub renews the rows that would soon be too old
+  const byDay = item.startedBy === null ? t('measuring.run.renewal') : t('measuring.run.hand');
+  const start = item.night !== null ? t('measuring.run.night') : byDay;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
       <span>{item.by === undefined ? start : t('measuring.run.hand.by', { name: item.by })}</span>
@@ -115,6 +118,25 @@ function Reason({ code }: { readonly code: string }) {
   );
 }
 
+/** The pull request with the results: a link once the hub knows the repository by its name. */
+export function PullLink({ repo, number, testId }: Pick<Run, 'repo' | 'number'> & { readonly testId: string }) {
+  const { t } = useI18n();
+  if (number === null) return null;
+  const text = t('measuring.run.pull', { number: String(number) });
+  if (repo === null) return <span className="text-sm">{text}</span>;
+  return (
+    <a
+      className="text-sm text-blue-800 underline"
+      href={`https://github.com/${repo}/pull/${number}`}
+      target="_blank"
+      rel="noreferrer"
+      data-testid={testId}
+    >
+      {text}
+    </a>
+  );
+}
+
 /** Since when nothing moved a run under way, when the hub noticed, and why as of that time, in a sentence. */
 function Stands({ stands }: { readonly stands: Standstill }) {
   const { t } = useI18n();
@@ -136,7 +158,6 @@ function Stands({ stands }: { readonly stands: Standstill }) {
 /** One run, as both pages show it. */
 export function RunLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
-  const pull = item.number === null ? null : t('measuring.run.pull', { number: String(item.number) });
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="measuring.run" data-state={item.state}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
@@ -146,20 +167,7 @@ export function RunLine({ item }: RowProps<Item>) {
           tone={item.stands === null ? TONE[item.state] : 'warn'}
           code={item.state}
         />
-        {pull !== null &&
-          (item.repo === null ? (
-            <span className="text-sm">{pull}</span>
-          ) : (
-            <a
-              className="text-sm text-blue-800 underline"
-              href={`https://github.com/${item.repo}/pull/${item.number}`}
-              target="_blank"
-              rel="noreferrer"
-              data-testid="measuring.run.pull"
-            >
-              {pull}
-            </a>
-          ))}
+        <PullLink repo={item.repo} number={item.number} testId="measuring.run.pull" />
         {item.onStop !== null && (
           <button
             type="button"
