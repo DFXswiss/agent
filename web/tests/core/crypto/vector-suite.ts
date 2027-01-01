@@ -196,6 +196,8 @@ const accountFields = (a: Any): agent.AccountFields => ({
   userKem: b(a.pub.kem),
   userSig: b(a.pub.sig),
 });
+const freshFields = (a: Any) => ({ agentId: a.agent_id, agentSig: b(a.agent_sig), gen: a.gen, userId: a.user_id });
+
 const actFields = (a: Any) => ({
   act: a.act,
   agentId: a.agent_id,
@@ -276,6 +278,7 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   cert_access: async (a) =>
     agent.certAccess(b(a.signer), a.cert, { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen }),
   verify_act: async (a) => agent.verifyText(b(a.signer), a.signature, agent.actText(actFields(a))),
+  require_fresh: async (a) => agent.requireFresh(b(a.signer), a.renewal, freshFields(a), parseTime(a.now)),
   open_user: async (a) => agent.openUser(await kem(a.agent_kem_sk), b(a.secret), a.agent_id, a.user_id, a.sealed),
   verify_orchestrator_key: async (a) =>
     agent.verifyText(b(a.signer), a.signature, agent.orchestratorKeyText(a.fp, a.pairing_id, a.session_id)),
@@ -570,6 +573,13 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     const actStatement = agent.actText(actFields(actCase));
     same(actStatement, actCase.text, 'act text');
     await agent.verifyText(b(actCase.signer), actCase.signature, actStatement);
+    // ADR-4880: the renewal of its full access by the user's identity
+    const fresh = data.fresh;
+    const { issued_at: issued, fresh_until: until } = fresh.renewal;
+    same(agent.freshText(freshFields(fresh), issued, until), fresh.text, 'renewal text');
+    same(await agent.signFresh(alice.sig.privateKey, freshFields(fresh), parseTime(issued)), fresh.renewal, 'renewal');
+    const end = await agent.requireFresh(b(fresh.signer), fresh.renewal, freshFields(fresh), parseTime(fresh.now));
+    same(end, parseTime(until), 'end of the renewal');
     const anchor = { cert: cert.cert, kem: user.kem, sig: user.sig };
     same(agent.userInfo(ag.id, user.id), anchorVector.info, 'user info');
     same(fromUtf8(agent.userPlaintext(anchor)), anchorVector.plaintext, 'user plaintext');
