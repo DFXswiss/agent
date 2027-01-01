@@ -139,9 +139,9 @@ export interface GlancePull {
   readonly ci: CiState;
   readonly mergeable: MergeableState;
   readonly merge_ready: boolean;
-  /** What the hub's merge waits for although the reviews, the checks and the merge state are clean; a hub from before
-   *  the field sends none. */
-  readonly merge_hold?: MergeHold | null;
+  /** What the hub's merge waits for although the reviews, the checks and the merge state are clean; null also for a hub
+   *  from before the field. */
+  readonly merge_hold: MergeHold | null;
   readonly read_at: string;
   readonly reverted_by: GlanceRevert | null;
   readonly stages: readonly GlanceStage[];
@@ -270,8 +270,13 @@ export function glanceOf(value: unknown): Glance | null {
   if (!isGlance(value)) return null;
   // the wire's `task_usage` (snake_case) as the store keeps it (`TaskUsage`), the one form the client reads
   const glance = value as Record<string, unknown>;
+  // each hold as `holdOf` reads it: its numbers as the text the sentences take, null for a hub from before the field
+  const pulls = (glance.pulls as readonly Record<string, unknown>[]).map((pull) => ({
+    ...pull,
+    merge_hold: holdOf(pull.merge_hold)!,
+  }));
   const older = { state_word: glance.state, wait: null };
-  return { ...older, ...glance, usage: taskUsageOf(glance.usage)! } as unknown as Glance;
+  return { ...older, ...glance, usage: taskUsageOf(glance.usage)!, pulls } as unknown as Glance;
 }
 
 const glancePath = (task: string) => `/v1/tasks/${encodeURIComponent(task)}/glance`;

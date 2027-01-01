@@ -45,8 +45,8 @@ export function usePersonChoice(): PersonChoice {
 }
 
 /** The workgroup of the address (`wg`), null for the default one: the one whose linked pull requests the one page shows.
- *  A person's figures and lists hold every workgroup (ADR-1516 section 16), so of their reads only the history names it;
- *  every link between the pages keeps it (`useNamedChoices`). */
+ *  A person's figures, lists and course hold every workgroup (ADR-1516 sections 16 and 17), so none of their reads names
+ *  it; every link between the pages keeps it (`useNamedChoices`). */
 export function useWgChoice(): string | null {
   const [value] = useQueryParam(WG_KEY);
   return value === '' ? null : value;

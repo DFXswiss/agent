@@ -123,8 +123,9 @@ def test_another_question_while_waiting_is_a_new_occasion_in_the_same_group(
         ("needs_decision", "approval"),
         approval,
         first.seq + 1,
-        first.since,
+        situation.hub.clock(),  # its own beginning, not that of the question (ADR-4783)
     )
+    assert second.since > first.since
     assert [item["reason"] for item in occasions] == ["question", "approval"]
     assert situation.refresh(task) is False  # the same derivation again changes nothing
     assert len(occasions) == 2
@@ -155,7 +156,7 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
         ("needs_decision", "approval"),
         approval,
         4,
-        asked.since,
+        situation.hub.clock(),  # its own beginning, not that of the question (ADR-4783)
     )
     situation.step(session, "working", prompts.PLATFORM_TURN)
     situation.step(session, "idle")
@@ -239,6 +240,11 @@ def test_the_question_of_a_failed_main_session_stays_open_for_the_next_one(
         situation.hub.clock(),
     )
     situation.desk.execute("UPDATE hub.task SET state = 'working' WHERE id = %s", task)
+    stands = "SELECT stands_since IS NULL FROM hub.task_attention WHERE task_id = %s"
+    assert situation.desk.rows(stands, task) == [(False,)]
+    assert situation.refresh(task) is True  # only the standstill ended (ADR-4783): the next session works
+    assert situation.desk.rows(stands, task) == [(True,)]
+    assert situation.record(task) == asked
     assert situation.refresh(task) is False
     record = situation.record(task)
     assert record is not None
@@ -530,7 +536,7 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
     monkeypatch.setattr(test_inputs_timing, "ROWS", 20_000)
     task, other = test_inputs_timing._seed(migrated_db)
     now = datetime.now(UTC)
-    query = store._INPUTS_ALL.format(person=store.person_input("t.id"))
+    query, _params = store._inputs_query([task], now)
     numbered = query.replace("%(tasks)s", "$1").replace("%(now)s", "$2").replace("%%", "%")
     with migrated_db.admin() as admin:
         admin.execute(f"VACUUM (ANALYZE) {', '.join(test_inputs_timing.SEEDED)}")

@@ -186,6 +186,8 @@ MODEL_RETRY = "model_retry"
 """The attention reason of a task whose refused turn the platform continues by itself at the record's `wait_until`."""
 MODEL_REFUSED = "model_refused"
 """The attention reason of a task of whose refused turn no continuation is known (`diagnose`)."""
+QUOTA_WAIT = "quota_wait"
+"""The attention reason of a task whose session waits for model quota until the record's `wait_until` (`diagnose`)."""
 ACCESS_MISSING = "model_access_missing"
 """The attention reason of an `idle` task of which a subagent waits for a model access that does not exist
 (`provider_stop`, `diagnose`)."""
@@ -535,6 +537,17 @@ def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
         if isinstance(value, str):
             return value
     return None
+
+
+def standstill(row: dict[str, Any], record: object) -> dict[str, str | None]:
+    """Since when the task is in the state its record names, since when nothing of it has worked, when it goes on by
+    itself and what the hub does next (ADR-4783), as the hub stores them; the tool computes none of them."""
+    return {
+        "agent_since": record_field(row, record, "since"),
+        "stands_since": record_field(row, record, "stands_since"),
+        "wait_until": record_field(row, record, "wait_until"),
+        "hub_next": record_field(row, record, "hub_next"),
+    }
 
 
 def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
@@ -997,6 +1010,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "agent_reason": record_field(row, answer.get("attention"), "reason"),
         **({"pulls_unfinished": True} if unfinished_beside(answer) else {}),
         "next_action": record_field(row, answer.get("attention"), "next_action"),
+        **standstill(row, answer.get("attention")),
         "stop": provider_stop(answer),
         "last_change": _time(row.get("last_change_at")),
         "state_at": _time(row.get("state_at")),
@@ -1430,6 +1444,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         "agent_state": record_field(row, found.get("attention"), "agent_state"),
         "agent_reason": record_field(row, found.get("attention"), "reason"),
         "next_action": record_field(row, found.get("attention"), "next_action"),
+        **standstill(row, found.get("attention")),
         "waits": waits_of(row),
         "stop": stop,
     }

@@ -1,0 +1,28 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["org_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["opened", "ARRAY"],
+    ["closed", "ARRAY"],
+    ["ended_at", "timestamp with time zone"],
+    ["task_id", "uuid"],
+    ["stored_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "number"],
+  "indexes": ["(repo_id, ended_at)"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "when a pull request of a counted repository was open (ADR-1516 section 17, migration",
+      "20261231104300_pull_course)"
+    ],
+    "plaintext_allowed": [
+      "the repository's row ID, never a name"
+    ]
+  }
+}

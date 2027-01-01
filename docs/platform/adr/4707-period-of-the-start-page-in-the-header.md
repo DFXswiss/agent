@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-31), a decision of that day.
 It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (where the one period of the page stands), and with it the texts of [ADR-1189](1189-start-page-net-free.md) and [ADR-796](796-calm-pages.md) that name that place.
 Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): the layer of the place (decision 2), what the button announces, its height and what a change of the form does (decision 3), which form the credit leaves at 1280 px (decision 4) and what the end of the loading leaves alone (decision 5).
+Amended on 2027-01-01 ([#5116](https://github.com/DFXswiss/agent/pull/5116)): the hit area of the button, at least 44 px high also from `md`, where the button is visibly 36 px high (decision 3).
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -40,7 +41,8 @@ Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): th
    A second click on the button closes its menu, also in a browser that gives a clicked button no focus.
    When the width changes the form, an open menu closes, and a focus in the form that went moves to the other one: to the chosen range, or to the button.
    A `ResizeObserver` only notices that change; the styles alone pick the form.
-   The button is 44 px high below `md` and 36 px from there, as the organization switcher beside it, also on a touch screen.
+   The button is visibly 44 px high below `md` and 36 px from there, as the organization switcher beside it, also on a touch screen.
+   Its hit area is at least 44 px high and 44 px wide at every width (06-web.md §12.1): from `md` it reaches 4 px above and below the visible button, is no wider than it and changes no layout.
    From `md` the sizes of the design hold (06-web.md §12.3a), and no control has another height for a coarse pointer.
    The button is a disclosure: it has `aria-expanded`, names the menu with `aria-controls` while it is open, and has no `aria-haspopup`.
    What it opens is a radio group, and `aria-haspopup` can name only a menu, a list box, a tree, a grid or a dialog, so every value would announce a wrong popup.

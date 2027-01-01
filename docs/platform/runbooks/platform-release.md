@@ -154,7 +154,8 @@ The checks H3a (`label_ci`) and H3c (`merge_release`) refuse every registration 
 H3a refuses a `label_ci` without `person` the same way, which a runner from before #3317 sends.
 Check H3e refuses a `github.update_pull_request` without `ready_target` with `runner_outdated` from a runner below version 7 or of an unknown version (ADR-1932, `policy.GATE_WORK_MINIMUM`): its own Ready rule would take the base's `review2_model`; a runner from 7 without `ready.hub` passes, and `MINIMUM` stays 6.
 A device whose runner does not know `runner_outdated` reads the code it read for the same refusal before, by the operation's type: `params_invalid`, whose sentence names the missing facts, or `rights_denied` for a `github.merge`.
-A runner that knows the code names the missing registration field.
+A runner that knows the code names the missing registration field when the hub's answer names one.
+The answer names none when `label_ci` is there and only its `person` is missing, nor for the refusal of H3e by version; the session then reads a general reason.
 `src/agent_hub/compat.py` lists every optional field of a registration with what the hub does without it.
 `tests/platform/hub/operations/test_compat_window.py` fails on a field that is not listed.
 It also fails on a listed optional or gated field without which the hub rejects the registration of a device that announced no feature.
@@ -171,6 +172,16 @@ Before such a hub release the operator checks which devices still run an older r
    SELECT id, kind, agent_version, updated_at FROM hub.device
    WHERE state = 'active' AND NOT ('<feature>' = ANY(features));
    ```
+
+   Where no feature token marks the change, list them by the runner version instead; a device that named no version counts as older:
+
+   ```sql
+   SELECT id, kind, runner_version, updated_at FROM hub.device
+   WHERE state = 'active' AND (runner_version IS NULL OR runner_version < <version>);
+   ```
+
+   `<version>` is the number the raise file of the change has in the merge order of `develop` (`agent_hub.device.runner_version`, "One file per raise").
+   For the `person` of `label_ci` (check H3a) it is 118, the number of `PR-3317.json`.
 
 2. On each device the list names, `runner_update.py plan --commit <release commit>` (§2) names `release.plan runner=switch` while its runner is older than the release.
 3. Release the runners of those devices (§1, §2) and repeat step 1 until it lists none; only then release the hub.

@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["org_id", "uuid"],
+    ["read_at", "timestamp with time zone"],
+    ["due_at", "timestamp with time zone"],
+    ["counted_at", "timestamp with time zone"],
+    ["failure", "text"],
+    ["failed_at", "timestamp with time zone"],
+    ["github_id", "bigint"],
+    ["held_since", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "per counted repository when GitHub last answered the times of its pull requests (ADR-1516 section 17, migration",
+      "20261231104300_pull_course)"
+    ],
+    "plaintext_allowed": [
+      "the repository's row ID, never a name"
+    ]
+  }
+}

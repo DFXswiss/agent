@@ -20,7 +20,8 @@ they left over (`agent_hub.jobs.turns`, ADR-4716 section 7). A missing first dec
 continued by the hub, and the devices are told of the continuations that are due
 (`agent_hub.sessions.model_wake.run`, ADR-4686). `models.refused_logins` runs every 300 s: the safety net of the event
 that continues the sessions a refused login stopped, and the notice to the person who can renew it
-(`agent_hub.sessions.model_wake.logins`). Both wait for a lock only for a moment, as the jobs above.
+(`agent_hub.sessions.model_wake.logins`). It looks at one page of tasks per pass and is woken again after a second until
+it saw them all. Both wait for a lock only for a moment, as the jobs above.
 
 `access.candidate_rows` runs at start, before the hub serves its first request (`at_start`), and every minute (ADR-1963
 section 2): the prepared candidate lists of the access decision whose rows do not hold any more - versions moved, a log
