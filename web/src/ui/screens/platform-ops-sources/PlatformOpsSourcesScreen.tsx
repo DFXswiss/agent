@@ -67,16 +67,14 @@ const itemAttributes = ({ row }: Item) => ({
 function rowsOf(source: OpsSource, item: OpsResult, now: number, open: boolean): readonly Row[] {
   const shown = shownResult(item, now);
   const tests = (list: readonly SingleTest[], state: ResultState, colour: Colour) =>
-    list.map(
-      (test, index): Row => ({
-        source,
-        item,
-        open,
-        test,
-        testKey: `${state}-${index}`,
-        ...(shown.state === OUTDATED ? shown : { state, colour }),
-      }),
-    );
+    list.map((test, index): Row => ({
+      source,
+      item,
+      open,
+      test,
+      testKey: `${state}-${index}`,
+      ...(shown.state === OUTDATED ? shown : { state, colour }),
+    }));
   return [
     { source, item, open, ...shown },
     ...tests(item.failedTests, 'failed', 'red'),
