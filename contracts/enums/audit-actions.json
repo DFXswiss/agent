@@ -438,6 +438,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.alerts",
+      "group": "read"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },
@@ -1602,6 +1606,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.rules_release",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -2271,6 +2279,14 @@
     },
     {
       "action": "measuring_run.stop",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.standstill",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.standstill_over",
       "group": "measuring_run"
     },
     {

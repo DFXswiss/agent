@@ -20,6 +20,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
 from agent_hub.prflow import facts, jobs, live, plan, start, store
+from agent_hub.prflow.events import View
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
@@ -64,6 +65,30 @@ def test_light_follows_the_gate_s_facts_not_every_check() -> None:
     # only the verdict on A38 is red: no light check failed, so nothing is re-run
     assert facts.assessment_of(replace(CLASSED, checks="failure", red_checks=False), NOW).light == "pending"
     assert facts.assessment_of(replace(CLASSED, checks="none"), NOW).light == "pending"
+
+
+@pytest.mark.parametrize(
+    ("triage", "planned", "named"),
+    [
+        ({"rerun": [[50, 1], [51, 2]], "going": False}, ["ci_rerun"], (50, 51)),
+        ({"rerun": [], "going": False}, ["fix_checks"], ()),  # cancelled by a person, a gate, or not all read
+        ({"rerun": [], "going": True}, [], ()),  # neither before the red run ended
+        (None, ["fix_checks"], ()),  # facts without a triage prove nothing
+        ({"rerun": [[50, 1], ["51", 1]], "going": False}, ["fix_checks"], ()),  # nor does one out of form
+        ({"rerun": [[50, 1], []], "going": False}, ["fix_checks"], ()),
+    ],
+)
+def test_only_a_run_the_triage_names_is_re_run(triage: object, planned: list[str], named: tuple[int, ...]) -> None:
+    """Red before: every red run counted as one the hub may re-run, also one a person had cancelled."""
+    red = replace(CLASSED, checks="failure", red_checks=True, draft=True)
+    kept = {checks.ROWS: "success", **({} if triage is None else {"triage": triage})}
+    found = facts.assessment_of(red, NOW, kept)
+    view = View("o/r", 7, HEAD, "develop", "feature", "open", draft=True, fork=False, labels=(), at=NOW)
+    chain = Chain.of(("develop", "staging", "main"))
+    intents = plan.plan(view, found, chain, plan.Done(), now=NOW, budget=10).intents
+    assert [intent.kind for intent in intents if intent.kind in ("ci_rerun", "fix_checks")] == planned
+    # the same right before the write, which names these runs alone
+    assert (live.RECHECK["ci_rerun"](found), found.light_reruns) == (bool(named), named)
 
 
 @pytest.mark.parametrize(

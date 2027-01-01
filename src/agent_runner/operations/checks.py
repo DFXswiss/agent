@@ -1066,10 +1066,14 @@ TYPES: Mapping[str, TypeRules] = {
         {"repo": REPO, "number": _number, "head_sha": SHA, "checks": _distinct(1, 20, _CHECK_NAME_RE)},
         ("repo", "number", "head_sha", "checks"),
     ),
+    # ADR-4767: the release of a pull request that changes rules documents, at one head; the hub decides
+    "github.release_rules": TypeRules(
+        {"repo": REPO, "number": _number, "head_sha": SHA}, ("repo", "number", "head_sha")
+    ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 
-CONNECTION_FREE = frozenset({"github.list_identities"})
+CONNECTION_FREE = frozenset({"github.list_identities", "github.release_rules"})
 """`github.*` types that need no GitHub identity (step 5)."""
 
 BRANCH_FIELDS: Mapping[str, tuple[str, ...]] = {
