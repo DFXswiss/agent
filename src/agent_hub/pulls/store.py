@@ -10,6 +10,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `set_reader`: the reader's state of a repository (`ok` with `reconcile_seconds`, `throttled` with
   `reader_reset_at`, `not_configured`), written only when it changed.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
+- `superseded`: whether a reconciliation that began later has written the repository already; the first page of the
+  earlier one then writes nothing (ADR-4716 section 4). `covered`: how that later one ended.
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
@@ -128,9 +130,13 @@ def set_reader(
 
 
 def set_read_error(connection: Any, repo: Repo, error: str, now: datetime) -> bool:
-    """The read error of a repository GitHub does not let the App read; its last read state stays."""
-    connection.execute("UPDATE hub.core_repo SET read_error = %s, read_at = %s WHERE id = %s", (error, now, repo.id))
-    return repo.read_error != error
+    """The read error of a repository GitHub does not let the App read; its last read state stays. `now` is when the
+    read began: one that began before the read the row holds writes nothing (`superseded`)."""
+    written = connection.execute(
+        "UPDATE hub.core_repo SET read_error = %s, read_at = %s WHERE id = %s AND (read_at IS NULL OR read_at <= %s)",
+        (error, now, repo.id, now),
+    )
+    return bool(written.rowcount) and repo.read_error != error
 
 
 def write_reconciled(connection: Any, repo: Repo, started: datetime) -> None:
@@ -172,17 +178,59 @@ class Failure:
     reset_at: datetime | None
 
 
-def set_read_failure(connection: Any, repo: Repo, failure: Failure, now: datetime) -> None:
+def set_read_failure(
+    connection: Any, repo: Repo, failure: Failure, now: datetime, *, began: datetime | None = None
+) -> None:
     """Record the newest failed read of `repo` (module docstring); its other values stay. A code outside `FAILURES`
-    and a status outside 100-599 are no failure of GitHub's and are recorded without (`invalid_answer`, no status)."""
+    and a status outside 100-599 are no failure of GitHub's and are recorded without (`invalid_answer`, no status).
+    `began` is when the failed read began: a reconciliation that began later and succeeded has cleared it already."""
     code = failure.code if failure.code in FAILURES else "invalid_answer"
     status = failure.status if failure.status is not None and 100 <= failure.status <= 599 else None
     remaining = None if failure.remaining is None else max(failure.remaining, 0)
     connection.execute(
         "UPDATE hub.core_repo SET read_failure = %s, read_failure_status = %s, read_failure_words = %s,"
-        " read_failure_at = %s, read_failure_remaining = %s, read_failure_reset_at = %s WHERE id = %s",
-        (code, status, failure.message, now, remaining, failure.reset_at, repo.id),
+        " read_failure_at = %s, read_failure_remaining = %s, read_failure_reset_at = %s WHERE id = %s"
+        " AND (read_at IS NULL OR read_at <= %s)",
+        (code, status, failure.message, now, remaining, failure.reset_at, repo.id, now if began is None else began),
     )
+
+
+def superseded(connection: Any, repo: Repo, began: datetime) -> bool:
+    """Whether the row holds the first page of a reconciliation that began after `began`, or a read error found since.
+    Two reconciliations of one repository can overlap (`agent_hub.pulls.reconciler` in two processes, or beside the
+    page an event asked the hub's reader for), and the one that began earlier may be answered later: everything its
+    first page says is older then. The row stays locked to the end of the transaction, so what the caller writes in
+    it (`write_repo`, `write_branch`, `lists.see`) is decided once. As `write_repo` locks it, the foreign keys of the
+    other writers' rows pass (`agent_hub.pulls.locks`, 2)."""
+    row = connection.execute("SELECT read_at FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE", (repo.id,)).fetchone()
+    return bool(row and row[0] and row[0] > began)
+
+
+def covered(connection: Any, repo_id: UUID, began: datetime) -> bool | None:
+    """How the later reconciliation ended that dropped the one begun at `began` (`superseded`): True when it is complete
+    (`write_reconciled`), False when GitHub refused the repository or a read of it failed since, None while it says
+    neither. The row answers, since the later one may run in another process. A repository that is gone is covered."""
+    row = connection.execute(
+        "SELECT reconciled_at >= %s, read_error IS NOT NULL OR read_failure_at >= %s FROM hub.core_repo WHERE id = %s",
+        (began, began, repo_id),
+    ).fetchone()
+    if row is None or row[0]:
+        return True
+    return False if row[1] else None
+
+
+_CLEARED = "".join(
+    f", {name} = CASE WHEN read_failure_at > %(now)s THEN {name} END"
+    for name in (
+        "read_failure",
+        "read_failure_status",
+        "read_failure_words",
+        "read_failure_at",
+        "read_failure_remaining",
+        "read_failure_reset_at",
+    )
+)
+"""A successful read clears the failed read, but not one of a read beside it that failed after this one began."""
 
 
 def write_repo(
@@ -202,7 +250,8 @@ def write_repo(
     Without `default_read` (GitHub failed on the default branch, `graphql.Page.default_read` false) a `default_branch`
     of None keeps the branch the row has under its lock, never one the caller read before: a reader that stored another
     branch meanwhile keeps it (Review 1 of #4589, follow-up). Whether an answered value changed, and the default branch
-    the row has now, which the caller counts with (`derive.counting_base`)."""
+    the row has now, which the caller counts with (`derive.counting_base`). `now` is when the read began; the caller
+    asks `superseded` first."""
     before = connection.execute(
         "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors FROM hub.core_repo"
         # the mode of the update below: a foreign key to the repository passes, so no writer of a row of it waits here
@@ -213,11 +262,19 @@ def write_repo(
         default_branch = before[2]
     authors = before[5] if one_review_authors is None else list(one_review_authors)
     connection.execute(
-        "UPDATE hub.core_repo SET github_id = %s, private = %s, default_branch = %s, open_issues = %s,"
-        " read_error = NULL, one_review_authors = %s, read_at = %s, read_failure = NULL, read_failure_status = NULL,"
-        " read_failure_words = NULL, read_failure_at = NULL, read_failure_remaining = NULL,"
-        " read_failure_reset_at = NULL WHERE id = %s",
-        (github_id, private, default_branch, open_issues, authors, now, repo.id),
+        "UPDATE hub.core_repo SET github_id = %(github_id)s, private = %(private)s, default_branch = %(branch)s,"
+        " open_issues = %(issues)s, read_error = NULL, one_review_authors = %(authors)s, read_at = %(now)s"
+        + _CLEARED
+        + " WHERE id = %(repo)s",
+        {
+            "github_id": github_id,
+            "private": private,
+            "branch": default_branch,
+            "issues": open_issues,
+            "authors": authors,
+            "now": now,
+            "repo": repo.id,
+        },
     )
     return tuple(before) != (github_id, private, default_branch, open_issues, None, authors), default_branch
 
@@ -241,9 +298,10 @@ def _write_checks(
     (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
     this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
     of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
-    one that has another name since. The last two supersede none that GitHub names. A row of an earlier
-    read that the answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check
-    left does not count (`_heavy`)."""
+    one that has another name since. The last two supersede none that GitHub names, but for the first of them where
+    its row was written after GitHub was asked and is of the same workflow (`later`). A row of an earlier read that the
+    answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check left does not
+    count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
@@ -294,8 +352,14 @@ def _write_checks(
         )
     ]
     # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
-    # row gets one beside it, which nothing would end once the later run loses its proof
-    later = {row[6] for row, _ in unnamed if row[10] > now}
+    # row gets one beside it, which nothing would end once the later run loses its proof. One whose end this read took
+    # from the mirror is one of them only where its workflow is known (its suite's row) and is that of each run of the
+    # answer in whose place it may stand
+    later = {
+        row[6]
+        for row, places in unnamed
+        if row[10] > now and (not ended.get(row[6]) or (row[2] and all(check.workflow == row[2] for check in places)))
+    }
     past = {
         check.github_id
         for row, places in unnamed
@@ -400,8 +464,9 @@ def _newest(
     where that one is newer (`_overtakes`), which then names the run as well. The times alone say nothing about an
     earlier row: GitHub may name an end before the start, or open a run again. Where the answer names a run unfinished
     that had ended before GitHub was asked - by a row, or by the mirror (`again`, `sync.Ended`) -, its time lies just
-    after that end, and after its start where that is later, so the old end is no news any more. `read_at` never goes
-    back, so another read that asked before the delivery takes nothing back either."""
+    after that end, and after its start where that is later (the answer's where the row holds none), so the old end is
+    no news any more. `read_at` never goes back, so another read that asked before the delivery takes nothing back
+    either."""
     at, open_again = check.completed_at or check.started_at, check.status != "completed"
     if again is not None:
         at = again if at is None else max(at + TICK, again)
@@ -412,7 +477,7 @@ def _newest(
             continue
         if written <= now:
             if open_again and status == "completed":
-                kept = max(kept, started or kept) + TICK
+                kept = max(kept, started or check.started_at or kept) + TICK
         elif _overtakes(check, at, status, started, kept):
             state = {"status": status, "conclusion": conclusion, "started_at": started, "completed_at": completed}
             check = replace(check, name=name, **state)
@@ -522,6 +587,15 @@ def write_branch(
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
     return tuple(before or ()) != (branch.head_sha, ci, counts) or checks, outdated
+
+
+def pushed_sha(connection: Any, repo_id: UUID, branch: str) -> str | None:
+    """The head the last delivered push of a listed branch named (`hub.core_branch.pushed_sha`, written by
+    `agent_hub.pulls.handoff.LINEAR` alone); None before the first one."""
+    row = connection.execute(
+        "SELECT pushed_sha FROM hub.core_branch WHERE repo_id = %s AND name = %s", (repo_id, branch)
+    ).fetchone()
+    return row[0] if row else None
 
 
 @dataclass(frozen=True)
@@ -657,16 +731,21 @@ def _stored(records: bool) -> str:
 STORED = {records: _stored(records) for records in (False, True)}
 
 
-def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[int, Stored]:
-    """The stored pull requests of `repo` (`Stored`); `records` is the switch `records_decide` for the repository, the
-    source whose runs the review columns must rest on (`Stored.stale_source`)."""
+def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: int | None = None) -> dict[int, Stored]:
+    """The stored pull requests of `repo` (`Stored`), or the one with `number` alone; `records` is the switch
+    `records_decide` for the repository, the source whose runs the review columns must rest on
+    (`Stored.stale_source`)."""
     own = sorted(derive.HUB_STATUSES)
-    rows = connection.execute(STORED[records], (own, own, repo.id)).fetchall()
+    statement, values_of = STORED[records], [own, own, repo.id]
+    if number is not None:
+        statement += " AND p.number = %s"
+        values_of.append(number)
+    rows = connection.execute(statement, values_of).fetchall()
     found: dict[int, Stored] = {}
-    for number, *values in rows:
+    for stored, *values in rows:
         values[14] = tuple(values[14])  # labels
         values[-2] = tuple(values[-2])  # own
-        found[number] = Stored(*values)
+        found[stored] = Stored(*values)
     return found
 
 

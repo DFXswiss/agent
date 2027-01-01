@@ -2395,10 +2395,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Each phase that begins is a new check run, created in that phase, and the run before it is ended as `cancelled`; a new text or the end updates the run.
    `agent/ci` stays `in_progress` between two checks of a head.
    `<spool>/check-runs.json` (mode 0600) keeps over a restart which runs are the controller's.
-   After a creation without an answer the controller asks the hub (`GET /v1/device/github-mirror/{owner}/{name}/ci-reports`), never GitHub, and creates another one only when the hub's record proves the first one missing, or once after 10 minutes where the hub cannot tell.
+   After a creation without an answer the controller asks the hub (`POST /v1/device/github-mirror/{owner}/{name}/ci-reports`), never GitHub, and does what the hub decides: it takes up the run the hub names, waits, or sends the creation once more.
+   It has no time limit and no rule of its own for this, so without a decision it creates nothing and asks again.
+   That holds for a later state of the check as well: it goes out only when the hub lets the open creation be sent once more.
+   Where the hub does not decide for the device, or GitHub refuses check runs (`403`, `ci.check_run_forbidden`), the hub answers `status`: the report goes out as a commit status (`ci.check_run_as_status`), and the unfinished check run of the name gets the same report.
+   Without that answer the controller changes the form of no report.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
-   Where GitHub refuses check runs (`403`), the report goes out as a commit status (`ci.check_run_forbidden`).
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty).
@@ -2698,12 +2701,13 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
    Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
    A check a device has room for is placed by the next round of the job, however many writers wait for the global audit lock; only a placement lock held for longer, an earlier check that waits, or a round that is full leaves it to a later one.
-   A check without a device for a minute says why in its check run: that no device had room, with the time of that judgement; or that it was not judged yet, since earlier checks or other work of the hub went first.
+   A check without a device for a minute says why in its check run: that no device had room, with the time of that judgement; or that it is not judged now, since earlier checks or other work of the hub went first.
    A check run is public, so it says nothing about the devices: no ID, no number of them and no reason of a single one (CONTRIBUTING.md, "Which machines exist is data of the hub").
-   The reason of each device assigned to the workgroup stays in the hub (`hub.ci_placement.waits`).
+   The reason of each device assigned to the workgroup stays in the hub (`hub.ci_placement.waits`), and the CI tab of the task shows it to the readers of the workgroup ([06-web.md](06-web.md) section 5.6a).
    While a check goes on waiting for room, that judgement is renewed at most every 10 minutes, since all writes of the hub to GitHub share one budget.
-   A new reason and the end of the wait wake the job that writes the check run.
-   So these words stay until the device that gets the check claims it.
+   A new reason and the end of the wait wake the job that writes the check run and tell the open pages of the task (frame `ci_waits`), each right after its commit and before the next check of the round.
+   The minute after which a check run begins to say why ends with such a wake as well.
+   The words of a judgement without room stay until the device that gets the check claims it; every other reason ends with the placement.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
    A check whose link GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).
@@ -2712,6 +2716,8 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
 5. **Write**: the check runs `agent/<check>` and `agent/ci`, the status `agent/migrations` and the release pull requests go out with the one App of DFX Agent ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md)).
    A check that waits is `queued`, one that runs `in_progress`, and one that ended `completed` ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)); a commit status of one of these names is written only where one stands on the head already.
    A start and an end wake the job that writes them (`jobs.wake`), so a check that ran is shown as running with its real start, however short it was; the pass every 5 seconds is the net.
+   A creation whose answer never came is sent again only once the mirror proves that it made no check run, by the rule that also holds for a device's controller (`cireports.missing`); the two minutes count from the end of the request.
+   Until then the hub asks the mirror again every minute and holds back that name and `agent/ci`; the other checks of the head are reported as always.
    `agent/migrations` is written only as `success`; a head whose migrations do not fit gets none, and the merge refuses it by the hub's own judgement, also beside a green status.
 
 ### 18.2 Release `develop` → `main`

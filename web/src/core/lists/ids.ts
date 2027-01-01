@@ -173,6 +173,8 @@ export const LIST_IDS = [
   'task.ci',
   // the checks of one of these runs
   'task.ci.checks',
+  // the checks of a task that wait for a device in the queue of the hub (CI-WAITS)
+  'task.ci.waiting',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',

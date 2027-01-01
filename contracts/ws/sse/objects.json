@@ -645,6 +645,9 @@
           "$ref": "#/$defs/frame_direct_message"
         },
         {
+          "$ref": "#/$defs/frame_ci_waits"
+        },
+        {
           "$ref": "#/$defs/frame_org"
         },
         {
@@ -853,6 +856,44 @@
         },
         "data": {
           "$ref": "#/$defs/data_repo_overview"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_ci_waits": {
+      "type": "object",
+      "description": "the checks of the task that wait for a device changed (CI-WAITS): reload GET /v1/tasks/{task}/ci-runs",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id",
+        "task_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_ci_waits": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "ci_waits"
+        },
+        "data": {
+          "$ref": "#/$defs/data_ci_waits"
         }
       },
       "required": [

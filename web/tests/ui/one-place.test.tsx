@@ -39,6 +39,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the linked pull requests of a task: "Show all {n}" of its tab "Pull requests"',
   '/o/:org/t/:task/ci': 'the full list of the runs of the checks of a task: "Show all" of its tab "CI"',
   '/o/:org/t/:task/ci/checks': 'the full list of the checks of one of these runs: "Show all" of the run',
+  '/o/:org/t/:task/ci/waiting': 'the full list of the checks of a task that wait for a device: "Show all" of its tab',
   '/o/:org/t/:task/links': 'the full list of the links of a task, below its task page: "Show all {n}" of its links',
   '/o/:org/t/:task/fields': 'the full list of the custom fields of a task, below its task page: "Show all" of them',
   '/o/:org/t/:task/labels': 'the full list of the labels of a task, below its task page: "Show all" of its labels',
@@ -1183,6 +1184,7 @@ const SUB_PAGES: Readonly<
   // every run of the platform's own checks and every check of one run (ADR-691): the tab "CI" shows the first ten
   '/o/:org/t/:task/ci': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
   '/o/:org/t/:task/ci/checks': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
+  '/o/:org/t/:task/ci/waiting': { landing: '/o/:org/t/:task', module: 'src/ui/screens/task/CiScreen.tsx' },
   // the action record of a session's browser: the tab "Browser" of the session shows the newest ten; its address lies
   // below the task of the session, its way back leads to that tab
   '/o/:org/t/:task/sessions/:session/record': {

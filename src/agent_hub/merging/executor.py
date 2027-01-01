@@ -124,8 +124,10 @@
 
 What stays open between the second check and the write (a cancel, a revoke, a freeze or a merge blocker recorded in that
 moment) is not honoured, nor is a push of the base the hub has not heard of when the write is sent, nor one while the
-request waits in GitHub's merge queue; GitHub's expected head still refuses a moved head. Nothing here runs inside a
-request; every statement is keyed by an index (`20261218170000_merge_requests`).
+request waits in GitHub's merge queue; GitHub's expected head still refuses a moved head. Where the check right before
+the send stops the write, that send never goes out, and a cancel that came meanwhile ends the request, or after an
+attempt leaves it to the hub's facts (`_settle`). Nothing here runs inside a request; every statement is keyed by an
+index (`20261218170000_merge_requests`).
 """
 
 from __future__ import annotations
@@ -679,7 +681,22 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
 def _settle(
     connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...] = ()
 ) -> str:
-    """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`)."""
+    """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`). The request `row` is
+    the one its caller read under the row lock (`_fresh`): a cancel it carries comes first, as in `revalidate`, also
+    where the reason was found before the cancel came - by `_look` before `_out_of_queue`, or by the check right before
+    the send (`_proof`, `_proof_lost`). Without an attempt no write of it can have merged - every send of this claim
+    before the stopped one got GitHub's definite refusal -, so it ends `cancelled`, as the check would have ended it.
+    With an attempt (`_hides`) an earlier write may merge, or a person merge by hand, after this claim read GitHub's
+    answer (`_retried`), and that merge may be the very reason the send was stopped: the hub's facts settle it
+    (`_unsettled_end`; Review 1 of #4907) - `merged` with the proof (`PROVEN`, which the caller ends with `_proven`),
+    else it waits for them as every request a cancel stops after an attempt. Where the check itself saw the cancel
+    (`reason` `cancelled`), GitHub's answer of this claim still ends it at once, unless the reader's row shows the
+    merge by now. Before the follow-up of #4837 (point 1), a freeze, an exemption that went or facts that moved put
+    the request back to `queued` with its mark, and without a writer and without proof it never ended."""
+    if row[CANCEL]:
+        if _hides(row) and (reason != "cancelled" or _merge_known(connection, row)[0]):
+            return _unsettled_end(connection, row, now, MERGE_UNCONFIRMED, begins=True)
+        reason = "cancelled"
     if reason == REQUEUED:
         _requeue(connection, row, reason, now, attempt=False)
         return reason
@@ -1372,8 +1389,10 @@ def _out_of_queue(
             return "lost"
         out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL", ()))
         now = clock()
-        if reason == release_gate.FACTS_MISSING and cast(datetime, out[CREATED]) > now - timedelta(
-            seconds=_facts_limit(connection, out)
+        if (
+            reason == release_gate.FACTS_MISSING
+            and not out[CANCEL]  # a cancel that came after the look ends it (`_settle`)
+            and cast(datetime, out[CREATED]) > now - timedelta(seconds=_facts_limit(connection, out))
         ):
             reason = policy.FACTS_PENDING
             _wait_queued(connection, out, now, reason)
