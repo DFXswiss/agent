@@ -781,8 +781,10 @@ describe('the states of the overview', () => {
       `/o/${t.org}/pulls/repos`,
     );
     expect(screen.getByTestId('pulls.one.sum.figure.all')).toHaveTextContent('–');
-    // the bars of a reader the hub has not counted for yet: the card says so and draws none
-    expect(screen.getByTestId('pulls.one.bars.missing')).toHaveTextContent('has not counted these figures');
+    // without figures the card says so, draws no bar and promises no time: a repository may stay unread for long
+    expect(screen.getByTestId('pulls.one.bars.missing')).toHaveTextContent(
+      'The hub does not have these figures right now. They appear by themselves once it has counted them.',
+    );
     expect(screen.queryByTestId('pulls.one.bars.chart')).toBeNull();
     expect(screen.queryByTestId('pulls.one.counted')).toBeNull();
     cleanup();
