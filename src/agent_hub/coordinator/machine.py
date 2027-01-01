@@ -1468,7 +1468,7 @@ class State:
     stale_spans: Spans = ()
     """The times the facts of the finished head were stale, each up to the first fresh pass after it, the oldest first:
     an end of a check run or merge request counts later by what of them is after it (`_lost`). Those no known end lies
-    between are one (`_spans`). Kept only with `hub_since`."""
+    between are one (`_spans`). Kept only with `hub_since`, the state's own or the one of the job `NOT_MERGED`."""
     ready_open: bool = False
     """The hub closed the head without the job `closing` (`_checks`), so nobody asked the session for its Ready: that
     job still comes, once, when the hub's own Ready turns out to be held (`_ready_left`)."""
@@ -2035,8 +2035,9 @@ def _undelivered(facts: Facts, state: State, now: datetime) -> State:
         return replace(_withdrawn(state), step=OBSERVE, since=order.at, tries=max(state.tries - 1, 0))
     if _rows_over(facts, state):
         return _step(_withdrawn(state), CHECKS, now)
-    if _merges_again(facts, order, now):
-        return replace(_step(_withdrawn(state), DONE, now), hub_since=order.hub_since)
+    if _merges_again(facts, state, order, now):
+        done = _step(_withdrawn(state), DONE, now)
+        return replace(done, hub_since=order.hub_since, stale_spans=state.stale_spans)
     if _rerun_over(facts, order):
         # its retry has shown, so a session had the job, also on its first offer (a confirmation can be lost), or nobody
         # needs it any more: that counts as the delivery, as in `_unconfirmed`. The job is not withdrawn, which would
@@ -2045,15 +2046,16 @@ def _undelivered(facts: Facts, state: State, now: datetime) -> State:
     return _unconfirmed(facts, replace(state, order=_renewed(facts, order)), now)
 
 
-def _merges_again(facts: Facts, order: Order, now: datetime) -> bool:
-    """While the hub leads, a merge request goes on again although the undelivered job `order` says that none came, and
-    the `CHECKS_WAIT` of the hub's own step is not over (`_finished`): the job is withdrawn, since its session would
-    push a new head under that merge. After that time a request that goes on keeps the job, as it gives one. A request
-    that started and ended between two passes counts the same while the hour from its end is not over. The hour of an
-    end the hub knew when it first ordered the job was over by then (`_finished`), so only a later end is within it."""
+def _merges_again(facts: Facts, state: State, order: Order, now: datetime) -> bool:
+    """Whether the undelivered job `order` of `state` is withdrawn for a merge request, since its session would push a
+    new head under that merge: the hub leads, the job is `NOT_MERGED`, its `CHECKS_WAIT` is not over
+    (`Order.hub_since`), and a merge request waits or runs (`Facts.merging`) or the newest one ended within the last
+    `HUB_WAIT`, its end counted later by the time the facts were stale after it (`_lost`). Whether that request began
+    after the job is not asked: the hour of an end known when the job was ordered was over by then (`_finished`), and
+    stale time since moved both alike. Once `CHECKS_WAIT` is over, a request that goes on keeps the job."""
     if not facts.leads or order.reason != NOT_MERGED or order.hub_since is None:
         return False
-    ended = facts.merge_ended
+    ended = _lost(state, facts.merge_ended)
     within = facts.merging or (ended is not None and now <= ended + HUB_WAIT)
     return within and now <= order.hub_since + CHECKS_WAIT
 
@@ -2131,18 +2133,20 @@ def _fresh(facts: Facts, state: State, now: datetime) -> State:
     makes neither its Ready nor its merge, so the first fresh facts move the start of its hour (`State.hub_since`) by
     that time, and the ends that start the hour again as well (`State.stale_spans`, `_lost`). The start the job
     `NOT_MERGED` keeps (`Order.hub_since`) moves in the same way, so the time left for a merge request that takes the
-    job back is one of fresh facts as well (`_merges_again`), also when a session had the job in between."""
+    job back is one of fresh facts as well (`_merges_again`), also when a session had the job in between; the stale
+    times since the job are kept beside it, for a merge request that ended during one of them."""
     job = state.order if state.step == ASKED else None
     due = None if job is None else job.hub_since
     if facts.leads and facts.checks_stale and (state.step == DONE or due is not None):
         return replace(state, stale_since=state.stale_since or now)
     if state.stale_since is None:
         return state
+    spans = (*_spans(facts, state.stale_spans), (state.stale_since, now))
     if job is not None and due is not None:
-        return replace(state, order=replace(job, hub_since=due + (now - state.stale_since)), stale_since=None)
+        moved = replace(job, hub_since=due + (now - state.stale_since))
+        return replace(state, order=moved, stale_since=None, stale_spans=spans)
     if state.hub_since is None:
         return replace(state, stale_since=None)
-    spans = (*_spans(facts, state.stale_spans), (state.stale_since, now))
     since = state.hub_since + (now - state.stale_since)
     return replace(state, hub_since=since, stale_since=None, stale_spans=spans)
 

@@ -7,6 +7,7 @@ that comes back in time simply goes on."""
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -420,10 +421,15 @@ def test_a_task_another_writer_holds_is_taken_at_the_next_sweep(two: Desk) -> No
     assert sweep(two) == 1
 
 
-def test_a_device_that_reconnects_during_the_sweep_is_left_alone(two: Desk) -> None:
+@pytest.mark.parametrize("comes_back", [reconnect, Desk.online], ids=["mark_cleared", "old_mark"])
+def test_a_device_that_reconnects_during_the_sweep_is_left_alone(
+    two: Desk, comes_back: Callable[[Desk, Actor], None]
+) -> None:
+    """Also one with a fresh heartbeat whose `offline_since` still stands: a connect through a hub process of an older
+    release does not clear it, only the next heartbeat does (`presence.heartbeat`)."""
     task, _lost = working(two)
     fail(two, two.scene.device)
-    reconnect(two, two.scene.device)
+    comes_back(two, two.scene.device)
     with transaction(two.hub.pool) as connection:
         settings = (FAILOVER, context(two).config.device_online_seconds)
         assert failover.handle(connection, UUID(task), two.hub.clock(), settings, Effects()) is False

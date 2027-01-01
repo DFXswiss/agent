@@ -22,7 +22,6 @@ import pytest
 
 from agent_runner.contexts import store as context_store
 from agent_runner.github import snapshot
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import reconcile, records, sync, unsaved
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
@@ -38,9 +37,8 @@ FILES = {"a.txt": b"one", "run.sh": b"#!/bin/sh\n"}
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.workspace, created.executable = dict(FILES), {"run.sh"}
     created.scripts["make"] = (b"done\n", "exited", 0)
     created.outside = CLEAN
