@@ -400,9 +400,9 @@ pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task
   user_id:uuid@ids role:code sealed:code@ciphertext at:time created_at:time
 principal: ids | id:uuid kind:code created_at:time disabled_at:time
 quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_at:time severity:code
-  fetched_at:time device_id:uuid whole_at:time mark:code
+  fetched_at:time device_id:uuid whole_at:time mark:code shown_at:time
 subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unreadable:flag fetched_at:time
-  device_id:uuid unreadable_since:time whole_at:time windows_at:json mark:code
+  device_id:uuid unreadable_since:time whole_at:time windows_at:json mark:code shown_at:time
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
@@ -727,7 +727,7 @@ core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clea
   merge_ready:flag release:flag read_at:time written_by:code delivery_seq:number claimed:flag changed_at:time
   review2_model:word node_id:code responsible_task:uuid changed_files:number changed_files_head:code
   open_blockers:number todos_left:number contained_open_todos:number record_agreed:number record_differed:number
-  decision_hold:json merge_hold:json shown_merge_ready:flag shown_class:code
+  decision_hold:json merge_hold:json shown_merge_ready:flag shown_class:code github_id:number
 core_pull_build_hour: corepulls | hour:time job:code trigger:code mirror:code reason:code missing:code outcome:code
   builds:number requests:number counted:number not_modified:number
 core_pull_change: corepulls | id:uuid org_id:uuid repo_id:uuid number:number at:time kind:code from_value:clear
@@ -1070,6 +1070,7 @@ org_access_totals: logs | org_id:uuid requested_at:time counted_at:time accounts
   platform_devices:number run_at:time run_after:uuid run_counts:json
 org_current_name: logs | org_id:uuid unique_name:code set_by:uuid set_at:time
 core_pull_merge_release: corepulls | repo_id:uuid number:number org_id:uuid released:flag set_by:uuid set_at:time
+  pull_node_id:code
 task_merge_release: corepulls | task_id:uuid org_id:uuid released:flag set_by:uuid set_at:time
 org_merge_owner: corepulls | org_id:uuid person_id:uuid set_by:uuid set_at:time ended_at:time
 org_release_branches: logs | org_id:uuid branches:codes set_by:uuid set_at:time

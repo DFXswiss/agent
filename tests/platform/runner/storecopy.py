@@ -24,7 +24,8 @@ def store_template(admin_dsn: str) -> Iterator[str]:
     name = "t_run_template_" + uuid.uuid4().hex[:12]
     dsn = create_database(admin_dsn, name)
     try:
-        assert migrate(dsn).status == "applied"
+        migrated = migrate(dsn)
+        assert migrated.status == "applied"
         with psycopg.connect(admin_dsn, autocommit=True) as admin:
             admin.execute(sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false").format(sql.Identifier(name)))
         yield name

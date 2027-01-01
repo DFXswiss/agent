@@ -34,7 +34,10 @@ where each stands (`store` and `machine` are the coordinator's):
 rules 2 to 4, and its own step about rule 5.
 
 A row is of one pull request for certain only where every state says so. As the states are finite, `_Whose` is compared
-over every state both can come to together, so over sequences of rows of whatever length, and in random longer ones."""
+over every state both can come to together, so over sequences of rows of whatever length, and in random longer ones.
+
+The same few states come back in many sets of states. What a row can be of after one state depends on nothing but the
+arguments of `_plain`, `_numbered` and `_headed`, so each answer is worked out once (`REMEMBERED`)."""
 
 from __future__ import annotations
 
@@ -43,6 +46,7 @@ import tracemalloc
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import lru_cache
 from itertools import combinations
 from typing import Any, NamedTuple
 
@@ -60,6 +64,8 @@ NOBODY = "0" * 40
 """A head none of them had."""
 LONG = PASS / MINUTE
 """A pass in minutes."""
+REMEMBERED = 2**16
+"""So many answers of each function of the reference are kept; nobody changes a set or a list it gave."""
 
 
 class Pull(NamedTuple):
@@ -126,16 +132,18 @@ def _some(of: Iterable[Pull]) -> Iterator[frozenset[Pull]]:
     return (frozenset(some) for size in range(len(every) + 1) for some in combinations(every, size))
 
 
-def _ways(pulls: Sequence[Pull], at: float) -> list[frozenset[Pull]]:
+@lru_cache(maxsize=REMEMBERED)
+def _ways(pulls: tuple[Pull, ...], at: float) -> list[frozenset[Pull]]:
     """Each set of pull requests that can be the task's at `at`."""
     sure = {pull for pull in pulls if pull.there(at)}
     return [some | sure for some in _some(pull for pull in pulls if pull.there(at) is None)]
 
 
-def _newest(of: Iterable[Pull]) -> set[Pull]:
+@lru_cache(maxsize=REMEMBERED)
+def _newest(of: frozenset[Pull]) -> set[Pull]:
     """The one with the highest number, or two where two repositories have it: no row says which is the newer one."""
-    every = list(of)
-    return {pull for pull in every if pull.number == max(one.number for one in every)}
+    highest = max((one.number for one in of), default=None)
+    return {pull for pull in of if pull.number == highest}
 
 
 Fits = Callable[[Pull, frozenset[Pull]], bool]
@@ -160,6 +168,7 @@ def _above(of: Iterable[Told], state: After, told: Iterable[Pull]) -> set[Told]:
     return {one for one in of if low is not None and one[0] in state.handed and one[0].number > low}
 
 
+@lru_cache(maxsize=REMEMBERED)
 def _plain(state: After, row: Asked, linked: frozenset[Pull], at: float) -> set[Told]:
     if state.beyond:
         return {(None, state)}
@@ -187,7 +196,8 @@ def _ending(states: Iterable[After], row: Asked, ways: Iterable[frozenset[Pull]]
     return {row.of(pull, state) for pull, state in some} | {(None, one) for one in states if one.beyond}
 
 
-def _numbered(state: After, row: Asked, linked: frozenset[Pull], may: Iterable[Pull]) -> set[Told]:
+@lru_cache(maxsize=REMEMBERED)
+def _numbered(state: After, row: Asked, linked: frozenset[Pull], may: tuple[Pull, ...]) -> set[Told]:
     """The coordinator drives the one the row names, and another one that is newer."""
 
     def fits(pull: Pull, left: frozenset[Pull]) -> bool:
@@ -197,20 +207,22 @@ def _numbered(state: After, row: Asked, linked: frozenset[Pull], may: Iterable[P
     return _least(row, state, fits, may)
 
 
-def _headed(state: After, row: Asked, linked: frozenset[Pull], had: Iterable[Pull], at: float) -> set[Told]:
+@lru_cache(maxsize=REMEMBERED)
+def _headed(state: After, row: Asked, linked: frozenset[Pull], had: tuple[Pull, ...], at: float) -> set[Told]:
     found = {(pull, after._replace(beyond=False)) for pull, after in _least(row, state, _newest_of(linked), had)}
     told = {pull for pull, _ in found if pull in state.closed and pull.over(at)}
     return {one for one in found if one[0] not in told or not _above(found, state, {one[0]})}
 
 
-def told(states: Iterable[After], row: Asked, pulls: Sequence[Pull], at: float, asked: Pull) -> set[Told]:
+def told(states: Iterable[After], row: Asked, pulls: tuple[Pull, ...], at: float, asked: Pull) -> set[Told]:
     """Every pull request the `row` can be of with what may be true after it, for the one that is `asked`: a head that
     none of them had is of another one than that, whose heads are all known."""
     near = [pull for pull in pulls if pull.there(at) is not False]
     ways = _ways(pulls, at)
     if row.number is not None:
         near = [pull for pull in near if pull.number == row.number]
-        may = [pull for pull in near if row.head in pull.heads] if row.head is not None and len(near) > 1 else near
+        several = row.head is not None and len(near) > 1
+        may = tuple(pull for pull in near if not several or row.head in pull.heads)
         found = set[Told]()
         for state in states:
             if row.step == machine.HANDED_BACK:
@@ -227,7 +239,7 @@ def told(states: Iterable[After], row: Asked, pulls: Sequence[Pull], at: float, 
         every = {state: {one for linked in ways for one in _plain(state, row, linked, at)} for state in states}
         return {one for state, some in every.items() for one in some or {(None, state)}}
     known = [pull for pull in near if row.head in pull.heads]
-    had = known or [pull for pull in near if pull != asked]
+    had = tuple(known or (pull for pull in near if pull != asked))
     found = {one for state in states for linked in ways for one in _headed(state, row, linked, had, at)}
     if not known:
         return found or {(None, state._replace(beyond=True)) for state in states}
