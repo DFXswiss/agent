@@ -165,8 +165,8 @@ Decisions taken where `03-api.md` sections 1, 4.4 and 12, `04-crypto.md` section
     A caller who submits its own event under somebody else's event `id` gets `event_conflict`,
     which reveals that the ID exists (metadata only; UUIDv7 IDs are not guessable in practice).
 21. **Lock starvation.**
-    Overlapping `FOR KEY SHARE` locks of event appends could delay a membership append; PostgreSQL
-    queues the `FOR UPDATE` request, so later shares wait behind it.
+    Overlapping `FOR KEY SHARE` locks of event appends could delay a membership append: as long as only shares
+    hold the row, PostgreSQL grants a new one while a `FOR UPDATE` request waits.
     A load test belongs to PFM-01.
 22. **Page size.**
     `limit=1000` events of up to 256 KiB each is the specification's bound (03-api.md section 1); no

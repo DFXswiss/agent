@@ -177,9 +177,10 @@ of 2026-12-23 (ADR-418 and ADR-1892 as amended), its KAS login (`kas`), which on
 `agent_hub.credentials.orgkas` address and no device reads. Each is listed for the rotation of the organization's key
 (`program_records` of `agent_hub.subscriptions.routes.get_org_subscriptions`) and sealed again by it."""
 _PRIMARY = "owner_kind = %s AND is_primary"
+"""`_LEGACY` for either kind of owner: the owner's primary record (an organization's only of `ORG_PRIMARY_KINDS`)."""
 _LOCK_ORG = "SELECT 1 FROM hub.org WHERE id = %s FOR NO KEY UPDATE"
 _LOCK_PRINCIPAL = "SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE"
-"""`_LEGACY` for either kind of owner: the owner's primary record (an organization's only of `ORG_PRIMARY_KINDS`)."""
+"""The row locks of `lock_owner`."""
 
 
 def primary_kind(owner_kind: str, kind: str) -> bool:
