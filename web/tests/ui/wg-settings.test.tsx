@@ -662,7 +662,7 @@ describe('the merge rules of the workgroup at the hub', () => {
     ['constraints_not_of_event', 'are not the ones these settings were saved with, so the hub set none'],
     // settings an agent saved without naming their merge rules
     ['settings_event_unbound', 'in a form that does not name their merge rules'],
-  ])('names saving again as the repair of %s and offers no publication that the hub would refuse', async (code, why) => {
+  ])('names saving again as the repair of %s and offers no publication', async (code, why) => {
     const t = await taskWorld();
     serve(t);
     answer(t, stale(5));
