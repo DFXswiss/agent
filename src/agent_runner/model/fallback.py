@@ -174,8 +174,9 @@ def names(family: str) -> dict[str, str]:
 
 def sentence(source: str, target: str, until: datetime | None, *, family: str, removed: bool = False) -> str:
     """The continuation prompt of a pause (ADR-081 section 5), rendered from what the hub's order says, in the `names`
-    of the session's provider `family`, and nothing else (ADR-818 section 6): `SWITCHED` with the release time `until` the order names for the former access; without
-    one the removal sentence when the order says the former access was `removed`, else the neutral `ORDERED`."""
+    of the session's provider `family`, and nothing else (ADR-818 section 6): `SWITCHED` with the release time `until`
+    the order names for the former access; without one the removal sentence when the order says the former access was
+    `removed`, else the neutral `ORDERED`."""
     if source == target:
         return AVAILABLE
     named = names(family)

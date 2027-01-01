@@ -194,8 +194,8 @@ def test_a_guest_that_cannot_be_reached_is_asked_again_by_the_next_run(store_dsn
 def test_the_continued_session_reads_the_names_of_its_own_provider(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
 ) -> None:
-    """The sentence names the subscription behind the program this device provisioned the session for. The move itself is
-    the first program's: the session is suspended and woken by a stand-in, only the sentence is looked at."""
+    """The sentence names the subscription behind the program this device provisioned the session for. The move itself
+    is the first program's: the session is suspended and woken by a stand-in, only the sentence is looked at."""
     entry = BY_KIND[subscription_kind]
 
     async def body(found: FKit) -> None:

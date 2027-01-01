@@ -48,9 +48,9 @@ model with the first prompt (``_codex_turn``). It is suspended like the first pr
 the program itself ended as failed leaves the session ``idle`` with the error's class (``stop_error``), so the platform
 waits, moves the session or continues it as for the first program; only a program that ended or broke its protocol
 fails the session. Each completed or failed turn is journaled as ``session.hook`` ``Stop`` or ``StopFailure``, the
-records of the first program's hooks the runner reads a subagent's turn end from. Its own subagents, command execution and sandbox stay off
-(``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does not run yet
-(``further_limit``).
+records of the first program's hooks the runner reads a subagent's turn end from. Its own subagents, command execution
+and sandbox stay off (``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does not run
+yet (``further_limit``).
 The piped programs get the platform tools from the guest's MCP server like Claude Code, and the worker delivers no
 prompt before the program listed them with its run's token (``_piped_tools``, HOT-09; else ``guest.error
 tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests and the
@@ -1790,7 +1790,7 @@ class SessionManager:
         # the scope of a person's instruction for the early-stop rule, as the first program's hook sets it (#2194)
         turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
         submitted = self._with_notice(session_id, _with_sender(text, speaker), running)
-        self._codex_run(session_id, protocol, prompt_id, submitted, running, typed)
+        self._codex_run(session_id, protocol, prompt_id, submitted, running, typed=typed)
 
     def _codex_run(
         self,
@@ -1799,6 +1799,7 @@ class SessionManager:
         prompt_id: str,
         submitted: str,
         running: _CodexRunning | None = None,
+        *,
         typed: Typed | None = None,
     ) -> None:
         """Run ``submitted``, a text the session accepted, as a turn and report its end. The turn file names it until

@@ -2883,7 +2883,8 @@ def test_the_sentences_of_a_pause_name_the_subscription_of_the_sessions_provider
     )
     assert sentence("api_key", "operator", None, removed=True) == (
         f"The platform switched this session's model access from the own {entry.company} API key to the organization's"
-        f" {entry.name} subscription because the own {entry.company} API key was removed. Continue the interrupted work."
+        f" {entry.name} subscription because the own {entry.company} API key was removed."
+        " Continue the interrupted work."
     )
     used_up = f"because the organization's {entry.name} subscription is used up until"
     assert used_up in sentence("operator", "platform", pauses.stamp(AT))
