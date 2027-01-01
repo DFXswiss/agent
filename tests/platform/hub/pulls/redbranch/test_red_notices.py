@@ -476,7 +476,7 @@ def test_the_notices_of_a_branch_that_flapped_unsent_go_out_in_their_order(
     admin = member(world, "admin")
     if backwards:
         made = count(1)
-        monkeypatch.setattr(store, "new_id", lambda now: uuid7(START - next(made) * MINUTE))
+        monkeypatch.setattr(store, "new_id", lambda _now: str(uuid7(START - next(made) * MINUTE)))
     world.green("a")
     broken(world, "b", "a")
     repaired(world, "c", "b")

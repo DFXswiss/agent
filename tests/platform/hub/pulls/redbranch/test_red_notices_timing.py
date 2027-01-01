@@ -119,7 +119,9 @@ def test_the_statements_of_a_notice_are_measured_at_production_volume(
         claim = {"now": now, "before": now - notices.AGAIN, "last": notices.ATTEMPTS + 1}
         claim |= {"since": now, "left": now - notices.OWN, "going": []}
         mine = (red, notices.RED, 1, now)
-        connection.execute("UPDATE hub.core_branch_notice SET attempts = 1, tried_at = %s WHERE red_id = %s", (now, red))
+        connection.execute(
+            "UPDATE hub.core_branch_notice SET attempts = 1, tried_at = %s WHERE red_id = %s", (now, red)
+        )
         held = _slowest(connection, lambda: connection.execute(notices._MINE, mine).fetchall(), "_MINE")
         connection.execute("UPDATE hub.core_branch_notice SET attempts = 0, tried_at = NULL WHERE red_id = %s", (red,))
         people = {"org": org, "repo": repo, "red": red}
