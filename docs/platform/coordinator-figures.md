@@ -36,7 +36,7 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
 - A row of the coordinator that names neither a pull request nor a head means the one with the highest number at that time, as the driver takes it.
 - Two repositories may each have a pull request of the same number in one task: a row of the coordinator then belongs to the one that had the head the row names.
   A head none of the pull requests in the period had is of the one that is older than the period, if there is one.
-  A row that still may mean several, such as one without a head, belongs to none: `waits`, `doubled`, `repeated`, `lost` and `jobs_at_once` are `not_stored`, `left_out` says how many pull requests that concerns, and `items` names none of these findings for them.
+  A row that still may mean several, such as one without a head or with a head that several of them had, also one older than the period, belongs to none: `waits`, `doubled`, `repeated`, `lost` and `jobs_at_once` are `not_stored`, `left_out` says how many pull requests that concerns, and `items` names none of these findings for them.
 - `cut` names the reads of a task that reached their bound.
   Every figure such a read may make too small is not measured (`cut`), also in each group with that task: one cut pull request does it for all figures of the pull requests.
   `items` still names what was found in the pull requests that were read whole.

@@ -98,6 +98,11 @@ _PULLS = (
     " JOIN hub.core_repo r ON r.id = p.repo_id WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title')"
     " AND p.created_at < %s ORDER BY p.created_at, p.repo_id, p.number LIMIT %s"
 )
+_HEADS_OF = (
+    "SELECT c.repo_id, c.number, c.from_value, c.to_value FROM unnest(%s::uuid[], %s::integer[]) AS o (repo_id, number)"
+    " JOIN hub.core_pull_change c ON c.repo_id = o.repo_id AND c.number = o.number WHERE c.kind = 'head' LIMIT %s"
+)
+"""The changes of the head of the named pull requests, by the partial index `core_pull_change_head`."""
 _STEPS = (
     "SELECT at, actor_kind, detail FROM hub.audit WHERE task_id = %s AND action = 'task.mode_driver' AND at >= %s"
     " AND at < %s ORDER BY at, seq LIMIT %s"
@@ -483,12 +488,34 @@ def _pull(connection: Connection, period: Period, row: _Row) -> figures.Pull:
     )
 
 
+def _outside(reads: _Reads, rows: Sequence[_Row], since: datetime) -> tuple[figures.Outside, ...]:
+    """The pull requests of the task created before the period. One with the number of a pull request in it has every
+    head it had as well (`_HEADS_OF`): a row of the coordinator names a head, and both may have had the same one."""
+    numbers = {row.number for row in rows if row.created >= since}
+    older = [row for row in rows if row.created < since]
+    heads = {(row.repo, row.number): {row.head} for row in older if row.number in numbers}
+    if heads:
+        keys = [repo for repo, _ in heads], [number for _, number in heads]
+        for repo, number, *values in reads.rows(_HEADS_OF, *keys):
+            heads[repo, number].update(sha for sha in values if sha)
+    return tuple(
+        figures.Outside(
+            row.number,
+            row.created,
+            f"{row.name}#{row.number}",
+            frozenset(heads.get((row.repo, row.number), ())),
+        )
+        for row in older
+    )
+
+
 def read_task(pool: Any, period: Period, task: UUID) -> figures.Task:
     """The task as `figures.compute` takes it: its own rows in one transaction, then one for each pull request."""
     span = (period.since, period.until)
     with transaction(pool) as connection:
         steps, pulls, mains, turns, waits = (_Reads(connection) for _ in range(5))
         rows = [_Row(*row) for row in pulls.rows(_PULLS, task, period.until)]
+        outside = _outside(pulls, rows, period.since)
         led = [row for row in steps.rows(_STEPS, task, *span) if row[2].get("mode") == store.MODE]
         on = connection.execute(_MODE, (task, store.MODE)).fetchone() is not None
         sessions = mains.rows(_MAINS, task)
@@ -507,11 +534,7 @@ def read_task(pool: Any, period: Period, task: UUID) -> figures.Task:
         id=str(task),
         mode=on or bool(led),
         pulls=tuple(found),
-        outside=tuple(
-            figures.Outside(row.number, row.created, f"{row.name}#{row.number}")
-            for row in rows
-            if row.created < period.since
-        ),
+        outside=outside,
         steps=tuple(_step(*row) for row in led),
         replaced=sum(period.since <= created < period.until for _, created in sessions[1:]),
         turns=len(begun),

@@ -591,13 +591,13 @@ def test_what_happens_exactly_at_the_end_of_the_period_does_not_count() -> None:
     assert _all(_led(open_pull, STEPS[:4]), until=at(180.1))["lost"]["count"] == 1
 
 
-def _of_two_repositories(head: str | None, *, outside: bool = False) -> dict[str, Any]:
+def _of_two_repositories(head: str | None, *, outside: bool = False, heads: tuple[str, ...] = ()) -> dict[str, Any]:
     """The figures of a job for number 41, which a pull request of each of two repositories has, one of them with
-    `outside` from before the period; the other task has no mode."""
+    `outside` from before the period, which had the `heads`; the other task has no mode."""
     known: dict[str, Any] = {"merged": None, "closed": None, "changes": (), "reviews": (), "checks": ()}
     core = _led_pull(**known, created=at(5))
     other = _led_pull(**known, name="invented-org/invented-app#41", head=FIRST)
-    older = Outside(41, at(-60), other.name)
+    older = Outside(41, at(-60), other.name, frozenset(heads))
     steps = (Step(at(6), "review_1", "review_1", head, number=41),)
     task = Task("two", mode=True, pulls=(core,) if outside else (other, core), steps=steps)
     return _compute(replace(task, outside=(older,)) if outside else task, _alone())
@@ -626,6 +626,17 @@ def test_a_job_for_an_unknown_head_of_a_number_belongs_to_the_pull_request_befor
     assert _of_two_repositories("c" * 40, outside=True)["mode"]["figures"]["jobs_at_once"] == _some(0, max=0)
     assert _of_two_repositories(SECOND, outside=True)["mode"]["figures"]["jobs_at_once"] == _some(1, max=1)
     assert _of_two_repositories(None, outside=True)["mode"]["figures"]["lost"] == _none("not_stored", 1)
+
+
+def test_a_job_for_a_head_an_older_pull_request_of_the_number_had_too_is_not_judged() -> None:
+    """Nothing tells which of the two the row means; a head only one of them had still does."""
+    shared = _of_two_repositories(SECOND, outside=True, heads=(FIRST, SECOND))
+    for name in figures.OF_STEPS:
+        assert shared["mode"]["figures"][name] == _none("not_stored", 1), name
+    assert {item["task"] for item in shared["items"]} == {"task-alone"}
+    for head, jobs in ((FIRST, 0), (SECOND, 1)):
+        told = _of_two_repositories(head, outside=True, heads=(FIRST,))
+        assert told["mode"]["figures"]["jobs_at_once"]["count"] == jobs, head
 
 
 def test_a_lost_job_is_found_and_a_followed_or_replaced_one_is_not() -> None:

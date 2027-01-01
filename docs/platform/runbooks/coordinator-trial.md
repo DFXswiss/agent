@@ -239,7 +239,7 @@ It never counts as 0 and never as passed.
 | `no_mode` in `compare.<figure>.no_mode` | expected for `lost`, `jobs_at_once` and `jobs_told_again` |
 
 - The counts of several parts are added up; a median and a 90th percentile cannot be, so "Not slower" is not met when only parts answer.
-- `not_stored` in `waits`, `doubled`, `repeated`, `lost` and `jobs_at_once` comes from a task with pull requests of the same number in two repositories: a row of the coordinator then does not say which of them it means.
+- `not_stored` in `waits`, `doubled`, `repeated`, `lost` and `jobs_at_once` comes from a task with pull requests of the same number in two repositories, one of which may be older than the period: a row of the coordinator without a head, or with one both had, does not say which of them it means.
   - One such task leaves these figures without a number for its whole group; `left_out` says how many pull requests it concerns, and `items` names none of these findings for them.
   - The task is the entry of `tasks` with the same `not_stored` in its own `figures`.
   - The question is asked once more without these tasks, so that the others are judged: a value of theirs that fails a criterion fails it as usual.

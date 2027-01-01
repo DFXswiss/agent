@@ -20,7 +20,16 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.ghmirror import projector
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
-from tests.platform.hub.coordinator.test_coordinator import NUMBER, REPO, _helper, _now, _on, _pull, _review
+from tests.platform.hub.coordinator.test_coordinator import (
+    NUMBER,
+    REPO,
+    _helper,
+    _now,
+    _on,
+    _pull,
+    _review,
+    _second_repo,
+)
 from tests.platform.hub.ghmirror import support as mirrored
 from tests.platform.hub.operations.support import Ops
 
@@ -772,6 +781,35 @@ def test_a_carried_review_an_equal_head_and_an_order_are_read(ops: Ops) -> None:
         ("one,two", True),
     ]
     assert (pull.carried, pull.later, pull.measured, pull.light, pull.cut) == ((), False, False, (), False)
+
+
+def _older(ops: Ops, task: str, number: int, created: datetime) -> None:
+    """A pull request of the task in another repository from before the period: its head `SECOND` was replaced."""
+    repo, head = _second_repo(ops), "c" * 40
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        task,
+        created,
+    )
+    _pull(ops, task, repo=repo, number=number, created_at=created, head_sha=head)
+    _change(ops, repo, number, created + timedelta(minutes=5), "head", SECOND, head)
+
+
+@pytest.mark.parametrize(("number", "heads"), [(NUMBER, {SECOND, "c" * 40}), (NUMBER + 1, set())])
+def test_every_head_of_an_older_pull_request_with_a_number_of_the_period_is_read(
+    ops: Ops, number: int, heads: set[str]
+) -> None:
+    """The head it shares with the one of the period may be an earlier one; of another number none is needed."""
+    since, until = _period(ops)
+    task, _repo = _led(ops, since)
+    _older(ops, task, number, since - timedelta(hours=1))
+    found = figurestore.read_task(ops.hub.pool, figurestore.Period(UUID(ops.desk.wg), since, until), UUID(task))
+    assert [(older.number, older.heads) for older in found.outside] == [(number, heads)]
 
 
 def test_only_a_reader_of_the_workgroup_sees_figures_and_only_of_its_tasks(ops: Ops) -> None:

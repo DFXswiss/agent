@@ -180,6 +180,8 @@ class Outside:
     number: int
     created: datetime
     name: str = ""
+    heads: frozenset[str] = frozenset()
+    """Every head it had, where a pull request of the period has its number: both may have had the same one."""
 
 
 @dataclass(frozen=True)
@@ -293,6 +295,9 @@ class _Meaning:
         for pull in task.pulls:
             for sha in {sha for _, sha in _heads(pull)}:
                 self.heads.setdefault(sha, []).append((pull.number, pull.created, pull.name))
+        for older in task.outside:
+            for sha in older.heads:
+                self.heads.setdefault(sha, []).append((older.number, older.created, older.name))
         known = sorted((created, number) for number, created, _ in keys)
         self.created = [created for created, _ in known]
         self.highest = list(accumulate((number for _, number in known), max))
@@ -302,7 +307,8 @@ class _Meaning:
         """The number the row names, else the one of the head it names, else the task's own pull request at that time:
         the one with the highest number, as the driver takes it (`store.facts`; it names the number of every other
         one). Of several repositories with that number the head tells which; one that is of none whose heads are known
-        is of a pull request outside the period. More than one is left where nothing tells them apart."""
+        is of a pull request outside the period. More than one is left where nothing tells them apart, also where
+        several had that head."""
         named = [key for key in self.heads.get(step.head or "", ()) if key[1] <= step.at]
         place = bisect_right(self.created, step.at)
         number = step.number
