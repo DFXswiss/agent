@@ -94,7 +94,9 @@ Each intent is carried out at most once:
    (`CYCLE_KINDS`, `_left`): reopened, the pull request gets one of its own. A re-run the coordinator ordered of
    a session is `stale` as well (`_ordered`): a red head is re-run on one path. An assessment of exactly the head that
    refuses makes the intent `stale`; without one (the facts are not fresh, the assessor failed or answered another head)
-   nothing is recorded and the intent is tried again by the next pass, until `LIVE_WINDOW` ends (`deferred`). The write
+   nothing is recorded and the intent is tried again by the next pass, until `LIVE_WINDOW` ends (`deferred`). So is the
+   recovery of a start that brought no run while the newest facts prove less than those it was planned on (`_proves`).
+   The write
    then gets what it names from kept data only (`_filled`): the runs `runs.py`
    picks from the mirror (`agent_hub.ghmirror.runs`). While they are missing or not current the intent is `deferred` as
    well, never guessed. A write that needs the repository's light workflows (`LIGHT_KINDS`) while the hub knows none is
@@ -170,6 +172,7 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
 from uuid import UUID
 
+from agent_hub.automerge import check_details
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light, machine
 from agent_hub.crypto.ids import uuid7
@@ -182,7 +185,7 @@ from agent_hub.jobs import Job
 from . import measured, runs, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
-from .plan import CARRIED, CONTEXT, NO_RUN, RECORDS, TIME_LIMIT, Assessment, IntentKind
+from .plan import CARRIED, CONTEXT, NO_RUN, PROVEN, RECORDS, TIME_LIMIT, Assessment, IntentKind
 
 LOG = logging.getLogger("agent_hub.prflow")
 ORG_REFUSED = "org_not_authorized"
@@ -281,6 +284,19 @@ def without_run(kind: str, detail: Mapping[str, Any]) -> bool:
     return kind == "ci_recover" and detail.get(NO_RUN) == "true" and detail.get(RECORDS) == "true"
 
 
+def _proves(assessment: Assessment, row: Sequence[Any]) -> bool:
+    """The facts of the assessment prove at least as much as those the pending row was planned on (`plan.PROVEN`);
+    always true but for the recovery of a start that brought no run (`without_run`). A build the mirror answered can
+    replace one that asked GitHub and prove only an earlier time: it may lack a run the plan had seen, and the recovery
+    would start that workflow again. One planned before it kept that time needs facts that prove the time of its
+    record, which is later than any it can have been planned on."""
+    detail = dict(row[6])
+    if not without_run(str(row[4]), detail):
+        return True
+    needed: datetime = datetime.fromisoformat(detail[PROVEN]) if PROVEN in detail else row[7]
+    return assessment.proven_at is not None and assessment.proven_at >= needed
+
+
 RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
     "ci_dispatch": _light_missing,
     "ci_recover": _light_missing,
@@ -373,12 +389,14 @@ LINEAR = (
 )
 """Since when the base only moved by pushes that were not forced (`agent_hub.pulls.handoff.LINEAR`), and whether the
 reader keeps another head than the newest delivered push left; no row for a branch that is not listed."""
-LIFECYCLE = (
-    f"SELECT f.facts -> '{checks.LIFECYCLE_OPEN}', f.built_at, f.source_read_at"
-    " FROM hub.core_pull_facts f WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
+_BUILD = (
+    "f.built_at, f.source_read_at FROM hub.core_pull_facts f WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
 )
+LIFECYCLE = f"SELECT f.facts -> '{checks.LIFECYCLE_OPEN}', {_BUILD}"
 """What the trusted lifecycle still waits for and which workflows ran, by the kept facts of exactly the head (`_ran`),
 and the two times that name their build (`_kept_runs`): the primary key of `hub.core_pull_facts`."""
+PASSED = f"SELECT f.facts -> '{check_details.KEY}' -> '{check_details.PASSED}', {_BUILD}"
+"""The same for the second start after a time limit: which workflows passed on the head (`_passed`)."""
 WORKFLOWS = ".github/workflows/"
 """Where a missing workflow, unlike a missing check, begins (`_ran`)."""
 _RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
@@ -418,7 +436,8 @@ class Write:
     reader's row names at the revalidation (`base`; an approval reads it, and the dispatch of a light workflow that
     takes it, `_inputs`). `runs` are the IDs of the workflow runs a cancellation, a re-run or an approval names,
     `unproven` why an approval or a cancellation left a run out (`runs.Selection`), `workflows` the light workflows
-    of the repository (`_light_files`), and `begun` those a start does not send again (`_restarted`, `_ran`)."""
+    of the repository (`_light_files`), and `begun` those a start does not send again (`_restarted`, `_ran`,
+    `_passed`)."""
 
     repo: str
     number: int
@@ -732,9 +751,10 @@ def _allowed(
     """Whether the pending row may still be written, and the runs the assessment that said so names for a re-run
     (`Assessment.light_reruns`), so the write takes what was judged. A status may while it is the newest planned one of
     its head (`NEWEST`), a write decided on the assessment while the assessment allows it (`RECHECK`), any other write
-    always. None without an assessment of exactly the head: the assessor answered none or another head, or failed. The
-    second start after a time limit (`restarts`) only while the reread pull request is still led (`store.Pull.leads`):
-    one planned while the hub led is stale once the setting of the workgroup went off or the pull request lost its
+    always. None without an assessment of exactly the head: the assessor answered none or another head, or failed; and
+    for a recovery the assessment allows on facts that prove less than those it was planned on (`_proves`). The second
+    start after a time limit (`restarts`) only while the reread pull request is still led (`store.Pull.leads`): one
+    planned while the hub led is stale once the setting of the workgroup went off or the pull request lost its
     responsible task."""
     kind, detail = str(row[4]), dict(row[6])
     if kind == "status":
@@ -760,7 +780,10 @@ def _allowed(
         assessment = measured.assessed(assessment)
     elif pull.unled:
         assessment = unled.assessed(pull.view, assessment)
-    return check(assessment), assessment.light_reruns
+    allowed: bool | None = check(assessment)
+    if allowed and not _proves(assessment, row):
+        allowed = None
+    return allowed, assessment.light_reruns
 
 
 def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
@@ -807,12 +830,19 @@ def _restarted(connection: Any, write: Write, since: datetime, now: datetime, *,
 
 
 def _kept_runs(connection: Any, row: Sequence[Any]) -> tuple[Any, ...] | None:
-    """The kept facts a marked start chooses its workflows by (`LIFECYCLE`), with the times of their build; None for any
-    other intent and without facts of exactly the head."""
-    if dict(row[6]).get(RECORDS) != "true":
+    """The kept facts a marked start chooses its workflows by (`LIFECYCLE`, for the second start after a time limit
+    `PASSED`), with the times of their build; None for any other intent and without facts of exactly the head."""
+    detail = dict(row[6])
+    if detail.get(RECORDS) != "true":
         return None
-    found = connection.execute(LIFECYCLE, (row[1], row[2], row[3])).fetchone()
+    statement = PASSED if restarts(str(row[4]), detail) else LIFECYCLE
+    found = connection.execute(statement, (row[1], row[2], row[3])).fetchone()
     return None if found is None else tuple(found)
+
+
+def _files(paths: Iterable[object]) -> tuple[str, ...]:
+    """The file names of the workflows at `paths`, each once."""
+    return tuple(path.rsplit("/", 1)[-1] for path in sorted({str(path) for path in paths}))
 
 
 def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
@@ -827,20 +857,27 @@ def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
         return ()
     if not any(str(name).startswith(WORKFLOWS) for name in still_open.get("missing") or ()):
         return ()
-    began = {str(path) for key in ("ran", "running") for path in still_open.get(key) or ()}
-    return tuple(path.rsplit("/", 1)[-1] for path in sorted(began))
+    return _files(path for key in ("ran", "running") for path in still_open.get(key) or ())
+
+
+def _passed(kept: Sequence[Any] | None) -> tuple[str, ...]:
+    """The files of the workflows that passed on the head by the kept facts of exactly it (`PASSED`): the second start
+    after a time limit repeats only what did not (`CONTRIBUTING.md`). None by facts built before they named them: then
+    it sends every one, as it did."""
+    found = None if kept is None else kept[0]
+    return _files(found) if isinstance(found, list) else ()
 
 
 def _chosen(connection: Any, write: Write, row: Sequence[Any], judged: Sequence[Any] | None) -> Write | str:
-    """A marked start without the workflows that ran already (`_ran`); the second start after a time limit runs all of
-    them again. `judged` are the kept facts from before the check that allowed the start (`_kept_runs`). `DEFERRED` when
-    they changed since, for the second start as well: a build may have found the run of the workflow the check saw
-    missing, or one that began after the time limit, and the start would send every workflow again. The next pass
-    judges and chooses anew."""
+    """A marked start without the workflows that ran already (`_ran`), and the second start after a time limit without
+    those that passed (`_passed`). `judged` are the kept facts from before the check that allowed the start
+    (`_kept_runs`). `DEFERRED` when they changed since, for the second start as well: a build may have found the run of
+    the workflow the check saw missing, or one that began after the time limit, and the start would send that workflow
+    again. The next pass judges and chooses anew."""
     kept = _kept_runs(connection, row)
     if kept != judged:
         return DEFERRED
-    return write if restarts(write.kind, write.detail) else replace(write, begun=_ran(kept))
+    return replace(write, begun=(_passed if restarts(write.kind, write.detail) else _ran)(kept))
 
 
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:

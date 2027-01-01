@@ -30,6 +30,9 @@ deadlocks with one; a skipped ticket is ended by a later step or pass. At most `
 statement reads the partial indexes of the live attempts (`run_placement_live`) and of the open tickets
 (`work_start_waiting`, `work_start_granted`), never the history of either table (ADR-1191 section 3: a job holds no row
 a call needs longer than its short step).
+
+After the commit of each step the signal `run.placement` names every task whose attempt it ended, as the routes do for
+an attempt a device ended, so the state of the task follows at once (`agent_hub.sessions.signals`, ADR-4759 section 6).
 """
 
 from __future__ import annotations
@@ -37,10 +40,13 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
+from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.features import PLACED_TEST_RUNS
 from agent_hub.jobs import Job
+from agent_hub.runplace import store
 
 LOG = logging.getLogger("agent_hub.runplace")
 INTERVAL_SECONDS = 60.0
@@ -64,9 +70,9 @@ TICKETS = (
 its start) and the open tickets of kind `run` (`work_start_waiting` and `work_start_granted`), each arm bounded."""
 END_ATTEMPTS = (
     "UPDATE hub.run_placement SET state = 'cancelled', reason = %(reason)s, ended_at = %(now)s"
-    " WHERE work_start = ANY(%(tickets)s::bigint[]) AND state IN ('placed','accepted','running')"
+    " WHERE work_start = ANY(%(tickets)s::bigint[]) AND state IN ('placed','accepted','running') RETURNING task_id"
 )
-"""End the live attempts of the locked tickets (at most one each, `run_placement_live`)."""
+"""End the live attempts of the locked tickets (at most one each, `run_placement_live`); the task of each."""
 CLOSE_TICKETS = (
     "UPDATE hub.work_start SET closed_at = %(now)s, target = NULL"
     " WHERE seq = ANY(%(tickets)s::bigint[]) AND closed_at IS NULL"
@@ -74,13 +80,13 @@ CLOSE_TICKETS = (
 """Close the locked tickets that are still open, as the source's `close` closes one (`starts._close`)."""
 
 
-def step(connection: Any, now: datetime) -> tuple[int, int, int]:
-    """One step (module docstring): the tickets taken, the attempts ended and the tickets closed."""
+def step(connection: Any, now: datetime) -> tuple[int, list[UUID], int]:
+    """One step (module docstring): the tickets taken, the task of each attempt ended and the tickets closed."""
     tickets = [row[0] for row in connection.execute(TICKETS, {"step": STEP}).fetchall()]
     if not tickets:
-        return 0, 0, 0
+        return 0, [], 0
     values = {"tickets": tickets, "now": now, "reason": REASON}
-    ended = connection.execute(END_ATTEMPTS, values).rowcount
+    ended = [row[0] for row in connection.execute(END_ATTEMPTS, values).fetchall()]
     closed = connection.execute(CLOSE_TICKETS, values).rowcount
     return len(tickets), ended, closed
 
@@ -94,7 +100,9 @@ def switched_off(context: Any) -> int:
     for _ in range(PASS_STEPS):
         with transaction(context.pool) as connection:
             taken, attempts, tickets = step(connection, context.clock())
-        ended, closed = ended + attempts, closed + tickets
+        ended, closed = ended + len(attempts), closed + tickets
+        for task in sorted(set(attempts)):
+            signals.emit(store.SIGNAL, task_id=task)
         if taken < STEP:
             break
     if ended or closed:

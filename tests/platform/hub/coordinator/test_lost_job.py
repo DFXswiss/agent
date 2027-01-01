@@ -10,21 +10,31 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.automerge import review_columns
 from agent_hub.coordinator import machine, nextstep, store
 from agent_hub.coordinator.machine import State
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
+from agent_hub.pulls import shown as stored
 from tests.platform.hub.coordinator import test_nextstep as shown
 from tests.platform.hub.coordinator.test_coordinator import (
+    NUMBER,
+    _checks,
     _driver,
     _ended,
     _helper,
     _jobs,
     _now,
+    _on,
     _post,
+    _pull,
+    _review,
+    _session,
     _sweep,
     _turn,
 )
-from tests.platform.hub.coordinator.test_leads import _two_pulls
+from tests.platform.hub.coordinator.test_leads import _two_pulls, _wrote
 from tests.platform.hub.coordinator.test_leads_machine import led, order_of
 from tests.platform.hub.coordinator.test_machine import NOW, delivered, step
 from tests.platform.hub.operations.support import Ops
@@ -128,14 +138,19 @@ def _work(
     main: tuple[UUID, str, int] = (NEW, "idle", 8),
     worked: int | None = 5,
     touches: tuple[store.Touch, ...] = (),
+    now: int = 60,
+    second: bool = False,
+    reviewed: int | None = None,
 ) -> store.Work:
-    """The work on `PULL`, whose job `OLD` got at minute 0, at minute 60: `main` the newest main session, its state and
-    its newest change, `worked` when it first worked."""
+    """The work on `PULL`, whose job `OLD` got at minute 0, at minute `now`: `main` the newest main session, its state
+    and its newest change, `worked` when it first worked; `second` the job waits for Review 2, `reviewed` when the
+    result of Review 1 came."""
     subagents = {item.session: item.subagent for item in items if item.session and item.subagent}
-    job = store.Touch(OLD, PULL, _at(0), job=True, asks=asks)
-    working = store.Working(list(items), store.Touches([job, *touches], subagents), _at(60))
+    job = store.Touch(OLD, PULL, _at(0), job=True, asks=asks, second=second)
+    working = store.Working(list(items), store.Touches([job, *touches], subagents), _at(now))
     newest = (main[0], main[1], None, _at(main[2]))
-    return store.work_on(working, PULL, newest, None if worked is None else _at(worked))
+    result = None if reviewed is None else _at(reviewed)
+    return store.work_on(working, PULL, newest, None if worked is None else _at(worked), result)
 
 
 def _sub(pull: str | None, created: int, *, reviews: bool = True, ended: int | None = None) -> store.Item:
@@ -180,6 +195,150 @@ def test_when_a_job_that_writes_the_head_counts_as_lost() -> None:
     beside = (store.Touch(OLD, OTHER, _at(0), job=True),)  # one prompt with two jobs
     assert _work(asks=False, main=(NEW, "working", 6), touches=beside).lost_at is None
     assert _work(asks=False, main=(NEW, "working", 30), touches=beside).lost_at == _at(20)  # a later turn
+
+
+def test_a_subagent_that_may_be_for_the_lost_job_holds_it_for_a_bounded_time() -> None:
+    """Red on the old state: of two jobs of one prompt neither had a fix, so both came again beside it. One created
+    after the first 15 minutes of the next session held nothing, although ADR-4700 point 11 names two hours: such a job
+    still stands then, held by a first fix, or the session was away."""
+    beside = (store.Touch(OLD, OTHER, _at(1), job=True, asks=False),)
+    fix = _sub(store.ELSEWHERE, 2, reviews=False)
+    assert _work(fix, asks=False, touches=beside).lost_at is None
+    late = _sub(store.ELSEWHERE, 21, reviews=False)
+    assert _work(late, asks=False, touches=beside).lost_at is None
+    ended = _sub(store.ELSEWHERE, 21, reviews=False, ended=50)
+    assert _work(ended, asks=False, touches=beside).lost_at == _at(65)
+    for one in (fix, late, ended):
+        assert _work(one, asks=False, touches=beside, now=120).lost_at != _at(20)
+        assert _work(one, asks=False, touches=beside, now=121).lost_at == _at(20)
+    # a job that waits for a review is none of them
+    assert _work(late, touches=beside).lost_at == _at(20)
+
+
+def test_a_review_1_that_runs_on_after_its_result_holds_no_lost_review_2() -> None:
+    """Red on the old state: the lost Review 2 waited its four hours for the subagent of the Review 1 before it."""
+    first = replace(_sub(PULL, -30), session=UUID(int=4))
+    for reviewed in (-30, -5):  # created with the result at the latest
+        assert _work(first, second=True, reviewed=reviewed).lost_at == _at(20)
+    assert _work(replace(first, began=_at(1), kind="test.run"), second=True, reviewed=-5).lost_at == _at(20)
+    # a review created after the result may be the lost Review 2, whether the hub ties it to the pull request or not
+    for later in (_sub(PULL, 1), _sub(None, 1)):
+        assert _work(first, later, second=True, reviewed=-5).lost_at is None
+    assert _work(first, second=True).lost_at is None  # no result of Review 1 tells them apart
+    assert _work(first, reviewed=-5).lost_at is None  # a lost Review 1
+
+
+@pytest.mark.parametrize(
+    ("step_", "kind", "second"),
+    [
+        ("review_2", "review_2", True),
+        ("review_2", "rerun", True),
+        ("fixing", "review_2", True),
+        ("review_1", "review_1", False),
+        ("fixing", "fix_checks", False),
+    ],
+)
+def test_the_kept_state_says_which_review_its_job_waits_for(step_: str, kind: str, second: bool) -> None:
+    order = {"kind": kind, "delivered_at": format_time(_at(0)), "session_id": str(OLD)}
+    [touch] = store._given({"repo": "o/r", "number": 1, "step": step_, "order": order})
+    assert touch.second is second
+
+
+@pytest.mark.usefixtures("leads")
+def test_a_lost_review_2_comes_again_beside_the_review_1_that_runs_on(ops: Ops) -> None:
+    """From the stored rows, by the machine and by the list of the open pull requests. Red on the old state: the list
+    showed the Review 1 left over as the Review 2 that runs, and the job did not come again."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    reviewer = _helper(ops, session, now - 10 * MINUTE)
+    _wrote(ops, task, reviewer, repo, number=NUMBER, at=now - 9 * MINUTE, role="read")
+    _review(ops, repo, 1, "no_defect", comment=None, at=now - MINUTE, record=(task, reviewer))
+    _checks(ops, repo, "success", built=now)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    given = _driver(ops, task)["order"]
+    assert given["kind"] == "review_2"
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    _ended(ops, session, "failed", now + 2 * MINUTE)
+    after = _successor(ops, session, now + 3 * MINUTE, "working")  # its first turn began a minute later
+    _ended(ops, after, "idle", now + 6 * MINUTE)
+    at = now + 18 * MINUTE
+    _checks(ops, repo, "success", built=at)
+    _sweep(ops, at)
+    assert _driver(ops, task)["order"]["id"] == given["id"]
+    [(ident,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    with transaction(ops.hub.pool) as connection:
+        assert nextstep._reviewed(connection, [ident]) == {ident: now - MINUTE}
+        assert nextstep._reviewed(connection, []) == {}
+        work = nextstep.read(connection, stored.facts(connection, [ident], records=True), at)[ident].work
+    assert (work["kind"], work["step"], work["until"]) == ("idle", "review_2", format_time(now + 19 * MINUTE))
+    _sweep(ops, now + 20 * MINUTE)
+    again = _driver(ops, task)["order"]
+    assert (again["kind"], again["reoffered"], again.get("delivered_at")) == ("review_2", 1, None)
+
+
+def test_the_list_reads_the_result_of_review_1_from_the_source_that_counts(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A review comment while `records_decide` is off, a review record while it is on; only Review 1, and the newest."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _review(ops, repo, 1, "defects", comment=501, at=now - 9 * MINUTE)
+    _review(ops, repo, 1, "no_defect", comment=502, at=now - 8 * MINUTE)
+    _review(ops, repo, 2, "no_defect", comment=503, at=now - 7 * MINUTE)
+    _review(ops, repo, 1, "no_defect", comment=504, at=now - 2 * MINUTE, head="b" * 40)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now - 6 * MINUTE, record=(task, session))
+    [(ident,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    for records, minutes in ((False, 8), (True, 6)):
+        monkeypatch.setattr(review_columns, "_BOUND", [records])
+        with transaction(ops.hub.pool) as connection:
+            assert nextstep._reviewed(connection, [ident]) == {ident: now - minutes * MINUTE}
+
+
+@pytest.mark.parametrize(
+    ("step_", "kind", "holds"),
+    [("review_1", "rerun", True), ("review_1", "fix_checks", True), ("fixing", "fix_checks", False)],
+)
+def test_the_step_says_whether_a_review_answers_the_lost_job(step_: str, kind: str, holds: bool) -> None:
+    """Red on the old state: the job of a red check that left the review running was judged by its own kind, so the
+    review that still ran answered nothing and a second one was ordered beside it."""
+    order = {"kind": kind, "delivered_at": format_time(_at(0)), "session_id": str(OLD)}
+    touches = store._given({"repo": "o/r", "number": 1, "step": step_, "order": order})
+    item = _sub(None, 10)
+    assert item.subagent is not None
+    working = store.Working([item], store.Touches(touches, {HELPER: item.subagent}), _at(60))
+    lost_at = store.work_on(working, PULL, (NEW, "idle", None, _at(8)), _at(5)).lost_at
+    assert lost_at == (None if holds else _at(20))
+
+
+def test_a_lost_job_that_writes_the_head_waits_for_a_check_run() -> None:
+    """Red on the old state: the job came again although the result of its checks was on its way."""
+    conflict = led(mergeable="conflict", helpers_read=True, lost=True, checking=True)
+    given = delivered(step(replace(conflict, lost=False), State()))
+    assert order_of(step(conflict, given, 20 * MINUTE)).id == order_of(given).id
+    assert order_of(step(replace(conflict, checking=False), given, 20 * MINUTE)).reoffered == 1
+    assert order_of(step(conflict, given, machine.CHECKS_WAIT + MINUTE)).reoffered == 1  # not without an end
+    # without any main session left nobody else reads the result, and a review needs none
+    assert order_of(step(replace(conflict, lost=False, gone=True), given, 20 * MINUTE)).reoffered == 1
+    review = led(helpers_read=True, lost=True, checking=True)
+    assert order_of(step(review, delivered(step(led(), State())), 20 * MINUTE)).reoffered == 1
+
+
+def test_the_list_shows_the_check_run_a_lost_job_waits_for() -> None:
+    delivered_at = shown.ago(minutes=50)
+    around = nextstep.Around(checking=True, lost=shown.ago(minutes=25))
+    found = nextstep.derive(
+        nextstep.Pull(shown.HEAD), shown.job("fix_review", delivered_at), None, shown.NOW, around=around
+    )
+    assert (found.kind, found.step, found.until) == (
+        "waiting",
+        machine.CHECKS_PENDING,
+        delivered_at + machine.CHECKS_WAIT,
+    )
 
 
 def test_the_machine_offers_a_lost_job_again_whatever_else_runs() -> None:

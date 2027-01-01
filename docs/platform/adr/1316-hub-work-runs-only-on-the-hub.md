@@ -316,13 +316,21 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   a waiting link in its `detail` (`code`, `message`) and its audit row (`code`), a pull request without a link in `pr.merge_held` (`cause`), a refused merge request in the code behind `merge_criteria` in its `blockers`, and the tree of the merge conditions in the value `state` of `criteria_kept`.
   The reasons themselves keep their names.
 - **Alarm.**
-  Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup and settings event whatever its causes.
+  Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup, settings event and cause (`stale`, `disputed`).
+  A dispute after a stale notice of the same event is told as well, because it needs another repair: saving the settings again instead of publishing them again.
   A publication refused for its author and a dispute tell them at once.
   An event whose publication never came is told by the hub's own pass (`hubdecide.sweep`) once the state lasts longer than 60 seconds, whether a merge waits for it or not: every save is `stale` between its event and its publication.
   The pass asks one statement over the workgroups nobody was told of (partial index `wg_merge_constraints_state_untold`), at most 50 per pass, and queues the telling on the notification worker.
   The settings event the admins were told of is kept in the row (`told_seq`), written with the notifications under the lock of the row, so neither a second pass nor another process tells it again.
+  The trigger that stores a publication or a dispute clears `told_seq` in the same transaction (hub migration `20270101124100_merge_constraints_dispute_told`).
+  While one event is selected and the kept row is its own, its state moves only from `stale` to `current` to `disputed`, so no cause is told twice.
+  The trigger holds the stored state to the kept row for every write of it, also by the hub code of the release before and by a restore in either order (hub migration `20270101170500_merge_constraints_kept_follow_selected`).
+  A kept row of another event than the selected one makes the workgroup `stale` in the same transaction, the selected event stays, and the admins are told of that once more; the constraints of the selected event, published again, make it `current`.
+  Without a selected event the stored number is 0 and only the constraints of no event are `current`; the check reads the same and takes kept constraints of an event with a number only for exactly the selected event (`constraints.SELECTED`).
+  The trigger on the settings events clears nothing: it meets a `told_seq` with the number of its new event only when a restore wrote the disputed constraints first and the admins were told of that dispute already.
   A publication that makes the constraints current ends the telling; a notification already written stays, since notifications have no resolved state.
-  After the migration the admins of a workgroup that is stale by then are told once.
+  After the migration of the stored state the admins of a workgroup that is stale by then are told once.
+  After the later one, so are those who were told of the selected event by then, but not of its present state.
   `unpublished` and a publication for an event that is not the newest (`settings_stale`) alarm nobody.
 - **Live.**
   A settings event the hub took and a publication that sets or disputes the kept constraints send the readers of the workgroup the content-free frame `merge_constraints` (`org_id`, `wg_id`) on `GET /v1/stream` after their commit, and an open page reads the constraints again.
@@ -333,7 +341,8 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   - The same request goes back from `refused` to `queued`, audited `requeued`, and its next claim decides everything again: rights, grant, head, base, freeze, policy version and the whole assessment.
     A new request would need a key of its own, and the client that repeats its order with the first key would find the refusal; so the refusal is final for every other reason and not for this one.
   - Only a request whose blockers are exactly `merge_criteria` and its cause, refused since the constraints stopped being current (`held_since`), not cancelled, the newest one of its pull request, and the pull request open at the pinned base and head.
-  - At most 50 refusals per workgroup and pass by a partial index (`merge_request_held`); `held_since` moves on behind them, so the rest follows and a restart loses nothing.
+  - At most 50 refusals per workgroup and pass by a partial index (`merge_request_held`); the place moves on behind them, so the rest follows and a restart loses nothing.
+    The place is the end and the ID of the last one looked at (`held_since`, `held_id`), so more than a page of refusals that ended at the same instant are all looked at, each once.
   - Its wait for the hub's facts counts from then on (`merge_request.facts_since`), and a wait for a merge of its base from before the refusal is over.
   - A refusal and a publication never miss each other: the executor waits for a publication on its way before it refuses for this rule, and a request whose constraints became current during its assessment is assessed again.
   - The hub's own merges are ordered anew by the decision above, and a release is renewed by its approval (ADR-1821), so neither is taken up here.

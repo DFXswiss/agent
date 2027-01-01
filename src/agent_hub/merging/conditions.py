@@ -128,7 +128,7 @@ REVIEWS = (
 WORKGROUP = (
     # the nine columns of `constraints.KEPT`, by the workgroup instead of by a merge request
     "SELECT %(base)s::text, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
-    " (SELECT n.newest_seq FROM hub.wg_merge_constraints_state n WHERE n.wg_id = %(wg)s),"
+    " " + constraints.SELECTED.format(wg="%(wg)s") + ","
     " c.disputed_at IS NOT NULL, c.separate_duties,"
     " COALESCE(s.enabled, true),"
     " EXISTS (SELECT 1 FROM hub.credential k JOIN hub.github_enablement g ON g.identity_id = k.id"

@@ -15,6 +15,7 @@ import pytest
 from websockets.exceptions import ConnectionClosed
 
 from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.requests.service import EXPIRY_S
 from agent_runner.vnc import requests as vnc_requests
 from agent_runner.vnc.requests import VncOptions, WsSocket, target, vnc_open
 from agent_runner.vnc.screens import screens_for
@@ -245,6 +246,12 @@ def test_a_connection_without_input_ends_idle_and_a_viewer_that_leaves_closes_it
         await socket.send(tunnel.seal(b""))  # the viewer closed
 
     assert _reason(flow, server, _client(wire, flow, leaves)) == "closed"
+
+
+def test_a_silent_viewer_keeps_its_screen_for_the_whole_time_of_the_request() -> None:
+    """ADR-106 section 4c: a viewer whose person only looks at a still picture sends nothing; it was cut off after
+    120 s."""
+    assert VncOptions().idle == EXPIRY_S
 
 
 def test_a_forged_record_breaks_and_a_wrong_pairing_closes() -> None:

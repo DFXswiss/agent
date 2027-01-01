@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner hands a coordinator's job a second time, or holds it back for 15 minutes of rest, when the guest refused an earlier registration of its prompt"}

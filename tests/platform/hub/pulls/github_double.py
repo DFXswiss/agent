@@ -100,6 +100,10 @@ def comment(
     }
 
 
+TIMELINE = 100
+"""The events of a pull request GitHub answers at once."""
+
+
 @dataclass
 class FakePull:
     number: int
@@ -127,6 +131,16 @@ class FakePull:
     events: list[tuple[str, str]] = field(default_factory=list)
     """The events that closed, merged and reopened it: GitHub's type and the time."""
 
+    def timeline(self, before: str | None, size: int) -> dict[str, Any]:
+        """The `size` newest events before the cursor, the oldest of them first, as GitHub answers `last`."""
+        events = sorted(self.events, key=lambda event: event[1])
+        end = len(events) if before is None else int(before)
+        start = max(end - size, 0)
+        return {
+            "pageInfo": {"hasPreviousPage": start > 0, "startCursor": str(start) if end > start else None},
+            "nodes": [{"__typename": kind, "createdAt": at} for kind, at in events[start:end]],
+        }
+
     def lived(self) -> dict[str, Any]:
         return {
             "number": self.number,
@@ -135,7 +149,7 @@ class FakePull:
             "createdAt": self.created,
             "updatedAt": self.updated,
             "closedAt": self.closed_at,
-            "timelineItems": {"nodes": [{"__typename": kind, "createdAt": at} for kind, at in self.events]},
+            "timelineItems": self.timeline(None, TIMELINE),
         }
 
     def listed(self) -> dict[str, Any]:
@@ -294,6 +308,7 @@ class GitHub:
             )
         repo = self.repos[full_name]
         answers = {"reconcile": self._reconcile, "pull": self._pull, "lists": self._lists, "lives": self._lives}
+        answers["life"] = self._life
         data = answers[operation](repo, variables)
         if data is None:
             return httpx.Response(
@@ -424,6 +439,15 @@ class GitHub:
             "databaseId": repo.github_id,
             "pullRequests": {"pageInfo": info, "nodes": [pull.lived() for pull in nodes]},
         }
+
+    @staticmethod
+    def _life(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        """The events of one pull request before the cursor."""
+        pull = repo.pulls.get(variables["number"])
+        if pull is None:
+            return None
+        found = {"timelineItems": pull.timeline(variables["cursor"], TIMELINE)}
+        return {"databaseId": repo.github_id, "pullRequest": found}
 
     def _pull(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
         pull = repo.pulls.get(variables["number"])
