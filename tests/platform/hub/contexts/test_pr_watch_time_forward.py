@@ -91,7 +91,8 @@ def test_a_report_that_locks_the_row_later_with_the_older_time_leaves_the_newer_
         finally:
             go.set()
         assert older.result(timeout=20) == (200, {"items": [answer()]})
-    assert len(times) == 2 and times[0] < times[1] == newer  # the report that locked later carried the older time
+    assert len(times) == 2
+    assert times[0] < times[1] == newer  # the report that locked later carried the older time
     assert desk.rows(STORED, item()["tag"]) == [("clean", newer)]
     frames = [entry.data["watch"] for entry in published.items() if entry.frame == hub_watch.FRAME]
     assert [frame["state"] for frame in frames] == ["conflict", "clean"]

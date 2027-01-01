@@ -860,7 +860,8 @@ _UPSERT_MANY = (
     f" conflict_at, reason, org, repo, number){_CORE_PULL}"
     ' ORDER BY k.wg, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag)'
     " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key,"
-    " checked_at = GREATEST(EXCLUDED.checked_at, hub.pr_link_watch.checked_at), polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
+    " checked_at = GREATEST(EXCLUDED.checked_at, hub.pr_link_watch.checked_at),"
+    " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
     " reason = EXCLUDED.reason, repo_id = COALESCE(EXCLUDED.repo_id, hub.pr_link_watch.repo_id),"
     " number = CASE WHEN EXCLUDED.repo_id IS NULL THEN hub.pr_link_watch.number"
     " ELSE EXCLUDED.number END"
@@ -1989,7 +1990,8 @@ state, never a device's word), and whose kept state is not `merged` and differs 
 newest one, says another pull request, it is not known which one the links are, and no end is stored (`_ONE_PULL`,
 looked up only for a link that would end); open again needs no more than the row's own tie, because the links are open
 while one of these pull requests is. It sets `state`, `checked_at` (never back: a later stored time stays) and
-`polled_at` and clears the conflict columns and `reason`. A row another writer holds is left to the next pass (`SKIP LOCKED`).
+`polled_at` and clears the conflict columns and `reason`. A row another writer holds is left to the next pass
+(`SKIP LOCKED`).
 The candidates are read by index, never by a scan of a whole table (ADR-1191, REVIEW.md E-87): the
 watch rows that name a pull request and are not `merged` in the order of their keys from the partial index
 `pr_link_watch_reader` (migration `20261222225014_pr_link_watch_reader`), each one's link, task, repository, pull
