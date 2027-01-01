@@ -343,8 +343,8 @@ REASONS |= {
     "task_needs_person": (
         "A person has the next step: the platform does not know that the task goes on without one."
         " `agent-platform task show --task <task_id>` names the reason and, as `stands_since`, since when nothing of"
-        " the task has worked; write to the task to continue it. While its device is offline (`agent-platform device list`)"
-        " it is unknown whether it still goes on there."
+        " the task has worked; write to the task to continue it. While its device is offline"
+        " (`agent-platform device list`) it is unknown whether it still goes on there."
     ),
     "pulls_unheard": (
         "Unknown whether the task's agent still works: its computer has not taken the platform's reminder about an open"

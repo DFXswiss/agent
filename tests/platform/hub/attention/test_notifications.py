@@ -15,12 +15,13 @@ import pytest
 from agent_hub import signals as hub_signals
 from agent_hub.attention import signals as attention_signals
 from agent_hub.attention import store
-from agent_hub.attention.derive import QUIET_WAITS
+from agent_hub.attention.derive import QUIET_WAITS, RESULT_UNREAD, UNPROVEN
 from agent_hub.notifications import rules, signals
 from agent_hub.sessions.work import RETRY_STARTS
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.attention.test_pulls import Pulls
+from tests.platform.hub.operations.test_task_delivered import checked
 from tests.platform.hub.orgs.support import new_id
 
 pytestmark = pytest.mark.usefixtures("bound")
@@ -156,8 +157,10 @@ def _ends_in_a_retry(situation: Situation) -> tuple[str, str]:
 
 
 def test_a_wait_that_ends_without_a_turn_tells_the_end_of_the_turn_before_it(situation: Situation) -> None:
-    """ADR-4783: the state of the task does not change with the end of the wait, its record does."""
-    task, _session = _ends_in_a_retry(situation)
+    """ADR-4783: the state of the task does not change with the end of the wait, its record does. The wait is longer
+    than the rest after which the hub judges the end of a turn (ADR-4681 section 7), so the guest checked this one."""
+    task, session = _ends_in_a_retry(situation)
+    assert checked(situation.ops, session) == "ok"
     situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
     assert attention_signals.follow_times(situation.hub.app.state.hub) == 1
     assert situation.kind(task) == ("done", "idle")
@@ -179,11 +182,18 @@ def test_a_wait_that_ends_beside_an_open_pull_request_tells_the_end_as_well(situ
     assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
 
 
-def _told_at_rest(situation: Situation, task: str) -> list[str]:
-    """Whom the rule tells of the idle task once its wait is over."""
-    situation.desk.execute("UPDATE hub.task_attention SET category = 'done', reason = 'idle' WHERE task_id = %s", task)
+def _told_at_rest(situation: Situation, task: str, record: tuple[str, str] = ("done", "idle")) -> list[str]:
+    """Whom the rule tells of the idle task once its wait is over and its record is `record`."""
+    situation.desk.execute("UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", *record, task)
     with situation.hub.pool.connection() as connection, connection.transaction():
         return [str(found.recipient_id) for found in rules.task_rule(connection, UUID(task), "idle")]
+
+
+@pytest.mark.parametrize("reason", sorted(set(UNPROVEN) - {RESULT_UNREAD[1]}))
+def test_an_end_the_hub_cannot_prove_is_told_after_the_wait(situation: Situation, reason: str) -> None:
+    """ADR-4681: such a record starts no notice of its own, so it holds none back of a turn nobody was told of."""
+    task, _session = _ends_in_a_retry(situation)
+    assert _told_at_rest(situation, task, ("blocked", reason)) == [situation.scene.writer.id]
 
 
 def test_a_wait_that_ends_after_a_person_wrote_tells_nobody(situation: Situation) -> None:

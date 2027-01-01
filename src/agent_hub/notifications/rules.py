@@ -130,7 +130,7 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -469,7 +469,7 @@ def _idle_end(connection: Connection, task_id: UUID) -> tuple[Any, ...] | None:
     for query in (_IDLE_AT, _UNTOLD_AT):
         found = connection.execute(query.format(person=person), {"task": task_id, "after": IDLE_AFTER}).fetchone()
         if found is not None:
-            return found
+            return cast(tuple[Any, ...], found)
     return None
 
 
