@@ -154,7 +154,8 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
 - A refusal belongs to one registration (guest change `COORDINATOR-ATTEMPT`, added on 2027-01-01).
   The runner can read the refusal of an earlier registration after it registered the same prompt again; counted for the prompt, it released jobs the guest holds, and a second prompt brought them twice.
   Each registration therefore carries an attempt that the guest names in its refusal, and only the refusal of the newest one releases the jobs.
-  A guest without the change names none: after a second registration no refusal releases the jobs, so they wait for the acceptance or for the 15 minutes of rest.
+  Once that refusal was read, the guest holds nothing of the prompt, so its next registration begins with an empty list: a job new in it is kept whole, and none waits when the guest refuses that one itself.
+  A guest without the change names none: after a second registration whose predecessor was not seen refused, no refusal releases the jobs, so they wait for the acceptance or for the 15 minutes of rest.
   The place in the guest's journal is no substitute for the attempt, because the guest can refuse the earlier registration between the runner's look at the journal and the new registration.
 - The same prompt can be registered again with another list, when the answer to its first registration was lost.
   The guest never replaces a registered text, so its answer tells which one it holds, and the runner keeps the jobs of that text (`agent_runner.notices.delivery._keeping`).
