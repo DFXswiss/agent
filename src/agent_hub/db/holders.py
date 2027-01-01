@@ -3,7 +3,8 @@
 PostgreSQL names the session that holds a lock by its process ID and tells nothing about the work behind it. The pool
 notes every lending (`agent_hub.db.pool.HubPool.getconn`) and drops it at the return, so `agent_hub.db.lockwatch` can
 name the request, job or worker behind a process ID and where its thread is. One entry of a dictionary per lending,
-written and read as one operation; nothing of a request's content is kept.
+written and read as one operation; nothing of a request's content is kept. The connection carries the process ID it was
+noted under (`BACKEND`), since one that was closed while it was lent no longer names it at the return.
 """
 
 from __future__ import annotations
@@ -27,19 +28,28 @@ class Holder:
 
 
 _LENT: dict[int, Holder] = {}
+BACKEND = "agent_hub_backend"
+"""The attribute of a lent connection with the process ID its entry has (`lent`); None once it is returned."""
 
 
 def lent(connection: psycopg.Connection[Any]) -> None:
     """The calling thread borrowed `connection`."""
     owner = CURRENT.get()
     name = UNATTRIBUTED if owner is None else owner.name
-    _LENT[connection.pgconn.backend_pid] = Holder(name, threading.get_ident())
+    pid = connection.pgconn.backend_pid
+    setattr(connection, BACKEND, pid)
+    _LENT[pid] = Holder(name, threading.get_ident())
 
 
 def returned(connection: psycopg.Connection[Any]) -> None:
-    """`connection` goes back to its pool. One that broke no longer names its process: its entry stays until a later
-    connection has that process ID."""
-    _LENT.pop(connection.pgconn.backend_pid, None)
+    """`connection` goes back to its pool: its entry is dropped by the process ID noted at the lending, without asking
+    the connection, so also for one that broke or was closed meanwhile (`agent_hub.db.advisory.unlock`). Nothing
+    happens for one whose lending was not noted (`agent_hub.db.pool.HubPool.lane`). It never raises: the pool must get
+    every connection back, or it has one place less for good."""
+    pid = getattr(connection, BACKEND, None)
+    if pid is not None:
+        setattr(connection, BACKEND, None)
+        _LENT.pop(pid, None)
 
 
 def holding(pid: int) -> Holder | None:
