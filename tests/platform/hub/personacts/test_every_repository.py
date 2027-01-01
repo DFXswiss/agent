@@ -20,7 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub import github_access
-from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.errors import HubError
 from agent_hub.personacts import jobs, outside, rights, store
 from agent_hub.pulls.github_app import GitHubAppError
@@ -28,7 +28,7 @@ from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, hosted_client, local_client, session_client
 from tests.platform.hub.personacts.support import ACCOUNT, KEPT, NUMBER, REPO, Acts, named, reason
 from tests.platform.hub.personacts.test_person_acts import freeze, workflow_run
-from tests.platform.hub.stepconfirm.test_step_confirmation import Person, required, victim
+from tests.platform.hub.stepconfirm.test_step_confirmation import Person, required
 
 OTHER, OTHERS = "DFXswiss/example", "dfxswiss/example"
 PULL = 172
@@ -1092,7 +1092,7 @@ def test_a_confirmation_of_an_act_needs_the_persons_request_and_no_other_takes_o
     acts.seen()
     ident = required_of(acts, agent)
     assert confirmed(owner, ident, None).status_code == 400
-    other = required(agent.delete(victim(acts.hub, acts.writer.id)))
+    other = required(agent.delete(f"/v1/me/approval-passkeys/{b64u_encode(bytes(16))}"))
     assert confirmed(owner, other, acts.sealed()).status_code == 400
     assert acts.desk.rows("SELECT count(*) FROM hub.step_confirmation WHERE outcome IS NOT NULL") == [(0,)]
 

@@ -32,11 +32,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_hub.agents import steps
+from agent_hub.auth.keys import Principal
 from agent_hub.credentials.routes import user_author
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -47,6 +50,7 @@ from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.mailboxes import store as mailbox_store
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.vault import hold, store, telegram
 
@@ -112,6 +116,22 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
             return work(connection)
 
     return await asyncio.to_thread(run)
+
+
+async def _step[T](  # noqa: PLR0917 - who takes which step on what, and when
+    context: HubContext, principal: Principal, act: str, target: UUID, now: datetime, work: Callable[[Any], T]
+) -> T:
+    """`work` as a step of the person: the person's agent with full access takes it with its own proof, decided in the
+    same transaction after the rows of `work` are locked, and the person is told after the commit (`agents.steps`,
+    ADR-5003)."""
+
+    def run(connection: Any) -> tuple[T, list[Notification]]:
+        found = work(connection)
+        return found, steps.taken(connection, principal, act, target, now)
+
+    found, notices = await _in_transaction(context, run)
+    await publish_rows_async(context, notices)
+    return found
 
 
 def _path(text: str, *, write: bool = False) -> UUID:
@@ -213,7 +233,7 @@ async def put_vm(context: Context, principal: CurrentPrincipal, id: str, body: V
         )
         return None if release is None else release.json()
 
-    return {"vm": await _in_transaction(context, work)}
+    return {"vm": await _step(context, principal, "vault_vm", item_id, now, work)}
 
 
 @router.put("/v1/vault/items/{id}/vm/sessions/{session}", auth="browser", right="user")
@@ -227,7 +247,7 @@ async def put_vm_session(
         item = store.writable(connection, user, item_id)
         return store.confirm_session(connection, item, session_id, user=user, now=now).json()
 
-    return {"vm": await _in_transaction(context, work)}
+    return {"vm": await _step(context, principal, "vault_session_confirm", session_id, now, work)}
 
 
 @router.post("/v1/device/vault/items/{id}/use", auth="device", right="device:session")
@@ -289,7 +309,7 @@ async def put_send(context: Context, principal: CurrentPrincipal, id: str, body:
         item = store.writable(connection, user, item_id)
         return store.send_json(telegram.set_send(connection, item, body.confirm, user=user, now=now))
 
-    return {"send": await _in_transaction(context, work)}
+    return {"send": await _step(context, principal, "vault_send", item_id, now, work)}
 
 
 @router.get("/v1/me/vault-confirmations", auth="browser", right="user", read_resource="me.vault_confirmations")
@@ -314,4 +334,4 @@ async def put_confirmation(
             store.writable(connection, user, subject_id)
         return hold.confirm(connection, subject_id, operation_id, user=user, allow=body.allow, now=now)
 
-    return {"confirmation": await _in_transaction(context, work)}
+    return {"confirmation": await _step(context, principal, "vault_confirm", operation_id, now, work)}

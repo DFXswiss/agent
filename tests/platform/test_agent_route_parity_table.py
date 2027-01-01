@@ -80,6 +80,16 @@ def test_every_route_the_gate_keeps_is_a_kept_step() -> None:
     assert sorted(gate - table.NOT_FOR_SESSIONS) == []
 
 
+def test_an_open_step_is_kept_for_nobody_and_closed_to_sessions() -> None:
+    """A step the person's agent with full access takes (`scope.FULL_ACCESS_STEPS`) is in no list of refused routes, has
+    its parity case, and stays closed to the agent of an ordinary session."""
+    opened = {f"{method} {path}" for method, path in scope.FULL_ACCESS_STEPS}
+    assert not set(scope.FULL_ACCESS_STEPS) & {*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS}
+    assert sorted(opened & {route for row in table.KEPT for route in row.routes}) == []
+    assert sorted(opened - table.DEEP) == []
+    assert sorted(opened - table.NOT_FOR_SESSIONS) == []
+
+
 def test_the_kept_steps_are_those_of_the_decision() -> None:
     """Every row of ADR-4749 section 4 is in `KEPT`, or `ELSEWHERE` says why no writing route shows it, and the
     reverse."""

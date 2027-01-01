@@ -54,21 +54,12 @@ STEP_OFF = Switches("stg")
 
 GAPS: dict[tuple[str, str], str] = {
     ("POST", "/v1/me/agents"): G1,
-    ("DELETE", "/v1/me/agents"): G1,
-    ("DELETE", "/v1/me/agents/{agent_id}"): G1,
-    ("DELETE", "/v1/passkeys/{credential_id}"): G1,
     ("POST", "/v1/me/approval-passkeys/register/begin"): G1,
     ("POST", "/v1/me/approval-passkeys/register/finish"): G1,
     ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): G1,
     ("POST", "/v1/workgroups/{wg}/deploy-targets"): G1,
     ("POST", "/v1/deploy-targets/{id}/signatures"): G1,
     ("PUT", "/v1/me/bundles/{slot}"): G1,
-    ("POST", "/v1/me/credentials/rotate"): G1,
-    ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): G1,
-    ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): G1,
-    ("PUT", "/v1/vault/items/{id}/vm"): G1,
-    ("PUT", "/v1/vault/items/{id}/send"): G1,
-    ("PUT", "/v1/mailboxes/{id}/write"): G1,
     ("POST", "/v1/sessions/{session}/orchestrator"): G1,
     ("POST", "/v1/orgs/{org}/person-acts"): G1,
     ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): G1,
@@ -137,9 +128,9 @@ LOCAL_OPTION_CLASSES: dict[tuple[str, ...], dict[str, str]] = {
 }
 """Each option of `relay.LOCAL_OPTIONS`: `local` (this computer's `gh` login or a key file of this computer; the
 platform action itself, connecting with a token on stdin, stays with both) or an open gap. `org catch-up --trust` runs
-in a session since G1 was closed behind the switch: the hub decides the trust entry with the person's confirmation for
-both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: `--vnc` opens the viewer on the
-person's computer, and the tool refuses `--click` and `--from-kas` to every agent without the user's own identity."""
+in a session: the hub takes the trust entry of both sides alike (`agent_hub.orgs.routes.person_steps`, ADR-5003). The
+subscription options stay: `--vnc` opens the viewer on the person's computer, and the tool refuses `--click` and
+`--from-kas` to every agent without the user's own identity."""
 
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
@@ -184,10 +175,9 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     ),
     "http/pipeline.py": (1, "the gate of `GAPS`"),
     "orgs/routes.py": (
-        2,
-        "the trust entry (`org catch-up --trust`): with the switch on the person's confirmation for both sides, off G1;"
-        " an entry that makes an admin (`admin_gate`, ADR-1528 section 3): the hosted orchestrator with the person's"
-        " confirmation, another session's agent not (E-72)",
+        1,
+        "a session rule (E-72): an entry that makes an admin and the person's `trust` of an organization; the hosted"
+        " orchestrator is its user, like a local agent, and both give their own proof (`person_steps`, ADR-5003)",
     ),
     "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
@@ -418,7 +408,7 @@ def test_the_gate_differs_between_the_two_sides_only_by_the_open_gaps(hub: HubHa
         (method, path)
         for method, path, spec in routes(hub)
         if scope.agent_allowed(method, path, spec.auth, scope.ACTIVE)
-        != scope.agent_allowed(method, path, spec.auth, scope.ACTIVE, in_session=True)
+        != scope.agent_allowed(method, path, spec.auth, scope.ACTIVE, in_session=True, full=True)
     }
     assert plain == set(GAPS)
 
@@ -447,7 +437,8 @@ def test_with_the_switch_on_the_step_confirmation_decides_the_same_routes_for_bo
         if passes(STEP_ON, spec, LOCAL, method, path) and not passes(STEP_ON, spec, SESSION, method, path):
             refused_session.add((method, path))
     assert gated_local == gated_hosted == set(GAPS)
-    assert refused_session == set(GAPS)
+    # the steps both sides take on their own proof stay closed to that agent as well (ADR-5003)
+    assert refused_session == set(GAPS) | set(scope.FULL_ACCESS_STEPS)
 
 
 # --- the handlers ----------------------------------------------------------------------------------------------------

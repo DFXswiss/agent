@@ -51,6 +51,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_hub.agents import steps
 from agent_hub.agents.notify import account_change
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials import notices, records
@@ -208,6 +209,8 @@ async def put_mailbox_write(context: Context, principal: CurrentPrincipal, id: s
 
     def work(connection: Any) -> tuple[writing.Write, list[Notification]]:
         stored = writing.set_write(connection, store.own(connection, record_id, user), wanted, now=now)
+        # the person's agent with full access takes the step with its own proof (ADR-5003); the notice below tells
+        steps.taken(connection, principal, "mailbox_write", record_id, now, told=True)
         return stored, account_change(connection, user, "credential_changed", now, target=KIND)
 
     stored, account = await _in_transaction(context, work)

@@ -471,11 +471,10 @@ def active_senders(connection: Connection, rows: Collection[RequestRow]) -> set[
 def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
     """The device still serves the request: its sender may still ask (`active_senders`: from the commit of an agent's
     revocation on, no device is served or answers a request the agent signed, also one it stored at the same moment,
-    ADR-4880), and the device may still take it: for an admin's request about an organization's subscription (ADR-1892) a
-    device that holds the organization's credential key (`org_device`) while the sender is still an active admin of
-    it - the rule
-    `create_request` admitted the device by (`_require_device`) -, for every other request a device eligible for the
-    user's `CK`. The device end of a VNC tunnel asks the same (`agent_hub.vnc.routes.addressed`)."""
+    ADR-4880), and the device may still take it: for an admin's request about an organization's subscription (ADR-1892)
+    a device that holds the organization's credential key (`org_device`) while the sender is still an active admin of it
+    - the rule `create_request` admitted the device by (`_require_device`) -, for every other request a device eligible
+    for the user's `CK`. The device end of a VNC tunnel asks the same (`agent_hub.vnc.routes.addressed`)."""
     if row.sender not in active_senders(connection, [row]):
         return False
     org = request_org(connection, row.id) if row.kind in ORG_KINDS else None

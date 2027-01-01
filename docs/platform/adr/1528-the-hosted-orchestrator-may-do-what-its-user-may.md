@@ -13,6 +13,7 @@ It amends [ADR-098](098-working-modes.md) section 3, [ADR-695](695-auto-merge-pe
 Target set by [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (2026-12-19, [KONZEPT E-91](../KONZEPT.md#e-91)): full parity with the user's locally connected agents.
 Every step sections 2 to 4 keep from the hosted orchestrator while a locally connected agent of the same user takes it is an implementation gap of ADR-1750 section 4, not a permanent exception; it is closed by the same requirement on both sides, never by dropping a personal confirmation or a hardware-backed proof.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): section 3, and every other sentence here that keeps a step for the person, is superseded; the hosted orchestrator takes these steps like its person.
+[ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened the first of them: revoking an agent, removing a passkey, rotating the credential key, the owner's confirmations and their settings, confirming an organization and making an admin.
 Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, groups A to D).
 
 ## Owner decision of 2026-12-17

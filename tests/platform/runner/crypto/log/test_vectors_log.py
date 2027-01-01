@@ -384,7 +384,8 @@ def test_access_log_valid_chain_and_projections() -> None:
     assert [{"seq": s.seq, "hash": s.head} for s in log.states] == section["heads"]
     assert [s.projection() for s in log.states] == section["projections"]
     kinds = [
-        {p.id: p.access for p in state.principals.values() if p.parent is not None} for state in (log.states[0], log.state)
+        {p.id: p.access for p in state.principals.values() if p.parent is not None}
+        for state in (log.states[0], log.state)
     ]
     assert list(kinds[0].values()) == [None]
     assert sorted(cast(str, kind) for kind in kinds[1].values()) == ["full", "full", "session", "session"]

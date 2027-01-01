@@ -3245,10 +3245,8 @@ when it cannot tell.
 `agents revoke` disconnects an agent for real: the hub refuses its key at once, it is removed from
 every organization of your user, the keys it could read change and your user's credentials are encrypted again
 (`removed`, `credentials`); revoking yourself first takes you out of every organization (`left`).
-While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
-passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
-decision; your user's other clients and the web then remove the revoked agents from the organizations
-(`cleanup: other_clients`; `left` names each organization with its agents and the step that does it at once).
+In a session, `agents revoke --all` and revoking yourself ask the hub first and write nothing before its answer; your user's other clients and the web then remove the revoked agents from the organizations (`cleanup: other_clients`; `left` names each organization with its agents and the step that does it at once).
+Only an agent your user gave full access may do that; an agent that acts as a session is refused.
 What an agent read
 before stays readable for it.
 
@@ -3403,18 +3401,12 @@ the hub merges, never you), ignore a repository with
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
 operation `task.mode` with the quote of your user's instruction).
-The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
-person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
-your user's own computer, and the hub decides them.
-Making somebody an admin of an organization (`org invite`, `org admit` or `member role` with `--role admin`) needs your
-user's confirmation as well, but only here, not on your user's own computer: one admin per request (ADR-1528
-section 3).
-While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
-`confirmation_required` for a step of the person, and you for a new admin too: tell your user to confirm it in the web (Settings, "Confirmations", with the
-passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
-Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
-code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and
-revoking yourself are refused too while the switch `step_confirmation` does not decide them.
+Removing a passkey, revoking an agent, rotating the credential key, the approvals of held messages, mails and sessions with their settings, `org catch-up --trust` and making somebody an admin run here as on your user's own computer (ADR-5003).
+The hub takes them at once with your own key, never as a gesture of your user, records you and your user in the audit, and tells your user.
+Your user can revoke you at any time.
+Being able to take such a step is no order to take it: do it only when your user asked for it.
+A main orchestrator made from a session is refused these steps.
+Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery code, the laptop bridge and the commands that act on the computer the tool runs on.
 For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
 computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task

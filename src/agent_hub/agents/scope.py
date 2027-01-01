@@ -41,6 +41,10 @@ both kinds of agent of a user with a passkey: a local agent and the hosted orche
 passkey assertion (`needs_confirmation`, `steps_confirmable`, `agent_hub.stepconfirm.gate`). An agent paired to a
 session that is not the hosted orchestrator keeps the refusal, and an account without a passkey keeps the behaviour
 above. The person's confirmation itself is an entry of `EXCEPTIONS`, so no agent confirms a step.
+
+The steps on the account's agents, passkeys, credential key and approvals of `FULL_ACCESS_STEPS` are no such exception
+any more (ADR-5003, rule E-107): a local agent and the hosted orchestrator take them like their user, with or without
+the feature, and an agent that acts as a session is refused them.
 """
 
 from __future__ import annotations
@@ -76,13 +80,25 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
 }
 
 
+FULL_ACCESS_STEPS: Mapping[tuple[str, str], str] = {
+    ("DELETE", "/v1/me/agents"): "agents_revoke",
+    ("DELETE", "/v1/me/agents/{agent_id}"): "agent_revoke",
+    ("DELETE", "/v1/passkeys/{credential_id}"): "passkey_remove",
+    ("POST", "/v1/me/credentials/rotate"): "credentials_rotate",
+    ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): "vault_confirm",
+    ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): "vault_session_confirm",
+    ("PUT", "/v1/vault/items/{id}/vm"): "vault_vm",
+    ("PUT", "/v1/vault/items/{id}/send"): "vault_send",
+    ("PUT", "/v1/mailboxes/{id}/write"): "mailbox_write",
+}
+"""The steps on the account's agents, sign-in, keys and approvals that the person's agent with full access takes like
+the person (ADR-5003), each with the name of its act. A local agent and the hosted orchestrator pass the gate; every
+other agent paired to a session is refused as before (rule E-72). The route itself decides again in its own transaction,
+tells the person and audits the agent's own proof (`agent_hub.agents.steps.taken`)."""
+
+
 ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/me/agents"): "confirms a further agent of the account: the account's security stays with the person",
-    ("DELETE", "/v1/me/agents"): "revokes the agents of the account: the account's security stays with the person",
-    ("DELETE", "/v1/me/agents/{agent_id}"): "revokes an agent of the account: the account's security stays with the "
-    "person",
-    ("DELETE", "/v1/passkeys/{credential_id}"): "removes a passkey of the account: the account's security stays with "
-    "the person",
     ("POST", "/v1/me/approval-passkeys/register/begin"): "adds an approval key of the release of production: "
     "a WebAuthn ceremony of the person's authenticator",
     ("POST", "/v1/me/approval-passkeys/register/finish"): "finishes adding an approval key of the release of "
@@ -95,18 +111,6 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "sessions and automation never sign, the person's approvals stay with the person",
     ("PUT", "/v1/me/bundles/{slot}"): "replaces a sealed key bundle of the account (its recovery): the account's "
     "security stays with the person",
-    ("POST", "/v1/me/credentials/rotate"): "rotates the account's credential key: the account's security stays with "
-    "the person",
-    ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): "the owner's confirmation of a held message or mail: an "
-    "approval of the person",
-    ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): "the owner's confirmation of a session that uses the item "
-    "(ADR-904 decision 9): an approval of the person",
-    ("PUT", "/v1/vault/items/{id}/vm"): "releases the item into the VMs and sets whether the owner confirms each "
-    "session: switching the person's approval off is the person's",
-    ("PUT", "/v1/vault/items/{id}/send"): "sets whether the owner confirms each message sent with the item: switching "
-    "the person's approval off is the person's",
-    ("PUT", "/v1/mailboxes/{id}/write"): "releases sending from the mailbox and sets whether the owner confirms each "
-    "mail: switching the person's approval off is the person's",
     ("POST", "/v1/sessions/{session}/orchestrator"): "makes a session a main orchestrator: the person's passkey "
     "approval (ADR-082 section 6.4)",
     ("POST", "/v1/orgs/{org}/person-acts"): "acts on GitHub as the person past the platform's conditions (ADR-3819): "
@@ -114,13 +118,14 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): "hands a session's orchestrator the user's "
     "identity: the person's passkey approval (ADR-082 section 6.4)",
 }
-"""The writes an agent paired to a platform session may not call, beyond `EXCEPTIONS` (ADR-1528 section 3): each one
-needs the person's passkey or authenticator, guards the account's security, or is an approval of the person. They hold
-for the hosted orchestrator and for a main orchestrator made from a session alike (`session_paired`), so the agent
-tool's generic `api` in a session reaches none of them. Everything else its user may call, such an agent calls for the
-user; the handlers check the user's rights as for every agent. The writes of the person's laptop bridge are no entry:
-their handler already refuses every agent paired to a session (`agent_hub.hostbridge.service.require_personal`, `403
-forbidden` `personal_agent_only`, ADR-904 section 4)."""
+"""The writes an agent paired to a platform session may not call, beyond `EXCEPTIONS` and - but for the hosted
+orchestrator - `FULL_ACCESS_STEPS` (ADR-1528 section 3): each one needs the person's passkey or authenticator, guards
+the account's security, or is an approval of the person. They hold for the hosted orchestrator and for a main
+orchestrator made from a session alike (`session_paired`), so the agent tool's generic `api` in a session reaches none
+of them. Everything else its user may call, such an agent calls for the user; the handlers check the user's rights as
+for every agent. The writes of the person's laptop bridge are no entry: their handler already refuses every agent paired
+to a session (`agent_hub.hostbridge.service.require_personal`, `403 forbidden` `personal_agent_only`, ADR-904 section
+4)."""
 
 
 def orchestrator_agent(principal: Principal) -> bool:
@@ -154,24 +159,35 @@ def needs_confirmation(method: str, path: str, auth: str) -> bool:
 
 
 def orchestration_allowed(method: str, path: str, auth: str) -> bool:
-    """Whether an agent paired to a session may call `method path`: every route but `ORCHESTRATOR_EXCEPTIONS`
-    (ADR-1528); the agent's own routes (class `agent`) always."""
+    """Whether the hosted orchestrator may call `method path`: every route but `ORCHESTRATOR_EXCEPTIONS` (ADR-1528);
+    the agent's own routes (class `agent`) always. Another agent paired to a session is refused `FULL_ACCESS_STEPS` as
+    well (`agent_allowed`)."""
     return auth == "agent" or (method, path) not in ORCHESTRATOR_EXCEPTIONS
 
 
 def agent_allowed(
-    method: str, path: str, auth: str, state: object, *, in_session: bool = False, confirmed_steps: bool = False
+    method: str,
+    path: str,
+    auth: str,
+    state: object,
+    *,
+    in_session: bool = False,
+    confirmed_steps: bool = False,
+    full: bool = False,
 ) -> bool:
     """Whether an agent in `state` may call the route `method path` (path template as declared) of the
     authentication class `auth`; an agent paired to a session (`in_session`) only the routes of
     `orchestration_allowed`, unless the person's step confirmation decides its steps (`confirmed_steps`: the feature
     `step_confirmation` is on and `steps_confirmable` holds; the gate then admits the route only with the person's
-    confirmation of the request, `agent_hub.stepconfirm.gate`). A `HEAD` is decided as the `GET` of the same route."""
+    confirmation of the request, `agent_hub.stepconfirm.gate`), and no `FULL_ACCESS_STEPS` unless it is the hosted
+    orchestrator, which has full access (`full`). A `HEAD` is decided as the `GET` of the same route."""
     method = "GET" if method == "HEAD" else method
     if (method, path) in CONFIRMED_ROUTES:
         return state in (CONFIRMED, ACTIVE)
     if state != ACTIVE or (method, path) in EXCEPTIONS:
         return False
     if in_session and not confirmed_steps and not orchestration_allowed(method, path, auth):
+        return False
+    if in_session and not full and (method, path) in FULL_ACCESS_STEPS:
         return False
     return auth in BROWSER_ADMITTED

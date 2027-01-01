@@ -166,9 +166,9 @@ def test_the_adr_names_what_a_deceived_write_of_the_mission_leaves(statement: st
     assert statement in " ".join(section.split())
 
 
-def test_the_steps_of_the_person_stay_with_the_person() -> None:
-    """The mission takes no step from the person: the routes of the account's security and of the person's approvals are
-    refused to the hosted orchestrator as before (or need the person's own confirmation, ADR-1750 gap G1)."""
+def test_the_mission_opens_no_step_to_a_session() -> None:
+    """The mission gives no session a step of the person: the routes of the account's security and of the person's
+    approvals are refused to an agent of a session that is no hosted orchestrator (rule E-72)."""
     for route in (
         ("POST", "/v1/me/agents"),
         ("DELETE", "/v1/passkeys/{credential_id}"),
@@ -176,7 +176,7 @@ def test_the_steps_of_the_person_stay_with_the_person() -> None:
         ("POST", "/v1/deploy-targets/{id}/signatures"),
         ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"),
     ):
-        assert route in scope.ORCHESTRATOR_EXCEPTIONS, route
+        assert not scope.agent_allowed(*route, "browser", "active", in_session=True), route
 
 
 def test_only_the_platform_gives_the_profile_of_the_hosted_orchestrator() -> None:

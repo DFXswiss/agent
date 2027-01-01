@@ -12,15 +12,15 @@ One proof is one row of `hub.agent_proof` and goes this way, each step in the tr
 2. `prove`: the agent signs `agent_hub.crypto.agent.act_text` over these fields with its own key. The hub builds the
    statement from its row, never from what the agent sends along, so a changed act, target or content, another agent,
    another person or a later time does not verify. A challenge is used once.
-3. `act_on`: the act itself. It takes the proven row once and marks it acted. An act that follows at once calls it in the
-   same transaction as `prove`; one the hub completes later (an approval that waits for something) calls it then, within
-   `VALID` of the proof.
+3. `act_on`: the act itself. It takes the proven row once and marks it acted. An act that follows at once calls it in
+   the same transaction as `prove`; one the hub completes later (an approval that waits for something) calls it then,
+   within `VALID` of the proof.
 
 Every step asks `agent_hub.agents.fullaccess` first, which locks the agent's row: only the person's active agent with
 full access gets through, and a revocation waits for a step that runs or stops the next one. The revocation also voids
-the open rows of the agent (`void`), so nothing it left behind is acted on. `act_on` gives back the notification of the
-person (`agent_hub.agents.notify.agent_act`); the caller publishes it after its commit (`publish_rows`), so informing
-the person neither delays nor stops the act.
+the open rows of the agent (`agents.proofend.void`), so nothing it left behind is acted on. `act_on` gives back the
+notification of the person (`agent_hub.agents.notify.agent_act`); the caller publishes it after its commit
+(`publish_rows`), so informing the person neither delays nor stops the act.
 
 This module opens no step: an act uses it once its own change calls it. The hub never deletes a row (rule E-66).
 """
@@ -92,13 +92,11 @@ _ROW = (
     "SELECT act, target, content_sha256, challenge, expires_at, signed_at, acted_at, voided_at FROM hub.agent_proof"
     " WHERE id = %s AND agent_id = %s AND user_id = %s FOR UPDATE"
 )
-_VOID = (
-    "UPDATE hub.agent_proof SET voided_at = %s WHERE agent_id = %s AND acted_at IS NULL AND voided_at IS NULL"
-    " RETURNING id"
-)
 
 
-def _audit(connection: Connection, agent: FullAgent, ident: UUID, ask: Ask, step: str, now: datetime) -> None:
+def _audit(  # noqa: PLR0917 - the parts of one audit row
+    connection: Connection, agent: FullAgent, ident: UUID, ask: Ask, step: str, now: datetime
+) -> None:
     append_audit(
         connection,
         AuditRow(
@@ -148,7 +146,7 @@ def _open(connection: Connection, agent: FullAgent, ident: UUID, ask: Ask) -> tu
     return tuple(row)
 
 
-def prove(
+def prove(  # noqa: PLR0917 - one proof: who, which challenge, which act, the signature and the time
     connection: Connection, principal: Principal, ident: UUID, ask: Ask, signature: str, now: datetime
 ) -> FullAgent:
     """The agent's signature over the statement of the challenge `ident` for `ask` (module docstring, step 2):
@@ -177,7 +175,7 @@ def prove(
     return agent
 
 
-def act_on(
+def act_on(  # noqa: PLR0917 - one proof: whose, which challenge, which act and the time
     connection: Connection, agent_id: UUID, person: UUID, ident: UUID, ask: Ask, now: datetime
 ) -> list[Notification]:
     """The act happens in this transaction on the proof `ident` (module docstring, step 3): once, within `VALID`, and
@@ -189,9 +187,3 @@ def act_on(
     connection.execute("UPDATE hub.agent_proof SET acted_at = %s WHERE id = %s", (now, ident))
     _audit(connection, agent, ident, ask, "acted", now)
     return agent_act(connection, person, agent_id, ask.act, ask.target, now)
-
-
-def void(connection: Connection, agent_id: UUID, now: datetime) -> int:
-    """End every challenge and every proven act of the agent nobody acted on yet, in the transaction of its revocation,
-    which holds the agent's row; the number ended."""
-    return len(connection.execute(_VOID, (now, agent_id)).fetchall())

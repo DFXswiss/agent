@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
+from agent_core.signing import b64url_encode
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import LOG_POLICY
@@ -23,23 +24,28 @@ from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automation import support as automation
 from tests.platform.hub.cistart import support as checks
 from tests.platform.hub.community.conftest import Member
+from tests.platform.hub.credentials import test_rotate as rotate_suite
 from tests.platform.hub.directmessages.conftest import Scene as Messages
 from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.invites.support import create_invitation, revoke_invitation
+from tests.platform.hub.mailboxes import test_writing as mailbox_suite
 from tests.platform.hub.merging import support as merging
 from tests.platform.hub.merging import test_merge_constraints as merge_constraints_suite
 from tests.platform.hub.merging.test_executor_workflows import kept
 from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.model_credentials import test_store as model_credentials_suite
 from tests.platform.hub.orchestration.support import PATH as ORCHESTRATION
+from tests.platform.hub.orgs.appointing import Appointment
 from tests.platform.hub.orgs.support import SESSION_VM_CPUS, new_id
 from tests.platform.hub.personacts.support import Acts, right
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.release.test_release_reviews import Page
+from tests.platform.hub.stepconfirm.test_step_confirmation import Person, victim
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
 from tests.platform.hub.subscriptions import test_org_rotation_parts as rotation_suite
 from tests.platform.hub.tasks.support import Desk as Tasks
+from tests.platform.hub.vault import test_telegram as telegram_suite
 from tests.platform.hub.vault import test_vault as vault_suite
 from tests.platform.hub.worklogs.support import logged
 
@@ -521,3 +527,92 @@ def direct_messages(stage: Stage) -> None:
     assert messages.send(scene.reader, reply).status_code == 200
     until = reply["header"]["id"]
     actor.browser.put("/v1/direct-messages/read", json={"org": scene.org, "with": scene.reader.id, "until": until})
+
+
+# --- agents, sign-in and keys (ADR-5003) ------------------------------------------------------------------------------
+
+
+@case("writer", session_refused=True)
+def agent_revoke(stage: Stage) -> None:
+    """One agent, then every agent of the person."""
+    client = stage.actor.browser
+    client.delete(victim(stage.hub, stage.person.id))
+    client.delete("/v1/me/agents")
+
+
+@case("writer", session_refused=True)
+def passkey_remove(stage: Stage) -> None:
+    key = Person(stage.hub, stage.person.id, stage.person.browser)
+    stage.actor.browser.delete(f"/v1/passkeys/{b64url_encode(key.credential_id)}")
+
+
+@case("writer", session_refused=True)
+def credentials_rotate(stage: Stage) -> None:
+    """The person's credential key replaced, with every record sealed again."""
+    suite, desk, actor, person = rotate_suite, stage.desk, stage.actor, stage.person
+    _writer, stored = suite._setup(desk)
+    records = [
+        desk.record(
+            person,
+            kind,
+            version=record["header"]["version"] + 1,
+            epoch=2,
+            author=actor,
+            record_id=record["header"]["id"],
+            key=desk.key_only(person, 2),
+        )
+        for kind, record in sorted(stored.items())
+    ]
+    readers = [person, stage.agent, stage.scene.device, stage.scene.other_device]
+    suite._rotate(actor, 2, [desk.wrap(actor, person, 2, reader) for reader in readers], records)
+
+
+@case("admin", session_refused=True)
+def admin_appoint(stage: Stage) -> None:
+    Appointment(stage.checkpoints, "role").send(stage.actor.browser)
+
+
+@case("admin", session_refused=True)
+def admin_invite(stage: Stage) -> None:
+    Appointment(stage.checkpoints, "invite").send(stage.actor.browser)
+
+
+@case("admin", session_refused=True)
+def organization_trust(stage: Stage) -> None:
+    """The person confirms the membership log of the organization."""
+    stage.desk.fleet.execute("UPDATE hub.device SET features = array_append(features, 'log.trust')")
+    draft = stage.scene.draft
+    draft.add("trust", stage.actor, subject=stage.person.id)
+    draft.post(stage.actor)
+
+
+@case("writer", session_refused=True)
+def message_confirm(stage: Stage) -> None:
+    """A message a session of the person holds back until the person allows it."""
+    suite, desk = telegram_suite, stage.desk
+    scene = suite._scene(desk)
+    assert suite._send(stage.person, scene.item, True).status_code == 200
+    operation = suite._operation(desk, scene.session)
+    held, _again = suite._held(suite._use(desk, scene.own.device, scene.item, scene.session, operation))
+    assert held is not None
+    suite._decide(stage.actor, scene.item, operation, True)
+
+
+@case("writer", session_refused=True)
+def session_confirm(stage: Stage) -> None:
+    """A session that wants to use an SSH key of the person."""
+    suite = vault_suite
+    scene = suite._ssh(stage.desk)
+    released = suite._vm(stage.person, scene.key, scene.task, minutes=60, confirm=True)
+    assert released.status_code == 200, released.text
+    suite._confirm(stage.actor, scene.key, scene.session)
+
+
+@case("writer", session_refused=True)
+def confirmation_settings(stage: Stage) -> None:
+    """Whether the person is asked: per item in a work VM, per message and per mail."""
+    ssh, telegram = vault_suite._ssh(stage.desk), telegram_suite._scene(stage.desk)
+    mailbox = mailbox_suite._mailbox(stage.desk, stage.person, [stage.scene.wg])
+    vault_suite._vm(stage.actor, ssh.token, ssh.task, minutes=60)
+    telegram_suite._send(stage.actor, telegram.item, True)
+    mailbox_suite._write(stage.actor, mailbox)

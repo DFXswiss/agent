@@ -176,7 +176,8 @@ implementations check them.
   - Auth / right: user
   - Request → Response: `?state=&before=&limit=&sort=` (all optional) →
     `{agents:[{agent_id,state:"confirmed"|"expired"|"active"|"revoked",label_ct,created_at,confirmed_at,claimed_at,last_used_at,revoked_at,replaces:<agent id>|null,remote}]}` of the user, newest first (`expired` = confirmed, never claimed, past the deadline; `replaces` = the main orchestrator this one replaced at its confirmation before ADR-432, or at a recovery;
-    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082), and `renewal` (the newest stored renewal of its full access, §3; else null) (ADR-4880).
+    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432).
+    Every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082), and `renewal` (the newest stored renewal of its full access, §3; else null) (ADR-4880).
     With a parameter one page newest first: `state` `live` (`active`, or `confirmed` before the claim deadline) or `ended` (`revoked` or `expired`), `limit` 1-200 (default 50), `before` the `next_before` of the previous page;
     it adds `next_before`, `total` (the agents of the caller under `state`, counted in the statement of the page up to 10001) and `live_held` (any live agent of the caller held a copy of the caller's identity, whatever the page holds) (`contracts/changes/LISTS-ACCOUNT.md`).
     `sort` asks for a page as well, by the creation, `newest` or `oldest` first; a cursor belongs to its order, and one of `oldest` to its `state` as well (`contracts/changes/LISTS-VIEWS-ACCOUNT.md`)
@@ -545,13 +546,17 @@ A used-up model quota, credit or cost bound stops the passes: `mission passes sh
 An event stays open meanwhile and goes with the first pass afterwards.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
-It is the built state and superseded by E-107: the groups A to C of ADR-4749 open each of these steps to the agent's own signature.
-While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
-These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
+It is superseded by E-107: the groups of ADR-4749 open each of these steps to the agent's own signature, and [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened the first ones.
+**A step an agent with full access takes itself** (ADR-5003): revoking an agent or all of them, removing a passkey, rotating the credential key, the owner's confirmations of a held message, mail or session and their settings (`agents.scope.FULL_ACCESS_STEPS`), confirming an organization (`trust`) and making an admin.
+The agent's signed request is its proof: the signature binds the act, its target and its body, and its nonce is used once.
+The route asks `agents.fullaccess.require_active_full` again in its own transaction with the agent's row locked, so an agent revoked since the request came in takes no step; the audit holds `agent.proof` with `proof: agent_key`, the person and the agent, and the person is told after the commit (`agents.steps.taken`).
+An agent that acts as a session is refused them (`403 forbidden`).
+
+While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` only with the person's single-use confirmation of exactly that request.
+These steps are removing an approval key, confirming an agent, a key bundle, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
 The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
 Before confirming, the person sees the step, its target and the decisive fields of its body (`fields`: the top-level booleans, integers, nulls and UUIDs, for example `allow` or `confirm`, and the defaults the handler fills in for a field the body leaves out), because for several steps the body is the decision itself.
 For an act on GitHub the person sees the act whole (`act`), and the confirmation carries the request their browser signed for it, which only the hub uses.
-The hosted orchestrator also needs it for an entry that makes an admin of an organization (ADR-1528 section 3), and the person then sees `makes_admin` and, except for an invitation, the `account`; any other agent paired to a session is refused such an entry (`403 forbidden`, `human_only`).
 A declined request is refused `403 forbidden` (`confirmation_declined`) until it expires; an agent paired to a session that is not the hosted orchestrator keeps the refusal of these steps, and an account without a passkey keeps the behaviour without the switch.
 `GET /v1/me/step-confirmations` lists the open ones for the web client and every agent of the user, and `agent-platform confirmations list|decline` reads and declines them.
 
@@ -1922,7 +1927,7 @@ The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{t
 forbidden`, reason `orchestrator`), and no other task gets it by a change (the same refusal); the task's own snapshot
 decides, not the user's row of `hub.hosted_orchestrator`.
 The orchestrator acts for its user with its user's rights through its agent tool ([ADR-1528](../adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md), [E-91](../KONZEPT.md#e-91), [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): the hub admits its agent on every route its user's locally connected agents are admitted to.
-The one exception is `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the steps of the account's security and the person's approvals that are gap G1 of ADR-1750 until one requirement holds for both sides.
+The one exception is `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the steps of the account's security that wait for the person's confirmation until their group of ADR-4749 opens them.
 Its agent tool runs every command of its user but the commands of that gap and those that act on the computer the tool runs on (`agent_platform.relay.SESSION_REFUSED`, `LOCAL_OPTIONS`), which ADR-1750 section 2 leaves out of scope.
 An option that reads or writes a file takes only a file the MCP call carries (`files`) or returns (`outputs`), never a path, because the tool reads the agent's keys (ADR-1750 gap G2).
 The merge requests, grants, managers and the freeze it has like its user; the hub refuses them only to an agent acting as a session (ADR-1660, ADR-1433).

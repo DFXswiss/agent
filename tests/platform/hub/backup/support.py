@@ -355,8 +355,9 @@ class Estate:
             ),
             # two proofs of an agent's own key, one acted on and one voided, together every column filled (ADR-4880)
             (
-                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge, created_at,"
-                " expires_at, signed_at, signature, acted_at) VALUES (%s, %s, %s, 'deploy_approve', 'target-1', %s, %s,"
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, signed_at, signature, acted_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-1', %s, %s,"
                 " %s, %s, %s, %s, %s)",
                 (
                     new_id(),
@@ -372,8 +373,9 @@ class Estate:
                 ),
             ),
             (
-                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge, created_at,"
-                " expires_at, voided_at) VALUES (%s, %s, %s, 'deploy_approve', 'target-2', %s, %s, %s, %s, %s)",
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, voided_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-2', %s, %s, %s, %s, %s)",
                 (
                     new_id(),
                     new_id(),

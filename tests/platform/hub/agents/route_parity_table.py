@@ -117,7 +117,6 @@ CONFIRM = "refused until the person confirms exactly this request"
 KEPT: tuple[Kept, ...] = (
     # A: agents, sign-in and keys
     Kept("A1", "agent_connect", ("POST /v1/me/agents",), CONFIRM, UNCONFIRMED),
-    Kept("A2", "agent_revoke", ("DELETE /v1/me/agents/{agent_id}", "DELETE /v1/me/agents"), CONFIRM, UNCONFIRMED),
     Kept(
         "A3",
         "orchestrator_make",
@@ -137,46 +136,9 @@ KEPT: tuple[Kept, ...] = (
         FORBIDDEN,
         at=("POST /v1/passkeys/register/begin",),  # without the options there is nothing to finish
     ),
-    Kept("A5", "passkey_remove", ("DELETE /v1/passkeys/{credential_id}",), CONFIRM, UNCONFIRMED),
     Kept("A6", "recovery_begin", ("POST /v1/me/recovery/begin",), GATE, FORBIDDEN),
     Kept("A7", "bundle_replace", ("PUT /v1/me/bundles/{slot}",), CONFIRM, UNCONFIRMED),
-    Kept("A7", "credentials_rotate", ("POST /v1/me/credentials/rotate",), CONFIRM, UNCONFIRMED),
-    Kept(
-        "A8",
-        "admin_appoint",
-        ("POST /v1/orgs/{org}/log",),
-        "an entry that makes an admin",
-        UNCONFIRMED,
-        ("hosted",),
-        (),
-    ),
-    Kept(
-        "A8",
-        "admin_invite",
-        ("POST /v1/orgs/{org}/invites",),
-        "an invitation of an admin",
-        UNCONFIRMED,
-        ("hosted",),
-        (),
-    ),
-    Kept(
-        "A9",
-        "organization_trust",
-        ("POST /v1/orgs/{org}/log",),
-        f"a `trust` entry is {CONFIRM}",
-        UNCONFIRMED,
-        whole=(),
-    ),
     Kept("A10", "step_confirm", ("POST /v1/me/step-confirmations/{confirmation_id}/confirm",), GATE, FORBIDDEN),
-    Kept("A11", "message_confirm", ("PUT /v1/vault/items/{id}/confirmations/{operation}",), CONFIRM, UNCONFIRMED),
-    Kept("A11", "session_confirm", ("PUT /v1/vault/items/{id}/vm/sessions/{session}",), CONFIRM, UNCONFIRMED),
-    Kept(
-        "A12",
-        "confirmation_settings",
-        ("PUT /v1/vault/items/{id}/vm", "PUT /v1/vault/items/{id}/send", "PUT /v1/mailboxes/{id}/write"),
-        CONFIRM,
-        UNCONFIRMED,
-    ),
     # B: the approval of production
     Kept("B1", "release_approve", ("POST /v1/workgroups/{wg}/release-approvals",), GATE, FORBIDDEN),
     Kept(

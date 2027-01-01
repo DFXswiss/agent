@@ -613,7 +613,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: agents-revoke
   - Screen: settings/agents
   - Command: `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first)
-    While the person's step confirmation decides (ADR-1750 gap G1), revoking all agents and revoking itself send the confirmed request first, write nothing before the decision and leave the clean-up to the user's other clients.
+    In a session the hub decides first: revoking all agents and revoking itself write nothing before its answer and leave the clean-up to the user's other clients (ADR-5003).
   - State: done
 - Action: agents-renewal
   - Screen: shell (an open client of the person renews the full access of its agents by itself with the identity key, for at most 24 hours; nobody clicks, ADR-4880)
@@ -2494,16 +2494,13 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, under the name `hosted` the hub fixes; a local session names itself with `--as` or `AGENT_PLATFORM_LEAD`
   - Also: a claim or a lead holds both sides back alike, the hub refuses `led_by_other` on the same writes
   - Reason: ADR-2807: one mission, never the same work twice or against each other
-- Actions: passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, credentials-rotate, the confirmation of a held message, the settings of those confirmations, session-orchestrator
+- Actions: passkey-remove, agents-revoke, credentials-rotate, the confirmation of a held message, mail or session, the settings of those confirmations, org-trust (`org catch-up --trust`), and members-invite, members-admit and members-role with the role `admin`
+  - Hosted orchestrator: allowed, like a local agent: the hub takes the step at once with the agent's own proof, audits it with agent and person and tells the person; an agent that acts as a session is refused (`403 forbidden`)
+  - Reason: ADR-5003, E-107
+- Actions: the approval keys of a release to production, agents-pair (confirm), session-orchestrator
   - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
   - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
   - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; superseded by E-107, to be opened for both by groups A and B (ADR-4749 section 4)
-- Actions: org-trust (`org catch-up --trust`)
-  - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)
-  - Reason: ADR-1750 gap G1, ADR-082 §9.1; superseded by E-107, to be opened by group A (ADR-4749 A9)
-- Actions: members-invite, members-admit and members-role with the role `admin`
-  - Hosted orchestrator: the command runs with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again); without a possible one `403 forbidden` `human_only`; a local agent as before
-  - Reason: ADR-1528 §3; superseded by E-107, to be opened by group A (ADR-4749 A8)
 - Actions: passkey-add, recovery-new, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
   - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by groups A and D (ADR-4749 A4, A6 and D4)

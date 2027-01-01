@@ -1,33 +1,25 @@
-"""`org catch-up --trust` end to end through the agent tool and the served hub (ADR-082 section 9.1, ADR-1750 gap G1):
-the person's first agent creates an organization for the person (it signs the `genesis`), a re-pairing replaces it and
-the person revokes it in the browser, so the organization waits for the person's confirmation by name. With the
-feature `step_confirmation` on and a passkey on the account, the newest agent - a local agent, or the same agent made
-the user's hosted orchestrator - runs `org catch-up --org <org> --trust Acme`: the hub refuses the `trust` batch with
-`confirmation_required`, the tool waits for the person's decision, the person confirms exactly that request in the
-browser with a fresh passkey assertion, the tool sends the identical batch once more and the hub appends it; the
-organization no longer waits, and the confirmation was used once."""
+"""`org catch-up --trust` end to end through the agent tool and the served hub (ADR-082 section 9.1, ADR-5003): the
+person's first agent creates an organization for the person (it signs the `genesis`), a re-pairing replaces it and the
+person revokes it in the browser, so the organization waits for a confirmation by name. With a passkey on the account,
+the newest agent - a local agent, or the same agent made the user's hosted orchestrator - runs `org catch-up --org <org>
+--trust Acme`: the hub appends its `trust` entry at once, with the agent's own proof in the audit, asks the person for
+no confirmation, and the organization no longer waits."""
 
 from __future__ import annotations
 
 import secrets
-import threading
-import time
 import uuid
 from typing import Any
 
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.orgs.routes import TRUST
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
-from agent_hub.stepconfirm import gate
-from agent_platform import hub as tool_hub
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.stepconfirm.test_step_confirmation import Person as Passkeys
 
 from .support import Person, RealHub, pair, person, run_ok
-
-WAIT_S = 30.0
-"""How long the test waits for the tool's request to show in the person's open list, and for the tool to end."""
 
 
 def _rows(real: RealHub, query: str, *params: object) -> list[tuple[Any, ...]]:
@@ -93,26 +85,8 @@ def _hosted(real: RealHub, who: Person) -> None:
     )
 
 
-def _confirm_when_listed(real: RealHub, owner: Passkeys) -> str:
-    """The person confirms the one open confirmation once the tool's request shows in the browser's list."""
-    deadline = time.monotonic() + WAIT_S
-    while time.monotonic() < deadline:
-        listed = owner.browser.get("/v1/me/step-confirmations").json()["confirmations"]
-        if listed:
-            (item,) = listed
-            assert (item["method"], item["route"]) == ("POST", "/v1/orgs/{org}/log"), item
-            confirmed = owner.confirm(item["confirmation_id"])
-            assert confirmed.status_code == 200, confirmed.text
-            return str(item["confirmation_id"])
-        time.sleep(0.1)
-    raise AssertionError("the tool's request never reached the person's open confirmations")
-
-
 @pytest.mark.parametrize("side", ["local", "hosted"])
-def test_org_catch_up_trust_waits_for_the_persons_confirmation(
-    real: RealHub, side: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(tool_hub, "CONFIRM_POLL_S", 0.2)
+def test_org_catch_up_trust_passes_with_the_agents_own_proof(real: RealHub, side: str) -> None:
     carol = person(real, "Carol")
     pair(real, carol)
     first = carol.agent_id
@@ -128,26 +102,17 @@ def test_org_catch_up_trust_waits_for_the_persons_confirmation(
     assert waiting["name"] == "Acme"
     if side == "hosted":
         _hosted(real, carol)
-    owner = Passkeys(real.harness, carol.id, carol.actor.browser)
-    result: dict[str, Any] = {}
-
-    def trust() -> None:
-        result["code"], result["document"] = carol.tool.run("org", "catch-up", "--org", org, "--trust", "Acme")
-
-    runner = threading.Thread(target=trust, daemon=True)
-    runner.start()
-    ident = _confirm_when_listed(real, owner)
-    runner.join(WAIT_S)
-    assert not runner.is_alive(), "the tool did not end after the person's confirmation"
-    assert (result["code"], result["document"]["ok"]) == (0, True), result
+    Passkeys(real.harness, carol.id, carol.actor.browser)
+    run_ok(carol.tool, "org", "catch-up", "--org", org, "--trust", "Acme")
     assert _rows(
         real, "SELECT count(*) FROM hub.membership_entry WHERE org_id = %s AND type = 'trust'", uuid.UUID(org)
     ) == [(1,)]
-    steps = _rows(
+    proofs = _rows(
         real,
-        "SELECT detail->>'step', agent_id::text FROM hub.audit WHERE action = %s AND target_id = %s ORDER BY seq",
-        gate.AUDIT,
-        ident,
+        "SELECT detail->>'act', detail->>'proof', actor_id::text, agent_id::text FROM hub.audit"
+        " WHERE action = 'agent.proof' AND target_id = %s",
+        org,
     )
-    assert steps == [("requested", carol.agent_id), ("confirmed", None), ("used", carol.agent_id)]
+    assert proofs == [(TRUST, "agent_key", carol.id, carol.agent_id)]
+    assert _rows(real, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
     assert [item["org_id"] for item in run_ok(carol.tool, "status")["unconfirmed_orgs"]] == []

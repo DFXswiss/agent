@@ -102,11 +102,24 @@ AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {"pr.rules_release": frozenset({"
 VOLATILE = frozenset({"count_xid", "nonce", "rank", "rank_last", "xact"})
 """Fields that differ between two runs of one caller: random values, transaction IDs, places derived from an ID."""
 OWN_TABLES = frozenset(
-    {"agent", "audit_count", "audit_count_closed", "audit_prefix_count", "browser_session", "passkey", "request_nonce"}
+    {
+        "agent",
+        "agent_proof",
+        "audit_count",
+        "audit_count_closed",
+        "audit_prefix_count",
+        "browser_session",
+        "passkey",
+        "request_nonce",
+    }
 )
-"""Tables about the sign-in itself (when a key was used last, its nonces) and counts of audit rows by who acted."""
+"""Tables about the sign-in itself (when a key was used last, its nonces, the challenges an agent signs) and counts of
+audit rows by who acted."""
 TOLD = "agent.account_change"
 """The notice that tells a person of a change their agent made (spec 11): only an agent's act has one."""
+PROOF = "agent.proof"
+"""The audit row of the proof an agent gives with its own key (ADR-4880): only an agent's act has one. The numbers of
+the audit rows are not compared for it: each such row moves the later ones on by one."""
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
@@ -264,7 +277,9 @@ class Stage:
         about = str(row["table_name"]) if table_name == "row_history" else table_name
         if about in OWN_TABLES or (about == "notification" and row.get("kind") == TOLD):
             return None
-        authors = AUTHOR_COLUMNS.get(about, frozenset())
+        if about == "audit" and row.get("action") == PROOF:
+            return None
+        authors = AUTHOR_COLUMNS.get(about, frozenset()) | ({"seq"} if about == "audit" else set())
         names = {**self.names, self.agent.id: "<person>"} if about in own else self.names
         kept = {key: value for key, value in row.items() if key not in authors}
         if about != table_name and isinstance(row.get("old_values"), dict):

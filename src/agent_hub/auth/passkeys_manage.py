@@ -24,6 +24,7 @@ import uuid
 from typing import Any, cast
 
 from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.agents import steps
 from agent_hub.agents.notify import account_change
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import creation_options, credential_reference, insert_ceremony
@@ -102,6 +103,8 @@ def remove(context: HubContext, principal: Principal, credential_text: str) -> d
             raise HubError("not_found")
         if len(active) == 1:
             raise HubError("last_passkey")
+        # the person's agent with full access takes the step with its own proof (ADR-5003); `passkey_removed` tells
+        steps.taken(connection, principal, "passkey_remove", credential_reference(credential_id), now, told=True)
         connection.execute("UPDATE hub.passkey SET removed_at = %s WHERE credential_id = %s", (now, credential_id))
         notices = account_change(
             connection, user_id, "passkey_removed", now, target=credential_reference(credential_id)

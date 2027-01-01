@@ -1,0 +1,96 @@
+# ADR-5003: The steps on agents, sign-in and keys are open to the agent with full access
+
+Status: Accepted (implements group A of [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4); amends [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3 and [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) section 5 for the steps named here.
+
+- [KONZEPT](../KONZEPT.md): [E-91](../KONZEPT.md#e-91), [E-72](../KONZEPT.md#e-72), [E-66](../KONZEPT.md#e-66)
+- Deviates from DESIGN.md: no
+- Summary: A person's own agent with full access takes the steps on the person's agents, sign-in and keys through the same routes, with a proof of its own.
+  Nobody else gains anything, and the person is told at once.
+  A few steps stay closed, each because opening it would outlive the revocation of a stolen agent key.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## The gap
+
+The person takes these steps with one signed request of the browser.
+Their own agent was refused, or had to wait until the person confirmed exactly that request with a passkey.
+Rule [E-107](../KONZEPT.md#e-107) calls each of them a defect.
+
+## Decision
+
+### 1. A step without a gesture needs no second one
+
+The person takes these steps without a passkey gesture, so there is no gesture to replace.
+The agent's proof is the signature of its request.
+It binds the method, the address, the whole body and the time, and its nonce is used once (`agent_hub.auth.gate`).
+An altered request does not verify, and a repeated one is refused.
+
+- Revoking one agent or all of them (A2).
+- Removing a passkey (A5).
+- Rotating the credential key (A7).
+- Making an admin, by a role, an admission or an invitation (A8).
+- Confirming an organization with a `trust` entry (A9).
+- Confirming a held message, a held mail or a session that wants to use a key (A11).
+- Setting whether such a confirmation is asked for (A12).
+
+### 2. The step asks again in its own transaction
+
+The gate saw the agent when the request came in.
+`agent_hub.agents.steps.taken` runs inside the transaction of the step and asks `require_active_full` of ADR-4880 again.
+It holds the agent's row until the commit, so a revocation comes either before the step, which is then refused and leaves nothing behind, or after it.
+Only the person's active agent with full access passes: a locally connected one, or the hosted orchestrator.
+
+The agent of an ordinary session, a subagent and an orchestrator made from a session keep their limits (rule E-72).
+The gate refuses them these routes, and the step would refuse them as well.
+
+A handler calls `taken` by itself.
+A hook in the request pipeline was rejected: it would hide the check from the one who reads the step, and it could not know the order of the locks.
+`tests/platform/hub/agents/test_steps.py` holds every route of `agents.scope.FULL_ACCESS_STEPS` and both steps of an organization to it.
+
+### 3. Attribution and notice
+
+Each step writes an audit row `agent.proof` with `proof: agent_key`, the person as the actor and the agent beside them.
+It is never recorded as a gesture of the person.
+The person gets a notification after the commit: the step's own one where there is one (an agent disconnected, a passkey removed, a role changed), else `agent_act`.
+It neither delays nor stops the step.
+
+### 4. What protects the person from a stolen agent key
+
+The key acts with full access until the person revokes the agent, which ADR-4880 names as its open point.
+For the steps opened here this means:
+
+- **Every agent of the person can be revoked.**
+  The person can connect new ones; an agent cannot undo its own revocation.
+- **Passkeys can be removed, but never the last one.**
+  The hub refuses it (`last_passkey`), for the agent as for the person, and the recovery code goes on working.
+- **The credential key can be rotated with copies nobody can open.**
+  Stored logins and tokens would have to be entered again; the identity and the organizations are not touched.
+- **Another admin can be made, who then removes the person from the organization.**
+  A locally connected agent could do this before.
+  The person is told when the admin is made, and the entry stands in the log.
+- **Confirmations of messages, mails and sessions can be switched off or given.**
+  The person is told of each.
+
+### 5. What is not opened, and why
+
+Each of these would let someone act after the person revoked the agent, or has no form an agent could use.
+They stay defects of ADR-4749 section 4.
+
+- **Adding a passkey (A4).**
+  The hub cannot tell an authenticator in software from one the person holds.
+  The attack: a thief with the agent's key adds a passkey of their own.
+  It signs in as the person, its gestures are recorded as the person's, and it stays when the agent is revoked.
+  The closest way is another agent, whose access ends with the one that confirmed it.
+- **Replacing the key bundle of a passkey (A7).**
+  The key that seals it comes out of the passkey itself, so an agent has nothing valid to send.
+  The attack: a replaced bundle locks the person out at the next sign-in with that passkey.
+- **The step confirmation (A10).**
+  It is not a step of its own but the key to every step still behind it.
+  The attack: a thief with the agent's key confirms the registration of a deploy target with keys of their own, and then decides what reaches production after the agent is revoked.
+  It goes away once the groups B and C of ADR-4749 opened their steps with proofs of their own.
+
+## Consequences
+
+- `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the list behind the step confirmation, holds only steps of ADR-4749 section 4 that are still kept, and only gets shorter.
+- The switch `step_confirmation` decides nothing any more for the steps opened here.
+- The web client keeps the words of the opened steps, because stored confirmations still name them.

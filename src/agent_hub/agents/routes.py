@@ -340,12 +340,12 @@ async def list_agents(
 
 
 def _revoke(context: HubContext, principal: Principal, agent_id: str) -> dict[str, Any]:
-    revoke_agents(context, _session_user(principal), _uuid(agent_id))
+    revoke_agents(context, _session_user(principal), _uuid(agent_id), principal)
     return {}
 
 
 def _revoke_all(context: HubContext, principal: Principal) -> dict[str, Any]:
-    return {"revoked": len(revoke_agents(context, _session_user(principal), None))}
+    return {"revoked": len(revoke_agents(context, _session_user(principal), None, principal))}
 
 
 def _hosted(context: HubContext, principal: Principal) -> dict[str, Any]:

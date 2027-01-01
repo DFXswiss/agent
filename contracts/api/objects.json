@@ -12641,7 +12641,7 @@
     },
     "step_confirmation": {
       "type": "object",
-      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query, fields the decisive fields of its body the person decides on; bound to the SHA-256 of the exact body, which the hub keeps and never answers; act is the act of the person on GitHub the request asks for (then fields is empty), null for every other step",
+      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS): agent_id the agent, method and route the step, target the concrete path with its query, fields the decisive fields of its body the person decides on; bound to the SHA-256 of the exact body, which the hub keeps and never answers; act is the act of the person on GitHub the request asks for (then fields is empty), null for every other step",
       "properties": {
         "confirmation_id": {
           "$ref": "../common.json#/$defs/uuid"
