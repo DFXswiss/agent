@@ -131,7 +131,7 @@ def _work(
 ) -> store.Work:
     """The work on `PULL`, whose job `OLD` got at minute 0, at minute 60: `main` the newest main session, its state and
     its newest change, `worked` when it first worked."""
-    subagents = {HELPER: item.subagent for item in items if item.subagent is not None}
+    subagents = {item.session: item.subagent for item in items if item.session and item.subagent}
     job = store.Touch(OLD, PULL, _at(0), job=True, asks=asks)
     working = store.Working(list(items), store.Touches([job, *touches], subagents), _at(60))
     newest = (main[0], main[1], None, _at(main[2]))
