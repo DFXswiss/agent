@@ -2299,6 +2299,18 @@ The backup exports none of them: a restored hub projects its audit again.
     That a running review is unfinished is read from its task and never stored; `ended` when a person started another in its place.
     That start sets `closing`; the job `release.review_close` closes the task and clears it (`agent_hub.release.review_close`).
     Never deleted (rule E-66), every update kept in `row_history`
+- Table: `release_total` ([KONZEPT E-101](../KONZEPT.md#e-101), hub migration `20270101203000_release_total`)
+  - Columns: (`person_id`,`repo`,`number`) PK, `repo` text (`owner/name` in lower case), `reviews` integer (above 0), `places` integer, `until` timestamptz NULL (the earliest end of a grant counted in `places`, partial index)
+  - Notes: the totals `GET /v1/me/release-reviews` names beside its rows: the person's organizations that keep the release, and the workgroups of the person's live grants in them (`agent_hub.release.totals`).
+    The job `release.totals` counts the marked persons and those with an ended grant, one process at a time.
+    The commit of a change wakes it (`hub_job_wake`), it waits for the earliest `until`, and after each count it sends the persons the frame `pulls`; its pass every 60 s is only the safety net.
+    While a mark of the person or of one of their organizations stands an answer names no total (null), and that of the grants not from `until` on.
+    History class `3c`, not exported.
+- Table: `release_total_due` (same migration)
+  - Columns: `id` bigint identity PK, `person_id` uuid NULL, `org_id` uuid NULL (every member of it; both NULL: everybody), an index on each; the writer may read and delete
+  - Notes: a mark per change that moves such a total, inserted in the change's own transaction by the triggers `<table>_release_total*` of `org_member`, `wg_access` and `merge_grant` (the person) and of `wg`, `core_repo`, `core_pull` and `core_pull_facts` (the organization), enabled always, so also in a restore.
+    The trigger also wakes the job with that commit.
+    The job removes the marks it read in the transaction of its count; a change that commits meanwhile keeps its own.
 - Table: `release_update`
   - Columns: PK (`release_id` → `release_request`, `device_id`), `org_id`, `wg_id`, `commit_sha`, `state` (`ordered`, `started`, `done`, `failed`), `reason` text NULL (1-64 of `[a-z0-9_]`, exactly when `failed`), `exit_status` integer NULL (0-255), `runner_sha` text NULL (only when `done`: the release the device reports for its runner; no check reads it), `ordered_at`, `updated_at`;
     partial index `release_update_open` (`device_id`) of the open ones
@@ -2786,6 +2798,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: whether a branch of a listed core repository is there, one row per branch pushed or deleted since hub migration `20270101060000_core_branch_place`, written with a delivered push (`agent_hub.pulls.handoff.signs`), also when the rest of its hand-off fails and while the repository is not listed.
     A push GitHub made before the kept one changes nothing, whenever it is delivered.
     A push and a deletion of the same second, or one of them without GitHub's time, prove no order: `present` is NULL until a push of a later second.
+    `pushed_at` is then the latest time either of them can have happened, for one without GitHub's time that of its delivery.
     `GET /v1/device/core-writer/{owner}/{name}` reads it: a write of a task (`core_head_write`) counts until a later deletion, and after a later lost push (`gh_delivery_gap`) the row counts as unknown.
     Never deleted; a change of `present` is kept in `row_history` (trigger `core_branch_place_history`, E-66), one of the two times alone is not.
 - Table: `core_branch_head` **(new, ADR-4679)**
@@ -3118,6 +3131,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The history trigger also keeps no version for a change of `read_due_at` alone.
     Since migration `20261224121328_pull_record_pull_merge` (#2558), behind the same switch with `merge_executor`, the hub's merge of such a pull request (`agent_hub.records.outside_merge`):
     `merge_head` text (a SHA), `merge_base` text (1 to 255 characters) and `merge_facts` jsonb (an object): the head, the base and the facts of auto-merge of the last build, all three set or none (`pull_record_pull_merge`).
+    A head without any check has no build: while it is held `held:no_checks`, `merge_head` and `merge_base` are those of the hub's newest read, `merge_facts` is `{}` and `merge_built_at` the time of the hold; the end of that hold empties these four and `merge_failure` (`agent_hub.records.outside_merge.BARE`, `CHECKED`).
     `merge_failure` text (CHECK `^[a-z][a-z0-9_:]{0,63}$`): why the last build kept none, or `held:<reason>` why the hub asks nothing for the build, written with the build or by the job (`held:asked`: the head was asked before and that request ended without the merge).
     `merge_built_at` timestamptz: the time of the last build; `merge_asked` text (a SHA): the head the job last asked the merge executor for, so it asks once per head.
     Partial index `pull_record_pull_merge_due` (`org_id`, `updated_at`, `id`) of the open rows the last read names no draft, green and mergeable, and `pull_record_pull_merge_ready` (`merge_built_at`, `id`) of the open rows with a build and no failure.
@@ -3154,6 +3168,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The job `records.outside_follow` judges them from the facts of the row (`agent_hub.records.outside_merge.judge_again`), by the partial index `pull_record_pull_unjudged` (`org_id`, `id`) of the shown holds without that part.
     Partial index `pull_record_pull_not_admin` (`org_id`, `id`) of the open rows held for the role of their person (`merge_failure` `held:not_admin`), whose holds the same job ends once the person is an admin or a merge owner (`agent_hub.records.outside_follow.ADMIT`).
   - Since migration `20270101183500_pull_record_pull_no_checks` (#5294): partial index `pull_record_pull_no_checks` (`org_id`, `id`) of the open, ready and mergeable rows for whose head GitHub names no check, by which the same job holds one right after the review record that finished it (`agent_hub.records.outside_merge.FINISHED_LATER`).
+  - Since migration `20270101213000_pull_record_pull_no_checks_held` (#5393): partial index `pull_record_pull_no_checks_held` (`org_id`, `id`) of the open rows held `held:no_checks`, by which that job ends such a hold once a check, a start of the light checks or a merge blocker is known, also while a failed read left no facts.
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
   - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)
@@ -4487,6 +4502,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
   - Tables (KONZEPT E-101): `model_name` (written by the job `models.names` from the model catalog of the configuration)
   - Tables (KONZEPT E-101): `list_total` (counted by the job `workgroups.list_totals` from `device`, `org_member`, `wg_device` and `vm`) and `list_total_due` (the marks of the totals a change moved, removed with their count)
+  - Tables (KONZEPT E-101): `release_total` (counted by the job `release.totals` from `org_member`, `core_repo`, `core_pull`, `core_pull_facts`, `wg`, `wg_access` and `merge_grant`) and `release_total_due` (the marks of the totals a change moved, removed with their count)
   - Tables (KONZEPT E-101): `wg_merge_constraints_state` (written by the triggers of `event` and `wg_merge_constraints` from the two; what the admins were told is in `notification`, what was taken up again in `merge_request`)
   - Tables (KONZEPT E-101): `community_reader` (written by the triggers of `community_member` and `community_message` from the two; `14-community.md` §2.1)
   - Tables (ADR-4570): `subscription_overview` (computed by the job `subscriptions.overview` from the subscriptions of a person, their readings and limits, `urgency_figure`, `urgency_hold` and the sums of `subscription_usage`)

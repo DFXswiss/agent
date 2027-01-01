@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["person_id", "uuid"],
+    ["org_id", "uuid"]
+  ],
+  "indexes": ["(person_id)", "(org_id)"],
+  "writer": ["SELECT", "DELETE"],
+  "notes": {
+    "writer": [
+      "only the owner's trigger function inserts a mark, and the job release.totals removes it with its count",
+      "(KONZEPT E-101, migration 20270101203000_release_total)"
+    ]
+  }
+}
