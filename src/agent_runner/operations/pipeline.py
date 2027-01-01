@@ -145,6 +145,7 @@ import psycopg
 
 from agent_runner import registry
 from agent_runner.contexts import involvement
+from agent_runner.contexts import store as context_store
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
@@ -182,6 +183,7 @@ from agent_runner.operations import (
     register,
     results,
     review_pull,
+    review_record,
     rules,
     rules_release,
 )
@@ -1296,9 +1298,21 @@ class Pipeline:
             return await self._final(op, "failed", answer, error_code=code, retryable=False, event=False)
         assert decision.error_code is not None
         local_rejection = decision.state == "rejected" and local is not None
-        error = clean_error(local) if local_rejection else self._refusal(op, decision)  # type: ignore[arg-type]
+        error = clean_error(local) if local_rejection else await self._refused(op, decision)  # type: ignore[arg-type]
         answer = {"operation_id": op.id, "status": decision.state, "error": error}
         return await self._final(op, decision.state, answer, error_code=decision.error_code, retryable=None)
+
+    async def _refused(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
+        """`_refusal`, but a verdict refused with `not_reviewer` while this device had not reported the task's operation
+        on the pull request (`contexts.store.unreported`) says so (`review_record.unreported`): the session gives the
+        same verdict again later instead of reading the pull request again. The hub's decision and code stay."""
+        error = self._refusal(op, decision)
+        if op.type != review_record.TYPE or decision.record_refused != review_record.NOT_REVIEWER:
+            return error
+        repo, number = str(op.params["repo"]), int(op.params["number"])
+        async with self.env.transaction() as conn:
+            waiting = await context_store.unreported(conn, op.task_id, repo, number, since=op.created_at)
+        return {**error, "message": review_record.unreported()} if waiting else error
 
     def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
         """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
