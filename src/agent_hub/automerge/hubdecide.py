@@ -42,10 +42,10 @@ Now the hub also decides a link whose pull request may be finished by its own re
   head is never ordered again in a loop, and a `stopped` link stays stopped for that head until a person sets it again
   (ADR-695 section 7); a new head is decided anew (`store.Link.moved`).
   Any other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it
-  alone delivers is marked delivered. Only why the link waits is stored afterwards in the same transaction, with one
-  audit row per head and reason (`store.name_wait`, ADR-695 addendum of 2026-12-31): its page names what holds it
-  without a device's report. The links of a pull request no pass selects are named after a build that changed it
-  (`name_waits`). A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
+  alone delivers is marked delivered. Only why the link waits is stored afterwards in the same transaction, with an
+  audit row when the head has none of that reason yet (`store.name_wait`, ADR-695 addendum of 2026-12-31): its page
+  names what holds it without a device's report. The links of a pull request no pass selects are named after a
+  build that changed it (`name_waits`). A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
   the hub writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the
   task, while this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch
   `hub_self_merge` is on (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts
@@ -101,7 +101,7 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -1112,11 +1112,16 @@ def _patiently[T](pool: Any, work: Callable[[Connection], T], *, patient: bool) 
         return work(connection)
 
 
-_UNNAMED: dict[Pull, None] = {}
-"""The pull requests of which a link is still to be named, the oldest first: another transaction held a lock, or the
-links read at once did not reach it (`_name_links`), or an error ended its name in a sweep. The next sweep names them
-(`_name_left`). Memory only, under `_WAITING_LOCK`, at most `WAITING_MAX`; one forgotten there or by a restart is named
-by its next changed build or a device's report."""
+_UNNAMED: dict[Pull, int] = {}
+"""The pull requests of which a link is still to be named, the oldest first, each with its failed tries (`NAME_TRIES`):
+another transaction held a lock, or the links read at once did not reach it (`_name_links`), or an error ended its name
+after a build or in a sweep (`_name_pulls`). The next sweep names them (`_name_left`). Memory only, under
+`_WAITING_LOCK`, at most `WAITING_MAX`; one forgotten there, after its tries or by a restart is named by its next
+changed build or a device's report."""
+NAME_TRIES = 12
+"""How often an error may end the name of a pull request's link before the sweeps leave it (`_name_pulls`), about a
+minute of sweeps: a failure that passes is repaired, a lasting one is not tried and logged for ever. A held lock, a
+pool without a free connection and links that could not be read are no try of the link."""
 
 
 def _name_one(connection: Connection, key: Key, now: datetime) -> Told | None:
@@ -1135,10 +1140,27 @@ def name_waits(pool: Any, clock: Any, pulls: Collection[Pull], *, patient: bool 
     with a red check or a merge blocker of Review 2 is not finished (`_FINISHED_PULLS`) -, so their pages show it
     without a device's report (`store.name_wait`: it decides, orders and tells nothing). `passed`: a pass just read
     them (`decide_finished` with `pulls`), so those in the waiting list are named or due already. The links that
-    changed; the first error of a link is raised once every other link had its turn."""
+    changed; the first error of a link is raised once every other link had its turn, and the sweeps try its pull request
+    again (`_name_pulls`)."""
     with _WAITING_LOCK:
-        wanted = [pull for pull in dict.fromkeys(pulls) if not (passed and pull in WAITING)]
-    named, failed = _name_links(pool, clock, wanted, patient=patient)
+        wanted = {pull: 0 for pull in pulls if not (passed and pull in WAITING)}
+    return _name_pulls(pool, clock, wanted, patient=patient)
+
+
+def _name_pulls(pool: Any, clock: Any, pulls: Mapping[Pull, int], *, patient: bool = False) -> int:
+    """Name the links of `pulls`, each with its failed tries so far (`_name_links`): the number of those that changed.
+    One with a link whose name failed waits for the next sweep, behind the others, up to `NAME_TRIES`, and the first
+    error is raised; all of them wait when the links could not be read."""
+    try:
+        named, failed = _name_links(pool, clock, list(pulls), patient=patient)
+    except Exception:
+        for pull, tries in pulls.items():
+            _unnamed(pull, tries)
+        raise
+    for pull, error in failed.items():
+        tries = pulls.get(pull, 0) + (0 if isinstance(error, PoolTimeout) else 1)
+        if tries < NAME_TRIES:
+            _unnamed(pull, tries)
     if failed:
         raise next(iter(failed.values()))
     return named
@@ -1190,33 +1212,22 @@ def _name_links(
     return len(named), failed
 
 
-def _unnamed(pull: Pull) -> None:
-    """Keep `pull` for the next sweep (`_UNNAMED`)."""
+def _unnamed(pull: Pull, tries: int = 0) -> None:
+    """Keep `pull` with its failed tries for the next sweep (`_UNNAMED`)."""
     with _WAITING_LOCK:
-        _UNNAMED[pull] = None
+        _UNNAMED[pull] = tries
         while len(_UNNAMED) > WAITING_MAX:
             del _UNNAMED[next(iter(_UNNAMED))]
 
 
 def _name_left(pool: Any, clock: Any) -> int:
-    """Name the links an earlier call left (`_UNNAMED`), at most `SCAN_LIMIT` pull requests; no statement without any.
-    One with a link whose name failed waits again, behind the others, and its error is raised; all of them do when the
-    links could not be read."""
+    """Name the links an earlier call left (`_UNNAMED`), at most `SCAN_LIMIT` pull requests; without any no
+    statement."""
     with _WAITING_LOCK:
-        left = list(itertools.islice(_UNNAMED, SCAN_LIMIT))
+        left = dict(itertools.islice(_UNNAMED.items(), SCAN_LIMIT))
         for pull in left:
             del _UNNAMED[pull]
-    try:
-        named, failed = _name_links(pool, clock, left)
-    except Exception:
-        for pull in left:
-            _unnamed(pull)
-        raise
-    for pull in failed:
-        _unnamed(pull)
-    if failed:
-        raise next(iter(failed.values()))
-    return named
+    return _name_pulls(pool, clock, left)
 
 
 def wake_writers(events: Collection[str]) -> None:
