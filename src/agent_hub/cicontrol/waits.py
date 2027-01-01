@@ -53,9 +53,10 @@ _PAGE = (
 """The way goes from the open heads of the task over their open checks to the placement of each, so it reads the checks
 of this task alone, however long the queue of the hub is. Its own step (`MATERIALIZED`), since the order and the limit
 would else let the planner walk the whole queue (`ci_placement_open`), to its end for a task without a waiting check. A
-check that waits has an open head: the end of a head ends its placements (`store.end_head`). Of all of them it reads only
-their place in the queue, and what a page shows, with the reason of every device, for the rows of the page alone: also
-when one task bears the whole queue it stays within the maximum (`tests/platform/hub/contexts/test_lists_timing.py`)."""
+check that waits has an open head: the end of a head ends its placements (`store.end_head`). Of all of them it reads
+only their place in the queue, and what a page shows, with the reason of every device, for the rows of the page alone:
+also when one task bears the whole queue it stays within the maximum
+(`tests/platform/hub/contexts/test_lists_timing.py`)."""
 _TASKS = (
     "SELECT DISTINCT org_id, wg_id, task_id FROM hub.ci_head WHERE id IN (SELECT unnest(%(heads)s::uuid[])"
     " UNION ALL SELECT c.head_id FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
