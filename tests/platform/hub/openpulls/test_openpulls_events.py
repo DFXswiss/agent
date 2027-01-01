@@ -29,7 +29,7 @@ from agent_hub.merging import basetake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, noted, store, wakes
 from agent_hub.operations.steps import FINISHED_SIGNAL
-from agent_hub.pulls import told
+from agent_hub.pulls import frames, told
 from agent_hub.pulls.review_source import HOLD_JOB
 from agent_hub.sessions.transitions import RESTED_SIGNAL
 from agent_hub.stream.publish import MemoryPublisher
@@ -540,14 +540,15 @@ def test_a_decision_made_here_tells_the_pages_and_the_job_of_the_merge_holds(
     """KONZEPT E-105. Red before: the job `evaluation.decide` finds no change any more and wakes nobody, so what holds
     the merge waited for the interval of `evaluation.hold`."""
     scene = _finished(ops)
-    org, calls = UUID(ops.desk.org), cast(list[Any], [])
+    org = UUID(ops.desk.org)
+    calls: list[Any] = []
 
     def decided(*_args: Any, told: Any) -> None:
         if changes:
             told(SimpleNamespace(tell=org))
 
     monkeypatch.setattr(decide, "decide_switched", decided)
-    monkeypatch.setattr(jobs.frames, "send", lambda orgs: calls.append(set(orgs)))
+    monkeypatch.setattr(frames, "send", lambda orgs: calls.append(set(orgs)))
     monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: calls.append(name))
     context = _context(ops, scene.ended + LATER)
     with ops.hub.pool.connection() as connection:

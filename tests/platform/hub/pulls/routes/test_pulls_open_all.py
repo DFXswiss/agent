@@ -66,17 +66,6 @@ def path(desk: Desk) -> str:
     return f"/v1/orgs/{desk.scene.org}/pulls/open-all"
 
 
-def sending(told: list[Any]) -> Callable[[Any], list[Any]]:
-    """`frames.send` that only notes the organizations in `told` and, as the real one, answers with them."""
-
-    def send(org_ids: Any) -> list[Any]:
-        orgs = list(org_ids)
-        told.extend(orgs)
-        return orgs
-
-    return send
-
-
 def read(desk: Desk, status: int = 200, actor: Any = None, **params: str) -> Json:
     """The answer to a client that knows the present words (`every.FORM`)."""
     return former(desk, status, actor, **{"form": every.FORM, **params})

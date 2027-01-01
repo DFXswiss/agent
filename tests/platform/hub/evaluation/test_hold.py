@@ -394,11 +394,12 @@ def test_the_next_pass_is_ordered_once_for_the_first_facts_that_end_soon(woken: 
     hold._order(built(hold.AHEAD_SECONDS + 1), now)  # another pass reads them before
     assert woken == []
     hold._order(built(400, 4, 2, -5), now)
-    assert woken == [(hold.JOB, pytest.approx(2 + hold.AFTER_SECONDS))]
     hold._order(built(2, 3), now)  # that moment, and one after which the pass for it looks itself
-    assert len(woken) == 1
+    assert [name for name, _after in woken] == [hold.JOB]
+    assert woken[0][1] == pytest.approx(2 + hold.AFTER_SECONDS)
     hold._order(built(1), now)
-    assert woken[1:] == [(hold.JOB, pytest.approx(1 + hold.AFTER_SECONDS))]
+    assert [name for name, _after in woken] == [hold.JOB, hold.JOB]
+    assert woken[1][1] == pytest.approx(1 + hold.AFTER_SECONDS)
 
 
 def test_the_events_that_change_the_hold_begin_the_next_pass(

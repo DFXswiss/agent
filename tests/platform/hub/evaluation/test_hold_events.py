@@ -33,8 +33,8 @@ from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.dfx_app.support import GitHub, provider
-from tests.platform.hub.evaluation.test_hold import NOTHING_HOLDS, ORG, UNREAD, context, held, shown, volume
-from tests.platform.hub.pulls.decisions import NO_EXECUTOR
+from tests.platform.hub.evaluation.test_hold import NOTHING_HOLDS, ORG, context, held, shown, volume
+from tests.platform.hub.pulls.decisions import NO_EXECUTOR, UNREAD
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.quiet import quiet
 
@@ -68,13 +68,17 @@ class Page:
             self.shows, self.at = None, now
         return list(orgs)
 
+    def waits(self) -> bool:
+        """Whether no frame has shown yet what the page waits for; `told` ends it on the thread of a job."""
+        return self.shows is not None
+
     def seconds(self, event: Callable[[], object], shows: Callable[[], bool]) -> float:
         """The time from before `event` to the first frame with which the page reads what `shows` waits for."""
         assert not shows(), "the page shows it already"
         self.shows = shows
         started = time.perf_counter()
         event()
-        while self.shows is not None:
+        while self.waits():
             assert time.perf_counter() < started + 10 * EVENT_SECONDS, "the change never reached the page"
             time.sleep(0.002)
         return self.at - started

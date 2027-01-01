@@ -186,8 +186,8 @@ def test_the_pages_of_the_list_bring_as_many_rows_as_the_total_says(
 ) -> None:
     """The number of a filter is the one the hub stored before (KONZEPT E-101): a page that does not hold every pull
     request names none where none is stored. Red before: each request counted the filter."""
-    release = {"release": True, "counted": False, "head": "develop", "base": "staging", "class": "release"}
-    states = [
+    release: Json = {"release": True, "counted": False, "head": "develop", "base": "staging", "class": "release"}
+    states: list[Json] = [
         {"class": "red", "ci": "failure"},
         {"class": "conflict", "mergeable": "conflict"},
         {"class": "draft", "draft": True},
@@ -208,8 +208,8 @@ def test_the_pages_of_the_list_bring_as_many_rows_as_the_total_says(
     for limit in (1, 2, len(every) + 1):
         found, answers = pages(desk, limit, **params)
         assert found == every
-        number = len(every) if stored or len(every) <= limit else None
-        assert answers[0].get("total") == number, limit
+        total = len(every) if stored or len(every) <= limit else None
+        assert answers[0].get("total") == total, limit
         assert not any("total" in answer for answer in answers[1:])  # only the first page names it
 
 
