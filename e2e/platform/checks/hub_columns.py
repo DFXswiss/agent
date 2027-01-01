@@ -676,7 +676,7 @@ coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:
 core_base_move: corepulls | repo_id:uuid name:clear org_id:uuid moved:number moved_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
-  light_since:time
+  light_since:time delivered_pushes:number
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
   green_at:time unsure:codes
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
@@ -1266,6 +1266,8 @@ wg_hub_leads: modes | wg_id:uuid org_id:uuid enabled:flag set_by:uuid set_at:tim
 wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_id:uuid passed_verdicts:number
   verdict_profile:code checks_green:flag github_approvals:number separate_duties:flag protected_branches:clear
   published_kind:code published_by:uuid published_at:time disputed_at:time
+wg_merge_constraints_state: corepulls | wg_id:uuid state:code newest_seq:number since:time told_seq:number
+  held_since:time
 work_placement: operations | id:uuid work_start:number session_id:uuid task_id:uuid source:uuid target:uuid cpus:number
   memory_mib:number disk_mib:number state:code reason:code created_at:time expires_at:time accepted_at:time
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time scope:code

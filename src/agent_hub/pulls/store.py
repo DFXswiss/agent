@@ -11,7 +11,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `reader_reset_at`, `not_configured`), written only when it changed.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
 - `superseded`: whether a reconciliation that began later has written the repository already; the first page of the
-  earlier one then writes nothing (ADR-4716 section 4). `covered`: how that later one ended.
+  earlier one then writes nothing (ADR-4716 section 4). `covered`: how that later one ended; `covering` and
+  `unfinished`: which read to ask for where the row does not say it.
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
@@ -227,6 +228,27 @@ def covered(connection: Any, repo_id: UUID, began: datetime) -> bool | None:
     if row is None or row[0]:
         return True
     return False if row[1] else None
+
+
+def covering(connection: Any, repo_id: UUID, began: datetime) -> datetime | None:
+    """When the read began whose first page the repository's row holds, if that was at `began` or later: the one that
+    covers a reconciliation begun then, and whose lock says whether it still works (`agent_hub.pulls.underway`)."""
+    row = connection.execute(
+        "SELECT read_at FROM hub.core_repo WHERE id = %s AND read_at >= %s", (repo_id, began)
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+def unfinished(connection: Any, repos: list[UUID]) -> dict[UUID, datetime]:
+    """When the read began whose first page the row of each of these repositories holds, for those where nothing says
+    how it ended (`covered` of that read): not marked complete, and no read error and no failure since."""
+    rows = connection.execute(
+        "SELECT id, read_at FROM hub.core_repo WHERE id = ANY(%s::uuid[]) AND read_at IS NOT NULL"
+        " AND (reconciled_at IS NULL OR reconciled_at < read_at) AND read_error IS NULL"
+        " AND (read_failure_at IS NULL OR read_failure_at < read_at)",
+        (repos,),
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
 
 
 _CLEARED = "".join(

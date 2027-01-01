@@ -1382,6 +1382,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20261229204500_list_totals), derived from the devices, their assignments and VMs: a restored hub holds none"
         " and its job workgroups.list_totals counts them"
     ),
+    "wg_merge_constraints_state": (
+        "what the kept merge constraints of a workgroup are worth now (KONZEPT E-101, migration"
+        " 20261231214800_merge_constraints_state), derived from event and wg_merge_constraints: a restore's triggers"
+        " fill it, and the admins of a workgroup that is not current are told once more"
+    ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
     ),

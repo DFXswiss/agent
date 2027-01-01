@@ -2223,6 +2223,30 @@ def test_the_chain_of_a_branch_starts_anew_with_every_push_that_does_not_follow_
     assert push(FAR, "0" * 40, 8, 80) == (None, since(80))  # deleted
 
 
+def test_every_delivered_push_of_a_listed_branch_counts_whatever_it_changed(writer: Connection) -> None:
+    """Follow-up of #4838: `delivered_pushes` counts each push the hand-off takes for a listed branch, also one that
+    leaves the kept head and the chain as they were - the plain push forward to the kept head again after a push forced
+    back to an ancestor that was never delivered - so a read of the branches that began before it sees the move
+    (`store.write_branch`). A check of the branch counts nothing."""
+    listed(writer)
+
+    def delivered() -> Any:
+        found = writer.execute("SELECT delivered_pushes FROM hub.core_branch WHERE name = 'develop'").fetchone()
+        assert found is not None
+        return found[0]
+
+    assert delivered() == 0
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", "0" * 40, DEVELOP, 1001), 1)
+    before = (chain(writer), delivered())
+    assert before == ((DEVELOP, FIXED_NOW), 1)
+    # the forced push back to FAR was never delivered; the plain one from FAR to the kept head again is
+    hand(writer, "push", {**gh.push(double(), "refs/heads/develop", FAR, DEVELOP, 1002), "forced": False}, 2)
+    assert (chain(writer), delivered()) == ((DEVELOP, FIXED_NOW), 2)
+    checked = gh.check_run(double(), CheckRun(1, "test", DEVELOP, "completed", "success"), "completed", 1003)
+    hand(writer, "check_run", checked, 3)
+    assert delivered() == 2
+
+
 # --- no one-review waiver for merge_ready (ADR-1153) ----------------------------------------------------------------
 
 

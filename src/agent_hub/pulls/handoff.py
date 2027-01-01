@@ -970,16 +970,21 @@ def _check(hand: Hand) -> list[Read]:
 
 
 LINEAR = (
-    "UPDATE hub.core_branch SET pushed_sha = %(after)s,"
-    " linear_since = CASE WHEN %(plain)s AND pushed_sha = %(before)s THEN linear_since ELSE %(now)s END"
+    "UPDATE hub.core_branch SET pushed_sha = %(after)s, linear_since = CASE"
+    " WHEN %(plain)s AND (pushed_sha IS NOT DISTINCT FROM %(after)s OR pushed_sha = %(before)s) THEN linear_since"
+    " ELSE %(now)s END, delivered_pushes = delivered_pushes + 1"
     " WHERE repo_id = %(repo)s AND name = %(name)s AND unlisted_at IS NULL"
-    " AND NOT (%(plain)s AND pushed_sha IS NOT DISTINCT FROM %(after)s)"
 )
 """The chain of a listed branch's delivered pushes (hub migration `20261226095417_core_branch_linear`): a push that is
 `plain` - `forced` exactly false and a head left - and starts at the kept `pushed_sha` goes on with it; any other one
 starts it anew at the hub's time: a forced push, a deleted branch, and one after a lost delivery or out of order. A
-second hook's copy of the newest push changes nothing. It is a chain of its own beside `head_sha`, which the reader also
-moves without a push."""
+second hook's copy of the newest push leaves the chain as it is. It is a chain of its own beside `head_sha`, which the
+reader also moves without a push.
+
+Every push it takes counts in `delivered_pushes` (hub migration `20270101074000_core_branch_delivered_pushes`), also one
+that leaves the chain as it is: after a missed push forced back to an ancestor, the plain push forward to the kept head
+again changes neither `pushed_sha` nor `head_sha`, and a read of the branches that GitHub answered with the ancestor in
+between must still see that the branch moved since it asked (`store.write_branch`, follow-up of #4838)."""
 
 
 def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime) -> tuple[UUID, ...]:

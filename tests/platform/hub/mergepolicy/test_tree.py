@@ -27,6 +27,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.mergepolicy.contract import Rule
+from agent_hub.mergepolicy.kept import CURRENT, STATES
 from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import BASE_ENDS, BASE_WAITS, REASON_TEXTS
 from agent_hub.personacts.outcomes import REFUSALS
@@ -160,6 +161,15 @@ def test_a_failing_rule_opens_its_entry_and_every_group_above(stage: str, code: 
     assert_shape(found)
     assert {node["state"] for node in path_of(found, tree.PLACES[code])} == {tree.OPEN}
     assert found["done"] == len(found["points"]) - 1
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_the_kept_constraints_name_their_state(state: str) -> None:
+    """The entry names why the hub keeps no current constraints of the workgroup (`agent_hub.mergepolicy.kept`)."""
+    kept = tuple((code, code != constraints.CRITERIA or state == CURRENT) for code, _held in source().kept)
+    entry = path_of(answer(source(kept_state=state, kept=kept)), "criteria_kept")[-1]
+    assert entry["state"] == (tree.MET if state == CURRENT else tree.OPEN)
+    assert entry["found"]["values"].get("state") == (None if state == CURRENT else state)
 
 
 def test_a_rule_the_decision_could_not_judge_is_unknown_and_a_pending_one_runs() -> None:
