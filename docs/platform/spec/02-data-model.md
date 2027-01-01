@@ -389,7 +389,7 @@ Size limits from `04-crypto.md` E8.
   - Partial index `session_device_open` (`device_id`, `created_at`, `id`) WHERE `state` NOT IN ('stopped', 'failed'): the device's sessions that have not ended, in the order of their age.
     It serves the reads of the device state that start from the device's live sessions (`agent_hub.device.state.LIVE_SQL`, the profiles and the failovers), which probed every live session of the hub without it (ADR-1191); built concurrently, hub migration `20261221143853_session_device_open`.
   - Partial index `session_child_active` (`active_at`, `id`) WHERE `parent_session_id` IS NOT NULL: the subagents by their newest transition.
-    It serves the search of the job `notifications.wake_steps` for the turns of subagents that ended within the last hour (ADR-4685); built concurrently, hub migration `20261231071100_step_wake_indexes`.
+    It serves the search of the job `notifications.wake_steps` for the turns of subagents that ended since its last pass (ADR-4685); built concurrently, hub migration `20261231071100_step_wake_indexes`.
   - Partial index `session_overflowed` (`task_id`, `created_at` DESC, `id` DESC) WHERE `state` = `failed` AND `state_reason` = `context_overflow`: a task's sessions that failed for an overflowed context, newest first.
     It serves `overflowed_sessions` of the device state (`agent_hub.contexts.start_failures.OVERFLOWED_OF_SQL`, which names the state and the reason as constants), read from the index alone and never through the task's other sessions (V1, ADR-1191); built concurrently, hub migration `20261223025214_session_overflowed`.
   - The sequence `placement_turn` (writer USAGE, hub migration `20261217120940_placement_turn`): the round of every placement decision, the tie key of equal devices (`agent_hub.scheduler.occupancy.next_turn`); it only grows.
@@ -1098,7 +1098,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     partial indexes `pr_link_state_listed` (`wg_id`, `state`, `opened_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `counted` AND `state` <> `ended`, `pr_link_state_live` (`wg_id`) WHERE `state` <> `ended` OR `obligated`, `pr_link_state_obligated` (`wg_id`, `opened_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `obligated`,
     `pr_link_state_watcher` (`watcher_id`) WHERE `watcher_id` is not null
   - Notes: a link gets its row from the trigger `pr_link_state_new` of `pr_link` (enabled always), as `unknown` with `not_tied` and not counted.
-    The job `contexts.link_states` (`agent_hub.contexts.linkstates`, every 10 s and after a member's change of a link or a device's report that changed one) works out every link that has not ended or owes an obligation and every closed one whose pull request the hub holds as open again.
+    The job `contexts.link_states` (`agent_hub.contexts.linkstates`, every 10 s and at once after the events of `contracts/changes/PULLS-LINKS-FRAME.md`) works out every link that has not ended or owes an obligation and every closed one whose pull request the hub holds as open again.
     The state is the one of the link: one reported closed is `ended` beside another link of the same pull request that goes on and is the counted one.
     It also works out every link a request changed and did not store itself, and 1,000 others of a walk over all, and writes only rows that changed.
     The job `contexts.link_states_fill` makes and works out the rows of the links of before the migration in short transactions before the hub serves its first request (`at_start`); a link without a row, or with `person_id` null, is what it still has to do.
@@ -1955,10 +1955,15 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: projection of whiteboard events (history = the events).
     Indexes (`org_id`,`level`,`wg_id`,`task_id`,`created_at` DESC,`id` DESC), and for the entries of a workgroup's tasks newest first (ADR-1191, #2893, migration `20261226201845_whiteboard_entry_tasks`, built concurrently) (`wg_id`,`created_at` DESC,`id` DESC) WHERE `level` = `task`
 - Table: `session_ping`
-  - Columns: `id` PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL, `ref`, `created_at`, `delivered_at` NULL, `attempts` NULL (0 to 10), `next_at` NULL, `gave_up_at` NULL, `gave_up_reason` NULL CHECK in (`undelivered`,`device_offline`)
+  - Columns: `id` PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL, `ref`, `created_at`, `delivered_at` NULL, `attempts` NULL (0 to 10), `next_at` NULL, `gave_up_at` NULL, `gave_up_reason` NULL CHECK in (`undelivered`,`device_offline`), `step_ended_at` NULL
   - Notes: durable content-free pings; undelivered rows are returned in `GET /v1/device/state`; set delivered by the outbox audit item `ping.delivered`; the hub writes `whiteboard.entry` rows and, for the end of a step a main session waits for, `operation.finished` and `subagent.finished` rows (ADR-4685, `agent_hub.notifications.steps`); a runner's own pings live in its `ping` table (KOR-07).
-    The four last columns (hub migration `20261231071000_step_wake`) hold how far the delivery of a step's end is and stay NULL for a whiteboard entry: the attempts made, when the job `notifications.wake_steps` looks again (`infinity`: the row waits for the task's next main session), and when and why the hub gave up.
+    The columns from `attempts` to `gave_up_reason` (hub migration `20261231071000_step_wake`) hold how far the delivery of a step's end is and stay NULL for a whiteboard entry: the attempts made, when the job `notifications.wake_steps` looks again (`infinity`: the row waits for the task's next main session), and when and why the hub gave up.
+    `step_ended_at` (hub migration `20270101012500_step_wake_ends`) is when the step ended, from which the task shows its wait for the wake, also when the row was written later; NULL for a whiteboard entry and for a row of before, whose `created_at` counts.
     Partial index `session_ping_due` (`next_at`, `id`) WHERE `next_at` IS NOT NULL, built concurrently, hub migration `20261231071100_step_wake_indexes`.
+- Table: `step_wake_cursor`
+  - Columns: `id` PK (always 1), `looked_at`
+  - Notes: one row, up to which transition the job `notifications.wake_steps` looked for the ends of subagents nobody told (ADR-4685), only moved forward; without it the job looks back an hour.
+    Class `cursor` of §2.10; the writer role has `SELECT`, `INSERT`, `UPDATE`; hub migration `20270101012500_step_wake_ends`.
 - Table: `notification`
   - Columns: `id` PK, `recipient_id`, `kind` CHECK in (`whiteboard.entry`,`task.idle`,`task.failed`,`task.attention`,`invite.accepted`,`rotation.required`,`agent.account_change`,`org.admitted`,`operator.request`,`device.needed`,`prompt.waiting_for_device`,`support.release`,`support.access`,`support.people`,`subscription.attention`,`task.reply` (ADR-351),`skills.failed` (ADR-433,
     hub migration `0098_skill_sets`),`monitor.alert` (ADR-940, hub migration `20261211141501_monitor`),`host.waiting` (ADR-904 stage S4b, hub migration `20261212145433_host_bridge_apps`), the kinds of work management (ADR-906 §9, hub migration `20261211180947_work_watchers`):
@@ -2937,6 +2942,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `merge_by` and `refused_by` text (CHECK `person` or `hub`): who can merge the held build, and who after a write GitHub or the hub's writer refused, judged when each is kept.
     `hold_moved_at` timestamptz: the start of the transaction that changed the hold last, by which its writer finds the rows to announce (partial index `pull_record_pull_hold_moved`).
     The history trigger keeps no version for a change of these six alone.
+  - Since migration `20270101005000_pull_record_pull_opt_out` (#4791): partial index `pull_record_pull_opt_out` (`org_id`, `id`) of the open rows held for a link set `off` (`merge_failure` `held:opt_out`), by which a person's setting and the job `records.outside_merge` end the holds no `off` holds any more (`agent_hub.merging.requests.RELEASE`).
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
   - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)
@@ -4229,6 +4235,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
   - Tables (ADR-2880): `usage_day_fill` (which hours of the token use are in the day rows, `20261226115432_usage_day`)
   - Tables (ADR-906 §7): `report_cursor` (how far the job `reports.project` read the audit chain, `20261219174310_reports`)
+  - Tables (ADR-4685): `step_wake_cursor` (up to which transition the job `notifications.wake_steps` looked at the subagents, `20270101012500_step_wake_ends`)
   - Tables (ADR-4518): `covered_cursor` (up to which stored delivery the job `pulls.covered_repos` took over the names of repositories, `20261230120622_covered_pulls`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_cycle` (the newest complete cycle of the job `contexts.pr_outcomes_compare`, `20261223040233_pr_outcome_compare`)
 - Class: `additive`
@@ -4583,8 +4590,11 @@ The column `kept_until` timestamptz (ML-18, runner migration `20261228081500_wor
 The column `disk_proof` text (ML-18, runner migration `20261228101500_workvm_disk_proof`; CHECK: only with `placement`, in (`unstarted`,`ended`,`gone`)) says why that disk may go whatever `kept_until` says: no `started` was sent for the VM, the hub ended the placement, or the instance is confirmed gone; NULL while none of them is known.
 The column `started_attempt` text (the same migration `20261228101500_workvm_disk_proof`; CHECK: only with `placement`) keeps the newest attempt whose `started` was sent or that the hub called running, empty for the first start: a time the hub names counts only when it belongs to the stop of that attempt or a later one.
 The column `remote_resumed_at` text (ML-18, runner migration `20261227194730_workvm_kept_placement`; CHECK: only with `remote_placement`) keeps the newest resume the hub named for a VM on another device, NULL before the first one.
-| `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL, `wake` boolean NOT NULL DEFAULT true (`20261210102738_wait_wake`) | pings this device hands to a guest:
-the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered`; `wake` false for the end of a child whose VM moved - only a ping with `wake` true may wake an idle main session (05 §9 "Wake");
+| `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL,
+`wake` boolean NOT NULL DEFAULT true (`20261210102738_wait_wake`), `hub_id` uuid NULL, `via` NULL CHECK in (`hook`,`tool`) (both `20261231233501_ping_hub_id`) | pings this device hands to a guest:
+the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered` or accepted the prompt that wakes the session for the ping;
+`wake` false for the end of a child whose VM moved - only a ping with `wake` true may wake an idle main session (05 §9 "Wake");
+`hub_id` the ID the hub gave the same end of a subagent's turn, acknowledged together with the row's own (ADR-4685, equal to `id` for a listed ping without one of this device), `via` how the guest delivered the ping;
 rows of sessions ended an hour ago are deleted (RUN-14) |
 
 Further runner tables added by later migrations (`profile_event`, `prompt_event`, `workgroup_settings`,

@@ -79,6 +79,10 @@
           "data": "ws/sse/pr_watch.json"
         },
         {
+          "type": "pr_links",
+          "data": "ws/sse/pr_links.json"
+        },
+        {
           "type": "direct_message",
           "data": "ws/sse/direct_message.json"
         },

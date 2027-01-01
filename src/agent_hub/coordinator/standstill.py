@@ -6,8 +6,10 @@ and a review job or light checks that have not started within `machine.LATE_AFTE
 `light_late`). A decision that keeps failing leaves the old state as it is, so the state does not show it: the fourth
 cause, `step_failed`, counts the failures that reached `failing.LIMIT` in a row (`failing.FAILED`). The hub audits
 each cause once, when it begins. `measured` counts those that last, from the driver state alone, so a restart of the hub
-forgets none and one that ended is gone with the next write of the file. Only a hub that leads names the first three
-(`machine.decide`), so without one they are 0; a decision can fail for every task in the mode.
+forgets none and one that ended is gone with the next write of the file. The first three count only while the hub leads
+the workgroup of the task (`hubleads.on`): the mode stays on when the leading is switched off, and the state names them
+until the next decision, so the setting itself ends them. A decision can fail for every task in the mode, so the fourth
+counts with and without the leading.
 
 The job `storage.textfile` writes the gauge `agent_hub_coordinator_standstill`, a line per cause, also with 0; the alert
 rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes. The one statement
@@ -21,7 +23,7 @@ from typing import Any, cast
 
 import psycopg
 
-from . import failing, machine, store
+from . import failing, hubleads, machine, store
 
 NAME = "agent_hub_coordinator_standstill"
 CAUSES = (machine.SILENT, store.REVIEW_LATE, store.LIGHT_LATE, failing.STEP_FAILED)
@@ -36,9 +38,11 @@ _COUNTS = (
     " count(*) FILTER (WHERE s.state ->> 'late' = %(light)s),"
     " count(*) FILTER (WHERE s.failed)"
     " FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id"
-    # the state of the task's newest pull request and of every one kept beside it, and each failure that is shown
-    " CROSS JOIN LATERAL (SELECT tm.driver_state AS state, false AS failed"
-    f" UNION ALL SELECT o.value, false FROM jsonb_each({_OBJECT.format(key=store.OTHERS)}) o"
+    # the state of the task's newest pull request and of every one kept beside it, both only while the hub leads the
+    # workgroup now, and each failure that is shown
+    " CROSS JOIN LATERAL (SELECT k.state, false AS failed FROM (SELECT tm.driver_state AS state"
+    f" UNION ALL SELECT o.value FROM jsonb_each({_OBJECT.format(key=store.OTHERS)}) o) k"
+    f" WHERE {hubleads.on('t.wg_id')}"
     f" UNION ALL SELECT NULL, true FROM jsonb_each({_OBJECT.format(key=failing.FAILED)}) f"
     " WHERE CASE WHEN jsonb_typeof(f.value -> 'count') = 'number'"
     " THEN (f.value ->> 'count')::numeric >= %(limit)s ELSE false END) s"

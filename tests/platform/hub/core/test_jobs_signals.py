@@ -141,6 +141,47 @@ def test_a_burst_of_wakes_is_one_pass_after_the_spacing() -> None:
     assert len(begins) == 3
 
 
+def test_the_spacing_bounds_a_pass_asked_for_with_next_pass() -> None:
+    """A job with `spacing_seconds` whose pass asks for its next one (`next_pass`): asked for sooner than the spacing,
+    the next pass begins the spacing after the beginning of the pass that asked; asked for later, it begins when asked.
+    Wakes during the wait for the time asked and during the rest of the spacing are one pass after the spacing, and
+    the time that pass had asked for brings no further one."""
+    spacing = 0.3
+    asks = [0.05, 0.6, 0.6]
+    begins: list[float] = []
+
+    def work(_context: Any) -> None:
+        begins.append(time.monotonic())
+        if len(begins) <= len(asks):
+            job_runner.next_pass("test.both", asks[len(begins) - 1])
+
+    async def until(count: int) -> None:
+        async with asyncio.timeout(10):
+            while len(begins) < count:
+                await asyncio.sleep(0.005)
+
+    async def scenario() -> None:
+        job = Job("test.both", 3600, work, wakeable=True, spacing_seconds=spacing)
+        runner = JobRunner([job], None, workers=1, start_offsets=no_offsets)
+        runner.start()
+        await until(3)
+        await asyncio.sleep(0.05)  # the third pass waits for the time it asked for
+        assert job_runner.wake("test.both")
+        await asyncio.sleep(0.1)  # and now for the rest of its spacing
+        assert job_runner.wake("test.both")
+        assert job_runner.wake("test.both")
+        await until(4)
+        await asyncio.sleep(0.6 + 0.2)  # past the time the third pass had asked for
+        await runner.stop()
+
+    asyncio.run(scenario())
+    assert len(begins) == 4
+    asked_sooner, asked_later, woken = (later - earlier for earlier, later in itertools.pairwise(begins))
+    assert spacing - 0.05 <= asked_sooner < 0.6
+    assert asked_later >= 0.6 - 0.05
+    assert spacing - 0.05 <= woken < 0.6
+
+
 def alive(threads: list[threading.Thread]) -> list[str]:
     """The names of `threads` that still live."""
     return [thread.name for thread in threads if thread.is_alive()]

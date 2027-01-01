@@ -1009,7 +1009,7 @@ The rules:
   - The hub's log names each one once, when it begins (runbook `hub-operation.md` section 6): `coordinator task=… pull=… step=… waits without a reason` for `silent`, `coordinator task=… pull=… review_late cause=…` or `… light_late cause=…` for a late start
   - For `step_failed` the log names every failure with its error: `coordinator task=… pull=… failed`, or for a whole task `coordinator.sweep task=… failed` and `coordinator.step task=… failed`
   - The attention list of the task shows only the late starts, not `silent` or `step_failed`
-  - While the hub leads in no workgroup every count is 0 but that of `step_failed`, which covers every task in the mode `coordinator`
+  - A task counts only while the hub leads its workgroup, so switching the leading off ends its counts with the next write of the file; only `step_failed` covers every task in the mode `coordinator`
   - For: 5m (a few passes of the coordinator, one a minute, may still repair it); the count of a cause stays above 0 for that time, not always for the same pull request
 - Rule: `agent-hub-mirror-projector-late` (warning, ADR-4716)
   - Expression (sketch): `max by (server) (agent_hub_github_mirror_lag_seconds) > 30`, only while `agent_hub_github_mirror_rebuild{state="none"}` is 1 - the projector runs every second, so it stands still; builds of merge facts ask GitHub meanwhile

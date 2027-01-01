@@ -1185,7 +1185,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `counts.waiting` holds only the links the hub can act on: a pull request of a coordinated repository it reads, the workgroup's auto-merge on with a usable merge account, and a stored reason other than `not_tied`, `not_core` and `not_read_yet`.
     `total` of a task's list without `state` is its row of `hub.pr_link_task_total`, read only for a task of the workgroup of the path: another task answers without rows and without `total`, as one that does not exist.
     `total` is absent for `kept` together with `auto`, for a task's list with `state`, for a task no pass has counted yet and for the list of every link.
-    A change of a link that has not ended shows after the next pass of the job, at most some seconds later, and so does a closed pull request that was opened again; what else changes of an ended link follows with the job's walk (1,000 links a pass).
+    A change of a link that has not ended shows after the next pass of the job, which the events of `contracts/changes/PULLS-LINKS-FRAME.md`, "What begins a pass", begin at once and its interval of 10 s for every other input, and so does a closed pull request that was opened again; what else changes of an ended link follows with the job's walk (1,000 links a pass).
     A member's change of a link (made, removed, its person, marked same, named, its auto-merge setting) and the outcomes a device reports store the states they touch and the figures before they are answered, for about 10 links a request and every reported end of a whole pull request, and for about 10 links a report of those reopened or closed beside one that goes on: the next request shows them;
     the pass such a request wakes works out the links beyond that share, and all of them where another writer of the figures was busy
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
@@ -4891,6 +4891,12 @@ row a reader does not see.
     `runner_commit` of a device: the release commit its runner named on its last connection (header `Agent-Runner-Commit`, §6.2), null while it named none.
     `feature_difference` of a device (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md, `agent_hub.device.parity`): `{extra,missing}`, the features by which it differs from the common ones, those more than half of the listed active platform devices announced; null for a device that does not differ or is not compared (an organization's device, one that is not active, one that never connected).
     While any device names a difference, the runner devices are not interchangeable; no placement reads it.
+    `storage_notice` of a device (contracts/changes/STORAGE-NOTICE.md, `agent_hub.vmswitch.held`): `{held_vms,low_disk}`, null for a device with neither.
+    `held_vms` names the stopped outdated VMs a cause of ADR-093 §1 has held for longer than `after_seconds` (one day): `count`, their `bytes` by their newest samples, and per cause the VMs and the oldest `since`.
+    `low_disk` `{need,free_bytes,needed_bytes}` names a disk whose room beside its reserve is below the larger of two needs, by the rules of the placements (ADR-2928).
+    `need` is the one not met: `start`, one more VM start, or `build`, the build of the next image where a start still fits; a build counts with the whole disk of its VM of the default size, at least the clone base the device reports.
+    `build` is named only for a device the hub places image builds on: a platform device that announced `vm.image_build`, while the switch `central_images` is on; on every other device the start alone decides, and `agent-runner doctor` judges the room of a golden the device builds by itself.
+    The notice is computed with the stored answer, is no `status` and no reason of one, and deletes nothing.
     Every read is bounded (ADR-086 §2).
     Assignments (contracts/changes/FLEET-ASSIGNMENT.md): a work, CI or test VM names its session's `task_id` (an ID) and its `assignment`; an agent or pool VM names neither.
     The `assignment` holds `role` as its runner reported it, `image` (the index of the work image's name in the answer's `images`), `activity` (`starting`, `executing`, `idle`, or `unknown` without a fresh sample and report within 60 s), `reported_at` (null when it is the time of the VM's newest sample) and `ci` (the check's name and ID while the report is fresh).
@@ -4973,6 +4979,8 @@ row a reader does not see.
     the runner passes such a model to no guest without the change - a required model fails the start visibly, a role model as well because the hub binds it with the session's first order, and only an unbound preference is left out - and refuses a start of that program on a credential access without the field (`decision_missing model_guest_changes`).
     The release that brings `model_guest_changes` ships with the former `claude-opus-5-5` in `first_program_defaults.opus`; `claude-opus-5-6` becomes it with a later change, once every runner device is updated (decision 9, rollout amendment of 2026-12-23).
     Since the rollout was carried out on 2026-12-24 (#2367) `first_program_defaults.opus` is `claude-opus-5-6`.
+    `decisions` also names `vm_held_warn_s`, the same for every device: after how many seconds a hold of a stopped outdated VM is named (`agent_hub.vmswitch.held`, no statement);
+    only `agent-runner doctor` reads it (`stopped_vms`), and nothing on the device acts on it (`contracts/changes/STORAGE-NOTICE.md`).
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
@@ -6586,6 +6594,9 @@ A refused client waits the
     The job `contexts.pr_watch_outcomes` sends it as well, after its commit, for each closed task's link whose watch row it wrote from the hub's reader (`watch.reader_ended`, ADR-608 amendment of 2026-12-22), with `untold` null.
     The job `contexts.link_states` sends it with `fork: true` for each link whose stored row says since its pass that the pull request is from a fork (contracts/changes/PR-LINK-FORK.md);
     the build of the facts of such a pull request wakes that job, and a frame without `fork` says nothing of it.
+- Frame: `pr_links`
+  - Data: `{org_id, wg_id}`: the hub stored another state, list membership, figure, kept watch state or `untold` of the workgroup's linked pull requests, not merely newer times of them (contracts/changes/PULLS-LINKS-FRAME.md);
+    sent after that commit by the job `contexts.link_states`, by a member's change of a link and by a device's report; only to readers of the workgroup; content-free, the client reads the lists and figures it shows again
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `ci_waits`
@@ -6733,6 +6744,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `requested_at`: the hub's time and identity of the request, new for every new request after `busy`, after its timeout or after the session's next start), each `requested_at` answered once with `session_release` (05-runner.md §6.7);
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
     the device starts it although it did not ask for it; listed once the hub decided its model access, right after the answer of its registration, §8.3), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
+    `sessions[].parent_rests:true` (ADR-093 addendum PR-4761) – the parent of this `suspended` child and every ancestor rest and nobody is about to instruct it (05-runner.md §3.6 step 0): its device may end it before its outdated VM moves, also when the parent has no session on that device; left out otherwise;
     `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
     each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
     `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session`.

@@ -42,6 +42,12 @@ have read before the write. A wake also ends the delay before the job's first pa
 without a running loop of the job it does nothing. A job whose wakes can come in a burst names `spacing_seconds`: a
 woken pass then begins no earlier than that after the beginning of the pass before it, and every wake until then is that
 one pass. The first wake after a quiet time still begins its pass at once.
+
+**An earlier next pass** (`next_pass`): the pass of a wakeable job that knows when its work falls due says so before it
+ends, and its loop then waits that long instead of its interval, once. There is no timer beside the loop's own wait, so
+however often a job asks, one wait runs; a pass that asks for nothing is followed after its interval. The job's
+`spacing_seconds` is the lower bound of such a pass too: one asked for sooner begins that long after the beginning of
+the pass that asked.
 """
 
 from __future__ import annotations
@@ -108,6 +114,8 @@ class Job:
 
 _LOOPS: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
 """The running loops of the wakeable jobs of this process by the job's name, each with the event that ends its wait."""
+_NEXT: dict[str, float] = {}
+"""The seconds the running pass of a wakeable job asked its loop to wait at most (`next_pass`), by the job's name."""
 _LOOPS_LOCK = threading.Lock()
 
 
@@ -128,6 +136,15 @@ def wake(name: str, after: float = 0.0) -> bool:
     except RuntimeError:  # the loop closed meanwhile: the process ends
         return False
     return True
+
+
+def next_pass(name: str, seconds: float) -> None:
+    """From within a pass of the wakeable job `name`: its next pass begins `seconds` after this one ends, never later
+    than its interval (module docstring, "An earlier next pass"); the last call of the pass counts. Without a running
+    loop of the job it does nothing."""
+    with _LOOPS_LOCK:
+        if name in _LOOPS:
+            _NEXT[name] = max(0.0, seconds)
 
 
 def check_jobs(jobs: Iterable[object]) -> list[Job]:
@@ -387,7 +404,9 @@ class JobRunner:
 
     async def _woken_loop(self, job: Job, delay: float) -> None:
         """The loop of a wakeable job, its first pass after `delay` or a wake: a wake before a pass begins is that
-        pass, one during it is the next, `spacing_seconds` after the beginning of the pass before at the earliest."""
+        pass, one during it is the next, `spacing_seconds` after the beginning of the pass before at the earliest.
+        After a pass it waits the job's interval, or less when the pass asked for it (`next_pass`), and then what is
+        left of the spacing; a wake during either wait is the one next pass."""
         woken = asyncio.Event()
         loop = asyncio.get_running_loop()
         mine = (loop, woken)
@@ -400,7 +419,9 @@ class JobRunner:
                 woken.clear()
                 began = loop.time()
                 await self._pass(job, stoppable=True)
-                if await self._wait_or_woken(job.interval_seconds, woken):
+                with _LOOPS_LOCK:
+                    asked = _NEXT.pop(job.name, job.interval_seconds)
+                if await self._wait_or_woken(min(asked, job.interval_seconds), woken):
                     return
                 left = began + job.spacing_seconds - loop.time()
                 if left > 0 and await self._wait(left):
@@ -409,6 +430,7 @@ class JobRunner:
             with _LOOPS_LOCK:
                 if _LOOPS.get(job.name) is mine:
                     del _LOOPS[job.name]
+                    _NEXT.pop(job.name, None)
 
     async def prepare(self) -> None:
         """Run every `at_start` job once, before the process serves requests; a failed one stops the start. Its threads

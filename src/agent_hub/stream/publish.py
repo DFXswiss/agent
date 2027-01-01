@@ -51,6 +51,7 @@ BROWSER_FRAMES = frozenset(
         "repo_overview",
         "pulls",
         "pr_watch",
+        "pr_links",
         "direct_message",
         "ci_waits",
         "platform_alerts",
