@@ -33,7 +33,8 @@ values and split nothing themselves.
 
 The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
 `agent_hub.notifications.kinds` (`<area>/notification_kinds.py:KINDS`), which names the split of its `ref`; a row of
-such a kind names its task and opens it (`task`). The first four are those of `agent_hub.watchers.notification_kinds`.
+such a kind names its task and opens it (`task`), or its entry names the target (`target`: `branch.red` and
+`branch.green`, ADR-4979). The first four are those of `agent_hub.watchers.notification_kinds`.
 
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
@@ -41,7 +42,8 @@ other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has
 `members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`), `messages` (`org`, `with`: the
 conversation with the sender of a direct message, ADR-1050 C5), `milestone` (`org`, `milestone`: its detail page,
 ADR-1049), `deploy` (`org`, `deploy_target`, `request`: the approval page `/deploy/<target>/<request ID>` of a
-`deploy.attention`, ADR-849 section 7), `measuring` (`org`: the page of its measuring runs, ADR-2852) and
+`deploy.attention`, ADR-849 section 7), `measuring` (`org`: the page of its measuring runs, ADR-2852),
+`repo_branches` (`org`, `owner`, `name`: the page of everything behind the red branches of a repository, ADR-4979) and
 `org_skills` (`org`: the page
 "Organization skills" of that organization, whose section shows the active organization, so the client makes `org` the
 active one first, ADR-433 section 6). Only the viewer's own check stays in
@@ -353,7 +355,10 @@ def _org_target(kind: str, org: str, wg: str | None, task: str | None, ref: str 
         # view (the org's home)
         found = _attention(ref)
         return _task_or_org(org, task if found is not None and found["reason"] == ASSIGNED[1] else None)
-    if kind in TASK_KINDS or kind in kinds.registered():
+    registered = kinds.registered().get(kind)
+    if registered is not None and registered.target is not None:
+        return registered.target(org, ref)
+    if kind in TASK_KINDS or registered is not None:
         # a kind of work management tells of one task and opens it (ADR-906 section 9)
         return _task_or_org(org, task)
     return {"kind": ORG_PAGES.get(kind, "org"), "org": org}

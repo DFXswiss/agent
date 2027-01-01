@@ -65,6 +65,9 @@ export const NOTIFICATION_KINDS = [
   'deploy.attention',
   // a measuring run of the organization stands still, to the person of its task (ADR-2852), once per standstill
   'measuring.standstill',
+  // a listed branch of a core repository turned red, and it is green again (ADR-4979), each once per red phase
+  'branch.red',
+  'branch.green',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */
@@ -98,12 +101,15 @@ export interface NotificationTarget {
   /** The target and the request ID of the approval page of a target `deploy` (ADR-849 section 7). */
   readonly deploy_target?: string;
   readonly request?: string;
+  /** The GitHub owner and the name of the repository of a target `repo_branches` (ADR-4979). */
+  readonly owner?: string;
+  readonly name?: string;
 }
 
+type TargetId = 'org' | 'wg' | 'task' | 'with' | 'milestone' | 'deploy_target' | 'request' | 'owner' | 'name';
+
 /** The IDs each target kind needs; a target without them is refused like a malformed row. */
-export const TARGET_IDS: Readonly<
-  Record<string, readonly ('org' | 'wg' | 'task' | 'with' | 'milestone' | 'deploy_target' | 'request')[]>
-> = {
+export const TARGET_IDS: Readonly<Record<string, readonly TargetId[]>> = {
   subscriptions: [],
   settings: [],
   board: ['org'],
@@ -121,6 +127,8 @@ export const TARGET_IDS: Readonly<
   deploy: ['org', 'deploy_target', 'request'],
   // the page of the measuring runs (ADR-2852)
   measuring: ['org'],
+  // the page of the branches of a repository (ADR-4979)
+  repo_branches: ['org', 'owner', 'name'],
 };
 
 /** One row (`notification_row` of `contracts/api/objects.json`). */
@@ -171,9 +179,8 @@ const isIdOrNull = (value: unknown): boolean => value === null || isId(value);
 
 function isTarget(value: unknown): value is NotificationTarget {
   if (!isRecord(value) || typeof value.kind !== 'string' || !Object.hasOwn(TARGET_IDS, value.kind)) return false;
-  const optional = ['org', 'wg', 'task', 'subscription', 'with', 'milestone', 'deploy_target', 'request'].every(
-    (name) => value[name] === undefined || isId(value[name]),
-  );
+  const names = ['org', 'wg', 'task', 'subscription', 'with', 'milestone', 'deploy_target', 'request', 'owner', 'name'];
+  const optional = names.every((name) => value[name] === undefined || isId(value[name]));
   const level = value.level === undefined || LEVELS.includes(value.level as Level);
   // a board names its level and the workgroup (and task) the level needs
   const board =

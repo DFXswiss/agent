@@ -123,5 +123,13 @@
   "field.start_date": "Startdatum",
   "field.due_date": "Fälligkeitsdatum",
   "text.deploy.attention": "Ein Produktions-Deploy in Workgroup „{wg}“ von „{org}“ wartet auf deine Freigabe",
-  "text.measuring.standstill": "Ein Messlauf von „{org}“ kommt nicht voran – seine Seite sagt, seit wann und warum"
+  "text.measuring.standstill": "Ein Messlauf von „{org}“ kommt nicht voran – seine Seite sagt, seit wann und warum",
+  "text.branch.red": "Ein Branch von „{org}“ ist rot",
+  "text.branch.red.causes": "{branch} von {repo} ist rot – Ursache: {fields}",
+  "text.branch.green": "Ein Branch von „{org}“ ist wieder grün",
+  "text.branch.green.causes": "{branch} von {repo} ist wieder grün – Ursache war: {fields}",
+  "cause.code": "Code",
+  "cause.rows": "Zeile einer Liste",
+  "cause.infrastructure": "Infrastruktur",
+  "cause.unclear": "Unklar"
 }

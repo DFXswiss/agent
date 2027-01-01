@@ -959,6 +959,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
         "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the notices of a red phase (ADR-4979, 20270101040000_core_branch_notice)
+        "core_branch_notice": (Kept(ORG, ("red_id", "side")),),
         # the row for every organization has none and is kept as `none`
         "core_branch_rule": (Kept(ORG, ("id",), events="UPDATE"),),
         # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is

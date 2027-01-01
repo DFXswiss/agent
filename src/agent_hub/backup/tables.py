@@ -354,10 +354,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
-    # the heads of a branch, its red phases and then their causes (ADR-4679)
+    # the heads of a branch, its red phases and then their causes (ADR-4679) and notices (ADR-4979)
     TableRule("core_branch_head", ORG_ROWS),
     TableRule("core_branch_red", ORG_ROWS),
     TableRule("core_branch_red_cause", ORG_ROWS),
+    TableRule("core_branch_notice", ORG_ROWS),
     # its lists of test runs and response times, the file before its rows (ADR-2784)
     TableRule("core_list", ORG_ROWS),
     TableRule("core_list_row", ORG_ROWS),

@@ -594,6 +594,55 @@
       },
       "created_at": "2026-11-21T11:59:54.000Z",
       "read_at": null
+    },
+    {
+      "notification_id": "01930046-0000-7000-8000-000000000133",
+      "kind": "branch.red",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": null,
+      "task_id": null,
+      "ref": "01930052-0000-7000-8000-000000000052:code:dfxswiss/agent:develop",
+      "detail": {
+        "red": "01930052-0000-7000-8000-000000000052",
+        "causes": [
+          "code"
+        ],
+        "repo": "dfxswiss/agent",
+        "branch": "develop"
+      },
+      "target": {
+        "kind": "repo_branches",
+        "org": "01930001-0000-7000-8000-000000000001",
+        "owner": "dfxswiss",
+        "name": "agent"
+      },
+      "created_at": "2026-11-21T11:59:53.000Z",
+      "read_at": null
+    },
+    {
+      "notification_id": "01930046-0000-7000-8000-000000000134",
+      "kind": "branch.green",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": null,
+      "task_id": null,
+      "ref": "01930052-0000-7000-8000-000000000052:code,rows:dfxswiss/agent:develop",
+      "detail": {
+        "red": "01930052-0000-7000-8000-000000000052",
+        "causes": [
+          "code",
+          "rows"
+        ],
+        "repo": "dfxswiss/agent",
+        "branch": "develop"
+      },
+      "target": {
+        "kind": "repo_branches",
+        "org": "01930001-0000-7000-8000-000000000001",
+        "owner": "dfxswiss",
+        "name": "agent"
+      },
+      "created_at": "2026-11-21T11:59:52.000Z",
+      "read_at": null
     }
   ],
   "next_before": null

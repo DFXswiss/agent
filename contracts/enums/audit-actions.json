@@ -442,6 +442,10 @@
       "group": "read"
     },
     {
+      "action": "branch.notice",
+      "group": "pr"
+    },
+    {
       "action": "branch.red",
       "group": "pr"
     },

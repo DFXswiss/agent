@@ -7,6 +7,7 @@
   The job calls it for a branch with news alone; it reads the branch again under its lock. The same facts judged twice
   write nothing. Every opening, change of the causes and closing is one audit row `branch.red` with its reason.
 - `close_unlisted` ends the red phases of branches the hub no longer follows.
+- `notices` writes in the same transaction whom the hub tells of the begin and the end of a phase (ADR-4979).
 - `lights` and `episodes` read what is stored; a request computes nothing. `episodes` is how another part of the hub
   gets the open red phases with their causes.
 """
@@ -28,7 +29,7 @@ from agent_hub.pulls import owner
 from agent_hub.pulls.derive import ROLLUP_KINDS
 from agent_hub.pulls.lists import BRANCHES as LIST_BRANCHES
 from agent_hub.pulls.lists import LISTS
-from agent_hub.pulls.redbranch import origin, rules
+from agent_hub.pulls.redbranch import notices, origin, rules
 from agent_hub.pulls.sync import new_id
 
 AUDIT_ACTION = "branch.red"
@@ -575,6 +576,8 @@ def _close(connection: Any, red: Episode, reason: str, green: str | None, now: d
         "UPDATE hub.core_branch_red SET ended_at = %s, green_sha = %s WHERE id = %s", (now, green, red.id)
     )
     _audit(connection, (red.branch_id, red.org_id), red.id, "closed", reason, _words(red.causes), "none", now=now)
+    if green is not None:
+        notices.closed(connection, red.id, now)
 
 
 def _open(connection: Any, one: Standing, verdict: rules.Verdict, now: datetime) -> None:
@@ -588,6 +591,7 @@ def _open(connection: Any, one: Standing, verdict: rules.Verdict, now: datetime)
         _begin(connection, one, red, cause, now)
     reason = _opened_by(verdict.causes)
     _audit(connection, (one.id, one.org_id), red, "opened", reason, "none", _words(verdict.causes), now=now)
+    notices.opened(connection, UUID(red), now)
 
 
 def _came(cause: Cause) -> set[tuple[str, str]]:
@@ -657,6 +661,7 @@ def _change(connection: Any, one: Standing, red: Episode, verdict: rules.Verdict
     if before == after and not begun and not gone:  # a new cause may read as the old one of its kind did
         return changed
     _audit(connection, (one.id, one.org_id), red.id, "changed", "causes_changed", before, after, now=now)
+    notices.changed(connection, red.id, now)
     return True
 
 

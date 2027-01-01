@@ -243,6 +243,37 @@ describe('the notification kinds of the hub in the web client', () => {
     );
   });
 
+  it('says which branch is red or green again and why, and the plain sentence for what it cannot name', () => {
+    const detail = { red: BY, causes: ['code', 'rows'], repo: 'acme/app', branch: 'develop' };
+    const words = ['notifications.cause.code', 'notifications.cause.rows'];
+    const said = { params: { branch: 'develop', repo: 'acme/app' }, fields: words };
+    for (const kind of ['branch.red', 'branch.green']) {
+      const key = `notifications.text.${kind}`;
+      // also while the hub has work management off
+      for (const names of [NAMES, { ...NAMES, off: true }]) {
+        expect(notificationMessage(row(kind, detail), names, NAMES)).toEqual({ key: `${key}.causes`, ...said });
+      }
+      for (const change of [{ causes: ['code', 'future'] }, { causes: [] }, { causes: 'code' }, { repo: 3 }, null]) {
+        const other = change === null ? null : { ...detail, ...change };
+        expect(notificationMessage(row(kind, other), NAMES, NAMES)).toEqual({ key, params: { org: 'Acme' } });
+      }
+    }
+    const texts = (locale: 'en' | 'de') => {
+      const i18n = createI18n(locale);
+      const text = (kind: string, cause: string) =>
+        i18n.t(`notifications.text.${kind}.causes`, { ...said.params, fields: i18n.t(`notifications.cause.${cause}`) });
+      return [text('branch.red', 'rows'), text('branch.green', 'code')];
+    };
+    expect(texts('en')).toEqual([
+      'develop of acme/app is red – cause: Row of a list',
+      'develop of acme/app is green again – cause was: Code',
+    ]);
+    expect(texts('de')).toEqual([
+      'develop von acme/app ist rot – Ursache: Zeile einer Liste',
+      'develop von acme/app ist wieder grün – Ursache war: Code',
+    ]);
+  });
+
   it('names the fields of a change once each, and none it cannot name', () => {
     expect(fieldsOf({ detail: { fields: ['worklogs', 'remaining_seconds', 'worklogs'] } })).toEqual([
       'worklogs',
