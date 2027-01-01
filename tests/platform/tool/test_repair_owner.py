@@ -26,9 +26,9 @@ def wg(hub: HubFake, account: User) -> str:
 def test_an_admin_names_themself_and_takes_it_back(tool: Tool, hub: HubFake, account: User, wg: str) -> None:
     org = str(org_of(hub, wg))
     code, shown = tool.run(*SET, org, "--repo", REPO, "--wg", wg)
-    assert (code, shown) == (0, {"repo": REPO, "owner_id": account.id, "wg_id": wg})
+    assert (code, shown) == (0, {"ok": True, "repo": REPO, "owner_id": account.id, "wg_id": wg})
     code, shown = tool.run(*SET, org, "--repo", REPO, "--none")
-    assert (code, shown) == (0, {"repo": REPO, "owner_id": None, "wg_id": None})
+    assert (code, shown) == (0, {"ok": True, "repo": REPO, "owner_id": None, "wg_id": None})
     assert len(repos(hub).repair_owners) == 2
 
 

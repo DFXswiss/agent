@@ -175,6 +175,8 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
         full = quotas.subscription_state(windows, fetched) is not None
         taken = min(fetched, item.now)
         ended = limits.read(item.connection, key, taken, full=full, windows=limits.full_until(windows, taken))
+        if ended:
+            item.push.took_shared_row()
         used = any(window["used_percent"] >= quotas.FULL for window in windows)
         (changed if used or ended else other).append(key)
     found = {
@@ -332,6 +334,8 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         before,
     )
     made = limits.observe(item.connection, seen, item.now)
+    if made:
+        item.push.took_shared_row()
     if limits.BLOCKED in made:
         pending.announce(item.effects)  # also when no live session is on the access any more
     if key is None:
@@ -363,6 +367,8 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
             raise HubError("not_found")  # an order the hub never made, as for every reason
     elif not limits.refuse(item.connection, limits.Refused(session, body.seq, org, item.device, body.reason), item.now):
         raise HubError("not_found")
+    else:
+        item.push.took_shared_row()
     _again(item, access.REFUSAL, [session])
 
 

@@ -11,7 +11,9 @@ from uuid import UUID
 import pytest
 
 from agent_hub.notices import repair as notices
+from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.redrepair import settings
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.redrepair.support import OVER_HOUR, REPO, Red
@@ -41,6 +43,39 @@ def test_the_order_reaches_a_session_that_waits_for_its_first_prompt(red: Red) -
     assert red.report(notice, session) == (200, {"state": "delivered"})
     assert red.report(notice, session) == (200, {"state": "delivered"})  # a repeat changes nothing
     assert [step for step, _reason in red.steps()] == ["ordered", "delivered"]
+
+
+def _told(red: Red, published: MemoryPublisher) -> list[str]:
+    """The devices the job `redrepair.tell` tells to ask for their notices."""
+    published.clear()
+    count = red.tell()
+    found = [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT]
+    assert len(found) == count
+    return found
+
+
+def test_the_device_is_told_when_a_new_session_can_take_its_order(red: Red, published: MemoryPublisher) -> None:
+    """The order is written while the session still starts; without a word the device would find it only when it asks by
+    itself (E-105)."""
+    task = _ordered(red)
+    session = red.started(task, "agent_starting")
+    assert _told(red, published) == []
+    red.reports(session, "prompt_delivering")
+    assert _told(red, published) == [str(red.ops.device.id)]
+    assert _told(red, published) == []  # once per moment
+    assert red.handed(task)
+    red.reports(session, "idle")
+    assert _told(red, published) == []  # nothing waits any more
+
+
+def test_the_device_is_told_when_a_working_task_ends_its_turn(red: Red, published: MemoryPublisher) -> None:
+    _task, session = red.task(12)
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    assert _told(red, published) == []
+    red.reports(session, "idle")
+    assert _told(red, published) == [str(red.ops.device.id)]
+    assert [notice["session_id"] for notice in red.notices()] == [session]
 
 
 def test_another_session_or_device_gets_and_reports_nothing(red: Red) -> None:

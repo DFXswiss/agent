@@ -9,8 +9,9 @@ nobody.
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
 from agent_hub.handling import task as handling
 from agent_hub.handling.settings import SESSION
+from agent_hub.openpulls import wakes
 from agent_hub.openpulls.store import (
     ENDED,
     GUARD_AFTER,
@@ -45,9 +47,14 @@ from agent_hub.tasks.completion import RUNNING
 
 NO_OWNER, NO_RIGHT, NOT_STARTABLE = "no_owner", "no_right", "not_startable"
 NOT_PICKED_UP, TASK_CLOSED, SESSION_ENDED = "not_picked_up", "task_closed", "session_ended"
-PULL_CLOSED, STILL_RED, NO_PULL = "pull_closed", "still_red", "no_pull"
-RESTED = frozenset({PULL_CLOSED, STILL_RED, NO_PULL})
+PULL_CLOSED, STILL_RED, NO_PULL, PULL_RESTS = "pull_closed", "still_red", "no_pull", "pull_rests"
+RESTED = frozenset({PULL_CLOSED, STILL_RED, NO_PULL, PULL_RESTS})
 """The failures of a task that worked on the repair and is still there: it gets the next attempt too."""
+STALLED_AFTER = 6 * REPEAT_AFTER
+"""How long a task may rest without a break while its pull request is open (`_stalled`). The guard of open pull requests
+wakes it every hour where a session can go on, so a rest this long waits for something no session does."""
+TAKES = (*TURN_ENDED, "prompt_delivering")
+"""The states in which a session takes an order: its turn ended, or it waits for its first prompt."""
 WAITS_FOR_START = "waits_for_start"
 """The reason of an ordered repair whose session still waits for a device or starts there (`starting`)."""
 STARTS = ("requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting")
@@ -71,14 +78,15 @@ _READY: LiteralString = (
 """Since when the session could take an order."""
 _USED: LiteralString = (
     "SELECT EXISTS (SELECT 1 FROM hub.event WHERE task_id = %(task)s AND kind = 'prompt')"
-    " OR EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %(task)s AND actor_kind NOT IN ('hub', 'device'))"
+    " OR EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %(task)s AND actor_kind NOT IN ('hub', 'device')"
+    " AND NOT starts_with(action, 'read.'))"
     " OR EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %(task)s)"
     " OR EXISTS (SELECT 1 FROM hub.core_pull_task WHERE task_id = %(task)s)"
     " OR EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = %(task)s AND (s.depth > 0 OR EXISTS"
     " (SELECT 1 FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working')))"
 )
 """Whether a person or a session did anything with the task: a prompt, an act of anybody but the hub and a device, an
-operation, a pull request, a subagent or a turn."""
+operation, a pull request, a subagent or a turn. Who only looked at it did nothing."""
 _NEWEST: LiteralString = (
     "SELECT s.id, s.state, s.device_id, (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id),"
     " GREATEST(s.wait_until, s.github_wait_until, s.retry_wait_until) FROM hub.session s"
@@ -90,12 +98,27 @@ _WORKS: LiteralString = (
     " OR EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %(task)s AND state = ANY(%(pending)s))"
 )
 _PULLS: LiteralString = (
-    "SELECT bool_or(p.state = 'open'), (array_agg(p.state ORDER BY ct.at DESC, ct.id DESC))[1],"
+    "SELECT (array_agg(p.number ORDER BY ct.at DESC, ct.id DESC) FILTER (WHERE p.state = 'open'))[1],"
+    " (array_agg(p.state ORDER BY ct.at DESC, ct.id DESC))[1],"
     " (array_agg(COALESCE(p.merged_at, p.closed_at) ORDER BY ct.at DESC, ct.id DESC))[1]"
     " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
-    " WHERE ct.task_id = %s AND ct.repo_id = %s AND ct.role = ANY(%s) AND ct.at >= %s"
+    " WHERE ct.task_id = %(task)s AND ct.repo_id = %(repo)s AND ct.role = ANY(%(roles)s) AND (ct.at >= %(at)s"
+    " OR (p.state = 'open' AND ct.at >= (SELECT min(f.ordered_at) FROM hub.core_branch_repair_order n"
+    " JOIN hub.core_branch_repair_order f ON f.repair_id = n.repair_id AND f.task_id = n.task_id AND f.kind = 'order'"
+    " WHERE n.id = %(order)s)))"
 )
-"""The pull requests the task worked on since the order: whether one is open, and the state and end of the newest."""
+"""The pull requests the task worked on since the order, and the open ones of its earlier attempts: the number of the
+newest open one, and the state and end of the newest."""
+_TAKERS: LiteralString = (
+    "SELECT DISTINCT s.device_id FROM hub.core_branch_repair_order o JOIN hub.core_branch_repair p"
+    " ON p.id = o.repair_id CROSS JOIN LATERAL (SELECT n.device_id, n.state FROM hub.session n"
+    " WHERE n.task_id = o.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1) s"
+    " WHERE o.task_id = ANY(%s) AND o.delivered_at IS NULL AND o.failed_at IS NULL"
+    " AND (o.kind = 'ended' OR (p.state = 'ordered' AND p.attempt = o.attempt))"
+    " AND s.state = ANY(%s) AND s.device_id IS NOT NULL"
+)
+"""The devices of the tasks' sessions that can take a message now, as `agent_hub.notices.repair` lists it; by the index
+`core_branch_repair_order_open`, which holds only the few messages nobody took yet."""
 
 
 @dataclass(frozen=True)
@@ -118,14 +141,22 @@ def place(connection: Connection, case: Case, before: Attempt | None, now: datet
         if newest is not None and newest[1] == STOPPING:
             return None
         stopped = newest is not None and any(failover.held(connection, newest[0]))
-        if task.state != CLOSED and not stopped:  # a person's stop is never overruled
+        may = _may_write(connection, case, task.owner_id, task.wg_id)  # the work runs on the accounts of the owner
+        if task.state != CLOSED and may and not stopped:  # a person's stop is never overruled
             if before is None:  # a person who lowers it after the first order keeps the last word
                 _raise(connection, task, now, hub)
             if newest is None or newest[1] in ENDED:
                 start_main(connection, task, now, hub.online_seconds, hub.effects, reason=REPAIR_REASON)
                 return Placed(task, None)
-            return Placed(task, newest[2] if newest[1] in TURN_ENDED else None)
+            return Placed(task, newest[2] if newest[1] in TAKES else None)
     return _new(connection, case, now, hub)
+
+
+def _may_write(connection: Connection, case: Case, owner: UUID, wg_id: UUID) -> bool:
+    """Whether the person may write in the workgroup now, and the workgroup belongs to the organization of the cause."""
+    return rights.wg_org(connection, wg_id) == case.org_id and rights.can(
+        connection, owner, rights.WG_WRITE, wg_id=wg_id
+    )
 
 
 def _raise(connection: Connection, task: TaskRow, now: datetime, hub: Hub) -> None:
@@ -145,16 +176,15 @@ def _culprit(connection: Connection, case: Case) -> UUID | None:
     return None if found is None or found["state"] == CLOSED else UUID(found["task_id"])
 
 
-def _behind(connection: Connection, case: Case) -> tuple[UUID, UUID] | None:
-    """The owner and workgroup of the task behind the newest pull request in question that has one."""
+def _behind(connection: Connection, case: Case) -> Iterator[tuple[UUID, UUID]]:
+    """The owner and workgroup of the task behind each pull request in question that has one, the newest first."""
     newest = [(case.repo_id, number) for number in sorted(case.pulls or (), reverse=True)[:BEHIND_MAX]]
     found = tasks.responsible(connection, case.org_id, newest)
     for key in newest:
         task = found.get(key)
         if task is not None:
             row = connection.execute("SELECT owner_id, wg_id FROM hub.task WHERE id = %s", (task["task_id"],))
-            return cast(tuple[UUID, UUID], row.fetchone())
-    return None
+            yield cast(tuple[UUID, UUID], row.fetchone())
 
 
 def _merged(connection: Connection, case: Case) -> tuple[UUID, UUID] | None:
@@ -162,22 +192,33 @@ def _merged(connection: Connection, case: Case) -> tuple[UUID, UUID] | None:
     that person may no longer write there. In a repository without a `develop` it is the red branch."""
     base = case.branch if case.own else DEVELOP
     found = connection.execute(_MERGED, (case.repo_id, base, case.org_id)).fetchone()
-    if found is None or not rights.can(connection, found[0], rights.WG_WRITE, wg_id=found[1]):
+    if found is None or not _may_write(connection, case, found[0], found[1]):
         return None
     return cast(tuple[UUID, UUID], found)
 
 
+def _owners(connection: Connection, case: Case) -> Iterator[tuple[UUID, UUID]]:
+    """Who may own a new task, each with the workgroup, in the order of ADR-4983, point 4: the one of the setting, then
+    those of `_behind`, then the one of `_merged`. Each is read only when nobody before it will do."""
+    named = settings.owner_of(connection, case.repo_id)
+    if named is not None:
+        yield named
+    yield from _behind(connection, case)
+    merged = _merged(connection, case)
+    if merged is not None:
+        yield merged
+
+
 def _new(connection: Connection, case: Case, now: datetime, hub: Hub) -> Placed | str:
-    """A new task for the repair (module docstring), or why the hub may not create one. Its owner is the one of the
-    setting, else of `_behind`, else of `_merged`."""
-    found = settings.owner_of(connection, case.repo_id) or _behind(connection, case) or _merged(connection, case)
-    if found is None:
-        return NO_OWNER
-    owner, wg_id = found
-    if rights.wg_org(connection, wg_id) != case.org_id or not rights.can(
-        connection, owner, rights.WG_WRITE, wg_id=wg_id
-    ):
-        return NO_RIGHT
+    """A new task for the repair (module docstring) of the first of `_owners` who may still write in the workgroup, or
+    why the hub may not create one."""
+    named = False
+    for owner, wg_id in _owners(connection, case):
+        if _may_write(connection, case, owner, wg_id):
+            break
+        named = True
+    else:
+        return NO_RIGHT if named else NO_OWNER
     try:
         task = _created(connection, case.org_id, owner, wg_id, now=now, hub=hub)
     except HubError:  # the program or model of a new task of this person is not available; nothing was written yet
@@ -288,15 +329,27 @@ def failure(connection: Connection, case: Case, order: Attempt, now: datetime) -
 
 def _pulls(connection: Connection, case: Case, order: Attempt) -> tuple[Any, ...]:
     """What became of the pull requests of the task since the order (`_PULLS`)."""
-    place = (order.task_id, case.repo_id, list(watch.WORKING_ROLES), order.ordered_at)
-    return cast(tuple[Any, ...], connection.execute(_PULLS, place).fetchone())
+    named = {"task": order.task_id, "repo": case.repo_id, "roles": list(watch.WORKING_ROLES)}
+    return cast(
+        tuple[Any, ...], connection.execute(_PULLS, {**named, "at": order.ordered_at, "order": order.id}).fetchone()
+    )
+
+
+def _stalled(connection: Connection, case: Case, order: Attempt, number: int, rested: timedelta) -> bool:
+    """Whether the open pull request `number` of a task that rests this long will not go on by itself. The guard of open
+    pull requests wakes the task (ADR-1517); it is over once the guard used up its wakes, and after `STALLED_AFTER`
+    whatever the guard waits for, such as a person who has the next step or a device that is silent."""
+    if rested < REPEAT_AFTER:
+        return False
+    _used_up, limited = wakes.given(connection, case.repo_id, number, order.task_id, wakes.UNKNOWN)
+    return limited or rested >= STALLED_AFTER
 
 
 def _rested(connection: Connection, case: Case, order: Attempt, since: datetime, now: datetime) -> str | None:
     """Why an attempt whose task rests `since` then failed: by what became of its newest pull request."""
-    is_open, state, ended = _pulls(connection, case, order)
-    if is_open:
-        return None  # the guard of open pull requests wakes the task (ADR-1517)
+    number, state, ended = _pulls(connection, case, order)
+    if number is not None:
+        return PULL_RESTS if _stalled(connection, case, order, int(number), now - since) else None
     if state == "closed":
         return PULL_CLOSED if max(since, ended or since) <= now - GUARD_AFTER else None
     if max(since, ended or since) > now - REPEAT_AFTER:
@@ -305,6 +358,11 @@ def _rested(connection: Connection, case: Case, order: Attempt, since: datetime,
 
 
 def session_device(connection: Connection, task_id: UUID) -> UUID | None:
-    """The device of the task's newest main session while that one ended its turn."""
+    """The device of the task's newest main session while that one takes a message (`TAKES`)."""
     newest = connection.execute(_NEWEST, (task_id,)).fetchone()
-    return newest[2] if newest is not None and newest[1] in TURN_ENDED else None
+    return newest[2] if newest is not None and newest[1] in TAKES else None
+
+
+def takers(connection: Connection, task_ids: Sequence[UUID]) -> list[UUID]:
+    """The devices to tell that a session of one of these tasks can take its message now (`_TAKERS`)."""
+    return [row[0] for row in connection.execute(_TAKERS, (list(task_ids), list(TAKES))).fetchall()]

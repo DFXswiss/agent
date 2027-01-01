@@ -68,6 +68,7 @@
   "repair.reason.pull_closed": "the pull request was closed without a merge",
   "repair.reason.still_red": "the pull request is merged and the branch is still red",
   "repair.reason.no_pull": "the task rests without a pull request",
+  "repair.reason.pull_rests": "the open pull request does not move on",
   "repair.reason.gave_up": "every attempt failed",
   "repair.reason.waits_for_start": "the session waits for its start",
   "evidence.title": "Behind the red branches of {repo}",

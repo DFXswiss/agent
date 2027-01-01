@@ -13,6 +13,7 @@ import psycopg
 import pytest
 
 from agent_hub import redrepair
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls.redbranch import rules
 from agent_hub.redrepair import jobs, store
@@ -125,6 +126,41 @@ def test_an_owner_who_may_not_write_in_the_workgroup_gets_no_task(red: Red) -> N
     assert (red.repair(), red.tasks()) == (("waiting", "no_right", 0), [task])
 
 
+def test_the_next_owner_follows_one_who_may_not_write_in_the_workgroup(red: Red) -> None:
+    """Of two pull requests in question the newest names an owner who lost the right."""
+    older, _ = red.task(12, state="closed")
+    newest, _ = red.task(13, state="closed")
+    red.owned(newest, red.ops.scene.reader)
+    red.broken(12, 13)
+    assert red.pass_() == {"ordered": 1}
+    [new] = set(red.tasks()) - {older, newest}
+    assert red.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", new) == [(red.ops.scene.writer.id,)]
+
+
+def test_an_open_causing_task_whose_owner_may_not_write_any_more_gets_no_order(red: Red) -> None:
+    task, session = red.task(12, state="failed")
+    before = red.task_of(task)
+    red.owned(task, red.ops.scene.reader)
+    red.own()
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    assert red.orders()[0][2] != task
+    assert (red.main(task), red.task_of(task)) == (session, before)  # neither a session nor priority 1
+
+
+def test_a_rested_task_whose_owner_may_not_write_any_more_gets_no_second_attempt(red: Red) -> None:
+    task, _ = red.task(12, state="idle")
+    red.broken(12)
+    red.pass_()
+    red.handed(task, "idle")
+    red.move(red.main(task), "idle")
+    assert red.pass_(OVER_HOUR) == {"paused": 1}
+    red.owned(task, red.ops.scene.reader)
+    red.own()
+    assert red.pass_(OVER_PAUSE) == {"ordered": 1}
+    assert [row[2] == task for row in red.orders()] == [True, False]
+
+
 def test_the_setting_of_the_repository_goes_before_the_owner_of_the_pull_request(red: Red) -> None:
     task, _ = red.task(12, state="closed")
     red.ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", red.ops.scene.reader.id, task)
@@ -235,6 +271,22 @@ def test_a_measuring_run_that_covers_an_expired_row_is_its_repair(red: Red) -> N
     assert red.pass_() == {"ended": 1}
     assert red.orders() == []
     assert red.steps() == [("measuring", "run_covers"), ("ended", "cause_ended")]
+
+
+def test_an_older_run_whose_pull_request_is_open_still_covers_the_row(red: Red) -> None:
+    """A newer run measures other rows."""
+    red.own()
+    _expired(red)
+    run = red.measuring(ROW)
+    red.ops.desk.execute(
+        "UPDATE hub.measuring_run SET state = 'done', commit_sha = %s, number = 77, ended_at = %s WHERE id = %s",
+        *(sha("7"), red.clock(), run),
+    )
+    red.worked(77, red.task()[0])
+    red.clock.advance(MINUTE)
+    red.measuring("repository/other")
+    assert red.pass_() == {"measuring": 1}
+    assert red.rows("SELECT run_id::text FROM hub.core_branch_repair") == [(run,)]
 
 
 def test_an_expired_row_no_run_covers_gets_a_task_that_measures_it_outside_the_ci(red: Red) -> None:
@@ -385,6 +437,41 @@ def test_staging_and_main_share_one_repair_while_develop_is_green(red: Red) -> N
     assert red.repair(branch="main") == ("waiting", "waits_for_release", 0)
 
 
+def test_a_closed_task_while_develop_is_green_waits_for_the_release(red: Red) -> None:
+    """The hub closes a task that answered that `develop` needs nothing: no further attempt, and no person is needed."""
+    red.brought(9)
+    red.green("a")
+    _released(red, "staging", "d", "e", types="failure")
+    assert red.pass_() == {"ordered": 1}
+    task = red.orders()[0][2]
+    red.handed(task)
+    red.move(red.main(task), "stopped")
+    red.close(task)
+    assert red.pass_(OVER_TEN) == {"waiting": 1}
+    assert red.repair(branch="staging") == ("waiting", "waits_for_release", 1)
+    assert red.pass_(OVER_HOUR) == {}
+    assert len(red.orders()) == 1
+
+
+def test_a_branch_that_left_the_list_gets_no_order(red: Red) -> None:
+    """Also in the time before the judge ends its cause."""
+    red.task(12)
+    red.broken(12)
+    red.unlisted(judged=False)
+    assert (red.pass_(), red.orders()) == ({}, [])
+
+
+def test_the_open_repair_of_a_branch_that_left_the_list_ends(red: Red) -> None:
+    red.task(12, state="closed")
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    task = red.orders()[0][2]
+    red.unlisted(judged=True)
+    assert red.pass_() == {"ended": 1}
+    assert red.task_of(task)[0] == "closed"  # its order reached nobody
+    assert red.pass_(OVER_HOUR) == {}
+
+
 def test_a_cancelled_run_of_another_branch_is_no_repair_to_share(red: Red) -> None:
     red.own()
     red.green("a")
@@ -505,6 +592,45 @@ def test_a_repair_whose_pull_request_closed_without_a_merge_goes_to_the_same_tas
     assert "This is attempt 2 of 3" in red.handed(task, "idle")
 
 
+def _rests_with_a_pull(red: Red) -> str:
+    """The causing task got the order, opened pull request 50 and ended its turn; the task."""
+    task, _ = red.task(12, state="idle")
+    red.broken(12)
+    red.pass_()
+    red.handed(task, "idle")
+    red.worked(50, task)
+    red.move(red.main(task), "idle")
+    return task
+
+
+def test_an_open_pull_request_the_guard_gave_up_ends_the_attempt(red: Red) -> None:
+    """The guard of ADR-1517 wakes the task no more, so nothing would end the repair."""
+    task = _rests_with_a_pull(red)
+    assert red.pass_(OVER_HOUR) == {}
+    red.ops.desk.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, ordered_at, next_step)"
+        " VALUES (%s, %s, %s, 50, %s, %s, 'limit', %s, 'unknown')",
+        *(uuid7(), red.org, red.repo, "7" * 40, task, red.clock()),
+    )
+    assert red.pass_(MINUTE) == {"paused": 1}
+    assert red.repair() == ("paused", "pull_rests", 1)
+
+
+def test_an_open_pull_request_that_rests_for_hours_ends_the_attempt(red: Red) -> None:
+    """Whatever the guard waits for, three attempts end with a person, and each knows the pull request of the first."""
+    task = _rests_with_a_pull(red)
+    assert red.pass_(5 * OVER_HOUR) == {}
+    assert red.pass_(OVER_HOUR) == {"paused": 1}
+    assert red.repair() == ("paused", "pull_rests", 1)
+    assert red.pass_(OVER_PAUSE) == {"ordered": 1}
+    assert red.orders()[-1][2] == task
+    red.handed(task, "idle")
+    red.move(red.main(task), "idle")
+    assert red.pass_(2 * OVER_HOUR) == {}  # not `no_pull`: the pull request of the first attempt is open
+    assert red.pass_(4 * OVER_HOUR) == {"paused": 1}
+    assert red.repair() == ("paused", "pull_rests", 2)
+
+
 def test_a_task_closed_with_the_merge_of_its_repair_gets_no_successor_while_the_checks_run(red: Red) -> None:
     """The hub books a task as completed when its pull request is merged, long before the checks of `develop` ran."""
     task, _ = red.task(12, state="idle")
@@ -580,6 +706,32 @@ def test_a_task_the_hub_created_is_closed_when_its_order_reached_nobody(red: Red
     assert closed == [("hub", task, {"by": "hub", "reason": "order_undelivered"})]
     states = red.rows("SELECT state FROM hub.session WHERE task_id = %s", task)
     assert [row[0] in ("stopping", "stopped") for row in states] == [True]
+
+
+def test_a_task_a_person_only_looked_at_is_closed_when_its_order_reached_nobody(red: Red) -> None:
+    red.task(12, state="closed")
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    task = red.orders()[0][2]
+    with red.writer.transaction():
+        append_audit(
+            red.writer,
+            AuditRow(
+                at=red.clock(),
+                actor_kind="user",
+                actor_id=UUID(str(red.ops.scene.writer.id)),
+                action="read.task",
+                result="ok",
+                org_id=red.org,
+                wg_id=UUID(str(red.ops.desk.wg)),
+                task_id=UUID(task),
+                target_kind="task",
+                target_id=task,
+            ),
+        )
+    red.repaired("c", "b")
+    assert red.pass_() == {"ended": 1}
+    assert red.task_of(task)[0] == "closed"
 
 
 @pytest.mark.parametrize("used", ["person", "session", "pull"])

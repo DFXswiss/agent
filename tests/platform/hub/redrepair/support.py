@@ -11,6 +11,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.pulls.redbranch import store as branches
 from agent_hub.redrepair import jobs, settings, store
 from agent_hub.redrepair.case import Hub
 from agent_hub.sessions.effects import Effects
@@ -80,7 +81,10 @@ class Red(World):
         return task, session
 
     def close(self, task: str) -> None:
-        self.ops.desk.execute("UPDATE hub.task SET state = 'closed', state_at = %s WHERE id = %s", self.clock(), task)
+        now = self.clock()
+        self.ops.desk.execute(
+            "UPDATE hub.task SET state = 'closed', state_at = %s, closed_at = %s WHERE id = %s", now, now, task
+        )
 
     def move(self, session: str, state: str) -> None:
         """The session takes `state` now."""
@@ -110,6 +114,17 @@ class Red(World):
     def coordinated(self, *, on: bool) -> None:
         """Whether the hub coordinates the repository or reads it only for the overview (ADR-1516)."""
         self.writer.execute("UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", (on, self.repo))
+
+    def unlisted(self, *, judged: bool) -> None:
+        """The branch leaves the list; `judged`: the next sweep of the judge came after that."""
+        self.writer.execute("UPDATE hub.core_branch SET unlisted_at = %s WHERE id = %s", (self.clock(), self.id()))
+        if judged:
+            with self.writer.transaction():
+                branches.close_unlisted(self.writer, self.clock())
+
+    def owned(self, task: str, user: Any) -> None:
+        """The task belongs to `user` now."""
+        self.ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", user.id, task)
 
     def task_of(self, task: str) -> tuple[str, str]:
         """State and urgency of the task."""
@@ -149,9 +164,19 @@ class Red(World):
     def pass_(self, seconds: float = 0, passes: jobs.Passes | None = None) -> dict[str, int]:
         """One pass of the job `seconds` later; the steps it made."""
         self.clock.advance(seconds)
+        return (passes or self.passes).run(self.context())
+
+    def context(self) -> Any:
         config = self.ops.hub.app.state.hub.config
-        context = SimpleNamespace(pool=self.ops.hub.pool, clock=self.clock, config=config)
-        return (passes or self.passes).run(context)
+        return SimpleNamespace(pool=self.ops.hub.pool, clock=self.clock, config=config)
+
+    def tell(self) -> int:
+        """One pass of the job `redrepair.tell`; the number of devices it told."""
+        return jobs.tell(self.context())
+
+    def reports(self, session: str, state: str) -> None:
+        """The device of the scene reports the transition of its session, as the outbox applies it."""
+        self.ops.desk.transition(session, state, device=self.ops.device)
 
     def decide(self, connection: psycopg.Connection[Any]) -> store.Step:
         """The step of the one cause that is due, in the transaction of `connection`."""

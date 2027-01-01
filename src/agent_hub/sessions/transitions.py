@@ -158,6 +158,10 @@ MODEL_QUOTA = "model_quota_exhausted"
 RESTED_SIGNAL = "session.rested"
 """The signal (`agent_hub.signals`, after the commit) that the turn of a session of the task `task_id` ended, or the
 session did; once per task of a call (`record_all`)."""
+READY_SIGNAL = "session.ready"
+"""The signal (after the commit) that a session of the task `task_id` waits for its first prompt; once per task of a
+call (`record_all`)."""
+READY = "prompt_delivering"
 LOGIN_REFUSED_SIGNAL = "session.login_refused"
 """The signal that the model provider refused the sign-in of the session `session_id`, whose turn ended with it
 (ADR-4686; `agent_hub.sessions.model_wake.on_refused`)."""
@@ -438,9 +442,12 @@ def record_all(
 
 
 def _rested(steps: Sequence[Step], effects: Effects) -> None:
-    """Signal each task once of whose sessions a turn or the session itself ended (`RESTED_SIGNAL`)."""
+    """Signal each task once of whose sessions a turn or the session itself ended (`RESTED_SIGNAL`), and each once of
+    whose sessions one waits for its first prompt (`READY_SIGNAL`)."""
     for task_id in dict.fromkeys(each.task.id for each in steps if each.state in (IDLE, SUSPENDED, *FINAL)):
         effects.signal(RESTED_SIGNAL, task_id=task_id)
+    for task_id in dict.fromkeys(each.task.id for each in steps if each.state == READY):
+        effects.signal(READY_SIGNAL, task_id=task_id)
     for each in steps:
         if each.state == IDLE and each.reason == LOGIN_REFUSED:
             effects.signal(LOGIN_REFUSED_SIGNAL, session_id=each.session.id)

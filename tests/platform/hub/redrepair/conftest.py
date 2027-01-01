@@ -49,6 +49,7 @@ def red(ops: Ops, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPat
         monkeypatch.setattr(module, "ORG", str(ops.desk.org))
     jobs.LEFT.clear()
     redrepair.taken()
+    redrepair.freed()
     return Red(ops, writer)
 
 

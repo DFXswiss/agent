@@ -127,7 +127,7 @@ HISTORY_EXPORT: Mapping[str, str] = {
         "CASE WHEN table_name = 'device_vm_queue' AND old_values ? 'entries'"
         f" THEN jsonb_set(old_values, '{{entries}}', {_KEPT_ENTRIES})"
         " WHEN table_name = 'device_presence' THEN old_values - 'inbox_drained' - 'reported_states'"
-        " - 'worked_at'"
+        " - 'worked_at' - 'operations_waiting'"
         " ELSE old_values END"
     ),
 }
@@ -165,6 +165,7 @@ PRESENCE_EXPORT: Mapping[str, str] = {
     "inbox_drained": "NULL::uuid[]",
     "reported_states": "NULL::jsonb",
     "worked_at": "NULL::jsonb",
+    "operations_waiting": "NULL::jsonb",
     "disconnected_at": "COALESCE(disconnected_at, %(now)s)",
 }
 """A device's last contact leaves the hub as ended at the latest at the export: a restored hub counts the device as
@@ -173,7 +174,8 @@ offline until it connects to the restored hub (as without the row). The workgrou
 export of every such org, which the restore compares; the column is read only while the connection lasts
 (`agent_hub.scheduler.load`) and a connect clears it, so the ended restored row needs none. The same holds for the
 session states of its last heartbeat (`reported_states`) and the times its sessions were last named at work
-(`worked_at`): a platform device runs sessions of every org it serves."""
+(`worked_at`): a platform device runs sessions of every org it serves. Its waiting operations (`operations_waiting`) are
+those of every org as well, and the restored hub counts its own."""
 
 
 @dataclass(frozen=True)

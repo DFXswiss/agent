@@ -68,6 +68,7 @@
   "repair.reason.pull_closed": "der Pull Request wurde ohne Merge geschlossen",
   "repair.reason.still_red": "der Pull Request ist gemergt und der Branch noch rot",
   "repair.reason.no_pull": "die Aufgabe ruht ohne Pull Request",
+  "repair.reason.pull_rests": "der offene Pull Request kommt nicht weiter",
   "repair.reason.gave_up": "alle Versuche sind gescheitert",
   "repair.reason.waits_for_start": "die Sitzung wartet auf ihren Start",
   "evidence.title": "Hinter den roten Branches von {repo}",

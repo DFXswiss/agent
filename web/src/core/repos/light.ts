@@ -37,6 +37,7 @@ export const REPAIR_REASONS = [
   'pull_closed',
   'still_red',
   'no_pull',
+  'pull_rests',
   'gave_up',
   'waits_for_start',
 ] as const;

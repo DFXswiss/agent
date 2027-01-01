@@ -189,6 +189,8 @@ GET /o/{org}/repos/all,0.5,2026-12-26T09:30:36.546Z,,500,
 
 GET /o/{org}/repos/measuring,0.3,2026-12-27T11:13:58.414Z,,500,
 
+GET /o/{org}/repos/measuring/given/all,0,0,,500,
+
 GET /o/{org}/repos/measuring/nights/all,0,0,,500,
 
 GET /o/{org}/repos/measuring/runs/all,0.2,2026-12-27T11:14:01.967Z,,500,

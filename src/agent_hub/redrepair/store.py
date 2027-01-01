@@ -66,19 +66,21 @@ DUE: LiteralString = (
     " JOIN hub.core_repo r ON r.id = b.repo_id LEFT JOIN hub.core_branch_repair p ON p.cause_id = c.id"
     " WHERE c.id IN (SELECT o.id FROM hub.core_branch_red_cause o WHERE o.ended_at IS NULL"
     " UNION ALL SELECT q.cause_id FROM hub.core_branch_repair q WHERE q.ended_at IS NULL)"
-    " AND (c.ended_at IS NOT NULL OR (r.unlisted_at IS NULL AND r.coordinated))"
+    " AND (c.ended_at IS NOT NULL OR (b.unlisted_at IS NULL AND r.unlisted_at IS NULL AND r.coordinated))"
     " ORDER BY c.ended_at IS NULL, b.name <> 'develop', c.since, c.id LIMIT 500"
 )
 """The causes to decide on with their repository and whether the change of the cause is not taken over yet: of the
-repositories whose owner an admin may name (`settings.put`), and every ended one. The ended ones come first and
-`develop` before the other branches, so a branch that shares a repair finds it as it is now."""
+listed branches of the repositories whose owner an admin may name (`settings.put`), and every ended one. A branch that
+leaves the list gets no order any more; the judge ends its causes with its next sweep
+(`redbranch.store.close_unlisted`), and their repairs end with them. The ended ones come first and `develop` before the
+other branches, so a branch that shares a repair finds it as it is now."""
 LOCK: LiteralString = "SELECT pg_try_advisory_xact_lock(hashtextextended('core_branch_repair:' || %s::text, 4983))"
 _OTHERS: LiteralString = (
     "SELECT p.id, p.state, p.reason, c.entries, c.checks FROM hub.core_branch_repair p"
     " JOIN hub.core_branch_red_cause c ON c.id = p.cause_id AND c.ended_at IS NULL AND c.kind = %s"
     " JOIN hub.core_branch_red e ON e.id = c.red_id JOIN hub.core_branch b ON b.id = e.branch_id"
-    " WHERE p.org_id = %s AND p.repo_id = %s AND p.ended_at IS NULL AND p.state <> 'shared' AND p.cause_id <> %s"
-    " ORDER BY b.name <> 'develop', p.id"
+    " AND b.unlisted_at IS NULL WHERE p.org_id = %s AND p.repo_id = %s AND p.ended_at IS NULL AND p.state <> 'shared'"
+    " AND p.cause_id <> %s ORDER BY b.name <> 'develop', p.id"
 )
 _PARENT: LiteralString = (
     "SELECT p.state = 'ended', b.name FROM hub.core_branch_repair p"
@@ -87,16 +89,16 @@ _PARENT: LiteralString = (
 )
 """Whether the shared repair is over, and the branch it is of."""
 _RUN: LiteralString = (
-    "SELECT m.id, m.state FROM hub.measuring_run m LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id"
+    "SELECT m.id FROM hub.measuring_run m LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id"
     " AND p.number = m.number WHERE m.repo_id = %(repo)s AND (m.ended_at IS NULL OR (m.state = 'done'"
     " AND (p.state = 'open' OR COALESCE(p.merged_at, CASE WHEN p.state IS NULL THEN m.ended_at END) > %(since)s)))"
+    " AND (m.state = 'listing' OR (SELECT count(*) FROM hub.measuring_row w"
+    " JOIN unnest(%(lists)s::text[], %(entries)s::text[]) AS n(list, entry) ON n.list = w.list AND n.entry = w.entry"
+    " WHERE w.run_id = m.id AND w.verdict IS DISTINCT FROM 'fail') >= cardinality(%(entries)s::text[]))"
     " ORDER BY m.created_at DESC LIMIT 1"
 )
-"""The newest measuring run that still goes on, or whose pull request is open or was merged a moment ago."""
-_COVERED: LiteralString = (
-    "SELECT count(*) FROM hub.measuring_row w JOIN unnest(%s::text[], %s::text[]) AS n(list, entry)"
-    " ON n.list = w.list AND n.entry = w.entry WHERE w.run_id = %s AND w.verdict IS DISTINCT FROM 'fail'"
-)
+"""The newest measuring run that covers the rows and still goes on, or whose pull request is open or was merged a moment
+ago. A run that is `listing` does not name its rows yet; when it then names others, the next pass orders the repair."""
 _WRITE: LiteralString = (
     "INSERT INTO hub.core_branch_repair (id, org_id, repo_id, cause_id, state, reason, attempt, shares_id, run_id,"
     " head_sha, since, next_at, ended_at, held_since) VALUES (%(id)s, %(org)s, %(repo)s, %(cause)s, %(state)s,"
@@ -320,15 +322,9 @@ def _measured(turn: _Turn) -> UUID | None:
     failing = [row for one in found for row in one.facts.entries if row.key in case.rows]
     if not failing or any(row.expired_at is None for row in failing):
         return None
-    run = turn.connection.execute(_RUN, {"repo": case.repo_id, "since": turn.now - SETTLE}).fetchone()
-    if run is None:
-        return None
-    if run[1] != "listing":  # before that the run does not name its rows yet, and it renews all of them
-        lists, entries = [row.list for row in failing], [row.entry for row in failing]
-        covered = cast(tuple[int], turn.connection.execute(_COVERED, (lists, entries, run[0])).fetchone())[0]
-        if covered < len(failing):
-            return None
-    return cast(UUID, run[0])
+    named = {"lists": [row.list for row in failing], "entries": [row.entry for row in failing]}
+    run = turn.connection.execute(_RUN, {"repo": case.repo_id, "since": turn.now - SETTLE, **named}).fetchone()
+    return None if run is None else cast(UUID, run[0])
 
 
 def _order(turn: _Turn) -> Step:
@@ -361,7 +357,8 @@ def _follow(turn: _Turn, held: Repair) -> Step:
         "UPDATE hub.core_branch_repair_order SET failed_at = %s, failed = %s WHERE id = %s",
         (turn.now, failed, order.id),
     )
-    if not turn.case.own and failed in orders.RESTED and _develop_green(turn):
+    # a closed task counts as well: the hub closes one that delivered its answer, such as that `develop` needs nothing
+    if not turn.case.own and failed in (*orders.RESTED, orders.TASK_CLOSED) and _develop_green(turn):
         return _state(turn, WAITING, WAITS_FOR_RELEASE)
     if held.attempt >= ATTEMPTS:
         return _state(turn, PERSON, "gave_up")

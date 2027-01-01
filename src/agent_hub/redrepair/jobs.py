@@ -9,6 +9,10 @@ it were lost with the process.
 
 A step waits for a lock only for a moment, also for the audit lock: one left over is rolled back whole and comes first
 in a pass that follows soon (`agent_hub.jobs.turns`). What goes to a device or a page goes after the commit.
+
+An order can come before its session takes one: the session still starts, or it works. The job `redrepair.tell` runs
+when a session becomes able to (`agent_hub.redrepair.signals`) and tells the device of each such task a message waits
+for.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ from agent_hub.jobs import Job, wake
 from agent_hub.jobs.turns import REFUSED, Turns, bound
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.pulls import frames
-from agent_hub.redrepair import store
+from agent_hub.redrepair import orders, store
 from agent_hub.redrepair.case import Hub
 from agent_hub.sessions.effects import Effects
 
@@ -112,4 +116,22 @@ def run_job(context: Any) -> dict[str, int]:
     return PASSES.run(context)
 
 
-JOBS = (Job(redrepair.JOB, SWEEP_SECONDS, run_job, initial_delay_seconds=SWEEP_SECONDS, wakeable=True),)
+def tell(context: Any) -> int:
+    """One pass of `redrepair.tell` (module docstring); the number of devices told. Without a noted task it asks the
+    database nothing."""
+    tasks = redrepair.freed()
+    if not tasks:
+        return 0
+    with transaction(context.pool) as connection:
+        devices = orders.takers(connection, tasks)
+    effects = Effects()
+    for device in devices:
+        effects.hint(device, NOTICE_HINT, {})
+    effects.flush()
+    return len(devices)
+
+
+JOBS = (
+    Job(redrepair.JOB, SWEEP_SECONDS, run_job, initial_delay_seconds=SWEEP_SECONDS, wakeable=True),
+    Job(redrepair.TELL_JOB, SWEEP_SECONDS, tell, initial_delay_seconds=SWEEP_SECONDS, wakeable=True),
+)
