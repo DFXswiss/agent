@@ -9,18 +9,18 @@
 -- requires: 20261229131500_quota_mark
 --
 -- All pending migrations run in one transaction, which keeps every lock to its end.
--- 20270101030300_core_branch_notice_lock_order locks eighteen tables they change together, so none of them is held while
--- another one is awaited. 20270101183042_quota_shown_at came later and changes `quota_snapshot` and
+-- 20270101030300_core_branch_notice_lock_order locks eighteen tables they change together, so none of them is held
+-- while another one is awaited. 20270101183042_quota_shown_at came later and changes `quota_snapshot` and
 -- `subscription_quota`: the run would wait for these two while it holds the eighteen, and a running hub that stores a
 -- reading holds one of the two and may take one of the eighteen after it, so each could wait for the other until
--- PostgreSQL aborts the migrations or the request. So all twenty are locked here, before the first of these changes, each
--- at least as strongly as the strongest of them needs it; the three steps after this one then have theirs.
+-- PostgreSQL aborts the migrations or the request. So all twenty are locked here, before the first of these changes,
+-- each at least as strongly as the strongest of them needs it; the three steps after this one then have theirs.
 --
 -- How it tries, queues for a vacuum and ends after 60 seconds, and why a database without `core_branch_notice` goes on
--- without its lock, is as in 20270101030300_core_branch_notice_lock_order, which is never changed. The version is earlier
--- than the time this file was written, on purpose: the locks help only before the first of these migrations. Where they
--- have run already, this one runs as a late migration and holds the tables for a moment (ADR-504). It changes no schema
--- in any case.
+-- without its lock, is as in 20270101030300_core_branch_notice_lock_order, which is never changed. The version is
+-- earlier than the time this file was written, on purpose: the locks help only before the first of these migrations.
+-- Where they have run already, this one runs as a late migration and holds the tables for a moment (ADR-504). It
+-- changes no schema in any case.
 
 DO $$
 DECLARE
