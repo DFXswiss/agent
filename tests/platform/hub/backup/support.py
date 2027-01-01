@@ -1133,6 +1133,15 @@ class Estate:
                 (new_id(), now, now, now, now, self.session),
             ),
             (
+                # its place in the hub's own queue, over before the hub kept the task there: a restore keeps the null
+                # (migration 20270101205000_ci_placement_task_ended)
+                "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, memory_mib, priority, target_id,"
+                " state, result, created_at, placed_at, started_at, ended_at) SELECT %s, c.id, h.session_id, h.wg_id,"
+                " c.cpus, 4096, h.priority, %s, 'ended', '{}', %s, %s, %s, %s FROM hub.ci_check c"
+                " JOIN hub.ci_head h ON h.id = c.head_id WHERE h.session_id = %s",
+                (new_id(), device.id, now, now, now, now, self.session),
+            ),
+            (
                 # the check run that reported it and that GitHub ended before the hub did, every column filled
                 # (migration 20261230184500_hub_ci_report)
                 "INSERT INTO hub.ci_report (id, head_id, org_id, name, n, check_run_id, phase, said, asked_at,"
