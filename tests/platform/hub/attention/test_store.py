@@ -531,13 +531,13 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
     task, other = test_inputs_timing._seed(migrated_db)
     now = datetime.now(UTC)
     query = store._INPUTS_ALL.format(person=store.person_input("t.id"))
-    numbered = query.replace("%(tasks)s", "$1").replace("%(now)s", "now()").replace("%%", "%")
+    numbered = query.replace("%(tasks)s", "$1").replace("%(now)s", "$2").replace("%%", "%")
     with migrated_db.admin() as admin:
         admin.execute(f"VACUUM (ANALYZE) {', '.join(test_inputs_timing.SEEDED)}")
         admin.execute(f"PREPARE inputs AS {numbered}", prepare=False)
         for mode in ("force_custom_plan", "force_generic_plan"):
             admin.execute(f"SET plan_cache_mode = {mode}")
-            found = psycopg.ClientCursor(admin).execute("EXPLAIN EXECUTE inputs(%s)", ([task],)).fetchall()
+            found = psycopg.ClientCursor(admin).execute("EXPLAIN EXECUTE inputs(%s, %s)", ([task], now)).fetchall()
             plan = "\n".join(str(line) for (line,) in found)
             assert not [scan for scan in test_inputs_timing.SCANNED if scan in plan], (mode, plan)
             for index in ("pr_link_task_open", "operation_task_running"):
