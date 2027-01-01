@@ -25,7 +25,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    What a device reports of its operations and sessions - events, steps, transitions, audit rows, instructions of
    children on another device (`child_prompt`) - alternates all the time and shares a part (`JOINING_KINDS`,
    `REPORTS`, at most `REPORTS_MOST` of these): a part for each change of the kind stored a few items a push, and a
-   busy device fell minutes behind. Each part is a small push of its own, in request order: it holds the device's
+   busy device fell minutes behind. `usage` items share it too (rule 2a), at most `USAGE_MOST` of them.
+   Each part is a small push of its own, in request order: it holds the device's
    stream row, claims its work VMs, stores its events, runs its items and
    writes its receipts and the stream position, and commits all of that together. So an event is stored exactly when
    its receipt is (a second push of the device finds both, whatever it carries), and nothing behind the item a push
@@ -612,6 +613,10 @@ instruction's row without the audit lock. The next attempt of a refused child wr
 REPORTS_MOST = 16
 """The most `REPORTS` of a part with events: the part holds the audit lock, which is one for the whole hub, for their
 statements."""
+USAGE_MOST = 32
+"""The most `usage` items of a part with events. Each runs four or five statements of its own, behind the audit lock
+when a report stands before it, so without a bound a push of 249 events and 249 of them ran 1275 statements in one
+part. With it a push stores at most `PARTS` times as many beside its events, whatever the runner sends."""
 
 
 def audits(item: RawItem) -> bool:
@@ -661,11 +666,11 @@ def part_of(
 ) -> int:
     """How many of `items` the first part of the push takes (rule 2): up to the first that cannot share a transaction
     with those before it. An event outside `JOINING_KINDS` stands only beside events; every other event also beside
-    items that are `free` to share a part with events, of which at most `REPORTS_MOST` are `REPORTS`, and never behind
-    the end of its session (`_ends`). A resend (at or below `last`) and an `unlogged` event (rule 3a) take no lock at
-    all."""
+    items that are `free` to share a part with events, of which at most `REPORTS_MOST` are `REPORTS` and at most
+    `USAGE_MOST` are `usage` items, and never behind the end of its session (`_ends`). A resend (at or below `last`)
+    and an `unlogged` event (rule 3a) take no lock at all."""
     events = alone = others = False
-    reports = 0
+    reports = usages = 0
     ended: set[str] = set()
     unasked: list[RawItem] = []  # `free` may read the device's row: asked only where an event meets an item
     for at, item in enumerate(items):
@@ -673,7 +678,9 @@ def part_of(
             continue
         if item.item_kind == "event":
             own = not _joins(item.body.get("event"))
-            if (own and others) or reports > REPORTS_MOST or not all(free(before) for before in unasked):
+            if (own and others) or not all(free(before) for before in unasked):
+                return at
+            if reports > REPORTS_MOST or usages > USAGE_MOST:
                 return at
             if ended and _session(item.body.get("event")) in ended:
                 return at
@@ -681,7 +688,8 @@ def part_of(
             unasked.clear()
         else:
             reports += item.item_kind in REPORTS
-            if alone or (events and (reports > REPORTS_MOST or not free(item))):
+            usages += item.item_kind == "usage"
+            if alone or (events and (reports > REPORTS_MOST or usages > USAGE_MOST or not free(item))):
                 return at
             others = True
             if (session := _ends(item)) is not None:

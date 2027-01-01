@@ -8,7 +8,7 @@
 - Without an exchange rate a charge is stored in dollars alone.
 - A charge the key refuses adds to no sum, also among good ones.
 - The tokens of `usage` items are charged in the same statement, as their items charged them one by one, and share a
-  part with events and reports; two devices that do so for the same persons never wait for each other in a circle.
+  part with events and reports, at most `process.USAGE_MOST` of them; two devices that do so for the same persons never wait for each other in a circle.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.billing import charges
 from agent_hub.crypto.encoding import format_time
 from agent_hub.outbox import process, runtime
-from agent_hub.outbox.bodies import RawItem
+from agent_hub.outbox.bodies import MAX_ITEMS, RawItem
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.billing.support import FLASH, Bill, package_list, price_list
 from tests.platform.hub.events.support import Json
@@ -337,7 +337,7 @@ def test_charged_tokens_share_a_part_with_events_and_reports(
     outbox.ok(outbox.output(1, session), _tokens(bill, 2, session))
     seq, found = 2, {}
     for origin in ("own", "platform"):
-        for pairs in (10, 50):
+        for pairs in (10, 30):
             items = [outbox.audit(seq + 1, "runner.alert", ALERT, target_kind="device")]
             seq += 1
             for _ in range(pairs):
@@ -354,9 +354,44 @@ def test_charged_tokens_share_a_part_with_events_and_reports(
             assert sent.all.count(charges.WRITE) == (origin == "platform")
             found[origin, pairs] = len(sent.all)
             print(f"{origin}: {pairs} events and {pairs} usage items: {len(sent.all)} statements, {took:.1f} ms")
-    own, charged = (found[origin, 50] - found[origin, 10] for origin in ("own", "platform"))
+    own, charged = (found[origin, 30] - found[origin, 10] for origin in ("own", "platform"))
     assert charged == own, found
-    assert len([row for row in bill.charges() if row[0] == "tokens"]) == 1 + 10 + 50
+    assert len([row for row in bill.charges() if row[0] == "tokens"]) == 1 + 10 + 30
+
+
+@pytest.mark.parametrize("origin", ["own", "platform"])
+def test_a_push_at_the_item_limit_runs_a_bounded_number_of_statements(
+    bill: Bill, sent: Sent, monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    """Half events, half `usage` items, as many as a request holds: a part takes `USAGE_MOST` of the latter, the push
+    ends after its `PARTS`, and the next pushes store the rest, each item once."""
+    outbox = bill.meter.outbox
+    timer = Timer(outbox.hub.app.middleware_stack)
+    monkeypatch.setattr(outbox.hub.app, "middleware_stack", timer)
+    bill.platform()
+    bill.add_prices()
+    session = bill.meter.session("platform")[1]
+    writer = bill.scene.writer.id
+    items = []
+    for seq in range(1, MAX_ITEMS, 2):
+        usage = _tokens(bill, seq + 1, session, access_origin=origin, triggered_by=writer)
+        items += [outbox.output(seq, session), usage]
+    most = process.PARTS * process.USAGE_MOST
+    stored, left = [], items
+    while left:
+        sent.runs.clear()
+        timer.seen.clear()
+        answer = outbox.ok(*left)
+        assert {result["status"] for result in answer["results"]} == {"ok"}
+        stored.append(len(answer["results"]))
+        took = max(timer.seen) * 1000
+        print(f"{origin}: {stored[-1]} of {len(left)} items, {len(sent.all)} statements, {took:.1f} ms")
+        assert len(sent.all) <= process.PARTS * 40 + 4 * most
+        left = [one for one in left if one["origin_seq"] > answer["acked_through"]]
+    # a part ends at the `usage` item over the bound, so the first one holds an event more
+    assert stored == [2 * most + 1, MAX_ITEMS - 2 * most - 1]
+    charged = [row[0] for row in bill.charges()]
+    assert charged == ["tokens"] * (MAX_ITEMS // 2 if origin == "platform" else 0)
 
 
 @pytest.mark.parametrize("events", [False, True], ids=["tokens alone", "beside events"])
