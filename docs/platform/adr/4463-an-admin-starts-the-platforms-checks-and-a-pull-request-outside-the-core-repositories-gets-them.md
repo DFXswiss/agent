@@ -196,10 +196,12 @@ However the results reach GitHub, nothing is read there for that end, nor for th
 - Every report of a pull request waits while the ledger takes no write and another one has a check that only such starts ordered on the commit: a restart would read a ledger that does not name it.
   That holds for the reports of a followed head, for each last word of a head that was replaced, refused or changed its definition, and for every repeat of them.
   A check in a ledger the disk may still hold counts as well, also when the controller itself is done with it.
+  A head whose every such check another order named meanwhile has none, although the controller still keeps its entry (`poll_only`): it holds no report.
   Such a last word waits without the limit of one hour the others have.
 - A ledger without `parties` proves nothing: every commit it names, and every head of the first list of open pull requests after it, counts as one others may have reported on, for as long as the ledger keeps that commit.
 - A pull request whose check runs on after a restart goes on with `agent/ci` as well where `statuses` no longer names it.
   A head posts on a status `statuses` no longer names only while no other pull request has anything for it on the commit (`Controller._may_say`), also as its last word.
+  The ledger says which statuses of a head's checks those are (`carried`), so the last word a later start gives that head follows the same rule (`Controller._end_orphan`).
   A left decision that ended there without a report does not count.
 
 `test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordinary_one_does` counts the calls of the same polls.

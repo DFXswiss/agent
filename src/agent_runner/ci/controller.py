@@ -1049,6 +1049,11 @@ class Orphan:
     whole: bool = False
     """The aggregate of the head goes to GitHub (`Head.sums`): it goes on also where the repository's `statuses` no
     longer names it (`Head.whole`), as `own` says it of a check's own status."""
+    carried: tuple[str, ...] = ()
+    """Those of `own` whose status the repository's `statuses` named no longer when the entry was written: the head only
+    went on with it from before a restart (`Run.own`). Where it is still not named, the end of the head stands back
+    there for another pull request on the commit, as that head did (`Controller._may_say`, `_end_orphan`). Absent in a
+    ledger without one."""
 
     @property
     def live(self) -> bool:
@@ -1073,6 +1078,7 @@ class Orphan:
             **({"again": {name: [reason, of] for name, reason, of in self.again}} if self.again else {}),
             **({"unsure": list(self.unsure)} if self.unsure else {}),
             **({"whole": True} if self.whole else {}),
+            **({"carried": list(self.carried)} if self.carried else {}),
         }
 
 
@@ -1157,14 +1163,15 @@ def orphan_of(value: object) -> Orphan | None:
     tries = _attempts_of(value.get("tries", {}))  # absent in a ledger of an older start
     waits = _waits_of(value.get("waits", {}))
     again = _again_of(value.get("again", {}))
-    unsure = _names_of(value.get("unsure", []))
+    unsure, carried = _names_of(value.get("unsure", [])), _names_of(value.get("carried", []))
     queued_at, whole = value.get("queued_at", ""), value.get("whole", False)
     if own is None or ordered is None or attempts is None or tries is None or waits is None or again is None:
         return None
     if unsure is None or not isinstance(queued_at, str) or not (queued_at == "" or TIME.fullmatch(queued_at)):
         return None
     if (
-        not isinstance(repo, str)
+        carried is None
+        or not isinstance(repo, str)
         or not isinstance(number, int)
         or isinstance(number, bool)
         or number < 1
@@ -1184,7 +1191,7 @@ def orphan_of(value: object) -> Orphan | None:
         if NAME.fullmatch(name) is None or not known:
             return None
         pairs.append((name, check_id))
-    kept = (own, ordered, attempts, queued_at, tries, waits, again, unsure, whole)
+    kept = (own, ordered, attempts, queued_at, tries, waits, again, unsure, whole, carried)
     return Orphan(repo, number, sha, version, tuple(pairs), link, *kept)
 
 
@@ -2499,6 +2506,7 @@ class Controller:
             ),
             tuple(run.check.name for run in runs if run.unsure and run.state == "queued"),
             head.sums,
+            tuple(run.check.name for run in runs if run.own and not head.repository.per_check),
         ).entry()
 
     def _ended_entries(self) -> list[dict[str, Any]]:
@@ -2792,8 +2800,11 @@ class Controller:
 
     def _marks(self) -> set[tuple[str, str, int]]:
         """Repository key, commit and pull request of every check only starts of ADR-4463 asked for (`poll_only`), and
-        of every such retry decision that waits (`left_ends`), also when its mark went with the head."""
-        found = {(key[0], kept.sha, key[1]) for key, kept in self.poll_only.items()}
+        of every such retry decision that waits (`left_ends`), also when its mark went with the head. An entry of
+        `poll_only` that names nothing any more - another order took every check out of it (`PollOnly`) - is no mark;
+        what the ledger on the disk may still name of it stays in `marked` until a write replaces it."""
+        asked = {key: kept for key, kept in self.poll_only.items() if kept.orders or kept.runs or kept.ordered}
+        found = {(key[0], kept.sha, key[1]) for key, kept in asked.items()}
         return found | {(key[0], key[2], key[1]) for key in self._left_waiting()}
 
     def _left_waiting(self) -> list[EndedKey]:
@@ -3281,15 +3292,21 @@ class Controller:
                 await self._cancel(check_id, reason)
         if note is not None:
             # every context the earlier start posted for an open check: per check, and the own status an older
-            # controller posted of a heavy check also with `statuses` = `aggregate` (`Orphan.own`)
+            # controller posted of a heavy check also with `statuses` = `aggregate` (`Orphan.own`). A status `statuses`
+            # no longer names, which the head only went on with (`Orphan.carried`), and such an aggregate end only
+            # where they are nobody else's on the commit (`_beside`), also at every repeat (`Leftover.alone`)
+            carried: set[str] = set() if repository.per_check else set(orphan.carried)
+            beside = {name for name in carried if self._beside(repository, orphan.number, orphan.sha, name)}
             contexts = [
-                f"agent/{name}" for name, _check_id in orphan.checks if repository.per_check or name in orphan.own
+                f"agent/{name}"
+                for name, _check_id in orphan.checks
+                if repository.per_check or (name in orphan.own and name not in beside)
             ]
-            # an aggregate `statuses` no longer names ends only where it is nobody else's on the commit (`_beside`)
             whole = orphan.whole and not self._beside(repository, orphan.number, orphan.sha, None)
             contexts += [aggregate.CONTEXT] if repository.aggregated or whole else []
             description = stamped(orphan.version, note)
             for context in contexts:
+                check = check_named(context)
                 item = Leftover(
                     repository,
                     orphan.sha,
@@ -3299,7 +3316,7 @@ class Controller:
                     orphan.link,
                     self.clock(),
                     party=orphan.number,
-                    alone=context == aggregate.CONTEXT and not repository.aggregated,
+                    alone=not repository.aggregated if check is None else check in carried,
                 )
                 if not self._reported(item, orphan.number) and not self._yields(item, orphan.number):
                     self._leave(item)

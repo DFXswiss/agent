@@ -32,6 +32,7 @@ from .test_starts_controller import (
     StartsLink,
     _end_lint,
     _started,
+    outside_start,
     past_start,
     start,
 )
@@ -974,3 +975,96 @@ def test_a_ledger_that_does_not_say_who_reported_lets_the_statuses_stand(tmp_pat
     scene.open = [replace(DRAFT, head_sha=NEW)]
     left.ticks(2)
     assert json.loads(path.read_text(encoding="utf-8"))["parties"] == []
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["beside another pull request", "alone"])
+@pytest.mark.parametrize("mode", MODES)
+def test_a_status_a_head_only_went_on_with_ends_nowhere_over_another_pull_request(
+    tmp_path: Path, mode: str, beside: bool
+) -> None:
+    """Review 2 of #4658 at `0028e7a9`: the check of 7 ran while 8 passed on the commit and closed, and `statuses`
+    changed from `both` to `aggregate` with a restart. 7 went on with its own status and rightly said nothing there
+    beside 8. After one more restart 7 had another head, and "superseded" stood over the success of 8, which nobody
+    would post again. Alone on the commit, 7 gets that last word as before."""
+    scene, link = Scene(tmp_path, mode), StartsLink(Hub())
+    scene.link, scene.record.delay = link, 0.0
+
+    def begin(statuses: str) -> None:
+        scene.start(mode, statuses=statuses)
+        scene.github.files["develop"] = ALONE
+
+    def ticks(count: int) -> None:
+        for _ in range(count):
+            scene.tick()
+
+    def shown() -> tuple[list[str], list[tuple[str, str]]]:
+        return scene.statuses(LINT), scene.runs(LINT)
+
+    begin("both")
+    scene.open = [Pull(7, SHA, "develop")] + [Pull(8, SHA, "develop")] * beside
+    ticks(3)
+    begun = {number: f"ck-{at:012x}" for at, (number, _sha, _name) in enumerate(_started(link), 1)}
+    assert sorted(begun) == [7, 8][: 1 + beside]
+    if beside:
+        link.finish(begun[8])
+        ticks(1)
+        scene.open = [Pull(7, SHA, "develop")]
+        ticks(1)
+        assert {*shown()[0][-1:], *(how for how, _text in shown()[1][-1:])} == {"success"}
+    begin("aggregate")
+    ticks(2)
+    [entry] = json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8"))["heads"]
+    assert (KEY in scene.control.heads, entry["own"], entry["carried"]) == (True, ["lint"], ["lint"])
+    stood = shown()
+    scene.open = [Pull(7, NEW, "develop")]
+    begin("aggregate")
+    ticks(3)
+    assert link.ops("cancel") == [{"check_id": begun[7], "reason": "superseded"}]
+    if beside:
+        assert shown() == stood
+    else:
+        states, runs = shown()
+        assert {*states[-1:], *(how for how, _text in runs[-1:])} <= {"error", "cancelled"}
+        assert shown() != stood
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_mark_that_names_no_check_any_more_holds_no_report(
+    tmp_path: Path, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4658 at `0028e7a9`: the label `ci` queued the check of 7, a start of ADR-4463 ordered it, and then
+    a member's start did, which takes the check out of the mark (`PollOnly`). The mark stayed, empty, and counted as a
+    check of such starts alone: while the ledger took no write, the ordinary reports of 8 on the commit waited for
+    nothing."""
+    scene, link = Scene(tmp_path, mode), StartsLink(Hub())
+    scene.link = scene.control.link = link
+    scene.github.files["develop"] = ALONE
+    scene.record.delay = 0.0
+    link.first[SHA], link.beyond = False, {OTHER}
+    scene.open = [replace(DRAFT, labels=("ci",))]
+    scene.tick()
+    for one in (outside_start(OTHER), start(checks=("lint",))):
+        link.hub.starts[one["id"]] = one
+        scene.tick()
+        scene.tick()
+        assert link.hub.ended[one["id"]][0] == "taken"
+    link.first[SHA] = True
+    scene.tick()
+    scene.tick()
+    assert _started(link) == [(7, SHA, "lint")]
+    scene.finish()
+    scene.tick()
+    scene.open = [DRAFT]
+    scene.tick()
+    kept = scene.control.poll_only[KEY]
+    ledger = json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8"))
+    assert (kept.orders | kept.runs | kept.ordered, [entry["number"] for entry in ledger["poll_only"]]) == (set(), [7])
+    stood = [(scene.statuses(name), scene.runs(name)) for name in (LINT, ALL)]
+    with monkeypatch.context() as patched:
+        _unwritable(patched)
+        scene.open = [DRAFT, LABELLED]
+        for _ in range(3):
+            scene.tick()
+        assert _started(link) == [(7, SHA, "lint"), (8, SHA, "lint")]
+        assert [(scene.statuses(name), scene.runs(name)) for name in (LINT, ALL)] != stood
+        assert scene.control._vouched(scene.control.config.repositories[0], 8, SHA, {"lint"})

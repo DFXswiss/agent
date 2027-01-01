@@ -106,6 +106,8 @@ No heavy check runs in the CI any more, so nothing above that starts or repeats 
 - A head that takes such a decision over goes on with both until the check ended.
   It posts nothing on one `statuses` no longer names while another pull request has anything for it on the commit.
   The ledger then holds `own` and `whole` without `pending` until GitHub took the last word, and `whole` on the entry of a head with open checks.
+  That entry names in `carried`, absent while empty, the checks of `own` whose status `statuses` did not name when it was written.
+  When the head is replaced, refused or gets another definition after one more restart, its last word goes on such a status only where no other pull request has anything for it on the commit, asked again with each repeat; an older controller reads past the word.
 - The ledger names in `parties`, per commit, the pull requests that reported there and their checks: `[repository, commit, [[number, [names]], ...]]`.
   The decision posts its end on a name only where no other pull request has anything for it on the commit; elsewhere it ends without a report (ADR-4463).
   It is then `final` without `pending` and keeps `own` and `whole` for the names left out.
