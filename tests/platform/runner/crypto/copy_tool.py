@@ -233,8 +233,8 @@ TEST_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
         # After renaming, agent_runner.crypto.agents sorts after agent_runner.crypto (ruff isort).
         (
             "from agent_hub.agents import vectors as agent_vectors\n"
-            "from agent_hub.crypto import aead, agent, hpke, keys, vectors\n",
-            "from agent_hub.crypto import aead, agent, hpke, keys, vectors\n"
+            "from agent_hub.crypto import aead, agent, hpke, keys, sessionproof, vectors\n",
+            "from agent_hub.crypto import aead, agent, hpke, keys, sessionproof, vectors\n"
             "from agent_hub.agents import vectors as agent_vectors\n",
         ),
     ],

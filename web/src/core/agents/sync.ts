@@ -4,7 +4,16 @@ import type { LogFields } from '../log/entries';
 import type { OrgState } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { revokedAgents } from '../log/wraps';
-import { type AgentAccess, certAccess, requireFresh, signFresh } from '../crypto/agent';
+import {
+  type AgentAccess,
+  certAccess,
+  FRESH_SIGN_IN_MS,
+  type FreshFields,
+  ownFreshEnd,
+  signFresh,
+} from '../crypto/agent';
+import type { Identity } from '../crypto/keys';
+import { sessionEnd } from '../crypto/session-proof';
 import { b64uDecode } from '../encoding/b64u';
 import { fetchAgentRows, type Row } from './list';
 import { type OrgContext, type Planner, submitBatch } from '../org/batch';
@@ -148,34 +157,55 @@ export function agentsPlanner(hub: HubAgents, logs: readonly VerifiedLog[]): Pla
  *  opened only once a day still finds the last renewal running. */
 export const RENEW_BELOW_MS = 20 * 3600 * 1000;
 
-/**
- * Renews the access of the user's agents with full access (ADR-4880): without a question, and only for an agent that
- * all of these call active – the hub's list, this org's verified log, and this browser's own memory of what the user
- * disconnected here – and whose kind of access the user signed as `full` in that log (an agent whose log names no kind
- * is never renewed; no text of the hub states one). Returns the agents renewed.
- */
-export async function renewAgents(context: JobContext, run: JobRun, rows: readonly Row[]): Promise<string[]> {
-  const { store, client, prefs } = context;
-  const renewed: string[] = [];
-  if (!current(context, run)) return renewed;
+/** An agent whose renewal is due, and the identity that signs it. */
+interface Due {
+  readonly fields: FreshFields;
+  readonly identity: Identity;
+}
+
+/** The agents of the user whose renewal is due, as the store knows the logs now (`renewAgents`). */
+async function dueAgents(context: JobContext, run: JobRun, rows: readonly Row[]): Promise<Due[]> {
+  const { store, prefs } = context;
   const { userId, identity } = store.getState().me;
   const log = orgEntry(store.getState().orgs, run.org).log;
-  if (userId === null || identity === null || log === null) return renewed;
+  if (!current(context, run) || userId === null || identity === null || log === null) return [];
   const gone = new Set([
     ...revokedAgents([log.state, ...verifiedLogs(store).map((other) => other.state)]),
     ...(prefs?.revokedAgents(userId) ?? []),
   ]);
+  const due: Due[] = [];
   for (const agent of log.state.activeAgents(userId)) {
     const row = rows.find((item) => item.agent_id === agent.id && item.state === 'active');
     if (row === undefined || agent.access !== 'full' || gone.has(agent.id)) continue;
     const fields = { agentId: agent.id, agentSig: b64uDecode(agent.sig), gen: agent.gen, userId };
     const now = context.now();
-    const end = await requireFresh(identity.sigPublic(), row.renewal, fields, now).catch(() => now);
-    if (end - now >= RENEW_BELOW_MS) continue;
-    const body = await signFresh(identity.sig.privateKey, fields, now);
+    const end = await ownFreshEnd(identity.sigPublic(), row.renewal, fields, now).catch(() => now);
+    if (end - now < RENEW_BELOW_MS) due.push({ fields, identity });
+  }
+  return due;
+}
+
+/**
+ * Renews the access of the user's agents with full access (ADR-4880): without a question, and only for an agent that
+ * all of these call active – the hub's list, this org's verified log, and this browser's own memory of what the user
+ * disconnected here – and whose kind of access the user signed as `full` in that log (an agent whose log names no kind
+ * is never renewed; no text of the hub states one). Before it signs, it reads the log up to the head the hub serves now
+ * and verifies it: a revocation in that chain ends the renewal, and a log that cannot be read or is refused renews
+ * nothing (the run fails). Against a hub that serves an old head the passkey sign-in of this browser bounds it: without
+ * the certificate of one, or longer than `FRESH_SIGN_IN_MS` after its session, nothing is signed, and a verifier would
+ * refuse it. Returns the agents renewed.
+ */
+export async function renewAgents(context: JobContext, run: JobRun, rows: readonly Row[]): Promise<string[]> {
+  const signer = context.signer?.() ?? null;
+  if (signer === null || context.now() - (await sessionEnd(signer.certificate.statement)) > FRESH_SIGN_IN_MS) return [];
+  if ((await dueAgents(context, run, rows)).length === 0) return [];
+  await verifyOrgLog(context, run.org, run.generation);
+  const renewed: string[] = [];
+  for (const { fields, identity } of await dueAgents(context, run, rows)) {
+    const body = await signFresh(identity.sig.privateKey, signer, fields, context.now());
     if (!current(context, run)) return renewed;
-    await client.request('PUT', `/v1/me/agents/${agent.id}/renewal`, { body });
-    renewed.push(agent.id);
+    await context.client.request('PUT', `/v1/me/agents/${fields.agentId}/renewal`, { body });
+    renewed.push(fields.agentId);
   }
   return renewed;
 }

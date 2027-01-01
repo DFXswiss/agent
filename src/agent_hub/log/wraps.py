@@ -46,6 +46,7 @@ from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_decode, require_keys
 from agent_hub.crypto.errors import fail
+from agent_hub.crypto.sessionproof import Passkeys
 from agent_hub.log.state import DEVICE, ORG, USER, WG, OrgState, Principal, Roster
 from agent_hub.log.verify import VerifiedLog
 
@@ -88,7 +89,13 @@ def revoked_agents(states: Iterable[OrgState]) -> frozenset[str]:
 
 
 def require_full_agent(  # noqa: PLR0917 - whose act, by which agent, as of when
-    state: OrgState, person: str, agent_id: str, renewal: object, now: datetime, others: Iterable[OrgState] = ()
+    state: OrgState,
+    person: str,
+    agent_id: str,
+    renewal: object,
+    now: datetime,
+    passkeys: Passkeys,
+    others: Iterable[OrgState] = (),
 ) -> Principal:
     """The agent `agent_id` of `person`, when a verifier that does not trust the hub may take its act as one of an agent
     with full access at `now`, its own clock (ADR-4880). Every such verifier calls this, whatever the hub says:
@@ -97,7 +104,8 @@ def require_full_agent(  # noqa: PLR0917 - whose act, by which agent, as of when
       that proves no kind never passes), and no log of the person, this one or one of `others`, says it is revoked
       (`revoked_agents`): else `log_rights`;
     - `renewal` is the person's, for this agent and its key, and not over (`agent.require_fresh`): a hub that keeps a
-      revocation back gains `agent.FRESH_SECONDS` at most.
+      revocation back gains `agent.FRESH_SECONDS` at most. `passkeys` are those of the person in the verifier's own
+      configuration: an agent that holds its person's identity cannot sign a renewal without one of them.
 
     The caller then checks the agent's signature over the act under the key of the answer."""
     found, user = state.member(agent_id), state.member(person)
@@ -112,6 +120,7 @@ def require_full_agent(  # noqa: PLR0917 - whose act, by which agent, as of when
         agent_sig=b64u_decode(found.sig),
         gen=found.gen,
         now=now,
+        passkeys=passkeys,
         user_id=person,
     )
     return found

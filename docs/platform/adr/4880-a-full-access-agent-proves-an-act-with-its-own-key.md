@@ -96,22 +96,32 @@ Some receivers verify an approval without trusting the hub: the deploy gate of t
 For a passkey the signature is enough, since nobody but the person can use it.
 An agent's key can be revoked, and only the hub tells about a revocation, so a hub that keeps silent would keep a revoked agent alive there.
 
-Such a receiver therefore asks for a second signature beside the agent's: a **renewal** by the identity key of the person.
+Such a receiver therefore asks for more than the agent's signature: a **renewal** by the identity key of the person and by a browser the person's passkey signed in.
 
 1. It states that this agent, with this generation and this signing key, has full access from `issued_at` to `fresh_until` (`04-crypto.md` section 4.20).
    It is a statement of its own and no log entry, so it adds nothing to a log.
 2. It holds for at most 24 hours.
    The attack needs the agent's key and the control of the hub at once, so a day is short against it.
    A shorter time would take the ability away overnight, and a longer one would only widen the window.
-3. An open client of the person renews it without a question as soon as less than 20 hours are left.
+3. Two keys sign it: the identity key, and the session key of the browser that renews, with the certificate the person's passkey made for that key at the sign-in.
+   An agent can hold a copy of its person's identity (paired before ADR-082, or the agent of an account without a passkey).
+   It can hold no session key that a passkey certified, so it signs no renewal, neither for another agent nor for itself after its revocation.
+   The session key cannot leave the browser, and its certificate names no secret.
+4. An open client of the person renews it without a question as soon as less than 20 hours are left.
    It renews only an agent that its own verified log calls active and of full access, that the hub lists as active, and that the person did not revoke in this browser.
    The kind of access comes from the log alone; an agent whose log names none is never renewed.
-4. The hub stores the newest renewal and hands it out with the agent (`PUT /v1/me/agents/{id}/renewal`, `GET /v1/me/agents`).
+   Right before it signs, it reads the signed, hash-chained log up to the head the hub serves now and verifies it.
+   A revocation in that chain ends the renewal, and a log that cannot be read, goes back or is refused renews nothing.
+5. A client renews for at most 7 days after the end of the session its passkey certified (12 hours at most), and a receiver refuses a later one.
+   The person then signs in with the passkey again; the browser stays signed in otherwise.
+   The change that lets the first receiver accept an agent's act has to show the person when that sign-in is due.
+6. The hub stores the newest renewal and hands it out with the agent (`PUT /v1/me/agents/{id}/renewal`, `GET /v1/me/agents`).
    It can neither make nor extend one.
-   It refuses one that does not verify, and clears the stored one when the agent is revoked.
-5. `require_fresh` checks a renewal in all three implementations, and `require_full_agent` checks it together with the log.
+   It refuses one that does not verify, also one of a passkey the person removed, and clears the stored one when the agent is revoked.
+7. `require_fresh` checks a renewal in all three implementations, and `require_full_agent` checks it together with the log.
    A missing renewal and one that is over have their own reason, `access_not_fresh`.
-6. When no client of the person was open for 24 hours, the agent cannot make acts that such a receiver verifies until one is opened again.
+8. When no client of the person was open for 24 hours, the agent cannot make acts that such a receiver verifies until one is opened again.
+   The same holds when every open client signed in too long ago, and for an account without a passkey.
    Acts that the hub decides do not need a renewal, because the hub checks the agent inside the act (section 2).
 
 **What the deploy gate of the other repository has to check** before it accepts an agent's act in place of a passkey; nothing of it is built there yet:
@@ -120,9 +130,10 @@ Such a receiver therefore asks for a second signature beside the agent's: a **re
 2. The certificate names exactly this agent, its key and its generation with `access: full`, signed by that identity key.
 3. The renewal verifies under the same identity key for the same agent, key and generation.
    By the gate's own clock it is not over, holds at most 24 hours and was not issued more than 120 seconds ahead.
+   Its `client` verifies under a passkey pinned in the gate's own configuration, for the pinned origin and RP ID, and the sign-in is not too old (`04-crypto.md` section 4.20).
 4. The agent's signature verifies over the statement the gate builds itself from the act, the target and the content it is about to carry out.
    The statement is not over, and its challenge was not used before.
-5. It refuses a renewal that is missing or over with a reason of its own, so that a person can tell "open a client" from "wrong signature".
+5. It refuses a renewal that is missing or over with a reason of its own, so that a person can tell "open a client or sign in again" from "wrong signature".
 
 The vectors in `contracts/vectors/agent.json` (`fresh`, `require_fresh`) hold for that implementation as well.
 
@@ -160,13 +171,19 @@ Until the person revokes the agent, nothing here stops the thief.
 ### O2: a compromised hub can hide a revocation from the person's other clients (severity medium)
 
 The renewal of section 7 reduces this risk, which was high: a silent hub gains at most 24 hours, as long as every client that renews knows of the revocation.
-One case is left.
+One case is left, and it ends by itself.
 
 1. The person is signed in on two clients, A and B, and revokes the agent on A.
 2. The attacker controls the hub and holds the agent's key.
    The hub serves B the old log and a list in which the agent is still active.
-3. B cannot know better and goes on renewing silently, while it is open.
-   The devices accept the agent's acts for as long as that lasts.
+3. B reads and verifies the log before every renewal, so the hub has to serve it exactly the old head: a log that goes back or forks blocks B.
+   An old head alone is no sign of an attack, because the log of a quiet organization can be weeks old.
+   So B goes on renewing silently until 7 days after the end of the session its passkey certified.
+
+**The window.**
+After the revocation such a receiver accepts the agent's acts for at most 7 days and 36 hours after the last passkey sign-in on B: 12 hours of session, 7 days, and 24 hours of the last renewal.
+Before this bound the window had no end.
+Signing B out, or removing its passkey from the receiver's configuration, ends it earlier.
 
 Nothing between two clients of a person bypasses the hub today, so B cannot be told.
 A question to the person at each renewal would not help either, because B would ask about an agent that B shows as active.
@@ -174,12 +191,14 @@ Limits that hold: A keeps its own note of the revocation and never renews that a
 Clearing the storage of A removes its note.
 After the revocation of a stolen agent a person who distrusts the hub signs out every other client.
 
+A receiver cannot tell the session key of a person's browser that an agent drives through the host bridge from one the person uses.
+Such an agent can have the browser renew it; it needs the person's open browser for that, and the revocation in the log ends it there as well.
+
 Closing it fully needs a witness that does not run on the host of the hub, and a way for the revocation to reach it without the hub.
 Neither exists, and the change that lets a receiver accept an agent's act has to weigh this remainder for its step.
 
-Two older remainders apply here as well.
-A hub that serves altered code to a browser can take the identity itself (`04-crypto.md` section 9).
-An agent that holds its person's identity (paired before ADR-082, or the agent of an account without a passkey) could sign a renewal for another agent.
+One older remainder applies here as well.
+A hub that serves altered code to a browser can take the identity and use the session key itself (`04-crypto.md` section 9).
 
 ### O3: a person confirms an agent they did not start (severity medium)
 
@@ -198,6 +217,15 @@ The page that turns issuing on has to show the kind before the confirmation.
   The hub's key is what the attack assumes to be lost, and the root is offline and cannot sign every day.
 - **A renewal as a log entry.**
   Every agent would add several entries a day to every log, which every reader verifies forever.
+- **A renewal by the identity alone.**
+  An agent that holds a copy of its person's identity could renew another agent, or itself after its revocation.
+- **A revocation only one client knows, told by the age of the log's head.**
+  The client would refuse a head older than a day, and every organization whose log rests for a day would lose the renewal.
+  An entry per day that only says the log lives would stay in every log forever, and every reader would verify it.
+- **The head of the log inside the renewal.**
+  The receiver could compare it only with a log it gets from the same hub.
+- **A passkey gesture for every renewal.**
+  It would ask the person every day, and a person who confirms without reading protects nothing.
 - **A second sign-in or a software passkey for the agent.**
   It would let an agent look like its person, in the records as well.
 - **The check in the request gate alone.**

@@ -48,7 +48,9 @@
 // - `freshText`/`signFresh`/`requireFresh`: the renewal, `P || "agent-fresh\0" || canonical({"access":"full","agent",
 //   "fresh_until","gen","issued_at","sig","user","v"})`, signed by the user's identity without a question while its agent
 //   is active (job "agents"): this agent still has full access until `fresh_until`, at most `FRESH_MS` later. Whoever
-//   checks an act without trusting the hub asks for it, because only the hub would tell it of a revocation.
+//   checks an act without trusting the hub asks for it, because only the hub would tell it of a revocation. The identity
+//   alone does not make one: `client` is the proof of a signed-in browser over the same text (`session-proof.ts`), which
+//   no agent can give, and a browser renews for `FRESH_SIGN_IN_MS` after the session of its passkey sign-in.
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { concat, equalBytes } from '../encoding/bytes';
 import { bodyJson, canonical, parseJson } from '../encoding/json';
@@ -69,6 +71,13 @@ import {
 } from './keys';
 import * as L from './labels';
 import { Secret } from './secret';
+import {
+  type Passkeys,
+  requireSessionProof,
+  type SessionProof,
+  type SessionSigner,
+  signSessionProof,
+} from './session-proof';
 import { sha256 } from './subtle';
 
 export const FINGERPRINT_BYTES = 16;
@@ -651,7 +660,12 @@ export const FRESH_VERSION = 1;
 export const FRESH_MS = 24 * 3600 * 1000;
 /** How far `issued_at` may lie ahead of the verifier's clock. */
 export const FRESH_SKEW_MS = 120 * 1000;
-const FRESH_KEYS = ['fresh_until', 'issued_at', 'sig'];
+/** The longest session a passkey certifies: a statement that ends later after `issued_at` is refused. */
+export const FRESH_SESSION_MS = 12 * 3600 * 1000;
+/** How long after the end of the session in the statement its browser may still renew: one the hub keeps ignorant of a
+ *  revocation stops renewing then, until its person signs in with the passkey again. */
+export const FRESH_SIGN_IN_MS = 7 * 24 * 3600 * 1000;
+const FRESH_KEYS = ['client', 'fresh_until', 'issued_at', 'sig'];
 
 /** The agent a renewal is for, as the verifier knows it: never from the hub's word alone. */
 export interface FreshFields {
@@ -664,6 +678,7 @@ export interface FreshFields {
 
 /** A renewal as it is sent and stored. */
 export interface Renewal {
+  readonly client: SessionProof;
   readonly fresh_until: string;
   readonly issued_at: string;
   readonly sig: string;
@@ -684,27 +699,61 @@ export function freshText(f: FreshFields, issuedAt: unknown, freshUntil: unknown
   return concat(L.label(L.LABEL_AGENT_FRESH), canonical(fields));
 }
 
-/** A renewal from `issuedAt` (Unix ms) for the longest time. */
-export async function signFresh(userSig: CryptoKey, f: FreshFields, issuedAt: number): Promise<Renewal> {
+/** A renewal from `issuedAt` (Unix ms) for the longest time, by the identity and the signed-in browser of the user. */
+export async function signFresh(
+  userSig: CryptoKey,
+  signer: SessionSigner,
+  f: FreshFields,
+  issuedAt: number,
+): Promise<Renewal> {
   const times = { fresh_until: formatTime(issuedAt + FRESH_MS), issued_at: formatTime(issuedAt) };
-  return { ...times, sig: await signText(userSig, freshText(f, times.issued_at, times.fresh_until)) };
+  const text = freshText(f, times.issued_at, times.fresh_until);
+  return { ...times, client: await signSessionProof(signer, text), sig: await signText(userSig, text) };
 }
 
-/** The end (Unix ms) of `renewal`, when the user's identity still gives this agent full access at `now` (Unix ms, the
- *  verifier's own clock). `access_not_fresh` for no renewal, one that ended, one that holds longer than `FRESH_MS` or
- *  one from the future; `signature_invalid` for one of another identity, for another agent or altered;
- *  `header_invalid` for a malformed one. */
-export async function requireFresh(
+/** The members of a renewal the user's identity signed, and its text. */
+async function signedRenewal(userSigPub: Uint8Array, renewal: unknown, f: FreshFields) {
+  if (renewal === null || renewal === undefined) fail('access_not_fresh');
+  const value = requireKeys(renewal, FRESH_KEYS);
+  const text = freshText(f, value.issued_at, value.fresh_until);
+  await ed25519VerifyB64u(userSigPub, value.sig, text);
+  return { client: value.client, text, issued: parseTime(value.issued_at), until: parseTime(value.fresh_until) };
+}
+
+function checkTimes(issued: number, until: number, now: number): void {
+  if (issued > now + FRESH_SKEW_MS || until - issued > FRESH_MS || until <= now) fail('access_not_fresh');
+}
+
+/** The end (Unix ms) of a renewal by its identity signature and its times alone. Only the user's own browser asks this,
+ *  to see whether it has to sign again; whoever decides about an act calls `requireFresh`. */
+export async function ownFreshEnd(
   userSigPub: Uint8Array,
   renewal: unknown,
   f: FreshFields,
   now: number,
 ): Promise<number> {
-  if (renewal === null || renewal === undefined) fail('access_not_fresh');
-  const value = requireKeys(renewal, FRESH_KEYS);
-  await ed25519VerifyB64u(userSigPub, value.sig, freshText(f, value.issued_at, value.fresh_until));
-  const [issued, until] = [parseTime(value.issued_at), parseTime(value.fresh_until)];
-  if (issued > now + FRESH_SKEW_MS || until - issued > FRESH_MS || until <= now) fail('access_not_fresh');
+  const { issued, until } = await signedRenewal(userSigPub, renewal, f);
+  checkTimes(issued, until, now);
+  return until;
+}
+
+/** The end (Unix ms) of `renewal`, when the user still gives this agent full access at `now` (Unix ms, the verifier's
+ *  own clock): the user's identity signed it, and so did a browser that one of the user's `passkeys` (the verifier's own
+ *  list) signed in. `access_not_fresh` for no renewal, one that ended, one that holds longer than `FRESH_MS`, one from
+ *  the future, or one made too long after the sign-in (`FRESH_SIGN_IN_MS`); `signature_invalid` for one of another
+ *  identity, without a browser signed in by a known passkey, for another agent or altered; `header_invalid` for a
+ *  malformed one. */
+export async function requireFresh(
+  userSigPub: Uint8Array,
+  renewal: unknown,
+  f: FreshFields,
+  now: number,
+  passkeys: Passkeys,
+): Promise<number> {
+  const { client, text, issued, until } = await signedRenewal(userSigPub, renewal, f);
+  const since = issued - (await requireSessionProof(client, text, passkeys));
+  checkTimes(issued, until, now);
+  if (since < -FRESH_SESSION_MS || since > FRESH_SIGN_IN_MS) fail('access_not_fresh');
   return until;
 }
 

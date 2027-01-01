@@ -790,7 +790,7 @@ def _time(value: datetime | None) -> str | None:
 LISTED_COLUMNS = (
     "id, state, label_ct, created_at, confirmed_at, claimed_at, last_used_at, revoked_at, expires_at,"
     " replaces, remote, own_identity, held_identity, gen, revoked_reason, kem_pub, sig_pub, cert, session_id,"
-    " fresh_issued_at, fresh_until, fresh_sig"
+    " fresh_issued_at, fresh_until, fresh_sig, fresh_client"
 )
 """The columns `listed` reads, also of the paged list (`agent_hub.agents.listing`)."""
 
@@ -833,17 +833,20 @@ def listed(rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]
                 "pub": _public_json((bytes(row[15]), bytes(row[16]))),
                 "cert": None if row[17] is None else b64u_encode(bytes(row[17])),
                 "session_id": None if row[18] is None else str(row[18]),
-                "renewal": _renewal_json(row[19], row[20], row[21]),
+                "renewal": _renewal_json(*row[19:23]),
             }
         )
     return agents
 
 
-def _renewal_json(issued: datetime | None, until: datetime | None, sig: bytes | None) -> dict[str, str] | None:
+def _renewal_json(
+    issued: datetime | None, until: datetime | None, sig: bytes | None, client: dict[str, str] | None
+) -> dict[str, Any] | None:
     """The stored renewal of an agent's full access as its person's client signed it (`agents.renewal`)."""
     if issued is None or until is None or sig is None:
         return None
-    return {"fresh_until": format_time(until), "issued_at": format_time(issued), "sig": b64u_encode(bytes(sig))}
+    times = {"fresh_until": format_time(until), "issued_at": format_time(issued)}
+    return {**times, "client": client, "sig": b64u_encode(bytes(sig))}
 
 
 REVOKED_REASONS = frozenset({"revoked", "replaced", "unclaimed", "session_ended"})
@@ -871,7 +874,7 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
     connection.execute(
         "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, revoked_reason = %s, bundle_ct = NULL,"
         " user_ct = NULL, handover_ct = NULL, handover_sig = NULL, fresh_issued_at = NULL, fresh_until = NULL,"
-        " fresh_sig = NULL WHERE id = %s",
+        " fresh_sig = NULL, fresh_client = NULL WHERE id = %s",
         (now, reason, agent_id),
     )
     proofend.void(connection, agent_id, now)

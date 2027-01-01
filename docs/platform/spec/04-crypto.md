@@ -1851,24 +1851,37 @@ Reference
 ### 4.20 Renewal of an agent's full access **(new, ADR-4880)**
 
 The statement of a user that its agent still has full access, for a verifier that does not trust the hub to name a revoked agent.
-Reference `agent_hub.crypto.agent` (`fresh_text`, `sign_fresh`, `require_fresh`; runner copy `agent_runner.crypto.agent`, web `web/src/core/crypto/agent.ts`).
+Reference `agent_hub.crypto.agent` (`fresh_text`, `sign_fresh`, `require_fresh`) and `agent_hub.crypto.sessionproof` (`require_session_proof`).
+The runner has copies of both in `agent_runner.crypto`; the web twins are `web/src/core/crypto/agent.ts` and `session-proof.ts`.
 
 ```json
 {"fresh_until":"<time>","issued_at":"<time>",
- "sig":"<b64u Ed25519_user(P‖'agent-fresh\\0'‖canonical({access:'full',agent,fresh_until,gen,issued_at,sig,user,v:1}))>"}
+ "sig":"<b64u Ed25519_user(text)>",
+ "client":{"statement":"<b64u>","credential_id":"<b64u>","authenticator_data":"<b64u>",
+           "client_data_json":"<b64u>","signature":"<b64u DER>","sig":"<b64u P256_session(text)>"}}
 ```
+
+`text` = `P‖'agent-fresh\\0'‖canonical({access:'full',agent,fresh_until,gen,issued_at,sig,user,v:1})`.
 
 - **Signed fields**: `agent` and `user` are IDs, `gen` is the generation of the certificate and `sig` the agent's Ed25519 public key (b64u), so a renewal holds for no other key of the same agent.
   `access` is always `full`; no other kind is renewed.
-- **Signer**: the user's identity key, in the user's client.
-  Neither the hub nor an agent with an own identity holds it.
+- **Two signers**: the user's identity key and the session key of the browser that renews, both over the same `text`.
+  `client` names that session key with the certificate of its sign-in (§4.9), so a passkey of the user stands behind it; `client.sig` is its raw `r‖s`.
+  The hub holds neither key.
+  An agent holds no session key a passkey certified, also one that holds a copy of its user's identity, so it makes no renewal for itself or for another agent.
 - **Time**: `fresh_until` is at most 24 hours after `issued_at`.
 - **Checks** (`require_fresh`), at the verifier's own clock: no renewal → `access_not_fresh`; malformed → `header_invalid`; the signature under the user's key over the text built from the verifier's own agent, key, generation and user → `signature_invalid`.
+  Then the proof in `client` (`require_session_proof`): a malformed value, statement or client data → `header_invalid`.
+  Another origin, RP ID, type or challenge, a frame, no user presence or verification, attested data, a passkey the verifier does not know, or a wrong signature of the passkey or of the session key → `signature_invalid`.
   Then `issued_at` more than 120 seconds ahead, longer than 24 hours, or over → `access_not_fresh`.
+  The same code when `issued_at` lies more than 7 days after the session's end in the statement, or more than 12 hours before it.
+  Apart from that the end in the statement is not judged: a browser that stays signed in keeps its key after it.
   The user's key and the agent's fields come from the verifier's verified log or its pin, never from the hub's word.
+  The passkeys (credential ID and public point), the origin and the RP ID come from the verifier's own configuration; without a pinned passkey no renewal passes.
+- **When a browser renews**: only after it read the membership log up to the head the hub serves now and verified it in the same run (`06-web.md`, job `agents`).
 - **With the log** (`require_full_agent` in `log/wraps`): the agent is active in the verified log, acts for the user, its kind of access there is `full`, and the renewal holds.
 - **Storage**: the hub keeps the newest one per agent in the clear and clears it at the revocation (`02-data-model.md`, table `agent`).
-- **Vectors**: `contracts/vectors/agent.json`, `fresh` and the op `require_fresh`.
+- **Vectors**: `contracts/vectors/agent.json`, `fresh` and the op `require_fresh` (`passkeys`, `origin` and `rp_id` are the verifier's own).
 
 ## 5. Flows
 

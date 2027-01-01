@@ -20,6 +20,7 @@ import { parseTime } from '../encoding/time';
 import type { PlatformConfig } from '../config/check';
 import { CryptoError, fail } from '../crypto/errors';
 import type { Identity } from '../crypto/keys';
+import type { SessionSigner } from '../crypto/session-proof';
 import { isLocale, type Locale } from '../i18n/locale';
 import { backgroundJobs, JobRunner, type JobRegistration } from '../jobs';
 import { INTERVAL_MS } from '../jobs/catch-up';
@@ -139,6 +140,8 @@ export class AppSession {
   #session: Session | null = null;
   /** b64u ID of the passkey that certified the current session. */
   #credentialId: string | null = null;
+  /** The session key with the certificate of its sign-in (ADR-4880); null for a session stored without one. */
+  #signer: SessionSigner | null = null;
   #runner: JobRunner | null = null;
   #reader: EventReader | null = null;
   #live: { readonly org: string; readonly connection: Promise<LiveConnection | null> } | null = null;
@@ -260,6 +263,8 @@ export class AppSession {
   #take(stored: StoredSession): void {
     this.#session = { keyId: stored.keyId, privateKey: stored.privateKey, expiresAt: stored.expiresAt };
     this.#credentialId = stored.credentialId;
+    const { privateKey, certificate } = stored;
+    this.#signer = certificate === undefined ? null : { privateKey, certificate };
     setSession(this.store, stored.userId, { keyId: stored.keyId, expiresAt: stored.expiresAt });
   }
 
@@ -280,9 +285,11 @@ export class AppSession {
       publicKey: signIn.publicKey,
       userId: signIn.userId,
       credentialId: signIn.credentialId,
+      certificate: signIn.certificate,
     });
     this.#session = session;
     this.#credentialId = signIn.credentialId;
+    this.#signer = { privateKey: signIn.privateKey, certificate: signIn.certificate };
     setSession(this.store, signIn.userId, { keyId: signIn.keyId, expiresAt: signIn.expiresAt });
     sessionRenewed(this.store);
     this.#userPrefs(signIn.userId);
@@ -462,6 +469,7 @@ export class AppSession {
           now: this.#now,
           changed: (org) => this.#reader?.retry(org),
           prefs: this.#deps.prefs,
+          signer: () => this.#signer,
         },
         this.#deps.jobs ?? backgroundJobs(),
       );
@@ -747,6 +755,7 @@ export class AppSession {
     this.#reader = null;
     this.#session = null;
     this.#credentialId = null;
+    this.#signer = null;
     await this.#deps.persist.clearSession().catch(() => undefined);
     this.store.reset();
   }

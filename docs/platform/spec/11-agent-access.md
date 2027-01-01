@@ -115,7 +115,7 @@ A session pairing's claim deadline is the confirmation + 120 s.
 - Item: Act of an agent **(ADR-4880)**
   - Definition: `Ed25519_agent(P‖"agent-act\0"‖canonical({"act","agent","challenge","content","expires","person","target"}))`; `challenge` = 32 random bytes the hub drew for this act, `content` = SHA-256 of its exact content, `expires` = five minutes later (`agent_hub/agents/proof.py`)
 - Item: Renewal of full access **(ADR-4880)**
-  - Definition: `{fresh_until, issued_at, sig}` with the signature of the user's identity, at most 24 hours from `issued_at` to `fresh_until` (`04-crypto.md` §4.20); a receiver that does not trust the hub accepts an act of the agent only with one that is not over (`access_not_fresh` otherwise)
+  - Definition: `{client, fresh_until, issued_at, sig}` with the signatures of the user's identity and of a browser the user's passkey signed in (`client`), at most 24 hours from `issued_at` to `fresh_until` (`04-crypto.md` §4.20); a receiver that does not trust the hub accepts an act of the agent only with one that is not over (`access_not_fresh` otherwise)
 - Item: Sealed user anchor **(ADR-082)**
   - Definition: as the sealed identity, with `info = P‖"agent-user\0"‖ids` and the plaintext `canonical({"cert","kem","sig"})` (the user's public keys and the certificate): `user_ct`.
     The agent trusts its user's keys only from it, so a hub that does not know `r` cannot swap the user
@@ -188,7 +188,8 @@ implementations check them.
   - Request → Response: → `{}`; state `revoked`, sealed identity deleted; unknown or foreign → `404 not_found`; already revoked → `{}`
 - Endpoint: `PUT /v1/me/agents/{id}/renewal` **(ADR-4880)**
   - Auth / right: user
-  - Request → Response: `{fresh_until,issued_at,sig}` → `{}`: stores the renewal of an active agent with an own identity (§3); one that ends no later than the stored one changes nothing; over, longer than 24 hours or from the future → `400 access_not_fresh`; not signed by the user's identity for exactly this agent → `401 signature_invalid`;
+  - Request → Response: `{client,fresh_until,issued_at,sig}` → `{}`: stores the renewal of an active agent with an own identity (§3); one that ends no later than the stored one changes nothing; over, longer than 24 hours, from the future or of a passkey sign-in too long ago → `400 access_not_fresh`; a malformed proof → `400 header_invalid`;
+    not signed by the user's identity for exactly this agent, or not by a browser one of the user's passkeys signed in → `401 signature_invalid`;
     unknown, foreign or revoked, or an agent without an own identity → `404 not_found`.
     The user's open client sends it by itself (`06-web.md` §8.3); an agent with an own identity cannot sign one
 - Endpoint: `POST /v1/agent/claim`

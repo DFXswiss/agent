@@ -6,7 +6,7 @@ import { Prefs, type PrefStorage } from '../../../src/core/account/prefs';
 import { register } from '../../../src/core/account/register';
 import { AppSession, exclusiveOf, meOrgs, RENEW_EVERY_MS, settingsLocale } from '../../../src/core/account/session';
 import { Identity } from '../../../src/core/crypto/keys';
-import { JobRunner } from '../../../src/core/jobs';
+import { type JobContext, JobRunner } from '../../../src/core/jobs';
 import type { LiveConnection, LiveWiring } from '../../../src/core/net/live';
 import type { LiveShare } from '../../../src/core/net/shared';
 import { Persist } from '../../../src/core/persist';
@@ -102,6 +102,34 @@ describe('session slice', () => {
       prfMissing: true,
     });
     expect(listener).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe('the signer of the background jobs (ADR-4880)', () => {
+  it('is the session key with the certificate of its sign-in, also after a reload, and gone after the sign-out', async () => {
+    const context = await setup();
+    const { app, auth, hub, persist } = context;
+    const seen: unknown[] = [];
+    const job = { name: 'seen', order: 1, triggers: ['login'] as const };
+    const jobs = [{ ...job, run: async (c: JobContext) => void seen.push(c.signer?.()) }];
+    const deps = { fetch: hub.fetch, config: CONFIG, rootKey: CONFIG.platform_root_key, prefs: new Prefs(null) };
+    const open = () => new AppSession({ ...deps, store: createStore(), persist, now: () => T0, jobs });
+    const { login, registration } = await onboarded(context);
+    const signer = { privateKey: login.privateKey, certificate: login.certificate };
+    const reloaded = open();
+    await reloaded.restore();
+    await reloaded.unlock(registration.identity);
+    expect(seen).toEqual([{ ...signer, privateKey: expect.any(CryptoKey) }]);
+    // an entry an earlier release stored has no certificate: the browser signs nothing until the next sign-in
+    const { certificate: _certificate, ...older } = (await persist.loadSession())!;
+    await persist.saveSession(older);
+    const upgraded = open();
+    await upgraded.restore();
+    await upgraded.unlock(registration.identity);
+    expect(seen.at(-1)).toBeNull();
+    await upgraded.begin(await signIn({ anon: app.anon, credentials: auth, origin: ORIGIN, now: () => T0 }));
+    await upgraded.unlock(registration.identity);
+    expect(seen.at(-1)).toMatchObject({ certificate: { statement: expect.any(String) } });
   });
 });
 

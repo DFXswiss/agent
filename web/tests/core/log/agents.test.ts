@@ -29,6 +29,7 @@ import {
 import { newHeader, sealEvent } from '../../../src/core/crypto/event';
 import { utf8 } from '../../../src/core/encoding/bytes';
 import { actors, type Actor, EXPIRES, idOf, inviteFor, TS, World } from './world';
+import { signedInBrowser } from '../signed-in-browser';
 
 const code = async (promise: Promise<unknown>) => {
   try {
@@ -694,7 +695,8 @@ describe('an agent with full access for a verifier that does not trust the hub (
     await world.batch(bob, [{ ...full, alongside: true, access: 'full' }]);
     await world.batch(bob, [{ ...(await agentAdd(bob, bobBot2, 2)), alongside: true } as LogFields]);
     const fields = { agentId: bobBot.id, agentSig: bobBot.identity.sigPublic(), gen: 1, userId: bob.id };
-    const good = await signFresh(bob.identity.sig.privateKey, fields, at);
+    const { signer, passkeys } = await signedInBrowser(at);
+    const good = await signFresh(bob.identity.sig.privateKey, signer, fields, at);
     const check = (renewal: unknown, now = at, agent = bobBot, person = bob, others = [] as VerifiedLog[]) =>
       requireFullAgent(
         world.state,
@@ -702,6 +704,7 @@ describe('an agent with full access for a verifier that does not trust the hub (
         agent.id,
         renewal,
         now,
+        passkeys,
         others.map((log) => log.state),
       );
     expect((await check(good)).id).toBe(bobBot.id);
@@ -712,7 +715,14 @@ describe('an agent with full access for a verifier that does not trust the hub (
     // no renewal, one that is over, one of another identity
     expect(await code(check(null))).toBe('access_not_fresh');
     expect(await code(check(good, at + FRESH_MS))).toBe('access_not_fresh');
-    expect(await code(check(await signFresh(mallory.identity.sig.privateKey, fields, at)))).toBe('signature_invalid');
+    expect(await code(check(await signFresh(mallory.identity.sig.privateKey, signer, fields, at)))).toBe(
+      'signature_invalid',
+    );
+    // the identity alone is not enough: an agent that holds a copy of it has no browser its person's passkey signed in
+    const { client: _client, ...bare } = good;
+    expect(await code(check(bare))).toBe('header_invalid');
+    const own = await signFresh(bob.identity.sig.privateKey, (await signedInBrowser(at)).signer, fields, at);
+    expect(await code(check(own))).toBe('signature_invalid');
     // revoked in another log of its user: a renewal that still runs helps nothing
     const elsewhere = new World(await idOf('org of bob'), await idOf('wg of bob'));
     elsewhere.add(bob, bobBot);

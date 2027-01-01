@@ -7,10 +7,14 @@ from datetime import timedelta
 from typing import cast
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 
 from agent_hub.crypto import agent as agent_format
-from agent_hub.crypto.encoding import b64u_decode, parse_time
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, parse_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.keys import p256_private, p256_public_raw
+from agent_hub.crypto.sessionproof import Passkeys, certify_session
+from agent_hub.crypto.vectors import fixed
 from agent_hub.log import catchup, platform, rotation, verify, wraps
 from agent_hub.log.batch import check_batch
 from agent_hub.log.state import ORG, WG, OrgState
@@ -417,22 +421,32 @@ def test_a_full_agent_passes_only_with_the_renewal_of_its_user_and_while_no_log_
     that is not over."""
     log = _verify(access_builder().entries)
     alice, start = pid("alice"), parse_time(ts(60))
+    passkey, session, stranger = (p256_private(fixed(f"full-agent-{name}")) for name in ("passkey", "session", "other"))
+    party = {"origin": "https://agent.example", "rp_id": "agent.example"}
+    passkeys = Passkeys({b64u_encode(b"passkey"): p256_public_raw(passkey)}, **party)
 
-    def renewal(name: str, gen: int, signer: str = "alice") -> dict[str, str]:
-        key = b64u_decode(pub(name)["sig"])
+    def renewal(name: str, gen: int, signer: str = "alice", by: EllipticCurvePrivateKey = passkey) -> dict[str, object]:
+        key, certificate = b64u_decode(pub(name)["sig"]), certify_session(by, b"passkey", session, start, **party)
         return agent_format.sign_fresh(
-            identity(signer).sig, agent_id=pid(name), agent_sig=key, gen=gen, issued_at=start, user_id=alice
+            identity(signer).sig,
+            session,
+            certificate,
+            agent_id=pid(name),
+            agent_sig=key,
+            gen=gen,
+            issued_at=start,
+            user_id=alice,
         )
 
     def refusal(state: OrgState, name: str, shown: object, later: int = 0, others: tuple[OrgState, ...] = ()) -> str:
         with pytest.raises(CryptoError) as refused:
-            wraps.require_full_agent(state, alice, pid(name), shown, start + timedelta(hours=later), others)
+            wraps.require_full_agent(state, alice, pid(name), shown, start + timedelta(hours=later), passkeys, others)
         return refused.value.code
 
     final, before = log.state, log.state_at(4)
     good = renewal("bot", 1)
-    assert wraps.require_full_agent(final, alice, pid("bot"), good, start).sig == pub("bot")["sig"]
-    assert wraps.require_full_agent(before, alice, pid("bot8"), renewal("bot8", 2), start).id == pid("bot8")
+    assert wraps.require_full_agent(final, alice, pid("bot"), good, start, passkeys).sig == pub("bot")["sig"]
+    assert wraps.require_full_agent(before, alice, pid("bot8"), renewal("bot8", 2), start, passkeys).id == pid("bot8")
     # no kind proven yet, the limits of a session, taken back to them, an agent of another person, an unknown one
     assert refusal(before, "bot", good) == "log_rights"
     assert refusal(final, "bot9", renewal("bot9", 3)) == "log_rights"
@@ -444,6 +458,8 @@ def test_a_full_agent_passes_only_with_the_renewal_of_its_user_and_while_no_log_
     assert refusal(final, "bot", good, later=24) == "access_not_fresh"
     assert refusal(final, "bot", renewal("bot", 1, signer="bob")) == "signature_invalid"
     assert refusal(final, "bot", renewal("bot8", 2)) == "signature_invalid"
+    # an agent that holds a copy of its user's identity makes none: no passkey of the user certified its key
+    assert refusal(final, "bot", renewal("bot", 1, by=stranger)) == "signature_invalid"
     # revoked: in this log or in another one of its user, a renewal that still runs helps nothing
     other = LogBuilder(pid("org/b"))
     other.genesis(default_wg=pid("wg/b"), agent="bot")

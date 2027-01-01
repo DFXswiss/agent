@@ -18,8 +18,8 @@
 - `GET /v1/me/agents`, `DELETE /v1/me/agents/{id}`, `DELETE /v1/me/agents` (user: browser session or agent): list
   (with `state`, `before` or `limit` one page and the total, `agents/listing.py`), revoke one, revoke all.
   Account-changing actions of an agent notify the user (`agents/notify.py`).
-- `PUT /v1/me/agents/{id}/renewal` (user): the renewal of an agent's full access, signed by the user's identity in an
-  open client without a question (`agents/renewal.py`, ADR-4880).
+- `PUT /v1/me/agents/{id}/renewal` (user): the renewal of an agent's full access, signed by the user's identity and by
+  the session key of an open client without a question (`agents/renewal.py`, ADR-4880).
 - `POST /v1/agent/claim` (agent key, `confirmed`): the agent proves the claim from the loopback (or from the
   handover of a remote pairing) and gets its keys.
 - `GET /v1/agent/handover` (agent key, `confirmed`): the handover of a confirmed remote pairing, sealed to the agent
@@ -57,8 +57,10 @@ from agent_hub.agents import accounts, hosted, listing, orchestrator, renewal, s
 from agent_hub.agents.identity import Batch, apply_batches
 from agent_hub.agents.notify import account_change, remote_notice
 from agent_hub.agents.revocation import revoke_agents
+from agent_hub.auth.ceremonies import relying_party
 from agent_hub.auth.fields import B64u16Id, B64u32, BundleCt, Empty, Strict, Uuid7, decode
 from agent_hub.auth.keys import Principal
+from agent_hub.auth.login import SessionCertificate
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -146,9 +148,16 @@ class IdentityConvert(OwnForm):
     """Body of `POST /v1/agent/identity`."""
 
 
+class RenewalClient(SessionCertificate):
+    """The certificate of the browser's session key and that key's signature over the renewal (`crypto.sessionproof`)."""
+
+    sig: B64u64Sig
+
+
 class AgentRenewal(Strict):
     """Body of `PUT /v1/me/agents/{agent_id}/renewal`."""
 
+    client: RenewalClient
     fresh_until: Time
     issued_at: Time
     sig: B64u64Sig
@@ -371,7 +380,8 @@ async def revoke_agent(agent_id: str, principal: CurrentPrincipal, context: Cont
 def _renew(context: HubContext, principal: Principal, agent_id: str, body: AgentRenewal) -> dict[str, Any]:
     user, key = _session_user(principal), _uuid(agent_id)
     with transaction(context.pool) as connection:
-        renewal.renew(connection, user, key, body.model_dump(), context.clock())
+        party = relying_party(context.config)
+        renewal.renew(connection, user, key, body.model_dump(), party=party, now=context.clock())
     return {}
 
 

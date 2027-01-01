@@ -215,8 +215,9 @@ Private keys are passed as raw bytes (`*_sk`), public keys as raw bytes
     negative ops `verify_cert` (`signer`, `cert`, `agent_id`, `pub`, `user_id`, `gen`, optional `versions`, default both) and `open_user` (`agent_kem_sk`, `secret`, `agent_id`, `user_id`, `sealed`);
     `own_identity.cert_access` (ADR-4880): the certificate with `v` = 3, whose text also carries `access` (`full` or `session`), for both kinds; negative op `cert_access` (the fields of `verify_cert`; it answers the kind the signed bytes name);
     `act` (ADR-4880): the statement an agent signs for one act (`P‖"agent-act\0"‖canonical(...)`) with its signature; negative op `verify_act`, one negative per changed field;
-    `fresh` (ADR-4880): the renewal of an agent's full access the user's identity signs (`renewal` = `{fresh_until, issued_at, sig}`, `text` = `P‖"agent-fresh\0"‖canonical(...)`), good at the verifier's clock `now`;
-    negative op `require_fresh` (`signer`, `renewal` or null, `agent_id`, `agent_sig`, `gen`, `user_id`, `now`): missing, over, longer than 24 hours, from the future, by another identity, for another agent or key, altered, malformed, and the last renewal replayed after a revocation.
+    `fresh` (ADR-4880): the renewal of an agent's full access the user's identity and a signed-in browser sign (`renewal` = `{client, fresh_until, issued_at, sig}`, `text` = `P‖"agent-fresh\0"‖canonical(...)`), good at the verifier's clock `now` for the verifier's own `passkeys` (credential ID → point), `origin` and `rp_id`; `passkey_sk` and `session_sk` are the scalars of both keys;
+    negative op `require_fresh` (`signer`, `renewal` or null, `agent_id`, `agent_sig`, `gen`, `user_id`, `now`): missing, over, longer than 24 hours, from the future, by another identity, for another agent or key, altered, malformed, and the last renewal replayed after a revocation;
+    the `fresh_client_*` ones cover the proof of the browser: absent, by a key no known passkey certified, every altered field of the certificate, and a sign-in too long ago.
 
 ## Log vectors (CRY-02)
 

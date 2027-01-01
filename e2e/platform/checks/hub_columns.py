@@ -198,7 +198,7 @@ agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bund
   remote:flag nonce:bytes handover_ct:bytes@ciphertext own_identity:flag held_identity:flag gen:number cert:bytes
   user_ct:bytes@ciphertext session_id:uuid revoked_reason:code device_id:uuid device_sig:bytes handover_sig:bytes
   vm_claim:code vm_claim_at:time vm_claim_outcome:code vm_claim_missing_since:time
-  fresh_issued_at:time fresh_until:time fresh_sig:bytes
+  fresh_issued_at:time fresh_until:time fresh_sig:bytes fresh_client:json
 audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time signature:bytes
 audit_anchor: audit | seq:number hash:code kept:number kept_digest:code removed:number removed_first:number
   removed_last:number session_reads_before:time device_reads_before:time hub_key_id:code published_at:time

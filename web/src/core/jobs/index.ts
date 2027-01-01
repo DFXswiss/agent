@@ -8,6 +8,7 @@
 // succeeds, the org is blocked, a sign-out or `stop()`: a network failure at sign-in must not leave an org "being
 // checked" (KOR-05).
 import { CryptoError } from '../crypto/errors';
+import type { SessionSigner } from '../crypto/session-proof';
 import type { SignedClient } from '../net/signedFetch';
 import { HubError } from '../net/signedFetch';
 import { backoff, SYSTEM_TIMERS, type Timers } from '../net/sse';
@@ -35,6 +36,8 @@ export interface JobContext {
   readonly changed?: (org: string) => unknown;
   /** This browser's preferences (the community's chosen name and pinned author keys). */
   readonly prefs?: Prefs;
+  /** The session key of this browser with the certificate of its passkey sign-in, null without one (ADR-4880). */
+  readonly signer?: () => SessionSigner | null;
 }
 
 export interface JobRun {

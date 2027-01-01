@@ -159,6 +159,9 @@
               {
                 "type": "object",
                 "properties": {
+                  "client": {
+                    "$ref": "objects.json#/$defs/session_proof"
+                  },
                   "fresh_until": {
                     "$ref": "../common.json#/$defs/time"
                   },
@@ -170,6 +173,7 @@
                   }
                 },
                 "required": [
+                  "client",
                   "fresh_until",
                   "issued_at",
                   "sig"
@@ -180,7 +184,7 @@
                 "type": "null"
               }
             ],
-            "description": "the newest renewal of the agent's full access, signed by the user's identity (04-crypto.md section 4.20, ADR-4880), null without one; a hub before ADR-4880 leaves it out"
+            "description": "the newest renewal of the agent's full access, signed by the user's identity and a signed-in browser of the user (04-crypto.md section 4.20, ADR-4880), null without one; a hub before ADR-4880 leaves it out"
           }
         },
         "required": [

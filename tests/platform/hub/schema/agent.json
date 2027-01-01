@@ -37,7 +37,8 @@
     ["vm_claim_missing_since", "timestamp with time zone"],
     ["fresh_issued_at", "timestamp with time zone"],
     ["fresh_until", "timestamp with time zone"],
-    ["fresh_sig", "bytea"]
+    ["fresh_sig", "bytea"],
+    ["fresh_client", "jsonb"]
   ],
   "unique": [
     "user_id, gen) WHERE (gen IS NOT NULL"
