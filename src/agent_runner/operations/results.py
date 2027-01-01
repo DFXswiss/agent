@@ -440,12 +440,12 @@ async def branch_fork(
     context: Any, pool: Any, task_id: str, repo: str, branch: str, *, wg_id: str, storage_key: bytes
 ) -> tuple[bool, str] | None:
     """Whether the task's newest write of `branch` was made in a fork of `repo`, with the ID of its `operation.result`
-    event: facts for the hub, which decides where the branch goes on (`github.branch_home`). The newest counts on whichever device it ran: a session that came back to a
-    device finds its older rows here (`records.branch_fork`), so the pushes on another device that ended later are read
-    first, newest first, each from its attested signed result (`_attested_results`), which names the repository the
-    branch belongs to (`_pushed_for`): another repository's branch of that name decides nothing. None without any
-    write; `Unread` when the hub does not name them, or a later one could not be read or does not name its repository
-    before the newest write of the branch was found."""
+    event: facts for the hub, which decides where the branch goes on (`github.branch_home`). The newest counts on
+    whichever device it ran: a session that came back to a device finds its older rows here (`records.branch_fork`), so
+    the pushes on another device that ended later are read first, newest first, each from its attested signed result
+    (`_attested_results`), which names the repository the branch belongs to (`_pushed_for`): another repository's branch
+    of that name decides nothing. None without any write; `Unread` when the hub does not name them, or a later one could
+    not be read or does not name its repository before the newest write of the branch was found."""
     async with store_session(pool) as conn:
         found = await records.branch_fork(conn, task_id, repo, branch)
     since = "" if found is None else found[1]

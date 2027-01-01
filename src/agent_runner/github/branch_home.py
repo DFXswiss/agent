@@ -15,8 +15,9 @@ the one the pre-check has already; nothing else is read at GitHub for it (E-93).
 With the request go the device's facts: whether the task's own operations wrote the branch last, or made the commit to
 push, in a fork or in the repository, and the event of that write (`_place`; the newest counts on whichever device of a
 moved session it ran, and one that cannot be read refuses the operation visibly where the hub names an account,
-`UNPLACED`), whether the acting identity was chosen (`identity.Resolved.chosen`), the login of the acting account, and the record the
-task opened a pull request with here (`records.pull_opener`), which counts until the hub keeps that pull request.
+`UNPLACED`), whether the acting identity was chosen (`identity.Resolved.chosen`), the login of the acting
+account, and the record the task opened a pull request with here (`records.pull_opener`), which counts until the hub
+keeps that pull request.
 
 An answer with a writer raises `identity.WriterNeeded` with exactly that record: the pre-check runs once more with it,
 or is `repo_read_only` and names it where the acting account was chosen. With the reasons of `GOES_ON` the hub decided

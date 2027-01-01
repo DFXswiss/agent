@@ -90,9 +90,10 @@ lock of the repository's heads before their first row, a check the one of its co
 not roll back, every delivery that names a listed core repository keeps its signs of the default branch's ancestry
 (`signs`, `heads.doubted`), and a push the place of its branch. Any error of the hand-off - of the database or of the
 code - rolls back the hand-off only (a savepoint), is logged and counted (`hub.github_delivery_count` outcome
-`handoff_failed` by event, the textfile's `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`): the delivery is stored
-all the same, and the reconciliation corrects the state within 60 seconds. A text field that PostgreSQL cannot store (a
-lone surrogate or NUL) and a time without a UTC value count as missing.
+`handoff_failed` by event, the textfile's `agent_hub_github_handoff_failures_total`, rule
+`agent-hub-github-handoff-failed`): the delivery is stored all the same, and the reconciliation corrects the state
+within 60 seconds. A text field that PostgreSQL cannot store (a lone surrogate or NUL) and a time without a UTC value
+count as missing.
 """
 
 from __future__ import annotations

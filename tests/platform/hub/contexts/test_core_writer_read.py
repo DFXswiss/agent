@@ -327,7 +327,7 @@ def written(ops: Ops, at: float) -> UUID:
 
 
 def lost(ops: Ops, repository: int | None, event: str | None, *, at: float, closed_by: str | None = None) -> None:
-    """A delivery GitHub lists, `at` seconds after the hub's time, that the hub did not store (`hub.gh_delivery_gap`)."""
+    """A delivery GitHub lists, `at` seconds after the hub's time, that the hub never got (`hub.gh_delivery_gap`)."""
     when = ops.hub.clock() + timedelta(seconds=at)
     ops.desk.execute(
         "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
@@ -405,9 +405,11 @@ def test_a_push_the_hub_never_stored_makes_the_kept_place_unknown(ops: Ops, core
     ):
         lost(ops, repository, event, at=at, closed_by=closed)
         assert error(client.get(ask)) == kept_place
-    for repository, event in ((70, "push"), (None, "push"), (70, None)):
-        ops.desk.execute("DELETE FROM hub.gh_delivery_gap")
-        lost(ops, repository, event, at=30)
+    unnamed: tuple[tuple[int | None, str | None], ...] = ((70, None), (None, "push"), (70, "push"))
+    for repo_named, event_named in unnamed:
+        ops.desk.execute("UPDATE hub.gh_delivery_gap SET closed_at = now(), closed_by = 'stored'")
+        assert error(client.get(ask)) == kept_place
+        lost(ops, repo_named, event_named, at=30)
         assert error(client.get(ask)) == none("unknown")
     assert error(client.get(f"{ask}&chosen=1")) == none("chosen")  # the way out
     older = named(writer) if present else none("unknown")  # a write from before the deletion proves nothing

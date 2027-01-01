@@ -66,7 +66,8 @@ merge or change protected paths follows from the task and the paths, never from 
 `core_head_write_branch`, the branch's row of `hub.core_branch_place` by its key and, where there is one, the newest
 lost push by four entries of `gh_delivery_gap_lost`, the pull request by its number there and in `hub.covered_pull`
 (`covered_repo_name`), the open pull requests there (`covered_pull_open`) with the mirror's row by its number,
-`github_enablement_wg` with the records by their keys and the organization's row of `hub.installation_reach`. Nothing is written. The App's identity is read once, when the hub starts (`APP_ID`).
+`github_enablement_wg` with the records by their keys and the organization's row of `hub.installation_reach`. Nothing
+is written. The App's identity is read once, when the hub starts (`APP_ID`).
 """
 
 from __future__ import annotations
