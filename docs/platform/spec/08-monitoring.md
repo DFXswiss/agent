@@ -492,8 +492,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Reading: the passes longer than a minute are `agent_hub_coordinator_pass_seconds_count - agent_hub_coordinator_pass_seconds_bucket{le="60.0"}` of the same job
   - Type: histogram / counter / counter
   - Labels: `job` (`coordinator.sweep`, `coordinator.step`), the histogram also `le`
-- Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that stored the most parts one push may run, `agent_hub.outbox.process.PARTS`, and still had items left, which the runner sends with its next push);
+- Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that ended at the limit of their parts with items left, which the runner sends with its next push);
   kept in the hub process since its start, no statement; hub textfile, `agent_hub.outbox.parts`; every bucket and the counter are written from 0 on
+  - The limit: at most 4 parts that hold an event or took the audit lock (`agent_hub.outbox.process.PARTS`) and beside them at most 4 quiet ones (`QUIET_PARTS`)
+  - Buckets: one per number of parts a push may store, `le` 1 to 8 (1 to 4 while a push ran at most four parts) and `+Inf`
   - Counted: every push that stored an item, once, after its last commit, with the parts that stored one; a push of nothing but resends is one part
   - Not counted: a push that stored nothing, because its first part failed, was refused, or ended before its first new item (another push holds the item's work VM, or the event asks for a reseal)
   - A push that a later part ended, by a failure or without storing an item, counts with the parts before it and not as limited
