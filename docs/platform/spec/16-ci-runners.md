@@ -2959,6 +2959,8 @@ The undecided result is `existing` to everybody, and this device's `result` colu
 every such operation is excluded: the row is then an ordinary creation, its link is sealed as created and its
 involvement (ADR-650) is `created`; both wait for it at most `ADOPTED_WAIT_S` (below) and say adopted after that.
 Where both sessions lost an answer, or the other one failed without a result, nobody is the creator.
+Such a find is judged again with every question, by two indexes of its own (`20270101080000_operation_creation`,
+`tests/platform/runner/github/test_creations_timing.py`).
 An adoption is registered
 `contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body
