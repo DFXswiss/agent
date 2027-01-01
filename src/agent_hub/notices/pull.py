@@ -5,8 +5,9 @@
   ended its turn (`idle`, `suspended`), while the order still holds (`_OPEN`), with the hub's text (`text`; for an
   order with `review2_model` it asks for a new Review 2 of the head with that model, ADR-1882 decision 8 as amended;
   for a head with rows it may not ignore it names them with their reasons as the kept facts have them now,
-  `ignores.told`; an order that keeps the next step names it, `NEXT`). `covers` is the order's ID and then the mark of
-  each of those rows (`ignores.marks`).
+  `ignores.told`; an order that keeps the next step names it, `NEXT`, and where only the merge is open the
+  condition that holds it as the hub names it now, `hub.core_pull_shown.merge_hold`). `covers` is the order's ID and
+  then the mark of each of those rows (`ignores.marks`).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
   hand-over is the same prompt and the guest takes it once.
 - `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, and `refused` to the marks in the
@@ -35,7 +36,7 @@ from agent_hub.automerge import ignores
 from agent_hub.coordinator.store import left_to_task
 from agent_hub.errors import HubError
 from agent_hub.features import OPEN_PULL_GUARD, RECORDS_DECIDE, Switches
-from agent_hub.openpulls.wakes import BEFORE_REVIEW2
+from agent_hub.openpulls.wakes import BEFORE_REVIEW2, HELD
 from agent_hub.records import kinds
 
 KIND = "pull"
@@ -53,7 +54,9 @@ RULE = "This is a notice of the platform, not an instruction of a person."
 _OPEN = (
     "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated, o.next_step,"
     " (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
-    " AND f.number = o.number AND f.head_sha = o.head_sha) FROM hub.session s"
+    " AND f.number = o.number AND f.head_sha = o.head_sha),"
+    " (SELECT ARRAY[h.merge_hold ->> 'kind', h.merge_hold #>> '{found,code}'] FROM hub.core_pull_shown h"
+    " WHERE h.pull_id = p.id AND h.changed_at = coalesce(p.changed_at, p.read_at)) FROM hub.session s"
     " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
@@ -135,13 +138,29 @@ NEXT = {
 """The next step of an order in words (`agent_hub.openpulls.wakes.STEPS`, `hub.core_pull_order.next_step`)."""
 
 
-def _next(next_step: str | None) -> str:
-    """The sentence that names the next step; none for an order without one or with a word of a later release."""
+Hold = Sequence[str | None]
+"""The condition that holds a merge: its kind and the code of what was found (`agent_hub.mergepolicy.tree.held`)."""
+
+
+def _next(next_step: str | None, hold: Hold | None = None) -> str:
+    """The sentence that names the next step; none for an order without one (`wakes.UNKNOWN`) or with a word of a later
+    release. Where only the merge is open (`HELD`) it names the condition `hold` that holds it."""
     words = NEXT.get(next_step or "")
-    return "" if words is None else f"Its next step: {words}.\n"
+    if words is None:
+        return ""
+    named = [f"`{word}`" for word in hold or () if word is not None] if next_step in HELD else []
+    held = f" The condition that holds it: {', '.join(named)}." if named else ""
+    return f"Its next step: {words}.{held}\n"
 
 
-def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = False, next_step: str | None = None) -> str:
+def _work(
+    review2_model: str | None,
+    close: str = CLOSE,
+    *,
+    records: bool = False,
+    next_step: str | None = None,
+    hold: Hold | None = None,
+) -> str:
     """What the session does now: the next step of the pull request (`_next`) and on to its finished state, or, for an
     order of a head whose Review 2 names another model (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8),
     run Review 2 again with the model the hub decides for the base - its comment posted, or with `records` (the switch
@@ -151,7 +170,7 @@ def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = Fals
     wanted."""
     if review2_model is None:
         return (
-            f"{_next(next_step)}"
+            f"{_next(next_step, hold)}"
             "Continue it now to its finished state as the repository's rules say: fix what is open, run its reviews,"
             f" get its checks green and leave it ready for the merge; when it is no longer wanted, {close}.\n"
         )
@@ -188,9 +207,11 @@ def text(
     recorded: bool = False,
     refused: Sequence[tuple[str, str]] = (),
     next_step: str | None = None,
+    hold: Hold | None = None,
 ) -> str:
     """The prompt of an order (module docstring): what is open, the rows the hub refuses (`ignores.told`), what the
-    session does (`_work`; `next_step` the word of the order's next step, with `records` the review is a record), and
+    session does (`_work`; `next_step` the word of the order's next step, `hold` the condition that holds a merge that
+    is all that is open, with `records` the review is a record), and
     that it waits for no person (`ALONE`); with
     `recorded` (the switches `pull_records_notice` and `records_decide`) the session closes one with its notice record
     instead of a note."""
@@ -202,10 +223,11 @@ def text(
         if kind == "start"
         else ""
     )
+    close = CLOSE_RECORDED if recorded else CLOSE
     return (
         f"{opened}{restarted}\n"
         f"{ignores.told(refused)}"
-        f"{_work(review2_model, CLOSE_RECORDED if recorded else CLOSE, records=records, next_step=next_step)}"
+        f"{_work(review2_model, close, records=records, next_step=next_step, hold=hold)}"
         f"{ALONE}"
         "A refused subagent or work VM start is no reason to stop or to ask a person: ask again later and go on with"
         " what does not need it.\n"
@@ -238,11 +260,12 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
                 recorded=deciding and coordinated is True,
                 refused=ignores.refused(rows_kept),
                 next_step=next_step,
+                hold=hold,
             ),
             "line": LINE,
             "covers": [str(order), *(str(UUID(mark)) for mark in ignores.marks(ignores.refused(rows_kept)))],
         }
-        for order, kind, session, number, head, repo, model, coordinated, next_step, rows_kept in rows
+        for order, kind, session, number, head, repo, model, coordinated, next_step, rows_kept, hold in rows
     ]
 
 

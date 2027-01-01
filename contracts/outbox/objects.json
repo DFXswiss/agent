@@ -1850,6 +1850,22 @@
               "minimum": 1,
               "maximum": 1048576,
               "description": "the disk the VM reserved in GiB (ADR-477 section 7)"
+            },
+            "ticks": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 1000,
+              "description": "the measurements the item combines, one after the other without a gap from from to to, each [length, share] in milliseconds: how long it is and how much of it the bearer bore (ADR-062 section 3, contracts/changes/ADR-062-ticks-of-a-runtime-item.md). The lengths add up to to - from, the shares to runtime_ms, and no share is longer than its length, else the hub refuses the item request_invalid. The hub charges each as an item of its own. Only towards a hub of billing api 5 or later; absent for a single measurement and from an older runner, whose item is one measurement",
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600000
+                }
+              }
             }
           },
           "required": [
@@ -1936,6 +1952,21 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 1048576
+            },
+            "ticks": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 1000,
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600000
+                }
+              }
             },
             "booking_id": {
               "$ref": "../common.json#/$defs/uuid",

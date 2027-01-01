@@ -121,8 +121,9 @@ kind is repeated only where that can do no harm, and every attempt passes step 1
 
 - `status`: a post of the same text on the same commit; only the newest planned one of the head is ever sent.
 - `ci_cancel`, `ci_rerun`, `ci_approve`: the runs are picked anew from the mirror, once it knows what the earlier
-  attempt did (`TRIED`, `runs.closed`): only those still going, still red at their first attempt, or still held and
-  proven. So a write sent in part goes on with the runs it did not reach, and no run is re-run twice.
+  attempt did (`TRIED`, `runs.closed`): only those still going, still red at their first attempt and named by the
+  triage of the head (`Write.named`), or still held and proven. So a write sent in part goes on with the runs it did
+  not reach, and no run is re-run twice.
 - `ci_dispatch`, `ci_recover`: as late, and without every workflow of which the mirror shows a run since the first of
   those attempts of either kind (`START_KINDS`, `_restarted`); while the mirror does not answer, nothing is started.
 
@@ -431,6 +432,8 @@ class Write:
     unproven: str | None = None
     workflows: tuple[str, ...] = ()
     begun: tuple[str, ...] = ()
+    named: tuple[int, ...] = ()
+    """The runs the triage of the head allows a re-run to take (`_allowed`); `runs` are those of them it takes."""
 
 
 class Writer(Protocol):
@@ -721,37 +724,41 @@ def requests_of(write: Write) -> int:
     return max(1, len(write.workflows) - len(write.begun)) if write.kind in LIGHT_KINDS else 1
 
 
-def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: Assessor) -> bool | None:
-    """The pending row may still be written: a status while it is the newest planned one of its head (`NEWEST`), a write
-    decided on the assessment while the assessment allows it (`RECHECK`), any other write always. None without an
-    assessment of exactly the head: the assessor answered none or another head, or failed. The second start after a
-    time limit (`restarts`) only while the reread pull request is still led (`store.Pull.leads`): one planned while the
-    hub led is stale once the setting of the workgroup went off or the pull request lost its responsible task."""
+def _allowed(
+    connection: Any, pull: store.Pull, row: Sequence[Any], assessor: Assessor
+) -> tuple[bool | None, tuple[int, ...]]:
+    """Whether the pending row may still be written, and the runs the assessment that said so names for a re-run
+    (`Assessment.light_reruns`), so the write takes what was judged. A status may while it is the newest planned one of
+    its head (`NEWEST`), a write decided on the assessment while the assessment allows it (`RECHECK`), any other write
+    always. None without an assessment of exactly the head: the assessor answered none or another head, or failed. The
+    second start after a time limit (`restarts`) only while the reread pull request is still led (`store.Pull.leads`):
+    one planned while the hub led is stale once the setting of the workgroup went off or the pull request lost its
+    responsible task."""
     kind, detail = str(row[4]), dict(row[6])
     if kind == "status":
         newest = connection.execute(NEWEST, (pull.repo_id, pull.view.number, row[3], row[0])).fetchone()
-        return newest is not None and newest[0] == row[5]
+        return newest is not None and newest[0] == row[5], ()
     if restarts(kind, detail) and not pull.leads:
-        return False
+        return False, ()
     check = _time_limited if restarts(kind, detail) else RECHECK.get(kind)
     if check is None:
-        return True
+        return True, ()
     try:
         # a savepoint: a statement of the assessor that fails rolls back to here, so the claim goes on
         with connection.transaction():
             assessment = assessor.assess(connection, pull)
     except Exception:  # an assessor's failure is no assessment: the intent waits for the next pass
         LOG.exception("prflow.live assessor repo=%s number=%d failed", pull.repo_id, pull.view.number)
-        return None
+        return None, ()
     if assessment is None or assessment.head_sha != pull.view.head_sha:
-        return None
+        return None, ()
     # as the plan it was recorded from (`jobs.decide`): the results of a measuring run need no review, and the light
     # checks of a pull request no task leads wait for none
     if pull.measured:
         assessment = measured.assessed(assessment)
     elif pull.unled:
         assessment = unled.assessed(pull.view, assessment)
-    return check(assessment)
+    return check(assessment), assessment.light_reruns
 
 
 def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
@@ -779,7 +786,7 @@ def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirr
     if not found.runs or (runs.going(found, write.number, write.workflows) if again else runs.awaited(found, now)):
         return DEFERRED
     if again:
-        return replace(write, runs=runs.rerun(found, write.number, write.workflows).ids)
+        return replace(write, runs=runs.rerun(found, write.number, write.workflows, write.named).ids)
     since, apart = connection.execute(LINEAR, (repo_id, write.base)).fetchone() or (None, False)
     target = runs.Target(write.number, write.head_sha, write.head_ref, write.base)
     chosen = runs.approved(found, target, None if apart else since)
@@ -825,12 +832,13 @@ def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
 def _chosen(connection: Any, write: Write, row: Sequence[Any], judged: Sequence[Any] | None) -> Write | str:
     """A marked start without the workflows that ran already (`_ran`); the second start after a time limit runs all of
     them again. `judged` are the kept facts from before the check that allowed the start (`_kept_runs`). `DEFERRED` when
-    they changed since: a build may have found the run of the workflow the check saw missing, and facts that name none
-    missing would send every one again. The next pass judges and chooses anew."""
-    if restarts(write.kind, write.detail):
-        return write
+    they changed since, for the second start as well: a build may have found the run of the workflow the check saw
+    missing, or one that began after the time limit, and the start would send every workflow again. The next pass
+    judges and chooses anew."""
     kept = _kept_runs(connection, row)
-    return replace(write, begun=_ran(kept)) if kept == judged else DEFERRED
+    if kept != judged:
+        return DEFERRED
+    return write if restarts(write.kind, write.detail) else replace(write, begun=_ran(kept))
 
 
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
@@ -924,7 +932,7 @@ def _revalidated(
     if left is not None:
         return left
     judged = _kept_runs(connection, row)  # before the check, so a change during it shows in `_chosen`
-    allowed = _allowed(connection, pull, row, assessor)
+    allowed, named = _allowed(connection, pull, row, assessor)
     if allowed and kind == "ci_rerun":
         ordered = _ordered(connection, cast(UUID, repo_id), int(number), str(head_sha))
         allowed = None if ordered is None else not ordered
@@ -941,6 +949,7 @@ def _revalidated(
         dict(detail),
         org=pull.org_id,
         base=view.base,
+        named=named,
     )
     return (
         _chosen(connection, write, row, judged)
