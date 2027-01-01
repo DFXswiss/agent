@@ -25,6 +25,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.billing import charges
 from agent_hub.crypto.encoding import format_time
+from agent_hub.http import timing
 from agent_hub.outbox import process, runtime
 from agent_hub.outbox.bodies import MAX_ITEMS, RawItem
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -362,7 +363,7 @@ def test_charged_tokens_share_a_part_with_events_and_reports(
 
 @pytest.mark.parametrize("origin", ["own", "platform"])
 def test_a_push_at_the_item_limit_runs_a_bounded_number_of_statements(
-    bill: Bill, sent: Sent, monkeypatch: pytest.MonkeyPatch, origin: str
+    bill: Bill, monkeypatch: pytest.MonkeyPatch, origin: str
 ) -> None:
     """Half events, half `usage` items, as many as a request holds: a part takes `USAGE_MOST` of the latter, the push
     ends after its `PARTS`, and the next pushes store the rest, each item once."""
@@ -377,17 +378,26 @@ def test_a_push_at_the_item_limit_runs_a_bounded_number_of_statements(
     for seq in range(1, MAX_ITEMS, 2):
         usage = _tokens(bill, seq + 1, session, access_origin=origin, triggered_by=writer)
         items += [outbox.output(seq, session), usage]
+    statements, done = 0, timing.statement_done
+
+    def counted(*args: Any, **options: Any) -> None:
+        nonlocal statements
+        statements += 1
+        done(*args, **options)
+
+    monkeypatch.setattr(timing, "statement_done", counted)
     most = process.PARTS * process.USAGE_MOST
     stored, left = [], items
     while left:
-        sent.runs.clear()
+        statements = 0
         timer.seen.clear()
         answer = outbox.ok(*left)
         assert {result["status"] for result in answer["results"]} == {"ok"}
         stored.append(len(answer["results"]))
         took = max(timer.seen) * 1000
-        print(f"{origin}: {stored[-1]} of {len(left)} items, {len(sent.all)} statements, {took:.1f} ms")
-        assert len(sent.all) <= process.PARTS * 40 + 4 * most
+        print(f"{origin}: {stored[-1]} of {len(left)} items, {statements} statements, {took:.1f} ms")
+        # the parts, the try of one more that is rolled back, and five statements per event with its `usage` item
+        assert most < statements <= (process.PARTS + 1) * 40 + 5 * most
         left = [one for one in left if one["origin_seq"] > answer["acked_through"]]
     # a part ends at the `usage` item over the bound, so the first one holds an event more
     assert stored == [2 * most + 1, MAX_ITEMS - 2 * most - 1]
