@@ -195,8 +195,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub import vm_size
-from agent_hub.agents import hosted, programs, review2_fallback, session_types
-from agent_hub.agents.combinations import CODEX
+from agent_hub.agents import hosted, programs, review2_fallback, session_decisions, session_types
 from agent_hub.capacity import marks
 from agent_hub.central import relay
 from agent_hub.contexts import start_failures
@@ -371,10 +370,9 @@ def _together(request: StateRequest, rows: list[tuple[Any, ...]]) -> _InRounds:
             marks.held_read(main_ids),
             pull_repos.of_tasks_read({str(row[2]) for row in rows if row[6] == 0}),
         ]
-    # the main sessions whose guest change `agent_hub.agents.session_decisions` asks for
-    second = sorted({str(row[1]) for row in rows if row[6] == 0 and row[23] == CODEX})
-    if second:
-        ahead.append(session_types.types_read(second))
+    typed = sorted({str(row[1]) for row in rows if session_decisions.asks(row[6], row[23])})
+    if typed:
+        ahead.append(session_types.types_read(typed))
     chosen = _chosen_vm_tasks(rows)
     if chosen:
         ahead.append(load.pinned_tasks_read(chosen))
