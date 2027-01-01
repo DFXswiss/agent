@@ -138,7 +138,7 @@ def test_a_wait_in_front_of_the_continuation_holds_the_wait_as_well(
     task still goes on by itself, so the wait is not settled, and no time of the continuation is named."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
-    record(hub, task, "working", "github_wait", wait_until=RETRY_AT)
+    record(hub, task, "pending", "github_wait", wait_until=RETRY_AT)
     queue(hub, task, [[]] * 8)
     clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
@@ -205,8 +205,10 @@ def test_the_stop_reads_the_time_of_the_continuation(tool: Tool, hub: HubFake, a
         assert stop() == (None, False)
     del answer["retry_at"]  # a hub before the field
     assert stop() == (None, False)
-    record(hub, task, "working", "github_wait")
-    assert stop() == (None, True)
+    # a hub before ADR-4759 stored the wait in `working`: it continues all the same
+    for category in ("pending", "working"):
+        record(hub, task, category, "github_wait")
+        assert stop() == (None, True)
     # a failed task without a model access never continues, whatever the answer carries
     answer["task"] |= {"state": "failed", "state_reason": "model_access_unavailable"}
     answer["retry_at"] = RETRY_AT
@@ -509,6 +511,85 @@ def test_a_task_whose_agent_is_being_woken_has_not_settled(
     clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "60")[1]
     assert (waited["timed_out"], waited["agent_state"]) == (False, "failed")
+
+
+def _refused_and_unanswered(tool: Tool, hub: HubFake, account: User, reason: str = "model_rate_limit") -> str:
+    """A task whose main session's last turn was refused (`state_reason` of the task and `main_stop` of the answer),
+    with an earlier text and an accepted prompt whose final message never came: a wait that read the turn as ended
+    normally would be held for that message."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    write("session.hook", ACCEPTED)
+    stopped(hub, task, reason)
+    hub.tasks[task]["main_stop"] = reason
+    return task
+
+
+@pytest.mark.parametrize("reason", ["wake_pending", "wake_unknown"])
+def test_a_refused_main_turn_whose_agent_is_being_woken_keeps_the_wait_going(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    """The main session's turn was refused, nothing continues it, and a step of the task ended meanwhile: the hub wakes
+    the agent for it (ADR-4685). `main_refused` alone would settle the wait at once; `being_woken` wins, since the next
+    turn follows by itself. The wait goes on and names both the stop and the wait for the wake."""
+    task = _refused_and_unanswered(tool, hub, account)
+    record(hub, task, "blocked", reason)
+    answer = hub.tasks[task]
+    assert (tasks.main_refused(answer), tasks.being_woken(answer)) == (True, True)
+    queue(hub, task, [[]] * 8)
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["reason"], waited["timed_out"]) == ("idle", "model_rate_limit", True)
+    assert clock.sleeps > 0
+    assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": False}
+    assert (waited["agent_state"], waited["agent_reason"]) == ("paused", reason)
+
+
+def test_a_refused_main_turn_whose_wake_the_hub_gave_up_settles_the_wait_at_once(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same task once the hub gave the wake up (`wake_undelivered`): nothing follows by itself any more, and the
+    refused turn has no final message, so the wait returns at once instead of waiting the grace for one."""
+    task = _refused_and_unanswered(tool, hub, account)
+    record(hub, task, "blocked", "wake_undelivered")
+    answer = hub.tasks[task]
+    assert (tasks.main_refused(answer), tasks.being_woken(answer)) == (True, False)
+    queue(hub, task, [[]])
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["state"], waited["timed_out"], clock.sleeps) == ("idle", False, 0)
+    assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": False}
+    assert (waited["agent_state"], waited["agent_reason"]) == ("failed", "wake_undelivered")
+
+
+@pytest.mark.parametrize("reason", ["wake_pending", "wake_unknown"])
+def test_a_woken_turn_that_is_refused_again_settles_the_wait_at_once(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    """The wake is delivered: the woken turn works, and the model provider refuses it as well. The wake record is
+    gone with the turn, so the wait settles with the poll that reads the new stop, without a grace for a final message
+    of the refused turn."""
+    task = _refused_and_unanswered(tool, hub, account)
+    record(hub, task, "blocked", reason)
+
+    def woken() -> None:
+        hub.tasks[task]["task"] |= {"state": "working", "state_reason": None}
+        hub.tasks[task]["sessions"][0]["session"] |= {"state": "working", "state_reason": None}
+        hub.tasks[task]["main_stop"] = None
+        record(hub, task, "working", "working")
+
+    def refused_again() -> None:
+        stopped(hub, task, "model_overloaded")
+        hub.tasks[task]["main_stop"] = "model_overloaded"
+        record(hub, task, "needs_decision", "model_refused")
+
+    queue(hub, task, [[]] * 8)
+    clock = clocked(monkeypatch, [woken, refused_again])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "60")[1]
+    assert (waited["state"], waited["reason"], waited["timed_out"]) == ("idle", "model_overloaded", False)
+    assert clock.sleeps == 2  # one poll per step, and none after the refusal of the woken turn
+    assert waited["stop"] == {"reason": "model_overloaded", "at": STOPPED_AT, "retry_at": None, "continues": False}
+    assert (waited["agent_state"], waited["agent_reason"]) == ("question", "model_refused")
 
 
 def test_a_working_task_and_a_plain_idle_one_name_no_stop(

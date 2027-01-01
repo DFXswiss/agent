@@ -114,6 +114,15 @@ async function scene(t: TaskWorld) {
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => counts(target));
+  // the course over time has its own tests (`open-pull-history.test.tsx`, `pulls-one-filter.test.tsx`)
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, (_body: unknown, target: string) => ({
+    days: Number(queryIn(target).get('days')),
+    counts: { person: queryIn(target).get('person'), age: queryIn(target).get('age') },
+    state: 'building',
+    failed_since: null,
+    held_since: null,
+    points: [],
+  }));
   const old = { ...(await sealedRow(t, { task: TASK, ref: A })), stale: true, person_id: t.me.id };
   const young = {
     ...(await sealedRow(t, { task: TASK, ref: B, linkedBy: t.me.id })),
@@ -262,9 +271,12 @@ describe('the overview "Pull Requests" (switch on)', () => {
       expect(pathOf(href), item).toBe(path);
       expect(paramsOf(href), item).toEqual({ person: 'all', age: '3d', ...filter });
     }
-    // one answer for the set filter holds all of them: no other age, no course over time and no list is read
+    // one answer for the set filter holds all of them: no other age and no list is read, and the course over time of the
+    // same filter once
     expect(countReads(t)).toEqual([{ age: '3d', limit: '1' }]);
-    expect(reads(t, '/open-history')).toEqual([]);
+    expect(reads(t, '/open-history').map((call) => Object.fromEntries(queryIn(call.target)))).toEqual([
+      { form: '3', days: '30', age: '3d' },
+    ]);
     expect(reads(t, '/open-all')).toEqual([]);
     for (const id of ['pulls.item', 'pulls.every.row', 'open-pulls.table', 'pulls.link.open'])
       expect(screen.queryByTestId(id), id).toBeNull();
@@ -280,6 +292,7 @@ describe('the overview "Pull Requests" (switch on)', () => {
       'pulls.one.figures',
       'pulls.one.total',
       'pulls.one.bars.chart',
+      'open-pulls.history',
       'pulls.one.holds',
       'pulls.one.next',
       'pulls.one.kinds',
@@ -674,9 +687,9 @@ describe('the states of the overview', () => {
       act(() => frames.pulls(t.store, { org_id: t.org }));
       act(() => void window.dispatchEvent(new Event('focus')));
       expect(sent(wg)).toEqual([]);
-      // and no other workgroup takes its place
+      // and no other workgroup takes its place: the figures and their course are of every workgroup
       const asked = t.client.calls.slice(before).map((call) => call.target);
-      expect(asked.filter((target) => /[?&]wg=|open-history|pr-links/.test(target))).toEqual([]);
+      expect(asked.filter((target) => /[?&]wg=|pr-links/.test(target))).toEqual([]);
       cleanup();
     }
     // while the page does not know yet whether it exists nothing goes out either; then its links are read
@@ -771,8 +784,10 @@ describe('the states of the overview', () => {
       `/o/${t.org}/pulls/repos`,
     );
     expect(screen.getByTestId('pulls.one.sum.figure.all')).toHaveTextContent('–');
-    // the bars of a reader the hub has not counted for yet: the card says so and draws none
-    expect(screen.getByTestId('pulls.one.bars.missing')).toHaveTextContent('has not counted these figures');
+    // without figures the card says so, draws no bar and promises no time: a repository may stay unread for long
+    expect(screen.getByTestId('pulls.one.bars.missing')).toHaveTextContent(
+      'The hub does not have these figures right now. They appear by themselves once it has counted them.',
+    );
     expect(screen.queryByTestId('pulls.one.bars.chart')).toBeNull();
     expect(screen.queryByTestId('pulls.one.counted')).toBeNull();
     cleanup();

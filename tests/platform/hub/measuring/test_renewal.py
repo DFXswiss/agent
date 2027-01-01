@@ -18,7 +18,9 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import maximum
-from agent_hub.measuring import jobs, night, place, plan, publish, renewal, rules, settings, store, writer
+from agent_hub.measuring import jobs, night, place, plan, publish, renewal, rules, settings, sources, store, writer
+from agent_hub.measuring import signals as measuring_signals
+from agent_hub.notifications import signals as worker
 from agent_hub.pulls import handoff, lists, owner, reader, sync
 from agent_hub.pulls import store as pulls
 from agent_hub.pulls.core_repos import CoreRepo
@@ -28,7 +30,7 @@ from agent_hub.stream import publish as publish_frames
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measuring.test_night import begun
 from tests.platform.hub.measuring.test_publish import ran, took
-from tests.platform.hub.measuring.test_routes import CORE, REFUSED, listed, row, seed, setting, start, stop
+from tests.platform.hub.measuring.test_routes import BLOB, CORE, REFUSED, listed, row, seed, setting, start, stop
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
 
 __all__ = ["seed"]
@@ -71,6 +73,13 @@ def told(desk: Desk, sent: publish_frames.MemoryPublisher) -> int:
     assert all(item.data == {"org_id": desk.scene.org, "measuring": True} for item in found)
     sent.clear()
     return len(found)
+
+
+def taken_over(seed: Seed) -> None:
+    """The hub reads every list as its head has it now: the one of before, or the one a push changed."""
+    for seen in (BLOB, "f" * 40):
+        given = {"mark": lists.mark(seen), "seen": seen}
+        seed.run("UPDATE hub.core_list SET blob_sha = %(mark)s WHERE seen_sha = %(seen)s", given)
 
 
 def broken(connection: store.Connection, *_given: Any) -> None:
@@ -359,7 +368,7 @@ def test_the_night_takes_over_from_a_renewal_without_costing_a_try(
     seed.run("UPDATE hub.core_list SET seen_sha = repeat('f', 40) WHERE list = 'test-results'", {})
     assert begun(desk, LATE) == 0  # the night's own run could not be planned
     assert [run[3] for run in runs(desk)] == ["measuring"]
-    seed.run("UPDATE hub.core_list SET seen_sha = blob_sha", {})
+    seed.run("UPDATE hub.core_list SET seen_sha = %(blob)s", {"blob": BLOB})
     with monkeypatch.context() as patched:
         patched.setattr(night, "append_audit", broken)
         assert begun(desk, LATE) == 0  # neither the end of the renewal nor the night without its audit row
@@ -480,6 +489,134 @@ def test_a_stop_names_its_row_at_once(desk: Desk, seed: Seed, core: str, sent: p
     sent.clear()
     stop(desk, str(runs(desk)[0][0]))
     assert shown(desk) == [(ROW, "stopped", None)]
+    assert told(desk, sent) == 1
+
+
+def test_a_renewal_no_device_takes_names_its_row_until_its_vm_is_there(
+    desk: Desk,
+    seed: Seed,
+    core: str,
+    sent: publish_frames.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Only the time passed until then, which is no event the hub missed. A device that takes the VM and gives it back,
+    however often, leaves the row where it is, and so does the start, until the device asks for the source."""
+    now = tries_failed(desk, seed, 0)
+    assert renewed(desk, now - renewal.PATIENT) == 1
+    assert waiting(desk, now - timedelta(seconds=1)) == []
+    sent.clear()
+    assert renewed(desk, now) == 0
+    named = [(ROW, rules.NOT_PLACED, None)]
+    assert shown(desk) == named
+    assert told(desk, sent) == 1
+    hub = desk.hub.app.state.hub
+    taken: list[store.Placement] = []
+
+    def takes(_context: Any, job: store.Job, _until: float) -> store.Placement | None:
+        with transaction(desk.hub.pool) as connection:
+            found = store.place(connection, job.id, DEVICE, now, SESSION)
+        assert found is not None
+        taken.append(found)
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(worker, "queue", lambda work: work(hub))
+        patched.setattr(place, "_step", lambda *_given: None)
+        assert place.place_waiting(hub) == 0
+        assert shown(desk) == named
+        patched.setattr(place, "_step", takes)
+        for _ in range(3):
+            assert place.place_waiting(hub) == 1
+            assert renewed(desk, now) == 0  # the job looks right while the VM is placed
+            assert shown(desk) == named
+            with transaction(desk.hub.pool) as connection:
+                assert store.refused(connection, taken[-1], "no_room", now)
+            assert shown(desk) == named
+        assert place.place_waiting(hub) == 1
+        claim = UUID(uuid7())
+        with transaction(desk.hub.pool) as connection:
+            assert store.claim(connection, taken[-1], claim, now) == "first"
+        assert renewed(desk, now) == 0
+        assert shown(desk) == named
+        assert told(desk, sent) == 0
+        with transaction(desk.hub.pool) as connection:
+            assert sources.ask(connection, taken[-1], claim, now)["state"] == sources.WAITING
+        measuring_signals.on_moved(rules.MOVED, {"job_id": taken[-1].job_id})
+    assert shown(desk) == []
+    assert told(desk, sent) == 1
+    assert renewed(desk, now + timedelta(minutes=5)) == 0
+    assert "no event stored" not in caplog.text
+
+
+def test_a_row_whose_vm_the_hub_gave_up_stays_named_until_the_run_ends(desk: Desk, seed: Seed, core: str) -> None:
+    now = tries_failed(desk, seed, 0)
+    assert renewed(desk, now - renewal.PATIENT) == 1
+    assert waiting(desk, now) == [(ROW, 1, rules.NOT_PLACED, None)]
+    unfinished(seed, now)
+    assert waiting(desk, now) == [(ROW, 1, rules.NO_DEVICE, None)]
+    fail(seed, now)
+    assert waiting(desk, now) == []  # the hub starts another run
+
+
+def test_a_vm_the_hub_gave_up_is_named_so_at_once_while_another_one_goes_on(
+    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub tries that VM no more, whatever the run still waits for."""
+    now = tries_failed(desk, seed, 0)
+    seed.run(AGED, {"at": now - 60 * HOUR, "row": "long"})
+    assert renewed(desk, now - rules.NO_ROOM) == 1
+    assert renewed(desk, now) == 0
+    assert shown(desk) == [("long", rules.NOT_PLACED, None), (ROW, rules.NOT_PLACED, None)]
+    with transaction(desk.hub.pool) as connection:
+        rows = {tuple(store.open_rows(connection, job.id)): job.id for job in store.waiting(connection, 50)}
+        assert store.place(connection, rows[((TESTS, "long"),)], DEVICE, now, SESSION) is not None
+    monkeypatch.setattr(place, "_step", lambda *_given: None)
+    assert place.place_waiting(desk.hub.app.state.hub) == 0
+    assert shown(desk) == [("long", rules.NOT_PLACED, None), (ROW, rules.NO_DEVICE, None)]
+
+
+def test_a_run_counts_as_a_try_of_a_row_that_came_along(desk: Desk, seed: Seed, core: str) -> None:
+    """It is within the lead time only since the run waits."""
+    now = desk.hub.clock()
+    began = now - 3 * HOUR
+    seed.run(AGED, {"at": began + LEAD - owner.MAX_AGE, "row": "long"})
+    seed.run(AGED, {"at": began + LEAD + 2 * HOUR - owner.MAX_AGE, "row": ROW})
+    assert renewed(desk, began) == 1
+    assert rows_of(desk) == {(TESTS, "long"), (TESTS, ROW)}
+    assert waiting(desk, now) == [("long", 1, rules.NOT_PLACED, None), (ROW, 1, rules.NOT_PLACED, None)]
+
+
+def test_an_old_open_result_hides_no_renewal_that_waits(desk: Desk, seed: Seed, core: str) -> None:
+    """The result is too old soon as well, which is why the renewal began."""
+    assert begun(desk, datetime(2026, 12, 28, 1, 0, tzinfo=UTC)) == 1
+    finish(desk, datetime(2026, 12, 28, 2, 0, tzinfo=UTC))
+    seed.pull(core, 7)
+    began = datetime(2026, 12, 30, 14, 30, tzinfo=UTC)
+    assert renewed(desk, began) == 1
+    assert waiting(desk, began + renewal.PATIENT - timedelta(seconds=1)) == [(ROW, 0, "to_merge", 7)]
+    assert waiting(desk, began + renewal.PATIENT) == [(ROW, 1, rules.NOT_PLACED, None)]
+
+
+def test_a_run_by_hand_that_waits_names_no_row(desk: Desk, seed: Seed, core: str) -> None:
+    now = tries_failed(desk, seed, 0)
+    start(desk, CORE)
+    plan.plan_waiting(desk.hub.app.state.hub)
+    assert (TESTS, ROW) in rows_of(desk)
+    assert waiting(desk, now + 2 * renewal.PATIENT) == []
+
+
+def test_the_night_takes_a_row_that_waited_for_a_device_off_the_page(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher
+) -> None:
+    seed.run(AGED, {"at": RUN + 2 * HOUR, "row": ROW})
+    assert renewed(desk, RED - HOUR) == 1
+    assert renewed(desk, LATE - timedelta(minutes=1)) == 0
+    assert shown(desk) == [(ROW, rules.NOT_PLACED, None)]
+    sent.clear()
+    assert begun(desk, LATE) == 1
+    assert shown(desk) == []
     assert told(desk, sent) == 1
 
 
@@ -714,7 +851,7 @@ def test_lists_that_stay_unread_name_the_rows_no_run_can_renew(desk: Desk, seed:
     begins = RED - LEAD
     assert waiting(desk, begins + plan.LISTS_WITHIN - timedelta(seconds=1)) == []
     assert waiting(desk, begins + plan.LISTS_WITHIN) == [(ROW, 0, plan.LISTS_NOT_READ, None)]
-    seed.run("UPDATE hub.core_list SET blob_sha = seen_sha", {})
+    taken_over(seed)
     assert waiting(desk, begins + plan.LISTS_WITHIN) == []
 
 
@@ -746,7 +883,7 @@ def test_the_heads_the_reader_follows_name_and_take_off_such_rows(
         assert follows(False) == 0  # nothing changed and no row waits for a list: nothing is looked at
     assert follows(True) == 1
     assert shown(desk) == [(ROW, plan.LISTS_NOT_READ, None)]
-    seed.run("UPDATE hub.core_list SET blob_sha = seen_sha", {})
+    taken_over(seed)
     assert follows(False) == 1
     assert shown(desk) == []
 
@@ -1058,7 +1195,7 @@ def test_a_run_that_cannot_start_costs_no_try(desk: Desk, seed: Seed, core: str)
     seed.run("UPDATE hub.core_list SET seen_sha = repeat('f', 40) WHERE list = 'test-results'", {})
     assert renewed(desk) == 0
     assert runs(desk) == []
-    seed.run("UPDATE hub.core_list SET blob_sha = seen_sha", {})
+    taken_over(seed)
     assert renewed(desk) == 1
 
 

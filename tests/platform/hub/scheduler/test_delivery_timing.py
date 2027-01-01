@@ -11,6 +11,10 @@ newest of many. Every step to `working` names since when its session could have 
 For `delivered` every one of them took a turn up just before, after a long rest, and `LONG` of them have the longest
 history of production (933 steps on 2026-12-25).
 
+`delivery.behind` reads every connected device in one statement and, for each of its open sessions, the newest step the
+device reported. So every open session of the estate has `STEPS` reported steps, and one device reports late. Its figure
+is the row `WORK delivery.behind` of the response times (`measured-work.csv`), which the list alone judges.
+
 Two calls that store such steps are measured as a whole at the hub (ADR-1191 section 2, `HubTime`), each call for
 another session with such a history: `POST /v1/device/outbox` with a paused session's step to `resuming`, which reads
 all of `ready_since`, and `POST /v1/tasks/{task}/close`, whose step to `stopping` reads none of it. Every other call
@@ -32,16 +36,20 @@ from agent_hub.sessions import transitions
 from tests.platform.hub.billing.support import price_list
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.measured import measured
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import (
     BOUND,
     DEVICES,
+    RESTING,
     SEEDED,
+    STEP,
     TRIES,
     HubTime,
     _at_hub,
+    _checkpoint,
     _estate,
     _ok,
     _slowest,
@@ -52,6 +60,8 @@ CROWD = 200
 STEPS = 40
 LONG = 2 * TRIES
 LONG_STEPS = 933
+LATE_SECONDS = 600
+"""How late the reports of one device of the estate reach the hub: more than `delivery.BEHIND_SECONDS`."""
 
 
 def _credited(owner: psycopg.Connection[Any], sessions: list[UUID], now: datetime) -> None:
@@ -69,6 +79,38 @@ def _credited(owner: psycopg.Connection[Any], sessions: list[UUID], now: datetim
     )
 
 
+def _reported(owner: psycopg.Connection[Any], late: UUID, now: datetime) -> None:
+    """Every open session without a step gets `STEPS` its device reported, one a minute until ten minutes ago: on time,
+    those of the device `late` `LATE_SECONDS` after they happened. Written in steps of `STEP` rows, each followed by a
+    checkpoint, as the estate is."""
+    resting = [
+        row[0]
+        for row in owner.execute(
+            "SELECT s.id FROM hub.session s WHERE s.state NOT IN ('stopped', 'failed')"
+            " AND NOT EXISTS (SELECT 1 FROM hub.session_transition t WHERE t.session_id = s.id)"
+        ).fetchall()
+    ]
+    assert len(resting) >= RESTING - CROWD
+    each = STEP // STEPS
+    for first in range(0, len(resting), each):
+        owner.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
+            " SELECT s.id, n, CASE WHEN n %% 2 = 0 THEN 'idle' ELSE 'working' END,"
+            " r.at - CASE WHEN s.device_id = %(late)s THEN %(seconds)s ELSE 0 END * interval '1 second',"
+            " r.at, s.device_id FROM hub.session s, generate_series(1, %(steps)s) n,"
+            " LATERAL (SELECT %(newest)s::timestamptz - (%(steps)s - n) * interval '1 minute' AS at) r"
+            " WHERE s.id = ANY(%(ids)s)",
+            {
+                "late": late,
+                "seconds": LATE_SECONDS,
+                "steps": STEPS,
+                "newest": now - timedelta(minutes=10),
+                "ids": resting[first : first + each],
+            },
+        )
+        _checkpoint()
+
+
 def _stored(desk: Desk, owner: psycopg.Connection[Any], crowd: list[UUID]) -> dict[str, list[float]]:
     """The durations of storing the next step of the paused sessions of the crowd (`resuming`) and of its idle ones
     (`working`), each call rolled back: of one paused session with the longest history, and of all at once."""
@@ -79,7 +121,8 @@ def _stored(desk: Desk, owner: psycopg.Connection[Any], crowd: list[UUID]) -> di
     with desk.hub.pool.connection() as connection:
         for name, count in ((f"one step after {LONG_STEPS + 1}", 1), (f"{CROWD} steps at once", CROWD)):
             states = ["resuming" if place % 2 == 0 else "working" for place in range(count)]
-            values = (crowd[:count], states, [None] * count, [now] * count, [now] * count, [None] * count)
+            reported = ([None] * count, [now] * count, [now] * count, [None] * count, [False] * count)
+            values = (crowd[:count], states, *reported)
 
             def store(values: tuple[Any, ...] = values, count: int = count) -> None:
                 with connection.transaction(force_rollback=True):
@@ -156,11 +199,11 @@ def test_the_late_prompts_are_measured_within_the_maximum_at_production_volume(
         (crowd[::2],),
     )
     owner.execute(
-        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, ready_since)"
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by, ready_since)"
         " SELECT s.id, n, CASE WHEN n %% 2 = 0 THEN 'idle' ELSE 'working' END, %(old)s + n * interval '1 minute',"
-        " %(old)s + n * interval '1 minute', CASE WHEN n %% 2 = 1 THEN %(old)s END"
+        " %(old)s + n * interval '1 minute', %(device)s, CASE WHEN n %% 2 = 1 THEN %(old)s END"
         " FROM unnest(%(ids)s::uuid[]) s(id), generate_series(1, %(steps)s) n",
-        {"old": now - timedelta(hours=3), "ids": crowd, "steps": STEPS},
+        {"old": now - timedelta(hours=3), "ids": crowd, "device": device, "steps": STEPS},
     )
     desk.hub.clock.advance(1)
     assert desk.prompt(desk.scene.writer, task).status_code == 200
@@ -174,16 +217,19 @@ def test_the_late_prompts_are_measured_within_the_maximum_at_production_volume(
     desk.online(desk.scene.device)
     now = desk.hub.clock()
     _credited(owner, [*crowd, UUID(session)], now)
+    _reported(owner, UUID(desk.scene.other_device.id), now)
     quiet(migrated_db, *SEEDED, "hub.session_transition")
     with desk.hub.pool.connection() as connection:
         after = load.online_after(now, 30)
         assert delivery.measure(connection, now, after) == {str(device): delivery.Waits(1, 60.0)}
         figures = {"delivery.measure": _slowest(lambda: delivery.measure(connection, now, after))}
-        # every device of the estate counts as connected, so one reading covers all of them
+        # every device of the estate counts as connected, so one reading covers all of them; timed before it is
+        # checked, so the first call is among the figures
         every = now - timedelta(hours=1)
+        found = _slowest(lambda: delivery.behind(connection, now, every))
+        measured("delivery.behind", max(found), f"{DEVICES} devices, {RESTING} open sessions, {STEPS} steps each")
         assert len(watchdog.report_lags(connection, now, every)) >= DEVICES
-        assert delivery.behind(connection, now, every) == {}
-        figures["delivery.behind"] = _slowest(lambda: delivery.behind(connection, now, every))
+        assert delivery.behind(connection, now, every) == {desk.scene.other_device.id: LATE_SECONDS}
     # the steps between: every session's last one before the turn, all of them for the long histories
     owner.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, ready_since)"

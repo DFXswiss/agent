@@ -36,7 +36,6 @@ the job `pulls.covered_repos` has not retired its covered row yet (`agent_hub.pu
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -178,12 +177,11 @@ def _repos(connection: Connection, org_id: UUID, names: bool) -> list[dict[str, 
 
 
 def states(
-    connection: Connection, org_id: UUID, user: UUID, *, after: UUID | None, records: bool, now: datetime, names: bool
+    connection: Connection, org_id: UUID, user: UUID, *, after: UUID | None, records: bool, names: bool
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/states` (module docstring) for the caller `user`; `400 request_invalid`
-    for an `after` that is no pull request of the organization. `records` is the switch `records_decide`,
-    `now` the time of the request (`review_source.params`) and `names` whether the caller is an admin of the
-    organization."""
+    for an `after` that is no pull request of the organization. `records` is the switch `records_decide`
+    (`review_source.params`) and `names` whether the caller is an admin of the organization."""
     place: Sequence[Any] = (UUID(int=0), 0)
     if after is not None:
         found = connection.execute(PLACE, {"after": after, "org": org_id}).fetchone()
@@ -193,7 +191,7 @@ def states(
     wgs = frozenset(overview.readable(connection, org_id, user))
     connection.execute(overview.NO_JIT)
     asked = {"org": org_id, "repo": place[0], "number": place[1], "limit": STATES_MAX + 1}
-    rows = connection.execute(STATES, {**asked, **review_source.params(records, now)}, prepare=False).fetchall()
+    rows = connection.execute(STATES, {**asked, **review_source.params(records)}, prepare=False).fetchall()
     page = [_row(row, wgs) for row in rows[:STATES_MAX]]
     more = len(rows) > STATES_MAX
     left = shown.outside(connection, org_id, names) if after is None else dict.fromkeys(shown.OUTSIDE)

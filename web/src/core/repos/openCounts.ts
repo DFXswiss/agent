@@ -138,8 +138,8 @@ function personOpen(value: unknown): PersonOpen {
 /** The form of the answers this client reads (`agent_hub.pulls.every.FORM`): a person counts in every workgroup the
  *  reader reads. */
 export const FORM = '3';
-/** The form in which a person counts within one workgroup (`agent_hub.pulls.every.FORM_WG`): the history's, and that of
- *  `open-all` without a person, where both forms mean the same. */
+/** The form in which a person counts within one workgroup (`agent_hub.pulls.every.FORM_WG`): that of `open-all` without a
+ *  person, where both forms mean the same. */
 export const FORM_WG = '2';
 
 /** The query of `open-counts`, and of the address of the page of the repositories, that asks for the repositories
@@ -163,19 +163,14 @@ export function unknownParameter(error: unknown): boolean {
 }
 
 /** The answer to `target`, which counts for `person` (null: for everybody). A hub from before #4386 refuses the query
- *  `form`, and its answer lacks the field `mark` of the present one. Neither is what the page asked for, so the read
- *  fails as for any answer in another form and the page shows no other figure. */
-export async function readFor(
-  context: TasksContext,
-  target: string,
-  person: string | null,
-  mark: 'counted_at' | 'counts',
-): Promise<unknown> {
+ *  `form`, and its answer lacks the field `counted_at` of the present one. Neither is what the page asked for, so the
+ *  read fails as for any answer in another form and the page shows no other figure. */
+async function readFor(context: TasksContext, target: string, person: string | null): Promise<unknown> {
   const body = await context.client.request('GET', target).catch((error: unknown) => {
     if (person !== null && unknownParameter(error)) invalid();
     throw error;
   });
-  if (person !== null && isRecord(body) && body[mark] === undefined) invalid();
+  if (person !== null && isRecord(body) && body.counted_at === undefined) invalid();
   return body;
 }
 
@@ -199,7 +194,7 @@ export async function loadOpenCounts(
   if (limit !== null) params.set('limit', String(limit));
   if (uncounted) params.set(SHOW_KEY, SHOW_UNCOUNTED);
   const query = params.size === 0 ? '' : `?${params.toString()}`;
-  const body = await readFor(context, `${path(org)}/pulls/open-counts${query}`, person, 'counted_at');
+  const body = await readFor(context, `${path(org)}/pulls/open-counts${query}`, person);
   if (!isRecord(body)) invalid();
   // a hub from before these fields sends none of them
   const { unreadable_total: unreadableTotal = 0, unreadable = null, pending_total: pendingTotal = 0 } = body;
@@ -301,7 +296,7 @@ export async function loadOpenList(
   if (after !== null) query.set('after', String(after));
   setPerson(query, person);
   if (age !== null) query.set('age', age);
-  const body = await readFor(context, `${path(org)}/pulls/open-list?${query.toString()}`, person, 'counted_at');
+  const body = await readFor(context, `${path(org)}/pulls/open-list?${query.toString()}`, person);
   if (
     !isRecord(body) ||
     typeof body.repo !== 'string' ||

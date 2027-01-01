@@ -9,7 +9,8 @@
 //    names neither means "Mine" and "> 24h" (`filters.ts`). They hold for the whole page: no part of it reads or shows
 //    a figure of another person or age (`tests/ui/pulls-one-filter.test.tsx`);
 // 3. the one total of the set filter, which its label names;
-// 4. the main chart, a bar per responsible person (`PersonBars`), which add up to that total;
+// 4. the main chart, a bar per responsible person (`PersonBars`), which add up to that total, and below it, lower, the
+//    course of that total over time (`OpenPullHistory`, ADR-1516 section 17), whose last point it is;
 // 5. what holds them (`states`), who acts next (`next`), and their kind with those without a responsible task
 //    (`CountCard`), each card with the chosen age; below them the way to the repositories the hub counts (the
 //    setting's, the core ones and every other of a GitHub owner with an active webhook), how many of them have no
@@ -21,8 +22,6 @@
 //    of the address that the organization's log does not confirm reaches no read;
 // 7. "Who worked on a pull request?" (`InvolvedLookup`), closed until asked for: it starts from an address and belongs to
 //    no list.
-//
-// The course over time stands on no part of the page until its past counts what the filter says (ADR-1516 section 16).
 //
 // Every figure is one stored value of the hub (`open-counts`, `core/repos/openCounts.ts`, and `counts` of the workgroup's
 // links), equal to the total of the list it leads to with the same person and age. The page adds, compares
@@ -66,6 +65,7 @@ import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice } from './
 import { type FormerList, formerState } from './FormerLists';
 import { LINK_FILTER_KEYS } from './LinkedPulls';
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
+import { OpenPullHistory } from './OpenPullHistory';
 import {
   allReposPath,
   Empty,
@@ -87,7 +87,8 @@ const PAGE_FILTERS = [PERSON_KEY, AGE_KEY];
 const FORMER_EVERY = [...EVERY_FILTER_KEYS, EVERY_KEYS.next, EVERY_KEYS.sort];
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
-const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
+/** Closer together on a phone, where the page stands in one column and keeps the height of calm rule C2. */
+const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-3 md:gap-4';
 /** The link of a tile or a row that fills it. */
 const FILL =
   'after:absolute after:inset-0 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
@@ -522,7 +523,8 @@ function Figures({
         testId="pulls.one.sum"
       />
       <Bars org={org} read={read} age={age} to={(person) => list({ [PERSON_KEY]: person })} />
-      <div className="grid min-w-0 items-start gap-4 md:gap-6 lg:grid-cols-3">
+      <OpenPullHistory org={org} age={age} />
+      <div className="grid min-w-0 items-start gap-3 md:gap-6 lg:grid-cols-3">
         <CountCard
           id="holds"
           title={t('pulls.one.holds.title')}

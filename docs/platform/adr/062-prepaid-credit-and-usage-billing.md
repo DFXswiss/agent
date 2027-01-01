@@ -98,8 +98,19 @@ device can therefore neither cause nor avoid a charge.
   The CHF equivalent of a charge, which is shown and never debited, is still rounded once per stored charge, so it may differ by a few micro-CHF from that of separate items.
   Only a hub of `billing.api` 5 takes `ticks`.
   Towards an older one the runner combines nothing: it sends one item per tick, as before, and divides what it had already combined into its ticks.
-  A combined item already in the outbox when the hub goes back to an older one is refused there and charged nothing; what it measured follows as new items, one per tick, behind the items already written.
-  Only when the answer with that refusal is lost does nothing follow: the hub then answers `replayed`, as it does for an item it took, and a repeat could charge twice.
+  A combined item may already be in the outbox when the hub goes back to an older one.
+  That hub must not refuse it alone: a resent item is answered `replayed` whether it was refused or charged, so after a lost answer nobody could tell whether the runtime still has to be sent.
+  A push that holds a combined item therefore names what it needs (`needs`), and an older hub refuses the whole push without a receipt.
+  The runner then asks for the hub's position.
+  A combined item up to it was charged by the hub that took it, and is not sent in another form.
+  One above it is divided: its first tick goes under its number, and the others follow as new items only once the hub acknowledged the first.
+  Both hubs may run for a moment, so a push still under way may store the combined item behind that position.
+  The first tick then meets another body under its number (`origin_seq_conflict`), none of the others was sent, and the item gets its combined body back: `replayed` proves that it was charged.
+  The hub deletes the receipt of an item after an hour, except the one at its position, and then answers `replayed` whatever the body.
+  A push therefore ends at a divided item, and after `replayed` for the first tick the runner asks for the position: at the item, the hub has the first tick and the others follow; beyond it, the hub has the combined item and nothing follows.
+  The runner keeps this in the item's row of the outbox, so neither a restart nor a long time without a connection changes anything.
+  Should a power cut take a commit of the store although it was confirmed, nothing is charged twice: a combined item in conflict is first divided again and asked for by its first tick.
+  Only ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
   The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
   The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.
@@ -108,6 +119,7 @@ device can therefore neither cause nor avoid a charge.
   The first intervals of Macs count among the 10 but never wait.
   The kept items, the written ones and the meter rows are one transaction.
   The order of the outbox is unchanged: an item takes its number when it is written, and no numbered item is combined, moved or passed, since the hub may already hold it and refuses another body under its number (`origin_seq_conflict`).
+  The one exception is the division above, and it too gives no other item a new number.
   A backlog queued before the update therefore drains as it is.
   The hub learns of runtime up to about two minutes later than before, longer only while more than 10 items per tick are due; the stop of an organization without credit follows that much later.
   Measuring

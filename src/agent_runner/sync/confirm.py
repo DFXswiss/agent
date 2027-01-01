@@ -14,12 +14,16 @@ a refusal), and none at all (a stopped push). Then, and every `ASK_S` while an a
 device state (`GET /v1/device/state`): a session it does not list, or lists as ending, was withdrawn; one listed
 at `vm_ready` or later is confirmed. While the hub cannot be reached the start waits: nothing of the session runs yet,
 so nothing is lost, and only the hub knows whether another device took it.
+
+The wait is for the hub's answer, never for the rest of the device's outbox: `outcome` has the steps of the start sent
+ahead of it at once (`ahead`, `Pusher.start_ahead`, ADR-048), and the first answer to one of the two copies counts.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
@@ -28,6 +32,9 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 CONFIRMED_BY = "vm_ready"
 """The transition whose acceptance confirms the start."""
+AHEAD = "starts_ahead"
+"""The field of the device state with which a hub says (`true`) that it takes the steps of a start ahead of the outbox;
+an older hub refuses such a push, so none is sent to it (`SyncRuntime.take`)."""
 ASK_S = 10.0
 """Longest wait for the answer to the push before the device state is read, and between two reads."""
 BEFORE = frozenset({"requested", "vm_assigning"})
@@ -49,25 +56,39 @@ class _Waiting:
     answered: asyncio.Event = field(default_factory=asyncio.Event)
     outcome: str | None = None
     """`CONFIRMED`, or the state the hub ended the session in (`WITHDRAWN` when it named none); None: no answer."""
+    looked: float = 0.0
+    """When the start began to wait, got an answer to its push or last saw a device state: only a read that began later
+    tells it something new (`Confirmations._read`)."""
 
 
 class Confirmations:
     """The starts of this daemon that wait for the hub (module docstring). In memory: a start does not outlive the
     daemon (`SessionService._interrupted`)."""
 
-    def __init__(self, state: Callable[[], Awaitable[Mapping[str, object]]], *, ask_s: float = ASK_S) -> None:
+    def __init__(
+        self,
+        state: Callable[[], Awaitable[Mapping[str, object]]],
+        *,
+        ahead: Callable[[str], Awaitable[None]] | None = None,
+        ask_s: float = ASK_S,
+    ) -> None:
         self._state = state
+        self._ahead = ahead
         self.ask_s = ask_s
         self._waiting: dict[str, _Waiting] = {}
+        self._reading = asyncio.Lock()
+        self._last: tuple[float, Mapping[str, object] | None] | None = None
+        """When the newest read of the device state began, and its answer (None: the hub did not answer)."""
 
     def expect(self, session_id: str) -> None:
         """Before the transition is written: its answer may come before `outcome` is called."""
-        self._waiting.setdefault(session_id, _Waiting())
+        self._waiting.setdefault(session_id, _Waiting(looked=time.monotonic()))
 
     def ask(self, session_id: str) -> None:
         """For a start a restart of the daemon cut off after its `vm_ready` was written (`Starter.take_up`): the hub may
         have answered the daemon before, so `outcome` reads the device state at once."""
         self.expect(session_id)
+        self._waiting[session_id].looked = time.monotonic()
         self._waiting[session_id].answered.set()
 
     def drop(self, session_id: str) -> None:
@@ -83,27 +104,42 @@ class Confirmations:
             waiting.outcome = CONFIRMED
         elif status == "rejected":
             waiting.outcome = _outcome(hub_state)
+        waiting.looked = time.monotonic()
         waiting.answered.set()
 
     async def outcome(self, session_id: str) -> str:
         """Wait for the hub's answer: `CONFIRMED` when it took the start, else the state it ended the session in
-        (`WITHDRAWN` when it named none)."""
+        (`WITHDRAWN` when it named none). The steps of the start go ahead of the outbox at once, and again after a wait
+        of `ask_s` that brought no answer; one such request is on the way at a time, and it ends with the wait."""
         waiting = self._waiting[session_id]
-        while waiting.outcome is None:
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(self.ask_s):
-                    await waiting.answered.wait()
-            if waiting.outcome is None:
-                waiting.answered.clear()
-                listed = await self._listed(session_id)
-                waiting.outcome = waiting.outcome or listed
+        sending: asyncio.Future[None] | None = None
+        due = True
+        try:
+            while waiting.outcome is None:
+                if self._ahead is not None and due and not waiting.answered.is_set():
+                    if sending is None or sending.done():
+                        sending = asyncio.ensure_future(self._ahead(session_id))
+                    due = False
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(self.ask_s):
+                        await waiting.answered.wait()
+                due = due or not waiting.answered.is_set()
+                if waiting.outcome is None:
+                    waiting.answered.clear()
+                    listed = await self._listed(session_id)
+                    waiting.outcome = waiting.outcome or listed
+        finally:
+            if sending is not None:
+                sending.cancel()
+                await asyncio.gather(sending, return_exceptions=True)
         return waiting.outcome
 
     async def _listed(self, session_id: str) -> str | None:
         """What the device state says of the session; None while it says nothing yet or the hub does not answer."""
-        try:
-            state = await self._state()
-        except (HubRefusal, HubTransportError):
+        waiting = self._waiting[session_id]
+        state = await self._read(waiting.looked)
+        waiting.looked = time.monotonic()
+        if state is None:
             return None
         sessions = state.get("sessions")
         if state.get("state") != "active" or not isinstance(sessions, list):
@@ -113,3 +149,17 @@ class Confirmations:
                 found = item.get("state")
                 return None if found in BEFORE else _outcome(found)
         return WITHDRAWN
+
+    async def _read(self, since: float) -> Mapping[str, object] | None:
+        """A device state read after `since`, None when the hub did not answer: the newest read when it began after it,
+        else a new one, one at a time. The starts share the reads, because the state lists every session of the device
+        and is one of the hub's most expensive answers: when each start read its own every `ASK_S`, a device with
+        thirty waiting starts asked three times a second."""
+        async with self._reading:
+            if self._last is None or self._last[0] <= since:
+                began = time.monotonic()
+                try:
+                    self._last = began, await self._state()
+                except (HubRefusal, HubTransportError):
+                    self._last = began, None
+            return self._last[1]

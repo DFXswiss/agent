@@ -35,8 +35,8 @@ NOT_CONTRACT = {"contract": False}
 NO_IDENTITY = {"github_identity": None, "triggered_by": None}
 """The identity fields of an `operation.*` audit detail of a registration without them (ADR-078 section 6)."""
 LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"})
-NO_CI = {"requested": False, "present": None, "review1": None}
-"""`label_ci` of a registration whose labels leave out `ci` (ADR-983)."""
+NO_CI = {"requested": False, "present": None, "review1": None, "person": False}
+"""`label_ci` of a registration whose labels leave out `ci` and name no person (ADR-983, ADR-1517 section 8)."""
 LABELS_UNTOUCHED = object()
 """`request(label_ci=...)` or `request(review_once=...)` not given: the facts a current runner names (`NO_CI` for a type
 that sets labels, `NO_REVIEW` for a type that can write a review comment)."""

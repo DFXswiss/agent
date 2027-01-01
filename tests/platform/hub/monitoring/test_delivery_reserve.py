@@ -22,7 +22,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_hub.automerge import mirrored
 from agent_hub.deliveryledger import askstore, contents, ledger, listing, redelivery, signing, store
-from agent_hub.ghmirror import losses
+from agent_hub.ghmirror import cireports, losses, sessionread
 from agent_hub.mirror import duty
 from agent_hub.mirror.link import Link
 from agent_hub.pulls import queue
@@ -301,6 +301,93 @@ def test_a_refusal_for_the_owner_of_a_repository_the_mirror_does_not_hold_is_no_
     scene.later()
     assert scene.gaps() == [(lost.delivery.delivery_id, "owner", 502, "settled")]
     assert not lost_for(scene, FOREIGN)
+
+
+def refused(scene: Scene, event: str, action: str | None = None) -> Any:
+    """A delivery of a repository of another owner, which the route itself refuses (`403`) on GitHub's first try."""
+    other = repo("Other-Org")
+    other.id = FOREIGN
+    found = scene.hooks.send(APP_ID, event, gh.event_payload(event, other, action), sink=scene.sink, now=scene.now())
+    assert found is not None
+    assert found.status_code == 403
+    return found
+
+
+def check_lost_for(scene: Scene, repository: int) -> bool:
+    """Whether the readers of the mirror count a lost delivery of a commit's checks of the repository."""
+    since = scene.watch.hub.clock() - timedelta(days=3)
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        return losses.lost(connection, repository, losses.CHECK_EVENTS, since)
+
+
+def test_a_delivery_first_seen_as_refused_for_its_owner_stays_a_loss_where_the_mirror_holds_the_repository(
+    scene: Scene, reader: Queue
+) -> None:
+    """GitHub lists a check run with a result as refused `403` the first time the ledger sees it, for a repository the
+    hub reads: the delivery is lost and is a loss at once, never open. Red before this change: the gap was closed
+    `settled` with the reason `owner`, which the readers of losses leave out, so a lost failed check hid behind a newer
+    pass of its name."""
+    mirror_holds(scene, FOREIGN)
+    lost = refused(scene, "check_run")
+    scene.run()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 403, "expired")]
+    assert check_lost_for(scene, FOREIGN)
+    assert not check_lost_for(scene, OWN)
+    assert proven(scene, FOREIGN)  # it was never open, so it holds no build as an open gap does
+    health = scene.health()
+    assert (health["open_failed"], health["import_reason"]) == (0, None)
+    assert scene.reasons() == []
+    assert ledger.STATS.opened == {(HOOK, "failed"): 1}
+    assert ledger.STATS.closed == {(HOOK, "expired"): 1}
+    scene.later(DAY)
+    assert (scene.source.redeliveries, scene.source.reads) == ([], [])  # nothing is asked for a closed gap
+    assert reader.keys == []  # and no repository is read again for it
+
+
+@pytest.mark.parametrize(("event", "action"), [("check_suite", "requested"), ("workflow_job", "queued")])
+def test_a_delivery_first_seen_as_refused_that_the_mirror_keeps_nothing_of_is_no_loss(
+    scene: Scene, event: str, action: str
+) -> None:
+    """A check suite GitHub asks an App to run carries no result, and the mirror keeps nothing of either event
+    (`store.UNREAD`): refused for its owner it settles as before, also for a repository the hub reads."""
+    mirror_holds(scene, FOREIGN)
+    lost = refused(scene, event, action)
+    scene.run()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "owner", 403, "settled")]
+    assert not check_lost_for(scene, FOREIGN)
+    assert ledger.STATS.opened == {(HOOK, "owner"): 1}
+    assert ledger.STATS.closed == {(HOOK, "settled"): 1}
+
+
+def test_a_delivery_first_seen_as_refused_of_a_repository_the_mirror_does_not_hold_settles_as_before(
+    scene: Scene,
+) -> None:
+    """The production case stays for the first sight too: the hub does not read that repository."""
+    lost = refused(scene, "check_run")
+    scene.run()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "owner", 403, "settled")]
+    assert not check_lost_for(scene, FOREIGN)
+    assert ledger.STATS.closed == {(HOOK, "settled"): 1}
+
+
+def test_a_delivery_first_seen_as_refused_that_names_no_repository_is_a_loss_for_every_repository(
+    scene: Scene,
+) -> None:
+    """GitHub's list names no repository for it, so nobody knows whose it is: as for a later refusal, it counts for
+    every repository, but only for the readers of its own event."""
+    lost = refused(scene, "check_run")
+    lost.repository_id = None
+    scene.run()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 403, "expired")]
+    assert check_lost_for(scene, OWN)
+    assert check_lost_for(scene, FOREIGN)
+    assert not lost_for(scene, OWN)  # a reader of pushes does not count a check run
+
+
+def test_no_reader_of_losses_asks_for_an_event_the_ledger_settles_at_first_sight() -> None:
+    """`store.UNREAD` may name only events no reader of the mirror asks the ledger for."""
+    asked = {*losses.CHECK_EVENTS, *mirrored.EVENTS, *sessionread.PULL_EVENTS, *cireports.EVENTS}
+    assert not asked & set(store.UNREAD)
 
 
 def test_the_gaps_of_the_version_before_are_looked_for_only_until_none_is_left(

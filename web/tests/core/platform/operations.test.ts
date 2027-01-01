@@ -16,6 +16,7 @@ import {
   kindWord,
   loadOperations,
   nextEnd,
+  operationsSearch,
   parseOperations,
   stateWord,
 } from '../../../src/core/platform/operations';
@@ -68,7 +69,25 @@ describe('the items of the operations page', () => {
     expect(request).toHaveBeenCalledWith('GET', '/v1/platform/operations?order=kind&limit=500');
   });
 
-  it('counts every time from the moment it was asked for, by the clock of the hub', () => {
+  it('sends a search in the body, with the codes whose words hold the text', async () => {
+    const words: Record<string, string> = {
+      'platform-operations.kind.backup': 'Backup',
+      'platform-operations.state.failed': 'Backup failed',
+      'platform-operations.state.quiet': 'No alert is firing',
+      'platform-alerts.rule.rule-a': 'The backup is old',
+    };
+    const search = (text: string) =>
+      operationsSearch(text, ['rule-a', 'rule-b'], (key) => (words[key] ?? '').toLowerCase().includes(text));
+    expect(search('backup')).toEqual({ text: 'backup', kinds: ['backup'], states: ['failed'], rules: ['rule-a'] });
+    expect(search('no alert')).toEqual({ text: 'no alert', kinds: ['alerts'], states: [], rules: [] });
+    const request = vi.fn(async () => ANSWER);
+    const context = { client: { request } } as unknown as Pick<RequestsContext, 'client'>;
+    expect(await loadOperations(context, 'kind', 500, search('backup'))).toEqual(parseOperations(ANSWER, ASKED));
+    const body = { q: 'backup', order: 'kind', limit: 500, kinds: ['backup'], states: ['failed'], rules: ['rule-a'] };
+    expect(request.mock.calls).toEqual([['POST', '/v1/platform/operations/search', { body }]]);
+  });
+
+  it('counts every end from the moment it was asked for, by the clock of the hub', () => {
     const found = parseOperations(ANSWER, ASKED);
     expect(found).toEqual({
       summary: { total: 2, green: 1, yellow: 0, red: 0, grey: 1, staleAt: ASKED + 40_000 },
@@ -81,7 +100,8 @@ describe('the items of the operations page', () => {
           state: 'online',
           colour: 'green',
           value: { reasons: [] },
-          measuredAt: ASKED - 10_000,
+          // shown, so exactly the hub's time, not one moved by the difference of the clocks
+          measuredAt: Date.parse('2026-12-31T09:59:50.000Z'),
           staleAt: ASKED + 50_000,
         },
         expect.objectContaining({ key: 'backup', ref: null, name: null, measuredAt: null, staleAt: null }),

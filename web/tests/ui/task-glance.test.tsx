@@ -254,6 +254,15 @@ describe('the contract', () => {
     expect(glanceOf(fixture('no-pull'))!.usage).toMatchObject({ valueMicroUsd: 1500, inputTokens: 1200 });
     expect(glanceOf({ ...fixture('no-pull'), usage: { value_micro_usd: -1 } })).toBeNull();
   });
+
+  it('tells a task that goes on by itself from one that waits for a person, also after an older hub', () => {
+    const wait = { cause: 'test_vm', since: '2026-11-21T12:05:00.000Z' };
+    expect(glanceOf(fixture('pending'))).toMatchObject({ state: 'waiting', state_word: 'pending', wait });
+    const { state_word: _word, wait: _wait, ...older } = fixture('pending');
+    expect(glanceOf(older)).toMatchObject({ state: 'waiting', state_word: 'waiting', wait: null });
+    expect(glanceOf({ ...older, state_word: 'later' })).toBeNull();
+    expect(glanceOf({ ...older, wait: { cause: 'test_vm' } })).toBeNull();
+  });
 });
 
 describe('without a glance', () => {
@@ -544,6 +553,18 @@ describe('the pull requests (the cards of their full list)', () => {
     };
     expect(glanceOf(answer(null))).not.toBeNull();
     expect(glanceOf(answer({ kind: 'all_checks' }))).toBeNull();
+  });
+
+  it('keeps the condition as its reader gives it: a count as the text the sentence takes', () => {
+    const glance = fixture('pulls');
+    const [first, second] = glance.pulls as Json[];
+    const { merge_hold: _before, ...older } = second as Json; // a hub from before the field
+    const hold = { kind: 'review1_blockers', found: { code: 'blockers', values: { count: 2 } } };
+    const found = glanceOf({ ...glance, pulls: [{ ...first, merge_hold: hold }, older] });
+    expect(found!.pulls.map((pull) => pull.merge_hold)).toStrictEqual([
+      { kind: 'review1_blockers', found: { code: 'blockers', values: { count: '2' } } },
+      null,
+    ]);
   });
 
   it('shows several pull requests with their stages, the open release, an unknown reason and the revert', async () => {

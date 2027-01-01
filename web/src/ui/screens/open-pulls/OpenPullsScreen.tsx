@@ -622,9 +622,10 @@ function Landing({ org }: { readonly org: string }) {
           <ReadAt at={read.readAt} />
         </header>
         {/* the open pull requests over time, at the very top of the page directly below its heading, the summary
-            directly after it (`OpenPullHistory`, ADR-1516 section 8, ADR-796 section 10); the filter "Responsible
-            person" stands above the table and the chart reads its choice from the address as well */}
-        <OpenPullHistory org={org} />
+            directly after it (`OpenPullHistory`, ADR-1516 section 17, ADR-796 section 10); the filter "Responsible
+            person" stands above the table and the chart reads its choice from the address as well; the total of this
+            page is of every age, so the chart is too */}
+        <OpenPullHistory org={org} age={null} />
       </div>
       <div className="mx-auto flex w-full min-w-0 max-w-[680px] flex-col gap-3">
         <Read read={read} />

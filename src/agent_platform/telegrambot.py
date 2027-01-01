@@ -55,7 +55,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote
 
-from agent_platform import devicereq
+from agent_platform import devicereq, refusals
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -307,6 +307,7 @@ def disconnect(account: Account, _args: Any, _context: Context) -> dict[str, Any
     except PlatformError as error:
         if error.fields.get("hub_error") != "not_found":
             raise
+        refusals.settled(error)  # no bot is connected: the answer names that state
     return {"status": "disconnected"}
 
 
