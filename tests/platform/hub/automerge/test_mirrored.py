@@ -1167,6 +1167,33 @@ def test_a_lost_failed_run_a_newer_pass_hides_still_reaches_the_facts(
     assert json.dumps(told_.facts, sort_keys=True) == json.dumps(asked.facts, sort_keys=True)
 
 
+@pytest.mark.parametrize("repository", [checks.REPO_ID, None])
+def test_a_lost_failed_run_refused_later_for_its_owner_still_reaches_the_facts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, repository: int | None
+) -> None:
+    """The failed run's delivery is lost, and a later try is refused for its owner (`403`), as after a change of the
+    secret or while the installation is not bound. The gap names the repository of the pull request, which the mirror
+    holds, or none. The refusal settles nothing: GitHub is asked for the head's checks and the facts name the failure.
+    Red before 2027-01-01: the gap took the reason `owner`, no reader of losses counted it, and the facts said
+    `success` from the rows of the newer pass."""
+    scene = hidden(stored, monkeypatch)
+    gap(scene, "check_run", repository=repository)
+    pool, now = scene.stored.desk.hub.pool, scene.clock()
+    [[delivery, sent]] = scene.stored.desk.rows("SELECT delivery_id, delivered_at FROM hub.gh_delivery_gap")
+    later = sent + timedelta(minutes=1)
+    again = listing.Attempt(2, delivery, later, True, 403, "check_run", None, None, repository)
+    with pool.connection() as connection:
+        settled = ledger_store.settle_listed(connection, HOOK, [again], now)
+        ledger_store.count_open(connection, HOOK, (), [was for was, _ in settled], now)
+    assert settled == [("failed", "expired")]
+    held = scene.held()
+    assert held.head is None
+    assert not held.whole
+    (asked, _, _), (told_, _, _) = scene.built(None), scene.built(held)
+    assert (told_.facts["checks"], told_.facts["red_checks"]) == ("failure", True)
+    assert json.dumps(told_.facts, sort_keys=True) == json.dumps(asked.facts, sort_keys=True)
+
+
 @pytest.mark.parametrize("ahead", [mirrored.PROVEN_S - 1, mirrored.PROVEN_S])
 def test_a_loss_on_a_branch_checked_long_before_its_opening_reaches_the_facts(
     stored: Desk, monkeypatch: pytest.MonkeyPatch, ahead: float
