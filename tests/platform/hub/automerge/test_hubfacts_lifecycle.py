@@ -99,6 +99,7 @@ class Scene:
 
         monkeypatch.setattr(pull_reader.Reader, "_reconcile_due", nothing)
         monkeypatch.setattr(pull_reader.Reader, "_read_queue", nothing)
+
         # what the base changed, which a build reads while the merge executor is on: the head contains its base
         async def state(*_args: Any) -> dict[str, Any]:
             return dict(support.UNMOVED)
