@@ -20,6 +20,7 @@ const BEFORE = [
   '/o/:org/t/:task/pulls/linked',
   '/o/:org/t/:task/ci',
   '/o/:org/t/:task/ci/checks',
+  '/o/:org/t/:task/ci/waiting',
   '/o/:org/t/:task/links',
   '/o/:org/t/:task/fields',
   '/o/:org/t/:task/labels',
