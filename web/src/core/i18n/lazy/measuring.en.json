@@ -130,8 +130,10 @@
   "stands.reason.not_published": "The hub had not been able to write the pull request yet.",
   "stands.reason.no_task": "The task the VMs belong to was not named, or it had no session.",
   "stands.reason.no_device": "No online device took VMs of the measuring runs.",
+  "stands.failed": "The hub cannot record whether this run makes progress. It has failed since",
+  "stands.reason.no_order": "The hub took VMs back: it did not know the name of the repository, or the task of the VMs had changed.",
   "stands.reason.not_started": "Devices had got VMs from the hub but had not started them.",
-  "stands.reason.not_placed": "Devices were online, but the hub had placed no VM on them.",
+  "stands.reason.not_placed": "Devices were online, but the hub had not placed a VM of this run on them in time.",
   "stands.reason.vm_silent": "A VM had started and reported nothing since.",
   "stands.reason.unknown": "The hub could not find out why.",
   "stands.reason.other": "The reason has no sentence on this page."

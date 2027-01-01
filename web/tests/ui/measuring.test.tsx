@@ -144,7 +144,7 @@ describe('the page of the measuring runs', () => {
     const [still, odd, moving] = await screen.findAllByTestId('measuring.run');
     const said = within(still!).getByTestId('measuring.run.stands');
     expect(said).toHaveTextContent(
-      /^No progress since .+\. Noticed .+: Devices were online, but the hub had placed no VM on them\.$/,
+      /^No progress since .+\. Noticed .+: Devices were online, but the hub had not placed a VM of this run on them in time\.$/,
     );
     expect(said).toHaveAttribute('data-code', 'not_placed');
     // the hub read the reason once: the time it noticed stands beside it, not only since when nothing moved
@@ -159,6 +159,19 @@ describe('the page of the measuring runs', () => {
     fireEvent.click(within(odd!).getByRole('button', { name: 'Show the code' }));
     expect(odd).toHaveTextContent('odd');
     expect(within(moving!).queryByTestId('measuring.run.stands')).toBeNull();
+  });
+
+  it('says since when the hub cannot record a standstill, with the code of the error on demand', async () => {
+    const under = { state: 'measuring', number: null, ended_at: null };
+    const stands_failed = { since: '2026-12-31T03:16:00.000Z', reason: 'check_violation' };
+    await open(runPage([runRow(RUN, { ...under, stands_failed }), runRow(OLDER, under)]));
+    const [failing, sound] = await screen.findAllByTestId('measuring.run');
+    const said = within(failing!).getByTestId('measuring.run.stands.failed');
+    expect(said).toHaveTextContent(/^The hub cannot record whether this run makes progress\. It has failed since .+/);
+    expect(said.querySelector('time')).toHaveAttribute('datetime', stands_failed.since);
+    fireEvent.click(within(failing!).getByRole('button', { name: 'Show the code' }));
+    expect(failing).toHaveTextContent('check_violation');
+    expect(within(sound!).queryByTestId('measuring.run.stands.failed')).toBeNull();
   });
 
   it('reads the runs again at once when the hub says that a standstill began or ended', async () => {

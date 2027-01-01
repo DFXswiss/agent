@@ -130,8 +130,10 @@
   "stands.reason.not_published": "Der Hub hatte den Pull Request noch nicht schreiben können.",
   "stands.reason.no_task": "Die Aufgabe, zu der die VMs gehören, war nicht genannt, oder sie hatte keine Sitzung.",
   "stands.reason.no_device": "Kein Gerät, das online war, nahm VMs der Messläufe.",
+  "stands.failed": "Der Hub kann nicht festhalten, ob dieser Lauf vorankommt. Das misslingt seit",
+  "stands.reason.no_order": "Der Hub nahm VMs zurück: Er kannte den Namen des Repositorys nicht, oder die Aufgabe der VMs hatte gewechselt.",
   "stands.reason.not_started": "Geräte hatten vom Hub VMs bekommen, sie aber nicht gestartet.",
-  "stands.reason.not_placed": "Geräte waren online, aber der Hub hatte keine VM auf sie gelegt.",
+  "stands.reason.not_placed": "Geräte waren online, aber der Hub hatte keine VM dieses Laufs rechtzeitig auf sie gelegt.",
   "stands.reason.vm_silent": "Eine VM war gestartet und hatte seither nichts gemeldet.",
   "stands.reason.unknown": "Der Hub konnte den Grund nicht feststellen.",
   "stands.reason.other": "Der Grund hat auf dieser Seite keinen Satz."

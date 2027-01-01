@@ -183,7 +183,7 @@ def test_a_late_message_of_the_first_vm_on_the_same_device_changes_nothing(
     assert store.lost(writer, first, "vm_lost", NOW)
     second = take(writer)
     assert (second.job_id, second.device_id, second.number) == (first.job_id, first.device_id, 2)
-    assert not store.claim(writer, first, UUID(uuid7()), NOW)
+    assert store.claim(writer, first, UUID(uuid7()), NOW) is None  # no loss: nothing changed
     assert not store.finished(writer, first, [report(ORGS)], NOW)
     assert not store.lost(writer, first, "vm_lost", NOW)
     assert not store.refused(writer, first, "no_room", NOW)
@@ -253,7 +253,7 @@ def test_a_start_is_repeated_but_a_restarted_runner_lost_the_vm(writer: psycopg.
     assert store.claim(writer, first, claim, NOW) == "first"
     assert not store.refused(writer, first, "not_started", NOW, unstarted=True)
     assert store.claim(writer, first, claim, NOW) == "again"  # its answer was lost
-    assert not store.claim(writer, first, UUID(uuid7()), NOW)
+    assert store.claim(writer, first, UUID(uuid7()), NOW) == "lost"
     assert job(writer, first.job_id, "state, reason, losses, claim") == ("waiting", "runner_restarted", 1, None)
 
 
@@ -462,7 +462,7 @@ def test_a_stopped_run_takes_nothing_any_more(writer: psycopg.Connection[Any], r
     left = "left_devices, left_placements, left_starts"  # its device may still run the one the hub took back
     assert job(writer, tasks.job_id, left) == ([DEVICE], [1], [NOW])
     assert job(writer, waits.job_id, left) == ([], [], [])
-    assert not store.claim(writer, tasks, UUID(uuid7()), NOW)
+    assert store.claim(writer, tasks, UUID(uuid7()), NOW) is None
     assert not store.finished(writer, tasks, [report(TASKS)], NOW)
     assert not store.lost(writer, tasks, "vm_lost", NOW)
     assert not plan(writer, run_id)

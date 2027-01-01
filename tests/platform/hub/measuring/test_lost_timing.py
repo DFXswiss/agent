@@ -41,6 +41,10 @@ _JOBS = (
     " gen_random_uuid(), r.created_at, CASE WHEN n %% 10 = 0 THEN r.created_at END, (n %% 10 = 0)::integer,"
     " r.created_at, r.ended_at FROM hub.measuring_run r, generate_series(1, %(jobs)s) AS n WHERE r.repo_id = %(repo)s"
 )
+_SOURCES = (
+    "INSERT INTO hub.measuring_source (org_id, job_id, placement, wanted, asked_at)"
+    " SELECT org_id, id, 1, false, started_at FROM hub.measuring_job WHERE session_id = %(repo)s"
+)
 _ROWS = (
     "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id, report, verdict, at)"
     " SELECT j.org_id, j.run_id, 'response-times', 'GET /v1/' || j.n || '/' || k, j.id, repeat('x', 100), 'pass',"
@@ -59,7 +63,7 @@ def lost(scene: Moves, migrated_db: HubDatabase) -> list[store.Placement]:
     counts = {"nights": NIGHTS, "jobs": JOBS, "rows": ROWS}
     with statement_budget.fixture_setup("lost"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
         admin.execute("SET LOCAL session_replication_role = replica")
-        for statement in (_RUNS, _JOBS, _ROWS):
+        for statement in (_RUNS, _JOBS, _SOURCES, _ROWS):
             admin.execute(statement, {**values, **counts})
 
     def begin(connection: store.Connection) -> list[store.Placement]:
@@ -73,7 +77,7 @@ def lost(scene: Moves, migrated_db: HubDatabase) -> list[store.Placement]:
 
     placements = written(scene, begin)
     assert len(placements) == TRIES
-    quiet(migrated_db, "hub.measuring_run", "hub.measuring_job", "hub.measuring_row")
+    quiet(migrated_db, "hub.measuring_run", "hub.measuring_job", "hub.measuring_source", "hub.measuring_row")
     return placements
 
 

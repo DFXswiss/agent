@@ -90,7 +90,7 @@
             ]
           },
           "stands": {
-            "description": "a run under way that stands still: since when nothing moved it, when the hub noticed and why, as far as it knew then (not_planned, not_published, no_task, no_device, not_started, not_placed, vm_silent or unknown); null while it moves and once it ended, absent from a hub before this field",
+            "description": "a run under way that stands still: since when nothing moved it, when the hub noticed and why, as far as it knew then (not_planned, not_published, no_task, no_device, no_order, not_started, not_placed, vm_silent or unknown); null while it moves and once it ended, absent from a hub before this field",
             "anyOf": [
               {
                 "type": "object",
@@ -109,6 +109,31 @@
                 "required": [
                   "since",
                   "at",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stands_failed": {
+            "description": "a run under way whose standstill the hub cannot write: since when it fails and the code of the error; null while it can and once the run ended, absent from a hub before this field",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "since": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  }
+                },
+                "required": [
+                  "since",
                   "reason"
                 ],
                 "additionalProperties": false
