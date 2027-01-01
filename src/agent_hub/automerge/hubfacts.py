@@ -297,6 +297,7 @@ from agent_hub.features import FINDING_CLASSES, HUB_PR_ORCHESTRATION
 from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
+from agent_hub.openpulls import noted as guard_noted
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import core_repos, derive, leftovers
 from agent_hub.pulls import metrics as pull_metrics
@@ -4398,9 +4399,11 @@ def _step(job: _Job, *, repaired: bool) -> None:
     were kept and decided: the job `coordinator.step` takes it, no build waits for it, and the sweep comes only once a
     minute (`agent_hub.coordinator.noted`, ADR-3487). `repaired`: the build repeated one that left them missing and has
     them now; the change itself is no news any more then (`Due.changed`), but the step after the first build did not
-    know its facts."""
+    know its facts. The guard of open pull requests waits for these facts as well (`agent_hub.openpulls.noted`)."""
     if job.pull.coordinated and (job.pull.changed or repaired):
-        noted.note_pull((job.pull.repo_id, job.pull.number))
+        key = (job.pull.repo_id, job.pull.number)
+        noted.note_pull(key)
+        guard_noted.note_pulls([key])
 
 
 def _note_uncomputed(state: _Pass, key: tuple[UUID, int], built: Built | None) -> None:

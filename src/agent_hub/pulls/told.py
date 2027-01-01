@@ -36,6 +36,7 @@ from uuid import UUID
 from agent_hub.cicontrol import PLAN_JOB
 from agent_hub.jobs import wake
 from agent_hub.merging import basewait
+from agent_hub.openpulls import noted
 
 JOB = "pulls.ready"
 """The job `announce` wakes."""
@@ -166,12 +167,15 @@ def announce(keys: Iterable[Key]) -> None:
     begins (a push to a base, which changed every open pull request of it). The hub's CI controller looks at the heads
     now as well: a new head, a review or a new definition changes their checks. While a merge request waits for the
     place of a base merge or for work on its branch, the merge executor looks too: the event may have ended that wait
-    (`agent_hub.merging.basewait`). After the commit of the change."""
+    (`agent_hub.merging.basewait`). The guard of open pull requests and the status of the tasks follow the change, the
+    close and the merge as well (`agent_hub.openpulls.noted`). After the commit of the change."""
     to = _RELAY[0]
     if to is not None:
         to(keys)
         return
-    TOLD.tell(keys)
+    named = list(keys)
+    TOLD.tell(named)
+    noted.note_pulls(named)
     wake(JOB)
     wake(PLAN_JOB)
     basewait.moved()

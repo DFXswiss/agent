@@ -19,9 +19,13 @@ from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE
 from agent_hub.attention.pulls import GAVE_UP, LINK_HOLDS, Outside, Pull, furthest, lack, lack_outside
 from agent_hub.automerge import conditions, selfmerge
 from agent_hub.coordinator import machine
+from agent_hub.coordinator import noted as coordinator_noted
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES, Switches
+from agent_hub.openpulls import jobs as guard
+from agent_hub.openpulls import noted
+from agent_hub.pulls import told
 from agent_hub.records import outside
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub import person_waits
@@ -1077,6 +1081,42 @@ def test_the_recheck_follows_the_pull_requests(kept: Pulls, published: MemoryPub
 
 
 @pytest.mark.timing
+def test_the_end_of_a_check_changes_the_status_without_a_pass(
+    kept: Pulls, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-1517 section 12, rule E-105: what the hub tells of a changed pull request brings the status of its resting
+    task up to it, and the minute job then finds nothing. Red before: it waited for that job."""
+    monkeypatch.setattr(noted, "NOTED", coordinator_noted.Noted())
+    monkeypatch.setattr(jobs, "_caught_up", [True])
+    context = kept.situation.hub.app.state.hub
+    kept.pull(1, ci="pending")
+    kept.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
+        " VALUES (%s, %s, %s, 1, %s, 'created', 'operation', %s, now())",
+        uuid7(),
+        kept.desk.org,
+        kept.repo(),
+        kept.task,
+        uuid7(),
+    )
+    assert kept.kind() == ("done", "pull_checks_running")
+    for columns, expected in (
+        ({"ci": "failure"}, ("done", "pull_checks_red")),
+        ({"state": "merged"}, ("done", "idle")),
+    ):
+        kept.change(1, **columns)
+        published.clear()
+        told.announce([(UUID(kept.repo()), 1)])
+        guard.step_noted(context)
+        assert kept.situation.kind(kept.task) == expected
+        assert [data["reason"] for _, data in attention_frames(published)] == [expected[1]]
+        jobs.recheck(context)
+    assert "caught" not in caplog.text
+    kept.change(1, state="open")
+    jobs.recheck(context)
+    assert f"attention.recheck caught what no event brought (a defect of the event path): {kept.task}" in caplog.text
+
+
 def test_the_statement_of_the_job_answers_within_the_bound(kept: Pulls) -> None:
     """ADR-1191: every statement within 100 ms in each single run, also with as many tasks as the job names in one and
     as many open links of each as it reads, each a pull request with its decision, facts and newer checks."""

@@ -11,6 +11,7 @@ Amended on 2026-12-27 (section 8): who a pull request waits for stands only in t
 Amended on 2026-12-28 (section 9): a head with a refused row of the test runs is told at once, with the rows and their reasons.
 Amended on 2026-12-31 (section 10): a wake names the next step, none is given for a step only a person can take or after a person's stop, two wakes per state are the limit, which the task then shows, and a device that takes no notice is shown as unknown.
 Amended on 2026-12-31 (section 11): a pull request the hub takes the base into is left alone meanwhile.
+Amended on 2027-01-01 (section 12): the guard and the status of a task follow an event or a deadline by themselves, and the pass of every minute is the safety net.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -202,7 +203,7 @@ Nobody saw that these wakes changed nothing.
   The open step and the time of the order stay on the order (`hub.core_pull_order.next_step`, `ordered_at`) and in its audit row; the record does not name them.
   The guard asks for the open pull request and for what runs, never for the task state `idle`, so it still fires once a waiting task has a state of its own.
 - The decision needs neither the working mode `coordinator` nor the switch `pull_supervision`; rule 5 (section 5) holds unchanged.
-- No job is added: the pass of every minute stays, with one read by keys more per own pull request, a write of one row when its wait changed, one indexed read more for a task that may be woken and one more when a wake is due.
+- The pass of every minute stays (since section 12 as the safety net), with one read by keys more per own pull request, a write of one row when its wait changed, one indexed read more for a task that may be woken and one more when a wake is due.
 - Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
 
 ### 11. Amendment of 2026-12-31: a pull request the hub takes the base into
@@ -213,9 +214,26 @@ Nobody saw that these wakes changed nothing.
 - A refused row of the test runs (section 9) is told all the same, since no base merge repairs it.
 - The rule holds for the pull requests of every author and is asked before section 10, after the rules of section 2, so it costs no statement for the pull requests those leave alone.
 
+### 12. Amendment of 2027-01-01: the event and the deadline act, the pass is the safety net
+
+The pass of every minute was the way by which a change reached the guard and the status of a task, against rule [E-105](../KONZEPT.md#e-105): the end of a check at a resting task waited for it, and a closed pull request left the shown limit standing until the recheck.
+
+- **Events**: each is noted after its commit for the job `openpulls.step` (`agent_hub.openpulls.noted`), with the notes of the coordinator's step ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md)), one entry in memory and no statement.
+  They are a delivery or a review record of a pull request, also its close and its merge (`pulls.told.announce`), the facts of its newest change (`automerge.hubfacts`), a stored next step that changed (`coordinator.nextstore`), and the end of a turn or an operation (`session.rested`, `operation.finished`).
+- **Deadlines**: a decision that ends with the time alone says when (`store.Step.due`), for example ten minutes after a turn or an hour after a wake, and the job comes at that time.
+- **The pass**: one read by keys says what the noted pull requests need, and a pull request whose task works needs nothing more.
+  For a resting task the pass makes the hub's decision anew, brings the status up to it (`attention.jobs.follow`), works out the next step and lets the guard decide.
+- **Facts first**: the guard waits for the facts of the newest change, whose build is an event of its own, for at most ten minutes (`GUARD_AFTER`); until then the hub may take the next step itself.
+- **The safety net**: `openpulls.sweep` and `attention.recheck` still run every minute and log a warning with the pull request or the task for what they had to correct, since an event or a deadline should have brought it.
+  The first round of a new process is none: notes and deadlines live in memory, and that round, within seconds of the start, decides every open pull request and sets the deadlines again.
+- **Without an event** stay the status of a pull request outside the core repositories and a wait whose end a runner never reported: the minute pass corrects them, and the warning names the first ones.
+  What the hub works out from several rows, such as the place in the merge queue, reaches the guard with the pass of `coordinator.next_steps` every five seconds.
+- A decision waits for a lock only for a moment; one left over comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
+- Not chosen: a shorter interval of the pass, since it stays a timer and reads every open pull request each time, and a decision inside the write that changed something, since that write would then wait for it.
+
 ## Consequences
 
-- An open pull request linked to a task stands still for at most about ten minutes plus one pass, unless the hub keeps that it waits for a person, a person stopped the task, a step of it runs, only a person can take its next step, or the limit of section 10 is reached and shown.
+- An open pull request linked to a task stands still for at most about ten minutes, unless the hub keeps that it waits for a person, a person stopped the task, a step of it runs, only a person can take its next step, or the limit of section 10 is reached and shown.
 - The hub deletes nothing (E-66): the orders stay, an overwritten row is kept by `hub.keep_row()`.
 - The release raises the runner version: its runners are released before its hub (`docs/platform/runbooks/platform-release.md` §1.2).
 - Not covered: a pull request of a repository that is no core repository, and one whose task the hub cannot read from a link or its title.
