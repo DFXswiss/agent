@@ -6,7 +6,8 @@ statement behind them, and `GET /v1/orgs/{org}/tasks/counts/status` as well.
 and situation, 40 topics, one task of eleven without an attention record), its tasks spread over `PEOPLE` persons
 (`_people`, with the reader's share for `mine=1`), one main session per task, a pull request link for every third task
 and a task key for every task with a topic - the side tables the counters' and the lists' statements are planned with
--, the stored state of every link as a live hub holds it (`_link_states`), then the whole database vacuumed and analyzed (`quiet_whole`). The job `tasks.counts` counts the workgroup in the
+-, the stored state of every link as a live hub holds it (`_link_states`), then the whole database vacuumed and
+analyzed (`quiet_whole`). The job `tasks.counts` counts the workgroup in the
 test process (`kept.run` until the workgroup is `ready`), timed per pass and per step, with task writes and reads of the
 kept counts beside it (`_Waits`); then `FOLDED` tasks change their person, topic and owner at once and the job folds
 them, each step timed, and the drift check runs; then the job starts the counts again with every kept table filled
