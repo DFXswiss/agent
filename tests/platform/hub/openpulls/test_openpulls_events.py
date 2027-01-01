@@ -107,10 +107,11 @@ def test_an_event_and_then_the_deadline_act_without_a_pass(
     """Red before: the change waited for the minute pass, and so did the end of the ten minutes."""
     scene = _finished(ops)
     told.announce([_key(scene)])
-    assert woken == [(noted.JOB, noted.SETTLE_S)]
+    assert woken == [(noted.JOB, coordinator_noted.SETTLE_S)]
     assert _step(ops, scene.ended + MINUTE) == {"left": 1}  # its turn just ended
     due = _due(scene)
-    assert due is not None and scene.ended < due <= scene.ended + LATER
+    assert due is not None
+    assert scene.ended < due <= scene.ended + LATER
     assert woken[1:] == [(noted.JOB, (due - scene.ended - MINUTE).total_seconds())]  # the job comes at that time
     assert _step(ops, due - timedelta(seconds=1)) == {}
     assert _step(ops, due) == {"notice": 1}  # nobody noted anything
@@ -211,7 +212,12 @@ def _pull_id(ops: Ops, scene: Scene) -> UUID:
 
 def test_the_end_of_a_turn_and_of_an_operation_note_the_task(ops: Ops) -> None:
     task = UUID(int=7)
-    named = {"operation_id": UUID(int=8), "session_id": UUID(int=9), "org_id": UUID(int=10), "state": "succeeded"}
+    named: dict[str, UUID | int | str] = {
+        "operation_id": UUID(int=8),
+        "session_id": UUID(int=9),
+        "org_id": UUID(int=10),
+        "state": "succeeded",
+    }
     assert signals.emit(FINISHED_SIGNAL, task_id=str(task), **named) == 0
     assert noted.NOTED.take() == ([], [task])
     assert signals.emit(RESTED_SIGNAL, task_id=task) == 0

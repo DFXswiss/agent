@@ -1,7 +1,7 @@
 """U-HUB-openpulls-events (timing, ADR-1191, ADR-1517 section 12): a pass of the job `openpulls.step` beside `PULLS`
-open pull requests, each with a task and an idle session of its own, and `LINKS` links of other pull requests. Measured are
-one event of a task at work, one of a resting task and one push to the base that changed every open pull request; no
-statement of a pass may take longer than `BOUND_S`."""
+open pull requests, each with a task and an idle session of its own, and `LINKS` links of other pull requests. Measured
+are one event of a task at work, one of a resting task and one push to the base that changed every open pull request;
+no statement of a pass may take longer than `BOUND_S`."""
 
 from __future__ import annotations
 

@@ -3,9 +3,9 @@
 **Notes.** An event names the pull request or the task it changed, after its commit: a delivery or a review record
 (`agent_hub.pulls.told.announce`, also the close and the merge), facts that were kept
 (`agent_hub.automerge.hubfacts`), a stored next step that changed (`agent_hub.coordinator.nextstore`), the end of a turn
-or of an operation (`agent_hub.openpulls.signals`). The notes are those of the coordinator's step (`agent_hub.coordinator.noted.Noted`), in
-an instance of their own: one entry in memory, no statement and no wait for whoever notes. The first note after a pass
-wakes the job `SETTLE_S` later, every further one joins that pass.
+or of an operation (`agent_hub.openpulls.signals`). The notes are those of the coordinator's step
+(`agent_hub.coordinator.noted.Noted`), in an instance of their own: one entry in memory, no statement and no wait for
+whoever notes. The first note after a pass wakes the job `SETTLE_S` later, every further one joins that pass.
 
 **Deadlines.** A decision that leaves a pull request alone for a known time says until when (`store.Step.due`): the rest
 after a turn, a wait of the session, an hour after a wake. `DUE` keeps that time per pull request and wakes the job for
@@ -37,7 +37,10 @@ NOTED = Noted()
 
 def note_pulls(keys: Iterable[Key]) -> None:
     """Something of these pull requests changed."""
-    if any([NOTED.pull(key) for key in keys]):  # a list: every one is noted
+    first = False
+    for key in keys:  # every one is noted, also after the first that asks for the wake
+        first = NOTED.pull(key) or first
+    if first:
         wake(JOB, after=SETTLE_S)
 
 

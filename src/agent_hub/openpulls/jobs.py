@@ -41,6 +41,7 @@ from uuid import UUID
 from agent_hub.attention import jobs as attention
 from agent_hub.contexts import watch
 from agent_hub.coordinator import nextstore
+from agent_hub.coordinator.noted import Key
 from agent_hub.db.pool import transaction
 from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD, PULL_SUPERVISION, RECORDS_DECIDE
@@ -52,7 +53,6 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.completion import RUNNING
 
 from . import noted, store, wakes
-from .noted import Key
 
 LOG = logging.getLogger("agent_hub.openpulls")
 SWEEP_INTERVAL_SECONDS = 60.0

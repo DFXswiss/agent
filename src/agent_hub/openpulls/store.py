@@ -730,7 +730,7 @@ def supervised(connection: Connection, pull: Pull) -> bool:
     return bool(cast(tuple[bool], row)[0])
 
 
-def _rule_5(connection: Connection, pull: Pull) -> Step | None:
+def _rule_5(connection: Connection, pull: Pull, now: datetime) -> Step | None:
     """Rule 5 while the switch `pull_supervision` is on (module docstring): `busy` while the supervision holds the
     pull request's lock (it decides a task of this pull request now), `left` for a head it woke or escalated and the
     guard ordered nothing for, else None; the lock, once taken, is held until the caller's transaction ends."""
@@ -978,7 +978,7 @@ def step(
     # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned
     # a task, so the pull request was read and is not None - the casts only narrow the types
     task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
-    guarded = _rule_5(connection, pull) if supervision else None
+    guarded = _rule_5(connection, pull, now) if supervision else None
     if guarded is not None and (guarded.kind == "busy" or not pull.refused):
         return guarded
     held, newest = _held(connection, task, now, pull)
