@@ -101,7 +101,8 @@
   changes too, the hub merges the base into the head instead of the head into the base, once per head and base tip, and
   the request waits `queued` without an attempt until its head moves. Others that share a file wait for that place.
   Right before that send everything is checked again, as before a merge write (`_take_lost`). A request that waits here
-  takes no pass from the others of its base (`_goes_on`).
+  takes no pass from the others of its base (`_goes_on`), and its wait ends after `basetake.HELD_SECONDS` also during a
+  freeze or without a writer (`_settle_overdue`).
 - **In the merge queue** (ADR-1471): a base that requires GitHub's merge queue refuses the direct write; the writer
   enqueues the pinned head, and the request waits `queued` with the reason `enqueued` and `enqueued_at`, without an
   attempt (also an enqueue whose answer was lost: GitHub may hold it). It is looked at again at most every
@@ -1485,13 +1486,22 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
             _wait_based(connection, fresh, now, found)
         else:
             ended = _conclude(connection, fresh, "refused", ended, now)
-    if found.reason in (basetake.BUSY, basetake.PLACE):
+    if found.reason in basetake.WAITS or found.reason == policy.FACTS_PENDING:
         basewait.waits()
+    if found.again is not None:
+        _reread(pool, found.again, now)
     if found.call is not None:
         return _take_base(pool, clock, row, assessor, found.call)
     if found.reason in basetake.ENDS:
         basewait.moved()  # it gave its place free (`basetake._end`)
     return _proven(pool, clock, row, ended)
+
+
+def _reread(pool: Pool, pull: UUID, now: datetime) -> None:
+    """Have the facts of a pull request built again (`basetake.reread`) in a transaction of its own, as `_base_moved`:
+    the row of a pull request is never locked in the order opposite to the audit lock."""
+    with pool.connection() as connection, connection.transaction():
+        basetake.reread(connection, pull, now)
 
 
 SOON = frozenset({policy.FACTS_PENDING, basetake.PLACE, basetake.TAKING})
@@ -1558,7 +1568,8 @@ def _take_base(
     The sender calls `check` right before the send, after its token is there, as the writer does before a merge write
     (`_proof`): whatever holds no more raises `ProofLost`, nothing is sent, and the order is taken back
     (`basetake.withdraw`). A sender that fails in any other way than its own answers says nothing: the call may have
-    been made."""
+    been made. After a refusal of GitHub the facts are built again, kept before the request ends, so a conflict or
+    another head GitHub knows of reaches what comes next."""
     sender = cast(basetake.Sender, basetake.SENDER[0])  # `judge` ordered it with one in place
 
     def check() -> None:
@@ -1578,6 +1589,8 @@ def _take_base(
         withdrawn = str(lost)
     except Exception:  # never sent again for this head and base tip
         LOG.exception("merging.execute base merge failed")
+    if refused not in (None, basetake.UNSENT):
+        _reread(pool, call.pull, clock())
     with pool.connection() as connection, connection.transaction():
         now = clock()
         if withdrawn is None:
@@ -1944,6 +1957,48 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
     return moved
 
 
+def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[str] | None) -> int:
+    """End the requests whose wait for the base lasted `basetake.HELD_SECONDS` and that no pass claims, since their
+    organization is frozen or the writer cannot write for it now (`orgs`, `basetake.OVERDUE`): such a wait is bounded
+    whatever holds the merges. Each is claimed under its base's lock while it still waits the same way, gives its place
+    free and ends as a claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no
+    read or write at GitHub. Without a statement while no request waits (`basewait.overdue`); only the first pass of a
+    process asks the database whether one does. How many ended."""
+    if not basewait.known():
+        with pool.connection() as connection:
+            basewait.learn(bool(cast(tuple[bool], connection.execute(basetake.ANY_WAIT).fetchone())[0]))
+    if not basewait.overdue():
+        return 0
+    keys = {
+        "orgs": None if orgs is None else sorted(orgs),
+        "since": clock() - timedelta(seconds=basetake.HELD_SECONDS),
+        "limit": BASES_PER_PASS,
+    }
+    with pool.connection() as connection:
+        found = connection.execute(basetake.OVERDUE, keys).fetchall()
+    moved = 0
+    for ident, org, repo, base, waits, pull, reason in found:
+        try:
+            with pool.connection() as connection, connection.transaction():
+                if not _lock_base(connection, org, repo, base):
+                    continue
+                row = connection.execute(basetake.STILL, (ident, waits)).fetchone()
+                if row is None:
+                    continue
+                now = clock()
+                basetake.free(connection, pull, now)
+                claimed = _running(connection, row, now)
+                ended = _conclude(connection, claimed, "refused", str(reason), now)
+            _proven(pool, clock, claimed, ended)
+        except Exception:  # one request's failure never stops the pass; what was not committed waits as before
+            LOG.exception("merging.execute overdue request failed")
+            continue
+        moved += 1
+    if moved:
+        basewait.moved()  # the places they held are free
+    return moved
+
+
 def run_pass(
     pool: Pool,
     clock: Callable[[], datetime],
@@ -1953,15 +2008,16 @@ def run_pass(
 ) -> int:
     """One pass of the executor (module docstring); the number of requests it carried to a new state. First it returns
     every request whose lease ran out (`_EXPIRED`), settles those that wait for the hub's facts (`_settle_waiting`),
-    which no write reaches, and ends `merged` those with an attempt whose merge the facts prove (`_settle_tried`), all
-    also without a writer. Else, without an available writer, it claims nothing and
+    which no write reaches, ends `merged` those with an attempt whose merge the facts prove (`_settle_tried`), and ends
+    the waits for the base that ran out where no claim does (`_settle_overdue`), all also without a writer. Else, without an available writer, it claims nothing and
     changes nothing more: every other queued request waits as it is (ADR-1660 section 7)."""
     found_assessor = policy.current() if assessor is None else assessor
     found_writer = policy.writer() if writer is None else writer
     moved = _expire(pool, clock) + _settle_waiting(pool, clock) + _settle_tried(pool, clock)
-    if not found_writer.available():
-        return moved
-    orgs = policy.writable_orgs(found_writer)  # from memory: the organizations it can write for now
+    orgs: frozenset[str] | None = frozenset()  # from memory: the organizations it can write for now
+    if found_writer.available():
+        orgs = policy.writable_orgs(found_writer)
+    moved += _settle_overdue(pool, clock, orgs)
     if orgs is not None and not orgs:
         return moved
     with pool.connection() as connection:

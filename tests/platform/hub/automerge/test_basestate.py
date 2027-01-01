@@ -240,6 +240,40 @@ def test_directories_out_of_form_are_unread(commits: dict[str, Any]) -> None:
     assert _state(read) == {"unread": True}
 
 
+RENAMED = {"filename": "new.py", "status": "renamed"}
+
+
+@pytest.mark.parametrize("old", [{}, {"previous_filename": None}, {"previous_filename": ""}])
+def test_a_rename_without_its_old_path_is_unread(old: dict[str, Any]) -> None:
+    """In the list of either side: the other side may have changed exactly the path that is not named."""
+    renamed = {**RENAMED, **old}
+    assert _state(Read([renamed], {"files": _files("old.py")})) == {"unread": True}
+    theirs = Read(_files("old.py"), {"files": [renamed]})
+    theirs.app = Trees({OLD: {"": _tree()}, TIP: {"": _tree()}})
+    assert _state(theirs) == {"unread": True}
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"filename": "src/a.py", "status": "modified"},
+        {"filename": "src/a.py", "status": "changed"},
+        {"filename": "src/a.py", "status": "removed"},
+        {"filename": "src/b.py", "status": "renamed", "previous_filename": "src/a.py"},
+    ],
+    ids=["modified", "changed", "removed", "renamed"],
+)
+@pytest.mark.parametrize("missing", ["the directory", "the entry"])
+def test_a_directory_without_a_file_the_pull_request_found_is_unread(changed: dict[str, str], missing: str) -> None:
+    """The merge base has the file for certain, so an answer without it on both sides is no unchanged file."""
+    sides: dict[str, Any] = {} if missing == "the directory" else {"src": _tree(other="1")}
+    read = Read([changed], CUT)
+    read.app = Trees({OLD: sides, TIP: sides})
+    assert _state(read) == {"unread": True}
+    read.app = Trees({OLD: {"src": _tree(**{"a.py": "1"})}, TIP: sides})
+    assert _state(read)["common"] == ["src/a.py"]
+
+
 @pytest.mark.parametrize("missing", ["a0", "b0", "old", "new"])
 def test_a_field_github_left_out_is_unread(missing: str) -> None:
     read = Read(_files("a.py"), CUT)
@@ -248,8 +282,9 @@ def test_a_field_github_left_out_is_unread(missing: str) -> None:
 
 
 def test_a_directory_no_side_has_is_an_answer_and_one_github_failed_at_is_none() -> None:
-    """GitHub says null for both; only its errors beside the data tell them apart."""
-    read = Read(_files("gone/a.py"), CUT)
+    """GitHub says null for both; only its errors beside the data tell them apart. The pull request adds the file, so
+    neither commit has it."""
+    read = Read(_files({"filename": "gone/a.py", "status": "added"}), CUT)
     read.app = Trees({OLD: {}, TIP: {}})
     assert _state(read)["common"] == []
     read.app = Trees({OLD: {}, TIP: {}}, issues=("a field timed out",))

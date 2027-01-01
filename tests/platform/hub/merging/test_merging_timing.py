@@ -30,12 +30,13 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.automerge import basestate
 from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.http import limits
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import executor, requests
+from agent_hub.merging import basetake, executor, requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, SEEDED_PULLS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -482,6 +483,23 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         "executor._OLDEST_WAITING": (
             executor._OLDEST_WAITING,
             {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck},
+        ),
+        # the waits for the base (`executor._settle_overdue`): whether one is there, asked once per process, and those
+        # that ran out, asked only while one waits; the state of the base, asked before a write and before a base merge
+        "basetake.ANY_WAIT": (basetake.ANY_WAIT, None),
+        "basetake.OVERDUE": (
+            basetake.OVERDUE,
+            {"orgs": [], "since": now, "limit": executor.BASES_PER_PASS},
+        ),
+        "basetake._STATE": (
+            basetake._STATE,
+            {
+                "request": MEASURED_REQUEST,
+                "org": org,
+                "repo": "dfxswiss/agent",
+                "number": 500,
+                "app": list(basestate.APP),
+            },
         ),
         # the merge of a person's own account in place of a request a cancel stopped while it waits for the hub's facts
         # (`requests._end_stopped`), the end of the person's request GitHub refused that waits for those facts before

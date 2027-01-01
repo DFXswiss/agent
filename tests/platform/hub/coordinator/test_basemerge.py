@@ -69,8 +69,9 @@ def test_at_most_kept_paths_and_the_count_of_all() -> None:
         [],
         files({"filename": 7}),
         files("ok", "bad-entry-below", {"status": "added"}),
+        files("ok", {"filename": "new.py", "status": "renamed"}),
     ],
-    ids=["cut", "not-a-list", "not-an-object", "name-not-text", "entry-without-name"],
+    ids=["cut", "not-a-list", "not-an-object", "name-not-text", "entry-without-name", "rename-without-old-name"],
 )
 def test_a_list_that_may_be_cut_or_is_out_of_form_is_unknown(answer: Any) -> None:
     assert run(Read({OURS: files("a.py"), THEIRS: answer})) is None

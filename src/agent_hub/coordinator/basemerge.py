@@ -45,7 +45,7 @@ def enabled(switches: Switches | None) -> bool:
 
 def changed_paths(answer: object) -> frozenset[str] | None:
     """The paths of a comparison's files with the old path of a rename; None for a list GitHub may have cut or one out
-    of form."""
+    of form, a rename without its old path included."""
     files = answer.get("files") if isinstance(answer, dict) else None
     if not isinstance(files, list) or len(files) >= COMPARE_FILES:
         return None
@@ -53,7 +53,10 @@ def changed_paths(answer: object) -> frozenset[str] | None:
     for item in files:
         if not isinstance(item, dict) or not isinstance(item.get("filename"), str):
             return None
-        found.update(name for name in (item["filename"], item.get("previous_filename")) if isinstance(name, str))
+        old = item.get("previous_filename")
+        if item.get("status") == "renamed" and not (isinstance(old, str) and old):
+            return None
+        found.update(name for name in (item["filename"], old) if isinstance(name, str))
     return frozenset(found)
 
 

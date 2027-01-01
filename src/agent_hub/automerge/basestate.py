@@ -9,8 +9,9 @@
 - **Never guessed**: GitHub cuts the files of a comparison at 300. A list that long is not used; the names, modes and
   object IDs of the directories of the pull request's own paths at both commits decide instead (`_changed`), which
   GitHub gives whole. A directory a commit does not have is an answer (null); a field that is missing, a part GitHub
-  reported an error for and an entry out of form are none. Whatever does not read makes the state `unread`, on which
-  nothing is merged or written.
+  reported an error for and an entry out of form are none, nor is a directory without a file the pull request changed,
+  removed or renamed there, nor a rename that does not name its old path. Whatever does not read makes the state
+  `unread`, on which nothing is merged or written.
 - **The head commit**: its parents, whether GitHub verified its signature, and whether the platform's own App is its
   author (`BOT`). The hub merges no base merge of its own whose commit GitHub did not verify, and
   `agent_hub.automerge.takenin` proves one to be the hub's. GitHub's answer is fixed by the commit's SHA, so a build
@@ -32,7 +33,7 @@ from uuid import UUID
 
 from agent_hub.automerge import admins, owners
 from agent_hub.automerge.rules.read import is_holding
-from agent_hub.coordinator.basemerge import changed_paths
+from agent_hub.coordinator.basemerge import COMPARE_FILES, changed_paths
 from agent_hub.dfx_app import identity
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -163,8 +164,25 @@ def _entries(answer: Mapping[str, Any], alias: str) -> dict[str, tuple[int, str]
     return found
 
 
-async def _changed(read: Any, repo: str, paths: Iterable[str], old: str, new: str) -> set[str]:
-    """Which of `paths` differ between two commits, by the entries of their directories (module docstring)."""
+def _named(files: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether every entry of a list of changed files names its file, and a rename its old path as well."""
+    for item in files:
+        keys = ("filename", "previous_filename") if item.get("status") == "renamed" else ("filename",)
+        if not all(isinstance(name := item.get(key), str) and name for key in keys):
+            return False
+    return True
+
+
+def _held_before(files: Iterable[Mapping[str, Any]]) -> set[str]:
+    """The paths of the pull request's own list that its merge base has for certain: those it changed, removed or
+    renamed."""
+    of = {"modified": "filename", "changed": "filename", "removed": "filename", "renamed": "previous_filename"}
+    return {str(item[key]) for item in files if (key := of.get(str(item.get("status")))) is not None}
+
+
+async def _changed(read: Any, repo: str, paths: Iterable[str], old: str, new: str, *, held: set[str]) -> set[str]:
+    """Which of `paths` differ between two commits, by the entries of their directories (module docstring). `held` are
+    those `old` has for certain: an answer without one of them left it out."""
     app = getattr(read, "app", None)
     if app is None:
         raise Unread
@@ -194,6 +212,8 @@ async def _changed(read: Any, repo: str, paths: Iterable[str], old: str, new: st
         for index, directory in enumerate(part):
             before[directory] = _entries(answer, f"a{index}")
             after[directory] = _entries(answer, f"b{index}")
+    if any(path.rpartition("/")[2] not in before[_directory(path)] for path in held):
+        raise Unread
     return {
         path
         for path in wanted
@@ -201,13 +221,21 @@ async def _changed(read: Any, repo: str, paths: Iterable[str], old: str, new: st
     }
 
 
-async def _common(read: Any, repo: str, paths: Iterable[str], merge_base: str, tip: str) -> list[str]:
-    """The paths of the pull request the base changed from `merge_base` to `tip`."""
+async def _common(
+    read: Any, repo: str, files: Iterable[Mapping[str, Any]], paths: Iterable[str], merge_base: str, *, tip: str
+) -> list[str]:
+    """The `paths` of the pull request's `files` the base changed from `merge_base` to `tip`."""
     if merge_base == tip:
         return []
-    theirs = changed_paths(await read.get(f"/repos/{repo}/compare/{merge_base}...{tip}"))
-    if theirs is None:
-        theirs = frozenset(await _changed(read, repo, paths, merge_base, tip))
+    compared = _object(await read.get(f"/repos/{repo}/compare/{merge_base}...{tip}"))
+    listed = compared.get("files")
+    if isinstance(listed, list) and len(listed) >= COMPARE_FILES:
+        theirs = frozenset(await _changed(read, repo, paths, merge_base, tip, held=_held_before(files)))
+    else:
+        found = changed_paths(compared)
+        if found is None:
+            raise Unread
+        theirs = found
     return sorted(set(paths) & theirs)
 
 
@@ -218,12 +246,13 @@ async def state(read: Any, repo: str, number: int, head: str, base_ref: str) -> 
     try:
         pull = _object(await read.get(f"/repos/{repo}/pulls/{number}"))
         tip = _sha(await hubfacts._tip(read, repo, base_ref))
-        paths = hubfacts.paths_of(await hubfacts.changed_files(read, repo, number, pull.get("changed_files")))
-        if paths is None:
+        files = await hubfacts.changed_files(read, repo, number, pull.get("changed_files"))
+        paths = hubfacts.paths_of(files)
+        if files is None or paths is None or not _named(files):
             raise Unread
         compared = _object(await read.get(f"/repos/{repo}/compare/{tip}...{head}"))
         merge_base = _sha(_object(compared.get("merge_base_commit")).get("sha"))
-        common = await _common(read, repo, paths, merge_base, tip)
+        common = await _common(read, repo, files, paths, merge_base, tip=tip)
         commit = _object(await read.get(f"/repos/{repo}/git/commits/{head}"))
         parents = commit.get("parents")
         if commit.get("sha") != head or not isinstance(parents, list) or unsettled(commit):

@@ -1232,6 +1232,32 @@ def _merge_pull(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) 
     return 200, {"merged": True, "sha": made, "message": "Pull Request successfully merged"}
 
 
+@route("PUT", r"/pulls/(?P<number>\d+)/update-branch")
+def _update_branch(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) -> Answer:
+    """GitHub merges the base into the head (`repo.take_base`), only into the expected one and never over a conflict."""
+    pull = repo.pulls.get(int(found["number"]))
+    if pull is None:
+        return NOT_FOUND
+    target, head = f"{repo.name}#{pull.number}", repo.head_of(pull)
+    expected = (asked.body or {}).get("expected_head_sha") or head
+    why, text = "", ""
+    if pull.state != "open":
+        why, text = "closed", "Cannot update a closed pull request."
+    elif expected != head:
+        why, text = "another head", "expected head sha didn't match current head ref."
+    elif repo.contains(head, repo.branches[pull.base]):
+        why, text = "nothing new", "There are no new commits on the base branch."
+    elif repo.conflicts(pull):
+        why, text = "a conflict", "merge conflict between base and head"
+    if why:
+        github._refuse("base", target, str(expected), why)
+        return 422, {"message": text}
+    repo.take_base(pull, BOT)
+    github.pushed(repo, pull.head)
+    github._wrote("base", target, head, True)
+    return 202, {"message": "Updating pull request branch.", "url": f"https://github.com/{repo.name}/pull/{pull.number}"}
+
+
 @route("GET", r"/pulls/(?P<number>\d+)/files")
 def _get_files(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) -> Answer:
     return asked.listed(repo.files_of(repo.pulls[int(found["number"])]))
