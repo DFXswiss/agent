@@ -111,7 +111,7 @@ describe('the field "Model" of a new task', () => {
     const select = await screen.findByTestId('composer.model');
     expect(options(select).map((item) => item.textContent)).toEqual(['Default (settings)']);
     expect(screen.getByTestId('composer.model.preparing')).toHaveTextContent(
-      'The list of models is being prepared. Open this again in a moment.',
+      'The list of models is being prepared and appears here once it is ready.',
     );
     cleanup();
     // a stored list names its time, and a hub of an older release none: no such line
@@ -311,6 +311,33 @@ describe('the list of an organization', () => {
       pending[1]!.reject(new HubError('unavailable', 503));
     });
     expect(pending).toHaveLength(2);
+  });
+
+  it('is read again while the hub has stored none, and no more once it has', async () => {
+    const t = await taskWorld();
+    const route = `GET /v1/orgs/${t.org}/models`;
+    const none = { default: MODELS.default, models: [], withheld: [], computed_at: null };
+    // the hub's job stores the list between the second and the third read (ADR-5092)
+    t.client.on(route, () => (t.client.of(route).length < 3 ? none : { ...MODELS, computed_at: UNTIL }));
+    function Listed({ org }: { readonly org: string }) {
+      const read = useOrgModels(org, 5);
+      return <p data-testid="listed">{read.status === 'ready' ? read.list.models.length : read.status}</p>;
+    }
+    const app = appStandIn({ store: t.store, tasks: t.context });
+    const { unmount } = render(
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={EN}>
+          <Listed org={t.org} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent('0'));
+    await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent(String(MODELS.models.length)));
+    expect(t.client.of(route)).toHaveLength(3);
+    // a stored list is not read again
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(t.client.of(route)).toHaveLength(3);
+    unmount();
   });
 });
 

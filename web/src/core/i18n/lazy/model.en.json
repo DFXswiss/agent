@@ -98,7 +98,7 @@
   "task.withheld.retired": "retired",
   "task.wait": "The quota for this model is used up until {time}: the task waits until then.",
   "task.wait.open": "The quota for this model is used up: the task waits until it is free again.",
-  "task.preparing": "The list of models is being prepared. Open this again in a moment.",
+  "task.preparing": "The list of models is being prepared and appears here once it is ready.",
   "task.lost": "The model “{model}” you chose cannot be used here: the agent of this task does not run it, or the model list does not offer it. Choose a model again or continue with the default.",
   "task.lost.default": "Use the default model",
   "task.heading": "Model",

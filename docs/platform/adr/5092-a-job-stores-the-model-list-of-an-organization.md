@@ -52,7 +52,9 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 - A shown list is up to about 70 s old while the job keeps up, a few seconds after a change of the person's own settings or records.
 - A client that changes a setting and reads the list in the same moment may still read the list from before; `computed_at` tells it.
   No frame of the event stream announces a new row yet.
-- After a deploy and after a restore the list of a person is empty until the first pass over that person.
+- After a deploy and after a restore the list of a person is empty until the first pass over that person, and so is the list of a new member.
+  The web client says that the list is being prepared and reads it again every 3 s, at most ten times, while the answer names no time.
+  The agent tool says the same in words.
 - An estimate, not a measurement: where a pair takes 25 ms, a pass over 40 pairs takes about 3 s with its pauses, so about 180 pairs are computed a minute.
   Above that number of pairs a row is renewed less often, and above about 900 a row would pass the five minutes; the constants then have to grow with the measured time of a pair.
   No test measures a pass at a volume like production's yet.

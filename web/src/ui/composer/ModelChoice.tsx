@@ -11,7 +11,7 @@
 // let a task use can serve it; the hub's `state`, KONZEPT E-58). Below them, as a group that cannot be chosen, the models the provider withholds
 // with their reason ("only for organizations the provider verified", "retired"). The hub stores the list before it is
 // asked for (ADR-5092): while it has none for the person yet (`computedAt` null) a line below the select says that
-// the list is being prepared.
+// the list is being prepared, and the view reads it again every few seconds, a bounded number of times.
 // `useOrgModels` reads the list for an organization; the answer belongs to its organization.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { formatClock, localTimeZone } from '../../core/i18n';
@@ -49,11 +49,31 @@ export type ModelsRead =
   | { readonly status: 'ready'; readonly list: OrgModels }
   | { readonly status: 'error'; readonly code: string };
 
-/** The list of `org` (read when the organization changes and with `reload`). */
-export function useOrgModels(org: string): ModelsRead & { readonly reload: () => void } {
+/** How long a view waits before it reads the list again while the hub has stored none for the person yet. */
+export const PREPARING_RETRY_MS = 3000;
+/** How often it reads again at most: the hub stores a missing list within seconds (its job runs every 10 s). */
+export const PREPARING_RETRIES = 10;
+
+/** The list of `org` (read when the organization changes and with `reload`, and again every `retryMs` while the hub
+ *  has stored none yet, at most `PREPARING_RETRIES` times). */
+export function useOrgModels(
+  org: string,
+  retryMs: number = PREPARING_RETRY_MS,
+): ModelsRead & { readonly reload: () => void } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<{ readonly org: string; readonly value: ModelsRead } | null>(null);
   const [round, setRound] = useState(0);
+  const [again, setAgain] = useState<{ readonly org: string; readonly count: number }>({ org, count: 0 });
+  const tries = again.org === org ? again.count : 0;
+  const preparing = read?.org === org && read.value.status === 'ready' && read.value.list.computedAt === null;
+  useEffect(() => {
+    if (!preparing || tries >= PREPARING_RETRIES) return undefined;
+    const timer = setTimeout(() => {
+      setAgain({ org, count: tries + 1 });
+      setRound((n) => n + 1);
+    }, retryMs);
+    return () => clearTimeout(timer);
+  }, [org, preparing, retryMs, tries]);
   useEffect(() => {
     let live = true;
     loadOrgModels(app.tasks, org).then(
@@ -66,8 +86,9 @@ export function useOrgModels(org: string): ModelsRead & { readonly reload: () =>
   }, [app, org, round]);
   const reload = useCallback(() => {
     setRead(null);
+    setAgain({ org, count: 0 });
     setRound((n) => n + 1);
-  }, []);
+  }, [org]);
   return { ...(read?.org === org ? read.value : { status: 'loading' as const }), reload };
 }
 
