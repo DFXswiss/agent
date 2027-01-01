@@ -1055,10 +1055,7 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
         with db.transaction():
             task, session = starts._lock_owner(db, device, req, task_id)
             _task_id, state, task_state, _depth, _moved, _held = session
-            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does; a
-            # closed ticket starts nothing any more, so only the end of its session takes the answer from it
-            over = task_state == "closed" or state in SESSION_ENDED
-            if over or not (closed or starts._live(db, device, req, task_id, state)):
+            if starts.over(req.kind, state=state, task_state=task_state):
                 return starts.close_ended(db, key, now)
             try:
                 return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)

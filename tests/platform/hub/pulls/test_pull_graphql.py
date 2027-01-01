@@ -474,7 +474,7 @@ class Model:
         wanted = self.miscounted()
         if found is not None and self.ci in ("failure", "pending"):
             judged = frozenset(row_of(check) for check in self.rows.values())
-            newest = derive.superseded_by(self.ci, judged)
+            newest = derive.newest_superseding(self.ci, judged)
             pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newest, judged=judged), AT)
             wanted = pull is not None and pull.miscounted
         self.write(self.listed)

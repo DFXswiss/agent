@@ -211,6 +211,24 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
     assert seen >= named
 
 
+@pytest.mark.parametrize(("waits", "reason"), [(False, "review_running"), (True, "review_waits_device")])
+@pytest.mark.parametrize("fix", ["fix_review", "fix_checks"])
+def test_only_a_review_created_after_the_result_of_review_1_holds_review_2(fix: str, waits: bool, reason: str) -> None:
+    """One that is older is the Review 1 itself, whose subagent runs on, so the machine gives Review 2 beside it. No
+    row says which of them runs, so the table calls the missing Review 2 neither explained nor owed."""
+    fixing = delivered(_given(fix))
+    works = {**WORKS, "review_waits": waits}
+    older = step(led(**WANTS["review_2"], **works), fixing, MINUTE)
+    assert older.order is not None
+    assert (older.step, older.order.kind) == ("review_2", "review_2")
+    created = NOW + MINUTE / 2
+    works |= {"helper_busy_since": created, "reviewing_since": created}
+    newer = step(led(**WANTS["review_2"], **works), fixing, MINUTE)
+    assert (newer.step, newer.wait_reason) == ("fixing", reason)
+    one = Standing(NOW, "fixing", reason, None, HEAD, fix)
+    assert [one.held(kind, HEAD) for kind in ("review_1", "review_2")] == [True, None]
+
+
 @pytest.mark.parametrize("why", UNSEEN)
 @pytest.mark.parametrize("at", ["checks", "observe", "fixing"])
 def test_checks_the_coordinator_has_not_read_are_neither_red_nor_green_to_it(at: str, why: str) -> None:

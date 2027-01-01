@@ -184,8 +184,8 @@ def test_the_newest_run_that_supersedes_what_stands_behind_the_ci(
     ci: str, rows: list[derive.CheckRow], newest: int | None
 ) -> None:
     """Review 2 of #4599: the order of the rows says nothing."""
-    assert derive.superseded_by(ci, rows) == newest
-    assert derive.superseded_by(ci, rows[::-1]) == newest
+    assert derive.newest_superseding(ci, rows) == newest
+    assert derive.newest_superseding(ci, rows[::-1]) == newest
 
 
 def test_the_status_of_a_heavy_check_is_no_check() -> None:
