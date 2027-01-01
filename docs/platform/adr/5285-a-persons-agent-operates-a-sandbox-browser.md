@@ -66,6 +66,8 @@ What this does not protect against:
 - The device relays the helper's public key, so a device that is not honest could name its own.
   The person's sessions run on that device with the same trust today.
 - The page that receives the value can show or send it in a form the mask does not know.
+- The mask keeps a value from being shown by accident, as in [ADR-101](101-agent-vault.md).
+  It is no protection against a caller who operates the page in order to learn the value.
 - A person who takes the screen over sees what the page shows.
 
 ### 4. A check for humans
