@@ -226,7 +226,7 @@ function givenUp(value: unknown): GivenUp {
   return { total: count(found.total), rows };
 }
 
-/** The name a repository is started by:`owner/name`, else its alias (one of both is there, `measured`). */
+/** The name a repository is started by: `owner/name`, else its alias (one of both is there, `measured`). */
 export const nameOf = (found: Measured): string => (found.repo ?? found.alias)!;
 
 const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/measuring-runs`;
