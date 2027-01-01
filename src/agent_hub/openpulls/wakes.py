@@ -329,18 +329,21 @@ def began(found: Known | None) -> datetime | None:
     return found.waited
 
 
-def unread(found: Known | None, now: datetime) -> bool:
-    """The stored next step is outdated since less than `GUARD_AFTER`: the hub works it out again within seconds, so an
-    order now would name no step, or wake a session for one that a person has or that runs. One that stays outdated
-    holds no order back any longer."""
+def unread(found: Known | None, now: datetime) -> datetime | None:
+    """Until when an order waits for the stored next step, None when it does not. While that step is outdated since less
+    than `GUARD_AFTER` the hub works it out again within seconds, so an order now would name no step, or wake a session
+    for one that a person has or that runs. One that stays outdated holds no order back any longer."""
     since = None if found is None else found.outdated
-    return since is not None and since > now - GUARD_AFTER
+    return since + GUARD_AFTER if since is not None and since > now - GUARD_AFTER else None
 
 
-def runs(found: Known | None, now: datetime) -> bool:
-    """Something has the next step since less than `REPEAT_AFTER` (`began`)."""
+def runs(found: Known | None, now: datetime) -> datetime | None:
+    """Until when something that has the next step holds an order back, `REPEAT_AFTER` after it began (`began`); None
+    when nothing does."""
     since = began(found)
-    return holder(found) == RUNS and since is not None and since > now - REPEAT_AFTER
+    if since is None or holder(found) != RUNS or since <= now - REPEAT_AFTER:
+        return None
+    return since + REPEAT_AFTER
 
 
 STANDS, WITHHELD, OBSOLETE = "stands", "withheld", "obsolete"
@@ -353,11 +356,11 @@ def offer(found: Known | None, word: str, now: datetime) -> str:
     if found is None:
         return STANDS
     if found.outdated is not None:
-        return WITHHELD if unread(found, now) else STANDS
+        return STANDS if unread(found, now) is None else WITHHELD
     if holder(found) == PERSON:
         return OBSOLETE
     present = step(found)
-    if runs(found, now):
+    if runs(found, now) is not None:
         return WITHHELD if word in _END and present in _END else OBSOLETE
     return STANDS if word in (UNKNOWN, present) else OBSOLETE
 

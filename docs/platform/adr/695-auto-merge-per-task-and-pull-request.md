@@ -883,17 +883,18 @@ A refusal whose reason passes (a new policy version, an assessment that was unav
 A request GitHub gave no answer (`merging.requests.PASSING_ENDS`) is none of the three: the next one follows at the pace of the executor's growing waits.
 A request of the hub that gave way to the merge a person asked for (`superseded`, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4) is none of the three either and stops nothing.
 Once the person's request ended without the merge for a reason that says nothing about the head, for example a grant that ended, the next pass asks again.
-A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), before their limit, so pull requests that wait hide no finished older one.
-A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
+A pull request the pass decided without an order counts as none of this path's in its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), so pull requests that wait take no place of the decisions of a finished older one.
+A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`), and a decision whose read came before such a write leaves nothing alone (`unlinked._LEFT_GENERATION`, follow-up of Review 2 of #3829).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
-Each selection reads a window of at most 25 finished pull requests (`hubdecide.UNLINKED_ASKED_LIMIT`) after its cursor, in the order of their keys, through the partial index of its condition, with the facts of each read by its key.
+Each selection reads a window of at most 25 keys of the partial index of its condition (`hubdecide.UNLINKED_ASKED_LIMIT`) after its cursor, in the order of their keys, and nothing else bounds the window.
+Fresh facts of the head, read by its key, a listed repository and the filter above are asked of those keys alone, so stale facts or many pull requests left alone never make a window walk further (follow-up of Review 2 of #3829).
 For each it asks first whether a link auto-merge would take is open, which ends the question for the usual pull request; each question is one probe by the keys of the pull request, and it runs without JIT compilation and with a plan of its own values on every call.
 So no read grows with the number of finished pull requests, and the first call of a new connection with every cache empty stays within 100 ms.
 The cursor moves past a window once the pass has gone through it, but never past a pull request of this path the pass did not decide (`hubdecide._UNLINKED_AFTER`).
 A short window ends the round, and the next round begins at the start, so no pull request of the owner is hidden behind those of others.
 A facts build that names the pull request decides it at once in any case.
 The selections are written out on their own, apart from the link path's, so a change of either path's parameters leaves the other alone.
-Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason.
+Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason; the reason counts as audited only once its row committed, so a decision that was rolled back audits it again.
 A draft the hub marks ready no more by itself names `draft_hold`, `attempts_exhausted` or `ready_final` and waits for a person (ADR-1939).
 This path covers the core repositories only: outside them, a pull request without a platform task has no row of the hub (see "Whose pull request").
 
@@ -1250,6 +1251,7 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 5. Every listed check run of the suite is completed and skipped, there is at least one, and each is proven to be a job of a workflow run of the suite (`hubfacts._jobs_alone`).
    GitHub adds a check run a workflow creates with its token to any suite of GitHub Actions on the commit ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)), so a failed, cancelled, running or skipped one of a workflow that still exists may stand in the suite of a skipped run.
    The proof is GitHub's list of the jobs of exactly that run and attempt: it names the ID of the check run with the address of a job, `https://github.com/{repo}/actions/runs/{run}/job/{id}`, and every entry of the list is a skipped job in that form.
+   The list must be whole by GitHub's `total_count`, as in point 7: the hub reads its first 100 entries, so a run with more jobs stays a check.
    Where the suite has several workflow runs, the list of each one must read in that form, so a valid one never hides what another did not say.
    The ID alone proves nothing, since GitHub lists a check run written with a token among those jobs too, but with the address `https://github.com/{repo}/runs/{id}`.
    Read on 2026-12-31 at commit `00b6a912` of DFXswiss/agent, the trial of ADR-2111: 159388083975 is a job of run 51570587480, and 159388167555 a check run which that job wrote and GitHub lists under run 51566923268.
@@ -1268,14 +1270,16 @@ The head stays held, is built again after 0, 4, 15 and 60 seconds and then at it
 A head whose merge base moved without a push to it, so that the comparison and GitHub's figures differ, stays held until they agree again.
 A listing counts as read only when each entry names a file of its own by its bare name and by the path of exactly that name.
 A path of the comparison, the listing or a run counts only in the one form GitHub writes it: relative, without an empty, `.` or `..` part, a backslash or a control character (`hubfacts._is_path`).
-The path of a run may have a space in its file name, and only printable ASCII without `%`, since another way to write the name would make a file of the listing look deleted.
-An ID counts only as a whole number above zero (`hubfacts._github_id`), so a check run and a workflow run never meet at a value that names no suite, and a workflow run without a known suite leaves nothing out.
+The path of a run may have a space in its file name, and only printable ASCII without `%` and `@`, since another way to write the name, or a ref beside it, would make a file of the listing look deleted.
+An ID counts only as a whole number above zero and below 2^63 (`rules.checks.github_id`, the one rule for the facts, the rules of a merge, the heavy rows and the coordinator's re-run), so a check run and a workflow run never meet at a value that names no suite, and a workflow run without a known suite leaves nothing out.
 A check suite that is there but out of form is never taken for an absent one (`hubfacts.ODD_SUITE`): only a check run GitHub names no suite of reaches the older exception for the cancellers' skipped job `nothing to run`, any other stays a check.
 The mirror of the deliveries refuses a check run with such a suite instead of keeping it without one, so its commit stays unknown and GitHub is asked.
 A run whose own ID does not read has no place in an order by ID, so it neither replaces another run of its name nor is replaced by one (`rules.checks.undisplaced`), and of workflow runs the same holds within one second (`rules.checks.latest`).
-A workflow run whose `created_at` is missing or out of form has no place in the order by time either.
+A workflow run whose `created_at` is missing, out of form or no real time, such as one of month 13, has no place in the order by time either.
 Each such run is judged beside the newest one that has a place, and the worst result counts.
 The light-check rule of every merge (`rules.light`, `rules.gate`) and the required checks of a release (`mergepolicy.inputs`) judge such a run in the same way.
+In the gate of agent CI a check run that did not pass and has no ID also stands in front of the statuses, so no green status of its context hides it (`rules.gate.found_of`).
+The coordinator re-runs nothing on a head where a workflow run names a check suite out of form, since it may be a second run of any suite.
 A list of jobs that does not read or does not prove point 5 is asked again by each later build, like the comparison.
 A skipped run in general stays no pass.
 
@@ -1289,6 +1293,7 @@ A skipped run in general stays no pass.
   At a commit they never change, so all pull requests of the base share one read of the listing and of the configuration per commit, one listing more per commit of a default branch that is not the base, and each head costs one comparison per commit, one more for each build while it proves nothing.
   The jobs of point 5 are read last, only where all else holds: one request per workflow run and attempt, kept once it proves them.
   The hub's own rows of the check runs hold no address, so the list of the jobs serves both ways to read a head.
+  Such a build is remembered like any other, so a later due time renews its facts without a request while its inputs stand: the listing of the base stands on the base's proven tip, the one of another default branch on the proven tip of that branch.
 - **A base that moves during the build:** the end of a build that left such a run out reads the tips of point 8 again (`hubfacts._still`).
   Where one is another commit or does not read, or the default branch is another one, the build is dropped and the head is held until the next build, which judges the new commit.
   Nothing is judged a second time in the same build: a push can bring the workflow back, name it in the configuration or change what the pull request adds, and one comparison of the tips covers all three.
@@ -1390,7 +1395,9 @@ The new pull request then counted as created by the old task, and the exemption 
 - **Two pull requests of the same number created in the same second**: GitHub's creation time has whole seconds, so when the old repository and its replacement opened the number in the same second, the old mirror's row passes the comparison of the times while `hub.core_repo.github_id` is stale.
   Since the follow-up of #4731 and #4777 the old mirror's row counts, for the author and for the creation's ID alike, only where its login is the reader's author (`hub.core_pull.author`), so a pull request somebody else opened in that second is no longer part of the gap, and the author half of it is closed.
   What is left is the same account opening both pull requests in that second: then the old pull request's ID proves the old creation for the new pull request.
-  It ends with the next successful read of the repository, which moves its GitHub ID.
+  The next successful read of the repository, which moves its GitHub ID, ends only that proof by the ID.
+  Until a delivery of the new pull request is projected, the mirror then holds no row of the number under the new GitHub ID, so the times decide; they fit, and the old creation by the same account still counts for the new pull request.
+  The gap ends only once that delivery is projected, when the mirror's row of the new pull request contradicts the old ID.
   The reader keeps no immutable ID of the present pull request or of the repository at its read that the mirror's row could be compared with: `hub.core_pull.node_id` is GitHub's node ID, which the mirror does not keep, and the reader's row does not keep the repository's GitHub ID it was read under.
   Closing this rest needs such a column and a change of the reader, so it is left open.
 - A creation of somebody else is never part of either gap: it always counts against the exemption, and so does every writing row of anybody else.

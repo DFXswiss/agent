@@ -172,6 +172,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/repos/measuring',
     '/o/:org/repos/measuring/runs/all',
     '/o/:org/repos/measuring/nights/all',
+    '/o/:org/repos/measuring/given/all',
     '/o/:org/open-pulls',
     '/o/:org/open-pulls/all',
     '/o/:org/repos/:owner/:name',
