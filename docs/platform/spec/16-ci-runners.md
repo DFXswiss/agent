@@ -2615,6 +2615,8 @@ An administrator starts a run by hand; the hub of production also starts one per
 From 04:45 on a night without them gets its run all the same, which ends with the reason.
 The same job keeps, at any hour, every night that passed without a run of a measured repository in `hub.measuring_night` with its reason (`agent_hub.measuring.nights`), also for an organization without a setting and after an outage of the hub.
 A pass starts the runs first and records the nights afterwards, so a record that fails or is blocked takes no start away.
+Between the nights the job `measuring.renew` (every 300 s, `agent_hub.measuring.renewal`) starts a run of the rows of develop that would be too old within `renew_hours` of the setting, 24 at first: its VMs are placed, bounded and entered like those of every other run, and a row gets at most three such runs per expiry.
+From 04:45 on the night ends such a run and measures its rows with its own.
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.

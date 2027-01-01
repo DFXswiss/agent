@@ -2398,6 +2398,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: Of a night of a measured core repository (ADR-2852, `hub.measuring_night`): the repository, the date, the reason code when it passed without a measuring run, and since when the repository was not measured any more when it left before
   - Purpose: naming the nights without a run on the page of the runs and in `measure list`
+- Data: The test runs and endpoints of a measured core repository that need a person before they are too old (ADR-2852, `hub.measuring_setting.given_up`): their names, the repository, the time from which they are too old, the number of tries, the reason code and the number of the open pull request with the new result
+  - Purpose: naming them on the page of the runs and in `measure list`
 - Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)
   - Purpose: giving the links to the one device that started the VM without a request that waits for GitHub
 - Data: Of a note of a task about a pull request the hub keeps (ADR-2925, `hub.pull_note`): the pull request, the class, the head, the author's session and task, the time, the task it is told to and its delivery; never its text

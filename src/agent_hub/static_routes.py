@@ -165,10 +165,12 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}/pulls/release-keys",
     "/o/{org}/repos",
     "/o/{org}/repos/all",
-    # the measuring runs of develop, the list of every one of them and the list of the nights without one (ADR-2852)
+    # the measuring runs of develop, the list of every one of them, the list of the nights without one and the list of
+    # the rows that need a person (ADR-2852)
     "/o/{org}/repos/measuring",
     "/o/{org}/repos/measuring/runs/all",
     "/o/{org}/repos/measuring/nights/all",
+    "/o/{org}/repos/measuring/given/all",
     "/o/{org}/repos/{owner}/{name}",
     "/o/{org}/repos/{owner}/{name}/pulls",
     # everything behind the red branches of the repository (ADR-4679)
