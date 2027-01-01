@@ -319,7 +319,8 @@ Each entry has its own verdict: a step `kept for the person today, to be opened`
 
 ### E11: an act with the person's own GitHub account is signed by the person
 
-- Verdict: `kept for the person today, to be opened`, group C (C1).
+- Verdict: `kept for the person today, to be opened`, group C (C1); **repaired** by #4990 in `src/agent_runner/github/person_act.py` `_of_agent`.
+  The executor takes an agent's own signature when its verified logs name the agent's full access and the person's renewal still runs.
 - Blocks: a merge, Ready, approval, closing, reopening, re-run or workflow start that an agent signed itself.
 - What stays possible: the agent asks for the act, the person confirms it, and the person's browser signs it.
 - Decision: [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md) decision 9, [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md) and [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md), gap G1.

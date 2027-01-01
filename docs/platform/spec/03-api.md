@@ -394,7 +394,7 @@ The hub is operated as exactly one process
   - Request → Response: `{}` → the confirmation with `outcome` `declined`; the gate refuses its request `403 forbidden` (`confirmation_declined`) until it expires
   - Notes: while the feature is on, an active agent of an account with a passkey gets `403 confirmation_required` `{confirmation_id, expires_at}` on a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and on a trust entry of `POST /v1/orgs/{org}/log` until the person confirmed exactly that request (method, path with query, SHA-256 of the body), which then passes once within five minutes;
     the hosted orchestrator also on an entry that makes an admin of an organization (ADR-1528 section 3), whose `fields` then name `makes_admin` and, except for an invitation, the `account`.
-    That is the built state and for an agent with full access a defect to be opened: its own signature takes the place of the person's confirmation (ADR-4749 section 4, groups A to C)
+    That is the built state and for an agent with full access a defect to be opened: its own signature takes the place of the person's confirmation (ADR-4749 section 4, groups A and B), as it does already for an act on GitHub (`agents.scope.SELF_SIGNED`)
 - Endpoint: `PUT /v1/me/bundles/{slot}`
   - Right: user
   - Request → Response: `{bundle_ct}` → `{}`; slot must be `passkey:<own credential>` or `recovery` (recovery replace requires `{new_recovery_id}` and either `assertion{ceremony_id,credential_id,authenticator_data,client_data_json,signature}` – an active own passkey over a `recovery_rotate` challenge, checked like a login, counter included – or, without it,
@@ -1007,7 +1007,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `checks` and its `total` are never null: `[]` and `0` for a head without checks and for a release pull request that is not open.
     Every page of `checks` also carries `checks_state`, `open`, `exception`, `lock` and `own`, whole whatever `limit` says: the approval and its exception are confirmed there.
 - Endpoint: `GET /v1/orgs/{org}/person-acts?repo=&number=&conditions=` / `POST /v1/orgs/{org}/person-acts` **(new, ADR-3726, contracts/changes/ADR-3726.md; ADR-3819, contracts/changes/ADR-3726-ANY-REPOSITORY.md)**
-  - Right: org:member / org:member; an agent of the person only with the person's step confirmation (`agents.scope.ORCHESTRATOR_EXCEPTIONS`), without one `403 forbidden` reason `human_only` (a defect to be opened, ADR-4749 section 4, C1); a session `403 mode_needs_instruction`
+  - Right: org:member / org:member; an agent of the person with full access with a `request` it signed itself (`agents.scope.SELF_SIGNED`, ADR-4749 group C), or with `request` null and the person's step confirmation, without either `403 forbidden` reason `human_only`; a session `403 mode_needs_instruction`
   - Request → Response: → `{repo, number, state, draft, base, head, head_sha, node_id, right, acts, release_wg, newest, outside}` / `{act, repo, number, base, head_sha, node_id, method, run_id, workflow, branch, failed_only, passed_over, request, account_id}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
     The hub reads its own tables only; `404 not_found` for a pull request the organization does not hold and the caller did not name; read audit `read.org.person_acts`.
     `outside` is null for a pull request the hub keeps.
@@ -1019,7 +1019,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `right` is `{account_id, role, read_at, reason}`: the right GitHub gives the caller's account in the repository as the hub read it at most 15 minutes ago; `role` null with `reason` `account_unknown` (no account named), `account_unconfirmed` (above) or `right_unread` while the hub knows none.
     `acts` names `merge`, `ready`, `approve`, `close` and `reopen`, each with `refusal` and `conditions`.
     `refusal` is what GitHub would refuse too, and nothing lifts it:
-    `not_open`, `not_closed`, `not_draft`, `not_mergeable`, `facts_missing`, `release_base` (any act on a pull request into `main`, `master` or `staging` of a repository the hub does not keep),
+    `not_open`, `not_closed`, `not_draft`, `not_mergeable`, `facts_missing`, `release_base` (any act on a pull request into `main`, `master` or `staging` of a repository the hub does not keep, unless that base is GitHub's default branch and the repository has neither `develop` nor `staging`, ADR-4749),
     `own_pull` (nobody approves their own pull request), `account_unknown`, `right_unread` or `right_missing` (GitHub asks `read` for an approval, `triage` for closing and reopening, `write` for the rest; the author needs no role to mark ready, close and reopen).
     `conditions` (at most 80) are the platform's own codes that hold the act, and `github_blocked` and `github_behind`, which GitHub judges at the write.
     In a repository the hub does not keep these are `draft`, `frozen`, GitHub's two and `github_unread`, when GitHub said no word on its rules.
@@ -1037,7 +1037,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     One open check among them covers every check of the head in every state, except `checks_unread`, which has to be named itself, and once the act is ordered neither holds it.
     `request` is the sealed device request `github.person_act` (§4.10), stored in the same transaction, one per act (`id_conflict` for a used one);
     a second order of the same act on the same thing replaces the open one nothing was written for, one that has its permission stays open for its result, and different acts run side by side; audit `pr.person_act {event, act, pull, head, count, passed_over, part, parts, role, role_read_at, outcome}`, `event` `ordered` or `ended`.
-    An agent sends `request` null: the confirmation shows the person this act, their browser signs it, and the hub takes the request from the confirmation; the conditions of such an act hold at most 8192 characters together (`400 request_invalid`)
+    An agent with full access sends the `request` it sealed and signed with its own key, with the person's `renewal` inside, and names `account_id`: the audit rows name agent and person, and the person gets the notification `agent_act` after the commit.
+    `409 peer_outdated` while the chosen executor has not announced `github.person_act_agent`, `400 access_not_fresh` while the hub holds no renewal that still runs, `401 key_revoked` for an agent revoked before the act.
+    An agent that only asks sends `request` null: the confirmation shows the person this act, their browser signs it, and the hub takes the request from the confirmation; the conditions of such an act hold at most 8192 characters together (`400 request_invalid`)
 - Endpoint: `GET /v1/orgs/{org}/person-acts/{act}` **(new, ADR-3819, contracts/changes/ADR-3726-ANY-REPOSITORY.md)**
   - Right: org:member; the caller's own act only
   - Request → Response: → `{act}`, one entry of `newest` above: what came of an act the caller ordered, also of one that names no pull request; `404 not_found` for another person's; read audit `read.org.person_act`
@@ -4632,8 +4634,9 @@ A `github.person_act {act, repo, number, base, head_sha, method, run_id, workflo
 Every field that is not of the act is null; `failed_only` is there only as `true` and only for `rerun`.
 `node_id`, the pull request's GraphQL ID as the page or the confirmation showed it, goes only with a merge and `ready` and is the one draft the executor may mark ready; `approval {text, signature, key}` goes only with the merge of a release of DFXswiss/agent and is verified as in `github.release_review`.
 `POST /v1/device-requests` never takes it (`400 header_invalid`): it comes only as `request` of `POST /v1/orgs/{org}/person-acts` or of `act` of a release approval, sealed to the preferred device of the purpose `person_act`.
-It goes to a valid central executor only, under the rules of `github.release_review` with the feature `github.person_act`, and only a request the person's own identity signed is carried out, never one of an agent or a session.
-For an act an agent asked for, the person's browser signs it with the step confirmation (`request` of `POST /v1/me/step-confirmations/{confirmation_id}/confirm`).
+It goes to a valid central executor only, under the rules of `github.release_review` with the feature `github.person_act`, and only a request the person's own identity or the person's agent with full access signed is carried out, never one of a session.
+The agent's body carries `renewal` beside the fields of the act, which the executor checks with its own verified logs (`05-runner.md`).
+For an act an agent only asked for, the person's browser signs it with the step confirmation (`request` of `POST /v1/me/step-confirmations/{confirmation_id}/confirm`).
 Before its one write the central executor names the account and the signature of the record it opened and asks the hub (`POST /v1/device/requests/{id}/person-act`); it writes only the act the hub names, which must equal the sealed one, and reads nothing of a repository at GitHub.
 While GitHub named no account for this record, it has GitHub name it first (`POST /v1/device/requests/{id}/github-account`).
 The hub gives one permission per request, so a write whose answer was lost (`act_unclear`) is never repeated.

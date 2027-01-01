@@ -90,6 +90,9 @@ The hub refuses a batch with a kind of access while an active device of the orga
 A rollback behind this decision is safe only for organizations whose log holds no kind of access, because an older verifier refuses such a log.
 Nothing writes one before issuing is turned on.
 
+Since 2027-01-01 (pull request #4990) a person states the kind `full` of an active agent under "Connected agents" (`web/src/core/agents/grant.ts`), with the entry `agent_access` and after a dialog.
+A pairing still issues no certificate of the new form.
+
 ### 7. The person's client renews the access for receivers that do not trust the hub
 
 Some receivers verify an approval without trusting the hub: the deploy gate of the other repository, the update service of the runner devices and the central executor for its writes on GitHub.

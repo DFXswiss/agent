@@ -54,7 +54,7 @@ Line numbers are those of `docs/platform/agent-parity.md`.
 - `agents-confirm` (594, `alone.py:448`): `kept` (group A, D8) on an account with a passkey, `equal` on an account without one.
 - `agents-revoke` (610): `kept` (group A, D4) where the hub asks for the confirmation, else `equal`.
 - `deploy-approve` (554, `deploy.py:1117`): `kept` (group B, D9).
-- `person-acts` (1276): `kept` (group C, D10) for the confirmation, `unintended` (U3) for the acts without a command.
+- `person-acts` (1276): `kept` (group C, D10) for the confirmation, `unintended` (U3) for the acts without a command; both **repaired** by #4990.
 - `hosted-orchestrator-open` (1264), `task-sessions-all` (1508), `task-ci-runs` (1512), `open-pulls` (1520): `unintended` (U2).
 - `github-owner` (1524), `pull-overview-setting` (1528), `pr-records` (1582): `unintended` (U2).
 
@@ -85,7 +85,7 @@ Line numbers 2509 to 2744 hold one entry per step that names a person, a browser
 - Kind `outside`, `kept` (group D, D20): `action:telegram-link`, `next:wait_needs_request`, `next:no_telegram_bot`.
   An account of an agent alone also lacks the hosted orchestrator (D6).
 - Kind `outside`, `kept` (group D): `next:human_only` (D12), `action:screen-take-over`, `next:screen_not_opened` and `next:vnc_target` (D13).
-- Kind `outside`, `kept`: `next:owner_only` (group D, D11), `next:deploy_refused` (group B, D9), `action:person-acts` (group C, D10).
+- Kind `outside`, `kept`: `next:owner_only` (group D, D11), `next:deploy_refused` (group B, D9), `action:person-acts` (group C, D10; **repaired** by #4990, now of the kind `built`).
 - Kind `outside`, `equal`: `next:ci_start_action_off`; the hub has the start off for everybody.
 - Kind `outside`, `equal`: `next:mac_unsupported`, `next:admin_cancelled`; the Mac and its administrator dialog ask everybody.
 - Kind `outside`, `kept` (group D, D21): `next:state`, a mailbox provider's sign-in page.
@@ -111,8 +111,8 @@ Line numbers 2509 to 2744 hold one entry per step that names a person, a browser
 - `revoke.py:137`: revoking itself after a confirmation leaves the clean-up of the logs to other clients, each named in `left`; `equal`.
 - `deploy.py:1117` `deploy sign`: reads the confirmation from a terminal only (`no_terminal`); `kept` (group B, D9).
 - `deploy.py:1012`: a release request is refused and sent to the page of the pull request; `kept` (group B, D3).
-- `personacts.py:192`, `:356`, `:436`: every act of the person on GitHub waits for their passkey; `kept` (group C, D10).
-- `personacts.py:76` `release_base`: no act into `main`, `master` or `staging` of a repository the hub does not keep; `kept` (group C, D10).
+- `personacts.py:192`, `:356`, `:436`: every act of the person on GitHub waits for their passkey; `kept` (group C, D10), **repaired** by #4990.
+- `personacts.py:76` `release_base`: no act into `main`, `master` or `staging` of a repository the hub does not keep; `kept` (group C, D10), **repaired** by #4990: the hub's page alone decides, for the person and the agent alike.
 - `prmerge.py:592` `pr ready`: hands the step to the session of the pull request's task and answers `handed`.
   The person's own Ready is `pr ready --own-account`, so the result is the same with that option: `equal`.
 - `prmerge.py:475`: a blocker names the own-account way as its next step; `equal`.
@@ -181,8 +181,8 @@ These raise with what was already done: `credkey.py:595`, `vault.py:514`, `ident
 - `org admit`: `equal`; both prove the identity against the platform log and send one batch.
 - `agents revoke`: `equal` for another agent; for itself the web client's job `agents` finishes the clean-up.
 - `deploy pending`: `equal`; it reads the targets' mailboxes and, like the web client, `GET /v1/orgs/{org}/deploy-attention` (`asked`).
-- Acts on GitHub: `unintended` (U3); the web client offers `merge`, `ready`, `approve`, `close`, `reopen`, `rerun`, `dispatch` and `rollout`.
-  The tool has commands for `merge`, `ready` and `rerun` (`web/src/core/personacts/acts.ts:49`).
+- Acts on GitHub: `unintended` (U3), **repaired** by #4990; the web client offers `merge`, `ready`, `approve`, `close`, `reopen`, `rerun`, `dispatch` and `rollout`.
+  The tool had commands for `merge`, `ready` and `rerun` alone (`web/src/core/personacts/acts.ts:49`).
   `rollout` is no gap: it is the approval of a release already merged on GitHub (D3).
 - Rows whose only command is `api`: `unintended` (U2); the call has the same route and none of the client's checks, names or paging.
 - `api` with `POST`, `PUT` or `DELETE`: the agent builds the body itself, while the web client builds and checks it.
@@ -195,8 +195,8 @@ These raise with what was already done: `credkey.py:595`, `vault.py:514`, `ident
 - U2, `agent-parity.md:1264`, `:1508`, `:1512`, `:1520`, `:1524`, `:1528`, `:1582`: the only command is the raw signed call.
   11-agent-access.md section 8.4 and lines 7 and 8 of the matrix demand an own command for every action.
   Repair: one read command per row and a checked command for saving the pull overview; the test refuses a `done` row that names only `api`.
-- U3, `agent-parity.md:1276`: approving, closing, reopening and starting a workflow as the person have no command.
-  Repair: commands with `--own-account` that call `personacts.give` with that act; the confirmation they share opens with D10 (group C).
+- U3, `agent-parity.md:1276`: approving, closing, reopening and starting a workflow as the person had no command.
+  Repair, by #4990: `pr approve`, `pr close`, `pr reopen` and `workflow-run start --own-account`.
 - U9, `relay.py:77`, `:90`, `:114`: the hosted orchestrator is refused `recovery new`, `vnc`, `--vnc`, `--click` and `--from-kas`.
   ADR-1750 section 4 lists them as open gaps.
   Repair: remove the five entries from `relay.SESSION_REFUSED` and `relay.LOCAL_OPTIONS` together with the opened step.
@@ -296,7 +296,8 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
 ### Group C: acts on GitHub with the person's own account
 
 - D10, the person's own acts on GitHub (`personacts.py`).
-  Blocks: the act needs the person's passkey for exactly this act; a base for releases in a repository the hub does not keep is refused.
+  **Repaired** by #4990 (`personacts.py` `_signed`): the agent signs the act itself, and asks for the confirmation only while no renewal of its full access runs or no executor takes its signature.
+  Blocked before: the act needs the person's passkey for exactly this act; a base for releases in a repository the hub does not keep is refused.
   Decision: ADR-3726, ADR-3819, `agents.scope.ORCHESTRATOR_EXCEPTIONS`; it protects the person's name on GitHub.
   Opened: `pr merge|ready --own-account` and `workflow-run rerun --own-account` send the act once with a request the agent signs itself.
   The same holds for the acts without a command (U3), and `release_base` (`personacts.py:76`) falls away.

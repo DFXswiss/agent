@@ -25,7 +25,7 @@
   "do.rollout": "Roll out",
   "despite": "{act} despite open conditions ({count})",
   "held": "{act}: not possible",
-  "refused.release_base": "The hub does not keep this repository, so nothing is written here on a pull request into its main, master or staging. Use GitHub for this pull request.",
+  "refused.release_base": "The hub does not keep this repository and takes this base for a release branch, so nothing is written here on a pull request into it. Use GitHub for this pull request.",
   "refused.method": "This repository does not allow this merge method. It allows: {methods}.",
   "outside.waiting": "The hub does not keep this repository. It reads the pull request and your right on GitHub in the background; this takes a few seconds.",
   "outside.unknown": "GitHub does not show this pull request to the platform, or not to your account. Check that your GitHub account is connected and that the organization's GitHub connection covers the repository.",

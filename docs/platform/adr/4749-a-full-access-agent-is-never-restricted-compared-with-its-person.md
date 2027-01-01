@@ -192,29 +192,21 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group C: acts on GitHub with the person's own account
 
-- **C1, the person's own act.**
-  Place: `personacts/routes.py:111`, `agents/scope.py:113`, `src/agent_runner/github/person_act.py:268`.
-  Blocks: `POST /v1/orgs/{org}/person-acts` until the confirmation, always; the device takes the act only with the signature of the person's browser.
-  Set by: [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) point 9, [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md) ("The command line"), ADR-1750 gap G1.
-- **C2, the acts the command line does not offer.**
-  Place: `src/agent_platform/personacts.py:76` and `:192`.
-  Blocks: approving, closing, reopening and starting a workflow have no command, and an act into a release base of a repository the hub does not keep is refused.
-  Set by: ADR-3819 ("The command line").
-- **C3, Ready in a repository the hub keeps no facts of.**
-  Place: `operations/readying.py:754`, `src/agent_runner/github/ready_target.py:117`, `src/agent_runner/github/merge.py:386`.
-  Blocks: `github.update_pull_request` with `draft` false of the hosted orchestrator, `rights_denied` with `ready_rule=not_coordinated`.
-  The pull request stays a draft, so `github.merge` refuses it as well (`merge_unsupported`).
-  On GitHub the person does both with the same account.
-  The only other way is the person's own act, which C1 and C2 keep.
-  Set by: no decision names the agent with full access; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) decides Ready for sessions, from facts the hub has only of the repositories it keeps.
-- **C4, a merge into `main` where `main` is the working branch.**
-  Place: `operations/releases.py:44` and `:89`, `merging/requests.py:1062`, `records/outside_merge.py:130`, `personacts/store.py:388`, `src/agent_runner/github/merge_release.py:102`.
-  Blocks: `github.merge` with `merge_release_base`, and in a repository the hub does not keep also the person's own act with `release_base`.
-  `main` counts as a release base by its name alone, also in a repository that has no `develop` and takes every change on `main`.
-  On GitHub the person merges there with the same account.
-  Set by: no decision names such a repository; [ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-14, means the release path.
+Opened on 2027-01-01 by pull request #4990; no entry of this group is left.
 
-C3 and C4 ask for the ability alone.
+- C1, the person's own act on GitHub: an agent with full access signs it itself.
+  It seals `github.person_act` to the central executor with its own key and sends it to `POST /v1/orgs/{org}/person-acts` (`agents.scope.SELF_SIGNED`).
+  The hub checks the agent in the transaction of the act (`agents.fullaccess`), every audit row names the agent and its person, and the person is told after the commit.
+  The central executor does not trust the hub for it: its own verified logs must name the agent's access `full`, and the sealed body must carry the person's renewal of at most one day ([ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md) section 7).
+  It writes with the person's GitHub token, which the agent never receives.
+  For an agent paired before, the person states that access once under "Connected agents"; until then, and while the renewal is over, the agent asks for the confirmation as before.
+- C2, the acts the command line did not offer: `pr approve`, `pr close`, `pr reopen` and `workflow-run start --own-account` give them.
+- C3, Ready in a repository the hub keeps no facts of: the agent reaches it as its person does, with the person's own act (`pr ready`, `pr merge`), which it signs itself since C1.
+  The operations `github.update_pull_request` and `github.merge` keep their refusals (`not_coordinated`, `merge_unsupported`), because they are what a session asks for, and a session gains nothing here.
+- C4, a merge into `main` where `main` is the working branch: the hub reads at GitHub whether the repository works on that branch (`personacts.outside.working_base`).
+  It does when the base is GitHub's default branch and neither `develop` nor `staging` exists; anything unread keeps the refusal `release_base`, for the person and the agent alike.
+  The operation of a session and the hub's own merges still go by the name of the branch.
+
 The working rules on who merges into `main` without an order stay as they are (section 2).
 
 #### Group D: screens, bridges, secrets and the remaining differences

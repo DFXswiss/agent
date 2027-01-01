@@ -4,7 +4,7 @@ Status: Accepted (2026-12-19); sets the target that [ADR-1528](1528-the-hosted-o
 It changes no permission, no runtime behaviour, no secret and no security control by itself.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): both kinds of agent are also equal to their person.
 Section 5 and gap G1 are superseded where they ask an agent with full access for the person's confirmation, and so is the sentence that personal confirmations stay required of both; the agent's own signature takes that place, for both kinds alike.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, groups A to D).
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, groups A, B and D; group C is opened).
 
 - [KONZEPT](../KONZEPT.md): [E-49](../KONZEPT.md#e-49), [E-55](../KONZEPT.md#e-55), [E-74](../KONZEPT.md#e-74), [E-91](../KONZEPT.md#e-91)
 - Deviates from DESIGN.md: no
@@ -127,6 +127,7 @@ How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirm
 - An act of the person on GitHub (`POST /v1/orgs/{org}/person-acts`, [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md#the-command-line), 2026-12-28) is a step of this list too.
   Its confirmation shows the whole act instead of fields (`act`), and carries the request the person's own identity signed for it, which the hub never answers to an agent.
   Without a confirmation no agent gives one, whatever the switch says and whether the account has a passkey.
+  Since 2027-01-01 an agent with full access signs the act itself and needs no confirmation ([ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, group C).
 - Several steps need an authenticator of the person or are refused by their handler for every agent of an account with a passkey (adding an approval key, `POST /v1/me/agents`, making a session a main orchestrator): after the confirmation both sides get the same answer of the handler.
 - `tests/platform/hub/agents/test_local_hosted_parity.py` states both states of the switch: with it on no route of the gate differs between the two sides, with it off exactly the built G1 differs.
 

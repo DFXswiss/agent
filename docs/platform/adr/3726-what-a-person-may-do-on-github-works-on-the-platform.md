@@ -9,7 +9,7 @@ Reading is enough, an admin of the organization always reaches it, and no grant 
 Amended by [ADR-4405](4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md) (2026-12-29) for "Ready, checks and comparable actions": a task of an admin records a review of any task's pull request, and a head the hub has not seen yet refuses no review record as outdated.
 Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) (2026-12-30) for the same section: an admin starts the platform's checks in every workgroup and past a missing Review 1, and a pull request outside the core repositories gets them too.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): point 9 is superseded where only the person gives an act on GitHub with their own account; their agent with full access gives it with its own signature, and the audit names both.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, C1).
+Since 2027-01-01 (pull request #4990) the central executor also takes an act that agent signed, with the person's renewal of its full access; a session, a subagent and an automatic path still give none.
 Extended by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md) (2026-12-31): `rules_mixed` and `rules_release` are two more conditions a person passes over by naming them.
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-62](../KONZEPT.md#e-62), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
