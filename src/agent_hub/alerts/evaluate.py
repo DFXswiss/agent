@@ -13,7 +13,7 @@ worst and of these the longest lasting; with more, the rule's own row is listed 
 before, so neither a change between two evaluations nor a gap can falsify it: the series is `pending` since that begin
 until the rule's `for` has passed, then `firing` since the evaluation that found it so. A firing period goes on while
 its begin is not before the one this violation gives; an earlier one belongs to a violation that is over, so it ends and
-the new one begins with this evaluation, at the very time the history keeps as the end of the old one (`follow`).
+the new one begins with this evaluation, at the very time the history keeps as the end of the old one (`store`).
 
 **The time of an evaluation** is PostgreSQL's (`inputs.clock`), which also dates the end of a kept period: one clock for
 every hub process and for both. So the end is never before the evaluation that found it, and a period that begins there
@@ -247,28 +247,30 @@ def load(connection: Any) -> dict[Key, Row]:
     return {row.key: row for row in found}
 
 
-def store(connection: Any, rows: Collection[Row]) -> None:
-    """Write the rows of one evaluation, each key once."""
+def _write(connection: Any, rows: Collection[Row]) -> None:
     if rows:
         columns = zip(*map(astuple, rows), strict=True)  # the fields of a row are in the order of `STORE`
         connection.execute(STORE, [list(column) for column in columns])
 
 
-def follow(connection: Any, before: Mapping[Key, Row], rows: Collection[Row]) -> list[Row]:
-    """The same rows; a firing period that takes the place of another begins at the time the history keeps as the end of
-    that one. Its trigger keeps the changed columns alone and dates them itself, so the old period is
-    ended first, with its state and begin, and the new one begins at that date."""
+def store(connection: Any, rows: Collection[Row], before: Mapping[Key, Row]) -> list[Row]:
+    """Write the rows of one evaluation, each key once, over the rows `before`; the rows as they are stored.
+
+    Each firing period that is over is ended first, in order since this evaluation: the history's trigger keeps only the
+    columns that change, and the row that follows can have the same begin. One that takes the place of another begins at
+    the time the trigger gave that one as its end."""
     over = [
         row
         for row in rows
-        if row.state == "firing"
-        and (last := before.get(row.key)) is not None
+        if (last := before.get(row.key)) is not None
         and last.state == "firing"
-        and last.since != row.since
+        and (row.state, row.since) != (last.state, last.since)
     ]
-    if not over:
-        return list(rows)
-    store(connection, [replace(row, state="ok", rank=rank("ok", "warning"), listed=False) for row in over])
-    keys = ([row.rule for row in over], [row.labels for row in over])
-    ends = dict(zip([row.key for row in over], connection.execute(ENDS, keys).fetchall(), strict=True))
-    return [replace(row, since=ends[row.key][0]) if row.key in ends else row for row in rows]
+    if over:
+        in_order = rank("ok", "warning")
+        _write(connection, [replace(r, state="ok", rank=in_order, listed=False, since=r.evaluated_at) for r in over])
+        keys = ([row.rule for row in over], [row.labels for row in over])
+        ends = dict(zip([row.key for row in over], connection.execute(ENDS, keys).fetchall(), strict=True))
+        rows = [replace(r, since=ends[r.key][0]) if r.state == "firing" and r.key in ends else r for r in rows]
+    _write(connection, rows)
+    return list(rows)

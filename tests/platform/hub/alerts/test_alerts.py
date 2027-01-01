@@ -6,9 +6,12 @@ platform admins alone."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -54,8 +57,14 @@ def figures(watch: Watch, *lines: str, age: float = 0) -> None:
 
 @contextmanager
 def clocked(watch: Watch) -> Iterator[None]:
-    """PostgreSQL's clock shows the time of the watch, as the clocks of the hub do."""
-    with mock.patch.object(inputs, "clock", return_value=watch.now()):
+    """PostgreSQL's clock shows the time of the watch, as the clocks of the hub do; it is asked all the same."""
+    real = inputs.clock
+
+    def clock(connection: Any) -> datetime:
+        assert real(connection).tzinfo is not None
+        return watch.now()
+
+    with mock.patch.object(inputs, "clock", clock):
         yield
 
 
@@ -581,7 +590,7 @@ def test_a_whole_pass_of_the_release_before_never_overwrites_a_recovery(
         reconnect(watch)
         assert connections(watch, tmp_path) is False
         assert woken == [jobs.BUSY_SECONDS]
-        judge.store(old, judge.evaluate(rules.RULES, found, before, watch.now()))
+        judge.store(old, judge.evaluate(rules.RULES, found, before, watch.now()), before)
     assert own_rows(watch)[watch.shared.id] == ("firing", True, since)
     assert connections(watch, tmp_path) is True
     assert own_rows(watch)[watch.shared.id][:2] == ("ok", False)
@@ -947,6 +956,12 @@ def lost_for(watch: Watch, seconds: float) -> None:
     watch.desk.execute(ended, watch.shared.id)
 
 
+def reconnected(watch: Watch) -> None:
+    """The shared device connects now, by PostgreSQL's clock."""
+    back = "UPDATE hub.device_presence SET connected_at = now(), last_heartbeat_at = now(), disconnected_at = NULL"
+    watch.desk.execute(back + " WHERE device_id = %s", watch.shared.id)
+
+
 def database_time(watch: Watch) -> Any:
     return watch.desk.rows("SELECT clock_timestamp()")[0][0]
 
@@ -1001,8 +1016,7 @@ def test_the_history_keeps_both_boundaries_of_each_period_once(
         second(slow)
         assert (own_rows(watch)[device], kept(watch)) == (("firing", True, replaced[2]), [replaced])
 
-    back = "UPDATE hub.device_presence SET connected_at = now(), last_heartbeat_at = now(), disconnected_at = NULL"
-    watch.desk.execute(back + " WHERE device_id = %s", device)
+    reconnected(watch)
     second(slow)
     assert own_rows(watch)[device][:2] == ("ok", False)
     lost_for(watch, due)
@@ -1011,7 +1025,70 @@ def test_the_history_keeps_both_boundaries_of_each_period_once(
     assert again[:2] == ("firing", True)
     _, recovered = history = kept(watch)
     assert history == [replaced, ("firing", replaced[2], recovered[2])]
-    assert replaced[2] < recovered[2] <= again[2]
+    assert all(one < other for one, other in pairwise([begin, replaced[2], recovered[2], again[2]]))
+
+
+@pytest.mark.parametrize("judged", [evaluate, connections])
+def test_a_loss_that_begins_when_the_period_before_did_keeps_that_begin(
+    watch: Watch, tmp_path: Path, woken: list[float], judged: Any
+) -> None:
+    """The hub's clock is a little behind: the next loss is stamped with the very time the period began at, so of the
+    stored row only the state changes. The history has both boundaries, also after that row is overwritten."""
+    begin = fired(watch, tmp_path)
+    reconnect(watch, ago=61)
+    ended = "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s"
+    watch.desk.execute(ended, begin, watch.shared.id)
+    figures(watch, f"{USED} 0.4")
+    assert judged(watch, tmp_path) is True
+    assert own_rows(watch)[watch.shared.id] == ("pending", True, begin)
+    reconnect(watch)
+    assert judged(watch, tmp_path) is True
+    [(state, since, _)] = kept(watch)
+    assert (state, since) == ("firing", begin)
+
+
+@pytest.mark.parametrize("back", [False, True])
+@pytest.mark.parametrize("pass_of", [jobs.run, jobs.run_connections])
+def test_a_period_the_release_before_began_by_a_clock_ahead_ends_after_its_begin(
+    watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any, back: bool
+) -> None:
+    """That release fires by the clock of its process, here before the loss is due by PostgreSQL's. The same loss
+    fires no second time, and a device that is back at once ends the period no earlier than it began."""
+    found = context(watch, tmp_path)
+    watch.desk.online(watch.shared)
+    lost_for(watch, rules.DISCONNECTED.for_seconds - 50)
+    pass_of(found)
+    lost_for(watch, rules.DISCONNECTED.for_seconds - 0.5)
+    ahead = "UPDATE hub.alert_state SET state = 'firing', since = clock_timestamp() + interval '0.7 s' WHERE rule = %s"
+    watch.desk.execute(ahead, DISCONNECTED)
+    begin = own_rows(watch)[watch.shared.id][2]
+    if back:
+        reconnected(watch)
+    pass_of(found)
+    if not back:
+        assert (own_rows(watch)[watch.shared.id][::2], kept(watch)) == (("firing", begin), [])
+        return
+    [(state, since, end)] = kept(watch)
+    assert (state, since) == ("firing", begin)
+    assert begin < end
+
+
+def test_a_pass_that_waited_takes_the_time_after_the_wait(watch: Watch, tmp_path: Path, woken: list[float]) -> None:
+    """By PostgreSQL's real clock: the transaction of a whole pass begins before it waits for the rows, and the pass is
+    still dated after the one it waited for."""
+    waits = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s"
+    with ThreadPoolExecutor(1) as pool:
+        with transaction(watch.hub.pool) as other:
+            other.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (jobs.ROWS_LOCK,))
+            whole = pool.submit(jobs.run, context(watch, tmp_path))
+            give_up = time.monotonic() + 30
+            while watch.desk.rows(waits, jobs.ROWS_LOCK) == [(0,)]:
+                assert time.monotonic() < give_up
+                time.sleep(0.01)
+            waited = database_time(watch)
+        assert whole.result(timeout=30) is True
+    [(evaluated,)] = watch.desk.rows("SELECT min(evaluated_at) FROM hub.alert_state")
+    assert evaluated > waited
 
 
 @pytest.mark.parametrize("judged", [evaluate, connections])

@@ -10,7 +10,7 @@ unusable. The hub reads `hub.row_history` for five things, the first four throug
   `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
 - the replaced decisions of the last days (`agent_hub.evaluation.replay`);
 - the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.own_times`);
-- when the firing period of an alert ended that another takes the place of (`agent_hub.alerts.evaluate.follow`);
+- when the firing period of an alert ended that another takes the place of (`agent_hub.alerts.evaluate.store`);
 - the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
