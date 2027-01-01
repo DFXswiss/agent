@@ -83,12 +83,12 @@ that fails one point is no candidate, whatever its score:
 9. **no delayed runner while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at least
    `delivery.DELAYED_THRESHOLD` prompts wait longer than `delivery.SLOW_SECONDS` for their delivery
    (`Candidate.prompts_waiting`, measured by the hub, never reported), or whose reports run more than
-   `delivery.BEHIND_SECONDS` behind (`Candidate.reports_behind`), is no candidate of a new session (`choose`) while
-   at least one device that passed the points above is not delayed; when every such device is delayed, all stay eligible, so
-   a workgroup with one device is never stopped by it. The load score does not show it: the runner is one process, so
-   the machine can be free while the runner is at its limit. The targets of ADR-631 (a move, a child), a placed test
-   run and a placed work VM are tested for their room only after the order, so there such a device comes after every
-   other one instead (`order`): it still takes the work when no other device has the room for it.
+   `delivery.BEHIND_SECONDS` behind (`Candidate.reports_behind`), is no candidate of a new session (`choose`) while at
+   least one device that passed the points above is not delayed; when every such device is delayed, all stay eligible,
+   so a workgroup with one device is never stopped by it. The load score does not show it: the runner is one process, so
+   the machine can be free while the runner is at its limit. The targets of ADR-631 (a move, a child), a placed test run
+   and a placed work VM are tested for their room only after the order, so there such a device comes after every other
+   one instead (`order`): it still takes the work when no other device has the room for it.
 
 **An attempt after a start failure goes elsewhere** (`choose(avoid=...)`, `agent_hub.scheduler.health.avoided`): the
 device the failed start was on is left out of the devices the whole judgment (points 1-9 over all candidates) found

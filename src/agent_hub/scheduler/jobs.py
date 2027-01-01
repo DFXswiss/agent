@@ -16,10 +16,10 @@ and runs also when they failed.
   (`agent_hub.scheduler.reschedule.end_leftovers`): a pass of its own that logs and passes over a leftover that fails.
 
 `scheduler.delivery` measures every 15 s how long prompts wait for their delivery on each device and how far its reports
-run behind (`agent_hub.scheduler.delivery`): the placement takes a device whose runner is delayed last, and the hub's textfile
-names the wait for the alarm. A failed pass keeps the measurement before it, which counts for 45 s. Its first pass
-comes one interval after the hub's start (plus its start offset, `agent_hub.jobs.runner`); until then no device counts
-as delayed.
+run behind (`agent_hub.scheduler.delivery`): the placement takes a device whose runner is delayed last, and the hub's
+textfile names the wait for the alarm. A failed pass keeps the measurement before it, which counts for 45 s. Its first
+pass comes one interval after the hub's start (plus its start offset, `agent_hub.jobs.runner`); until then no device
+counts as delayed.
 """
 
 from __future__ import annotations

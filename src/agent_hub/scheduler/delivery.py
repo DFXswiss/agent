@@ -34,10 +34,10 @@ sees the delay in the newest transition of the device's open sessions: its hub t
 (`agent_hub.failover.watchdog.report_lag`). `behind` names every connected device whose reports run more than
 `BEHIND_SECONDS` behind.
 
-**When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`, `behind`) and keeps the result in the hub
-process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a placement
-reads it without a statement. A result older than `FRESH_SECONDS` says nothing: every device then counts as not
-delayed, as before the first measurement.
+**When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`, `behind`) and keeps the result in
+the hub process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a
+placement reads it without a statement. A result older than `FRESH_SECONDS` says nothing: every device then counts as
+not delayed, as before the first measurement.
 
 **Two consequences:**
 

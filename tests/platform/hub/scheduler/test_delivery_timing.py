@@ -1,7 +1,8 @@
-"""U-HUB-scheduler (timing, ADR-1191 sections 2 and 6): the readings of the job `scheduler.delivery` - the prompts
-that wait too long (`delivery.measure`), how far the reports of the devices run behind (`delivery.behind`) and the
-prompts delivered late since the last measurement (`delivery.delivered`) - answer within 100 ms each at a volume like production's, all their statements together, each single call. So does the
-statement that stores the steps with `ready_since` (`sessions.transitions`), for one session and for `CROWD` at once.
+"""U-HUB-scheduler (timing, ADR-1191 sections 2 and 6): the readings of the job `scheduler.delivery` - the prompts that
+wait too long (`delivery.measure`), how far the reports of the devices run behind (`delivery.behind`) and the prompts
+delivered late since the last measurement (`delivery.delivered`) - answer within 100 ms each at a volume like
+production's, all their statements together, each single call. So does the statement that stores the steps with
+`ready_since` (`sessions.transitions`), for one session and for `CROWD` at once.
 
 The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD`
 resting sessions of it stand on one connected device, more than the largest device held on 2026-12-26 (128), every
