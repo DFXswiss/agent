@@ -17,9 +17,10 @@ goes, and a change committed meanwhile keeps its own mark for the next step. `LO
 - The trigger that writes the mark wakes the job in every hub process with the commit of the change
   (`agent_hub.stream.bus`, `hub_job_wake`). A wake during a pass is the next pass.
 - The end of a grant changes no row: each pass asks for the next one at the moment the next counted grant ends.
-- After the commit of each step every person it counted who keeps or kept a release gets the live frame `pulls`
-  (`frames.send_persons`), also when the number is the one before: a page that read between the change and the count got
-  no number, and it reads again now. The frame names the person, because a page hears one organization alone.
+- With the commit of each step every person it counted who keeps or kept a release gets the live frame `pulls`
+  (`frames.tell_persons`), also when the number is the one before: a page that read between the change and the count got
+  no number, and it reads again now. The frame goes to the person, because a page hears one organization alone, and in
+  the transaction of the count, so none is lost when the process stops right after it.
 - A pass that fails or finds another process counting looks again after `AGAIN_SECONDS`. `NET_SECONDS` is only the
   safety net: marks that a pass finds with no wake are logged as a defect of the event path (`LOST`).
 
@@ -40,9 +41,10 @@ import psycopg
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import next_pass, wakes
 from agent_hub.pulls import frames
-from agent_hub.stream.bus import TOTALS_JOB as JOB
+from agent_hub.stream.bus import TOTALS_JOB
 
 LOG = logging.getLogger("agent_hub.release")
+JOB = TOTALS_JOB
 Connection = psycopg.Connection[Any]
 NET_SECONDS = 60.0
 """The interval of the job: the safety net alone (module docstring)."""
@@ -134,9 +136,9 @@ PLACES: LiteralString = (
 @dataclass
 class _Passes:
     """How the passes of the job in this process began, so a lost event is a defect somebody sees (as
-    `agent_hub.ops.watch`). What a timed pass found is judged when the next one begins: a wake since then was on its way,
-    and nothing was lost. Nothing is judged of the first pass of a process and of one after a pass that did not come
-    through."""
+    `agent_hub.ops.watch`). What a timed pass found is judged when the next one begins: a wake since then was on its
+    way, and nothing was lost. Nothing is judged of the first pass of a process and of one after a pass that did not
+    come through."""
 
     seen: int = -1
     """The wakes of the job when the newest pass began; -1 before the first."""
@@ -163,9 +165,9 @@ class _Passes:
 _PASSES = _Passes()
 
 
-def step(connection: Connection, now: datetime) -> tuple[int, dict[UUID, UUID]] | None:
-    """One step of the job in the caller's transaction: the number of marks it settled and whom to tell after the
-    commit, each person with one of their organizations; None while another process counts."""
+def step(connection: Connection, now: datetime) -> int | None:
+    """One step of the job in the caller's transaction, whose commit tells the persons it counted: the number of marks
+    it settled; None while another process counts."""
     locked = connection.execute("SELECT pg_catalog.pg_try_advisory_xact_lock(%s)", (LOCK,)).fetchone()
     # a function call always answers one row
     assert locked is not None
@@ -193,7 +195,8 @@ def step(connection: Connection, now: datetime) -> tuple[int, dict[UUID, UUID]] 
         connection.execute(
             "DELETE FROM hub.release_total_due WHERE id = ANY(%s::bigint[])", ([row[0] for row in marks],)
         )
-    return len(marks), told
+    frames.tell_persons(connection, told)
+    return len(marks)
 
 
 def drain(context: Any) -> int:
@@ -204,11 +207,9 @@ def drain(context: Any) -> int:
     settled = 0
     while True:
         with transaction(context.pool) as connection:
-            found = step(connection, context.clock())
-        if found is None:
+            marks = step(connection, context.clock())
+        if marks is None:
             return settled
-        marks, told = found
-        frames.send_persons(told)
         settled += marks
         if marks < MARKS_MAX:
             break

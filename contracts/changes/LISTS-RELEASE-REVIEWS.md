@@ -14,7 +14,7 @@ Additive contract change (ADR-027 section 3) without a feature switch.
 - With `part` (`reviews` or `places`) it answers `{part, <part>, total, next_before}`, a page of that list alone, continued with `before`.
 - `limit` is 1 to 10, default 10.
 - A total is stored and null for the moment in which a change of it waits for its count (well under a second); the cursor still says whether there is more.
-- After each count the hub sends every person it counted, who keeps or kept a release, the live frame `pulls` with one of the person's organizations (until now only to the browsers of an organization); the page reads again and shows the number within one second of the change.
+- With the commit of each count the hub sends every person it counted, who keeps or kept a release, the live frame `pulls` with one of the person's organizations (until now only to the browsers of an organization); the page reads again and shows the number within one second of the change.
 - A malformed value is `400 request_invalid`; an unknown `part`, and `before` without `part`, at `/part`, a malformed cursor at `/before`.
 
 `GET /v1/orgs/{org}/release-reviews` stays as it is, for older clients and the command line.

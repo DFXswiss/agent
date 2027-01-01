@@ -3,7 +3,7 @@
 After every write that changed what a read of the stored pull requests answers, the writer calls `send` with the
 organizations whose rows changed, after its transaction committed: each organization's browsers get one content-free
 frame `pulls` (`{org_id}`) and read the pull requests again. The pull reader (`agent_hub.pulls.reader`) and the
-webhook hand-off of ADR-1137 section 3 share this one function. `send_persons` sends it to persons instead, after the
+webhook hand-off of ADR-1137 section 3 share this one function. `tell_persons` sends it to persons instead, with the
 count of what they read over all their organizations (`agent_hub.release.totals`).
 
 A writer of what the page "Pull Requests" counts calls `counted` instead: it also wakes the job `pulls.course`, whose
@@ -16,10 +16,14 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterable, Mapping
+from typing import Any
 from uuid import UUID
 
+import psycopg
+
 from agent_hub.jobs import wake
-from agent_hub.stream.publish import Audience, publish
+from agent_hub.stream.bus import tell as tell_committed
+from agent_hub.stream.publish import Audience, Published, publish
 
 FRAME = "pulls"
 COURSE = "pulls.course"
@@ -37,11 +41,13 @@ def send(org_ids: Iterable[UUID | str]) -> list[UUID]:
     return found
 
 
-def send_persons(persons: Mapping[UUID, UUID]) -> None:
+def tell_persons(connection: psycopg.Connection[Any], persons: Mapping[UUID, UUID]) -> None:
     """One frame `pulls` to each person, naming one of the person's organizations (`{person: organization}`): for what a
-    page reads over every organization of the person, since an open page hears the frames of one organization alone."""
+    page reads over every organization of the person, since an open page hears the frames of one organization alone.
+    The running transaction sends them with its commit (`agent_hub.stream.bus.tell`), so a process that stops right
+    after it leaves no page untold; for rare changes alone."""
     for person, org in sorted(persons.items()):
-        publish(Audience("user", person), FRAME, {"org_id": str(org)})
+        tell_committed(connection, Published(Audience("user", person), FRAME, {"org_id": str(org)}))
 
 
 def counted(org_ids: Iterable[UUID | str]) -> None:
