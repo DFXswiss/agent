@@ -32,8 +32,7 @@ WAITING_PAGE = 10
 """The checks of one page; the answer says where the next one goes on."""
 
 _PLACE = (
-    "SELECT priority, created_at FROM hub.ci_placement"
-    " WHERE id = %(before)s AND task_id = %(task)s AND wg_id = %(wg)s"
+    "SELECT priority, created_at FROM hub.ci_placement WHERE id = %(before)s AND task_id = %(task)s AND wg_id = %(wg)s"
 )
 """Where the check a page goes on behind stands in the queue, also once it has a device."""
 _COLUMNS = "SELECT p.id, p.check_id, p.priority, p.created_at, p.cpus, p.waits FROM"
