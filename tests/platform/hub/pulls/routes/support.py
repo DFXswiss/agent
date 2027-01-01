@@ -36,7 +36,11 @@ class Seed:
             connection.execute(query, params)
 
     def repo(self, full_name: str | None, *, alias: str | None = None, org: str | None = None, **values: Any) -> str:
+        """A repository the hub reads (`reader` `ok`) unless the test says otherwise: what the hub cannot read holds
+        every merge (`agent_hub.evaluation.hold.REBUILT`)."""
+        reads = {} if full_name is None or "reader" in values else {"reader": "ok", "reconcile_seconds": 60}
         row = {
+            **reads,
             "id": self.id(),
             "org_id": org or self.org,
             "full_name": full_name,

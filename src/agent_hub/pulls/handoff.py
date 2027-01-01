@@ -605,6 +605,19 @@ def _known_head(connection: Any, repo: Repo, head_sha: str) -> bool:
     return bool(row[0])
 
 
+MERGED_BY = (
+    "SELECT f.number FROM hub.core_pull_facts f JOIN hub.core_pull p ON p.repo_id = f.repo_id AND p.number = f.number"
+    " WHERE f.repo_id = %s AND f.merge_sha = %s AND p.state = 'open' AND p.head_sha = f.head_sha ORDER BY f.number"
+)
+"""The open pull requests whose kept facts of their present head name this commit as GitHub's merge commit (index
+`core_pull_facts_merge`): a check of it can hold or free their merge, although it is the head of none."""
+
+
+def _of_merge_commit(connection: Any, repo: Repo, sha: str) -> list[int]:
+    """The numbers of `MERGED_BY`."""
+    return [int(number) for (number,) in connection.execute(MERGED_BY, (repo.id, sha)).fetchall()]
+
+
 def _suite_workflow(connection: Any, repo: Repo, check: Check) -> str:
     """The workflow a new row of `check` is stored with: for a run, the workflow of its check suite's row where the
     hub holds that suite (`check_run.check_suite.id`, a name the reader wrote), so a re-run takes the row of the earlier
@@ -958,11 +971,15 @@ def _check(hand: Hand) -> list[Read]:
     pulls = item.get("pull_requests")
     named = isinstance(pulls, list) and any(_int(_obj(found).get("number"), NUMBER_MAX) is not None for found in pulls)
     changed: list[int] = []
+    merging = [] if check is None else _of_merge_commit(connection, repo, check.head_sha)
     if (
         check is not None
-        and (named or _known_head(connection, repo, check.head_sha))
+        and (named or merging or _known_head(connection, repo, check.head_sha))
         and write_check(connection, repo, check, hand.now)
     ):
+        # a check of GitHub's merge commit moves no row: the facts and what holds the merge follow by this alone, also
+        # where it only starts, since an open one holds the merge (`agent_hub.evaluation.hold.MERGE_CHECK`)
+        hand.unread.extend((repo.id, number) for number in merging)
         changed, counted = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now, branches=hand.branches)
         if check.conclusion is not None:  # a check ended beside others that run: a merge may wait for this one alone
             hand.unread.extend((repo.id, number) for number in counted)

@@ -544,6 +544,16 @@ def _repo_parts(repo: str) -> tuple[str, str]:
     return owner, name
 
 
+def _tell_merges() -> None:
+    """The provider became ready or is so no longer (`DfxAppProvider.ready`), so the hub's merge executor can write or
+    cannot: what the pages say holds the merges follows at once (`agent_hub.evaluation.hold`, KONZEPT E-105). Memory
+    only."""
+    from agent_hub.jobs import wake  # noqa: PLC0415 - the provider's module stays light
+    from agent_hub.pulls.review_source import HOLD_JOB  # noqa: PLC0415 - as above
+
+    wake(HOLD_JOB)
+
+
 class DfxAppProvider:
     """The provider of one hub process (module docstring). Thread-safe: the hub's jobs run in threads."""
 
@@ -908,7 +918,7 @@ class DfxAppProvider:
 
     def _refuse(self, code: str, status: int | None = None) -> DfxAppError:
         with self._lock:
-            self._verified = None
+            was, self._verified = self._verified, None
             self._refusal = code
             self._refusals += 1
             self._tokens.clear()
@@ -916,6 +926,8 @@ class DfxAppProvider:
             self._head, self._head_refusal = None, code
             self._further = {}
             self._further_open = None
+        if was is not None:
+            _tell_merges()
         return DfxAppError(code, status)
 
     def verify(self) -> Verified:
@@ -963,8 +975,11 @@ class DfxAppProvider:
             if found.get("suspended_at") is not None:
                 raise self._refuse("installation_suspended", status)
             verified = Verified(asked, {str(k): str(v) for k, v in permissions.items()})
+            was = self._verified
             self._account, self._verified, self._refusal = account, verified, None
             self._drop_withdrawn(self._app.installation_id, verified.permissions)
+            if was is None:
+                _tell_merges()
             return verified
 
     def _fresh(self) -> Verified:

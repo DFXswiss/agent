@@ -1,8 +1,8 @@
 // The task at a glance for the task page (`GET /v1/tasks/{task}/glance`, contracts/changes/TASK-GLANCE.md): read when
 // the page opens, again shortly after every `task` frame of the task (the row in the store changes) and every
-// `attention` frame of it (a question asked or answered), after every (re)connect of the live channel and every
-// `GLANCE_REFRESH_MS` while the page is visible – the state of a pull request, its CI and its stages change at GitHub
-// without a frame of the task (`useFreshReload`).
+// `attention` frame of it (a question asked or answered), `GLANCE_PULLS_MS` after a frame `pulls` of its organization (a
+// pull request, its checks or what holds its merge changed, `useChanges`), after every (re)connect of the live channel
+// and every `GLANCE_REFRESH_MS` while the page is visible, the safety net for a frame that was lost (`useFreshReload`).
 //
 // - `loading` until the first answer, `off` when the hub has no glance (`404 not_found`: the switch `task_glance` is
 //   off, or an older hub; it is not asked again while the page is open) or the first read failed (a later read may
@@ -17,11 +17,15 @@ import { type Glance, loadTaskGlance } from '../../../../core/tasks/glance';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useAppEnv } from '../../../shell/context';
+import { useChanges } from '../../repos/hooks';
 
-/** How often a visible task page reads the glance again without a frame (pull requests change at GitHub). */
+/** How often a visible task page reads the glance again without a frame. */
 export const GLANCE_REFRESH_MS = 60_000;
 /** Frames that come together (a turn ends: task, session and attention) cause one read. */
 export const GLANCE_SETTLE_MS = 250;
+/** The time from the first frame `pulls` of the organization to the read, which covers every one that comes in it: an
+ *  organization whose pull requests change all the time costs an open page two reads a second and never delays one. */
+export const GLANCE_PULLS_MS = 500;
 
 export type GlanceRead =
   | { readonly status: 'loading' }
@@ -69,6 +73,27 @@ export function useGlance(
     const timer = setTimeout(again, GLANCE_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [again, row, attention]);
+  // the frames `pulls` name no task: the page reads its glance after each, whichever pull request changed
+  const changes = useChanges(row.org_id);
+  const seen = useRef(changes);
+  const waiting = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (seen.current === changes) return;
+    seen.current = changes;
+    if (waiting.current !== null) return;
+    waiting.current = setTimeout(() => {
+      waiting.current = null;
+      again();
+    }, GLANCE_PULLS_MS);
+  }, [again, changes]);
+  // another task or the end of the page: what still waits is of the glance before
+  useEffect(
+    () => () => {
+      if (waiting.current !== null) clearTimeout(waiting.current);
+      waiting.current = null;
+    },
+    [again],
+  );
   useFreshReload(app.store, again, GLANCE_REFRESH_MS);
   return { read, again };
 }

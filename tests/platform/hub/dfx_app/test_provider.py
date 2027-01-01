@@ -37,6 +37,8 @@ from agent_hub.dfx_app.provider import (
     DfxAppError,
     DfxAppProvider,
 )
+from agent_hub.jobs import wakes
+from agent_hub.pulls.review_source import HOLD_JOB
 from tests.platform.hub.dfx_app.support import (
     ACCOUNT_ID,
     APP_ID,
@@ -165,6 +167,25 @@ def test_a_refused_verification_drops_every_kept_token(made: DfxAppProvider, git
     assert not made.kept_keys()
     with pytest.raises(DfxAppError):
         made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+
+
+def test_a_provider_that_becomes_ready_or_is_so_no_longer_begins_the_job_of_the_merge_holds(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    """KONZEPT E-105: the merge executor can write for its organizations exactly while the provider is ready, and the
+    pages say so at once. Red before: the change woke nothing, so they followed with the interval of the job."""
+    began = wakes(HOLD_JOB)
+    for suspended, ready, expected in (
+        (None, True, 1),
+        (None, True, 1),  # ready as before
+        ("2026-12-19T00:00:00Z", False, 2),
+        ("2026-12-19T00:00:00Z", False, 2),
+        (None, True, 3),
+    ):
+        github.installation["suspended_at"] = suspended
+        with contextlib.nullcontext() if ready else pytest.raises(DfxAppError):
+            made.verify()
+        assert (made.ready(), wakes(HOLD_JOB) - began) == (ready, expected)
 
 
 def test_a_verification_that_no_longer_shows_a_permission_drops_its_kept_tokens(

@@ -136,7 +136,7 @@ def test_the_summary_orders_by_name_and_by_every_figure(desk: Desk) -> None:
 
 def test_the_summary_names_at_most_ten_blocked_repositories(desk: Desk, seed: Seed) -> None:
     for number in range(read.BLOCKED_NAMES + 1):
-        seed.branch(seed.repo(f"dfxswiss/red-{number}"), "develop", ci="failure")
+        seed.branch(seed.repo(f"dfxswiss/red-{number}", reader="not_configured"), "develop", ci="failure")
     body = get(desk, "/summary", limit="1")
     assert body["blocked"] == read.BLOCKED_NAMES + 1
     assert body["blocked_repos"] == [f"dfxswiss/red-{number}" for number in range(read.BLOCKED_NAMES)]

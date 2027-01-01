@@ -6,7 +6,7 @@
 // below the head, no pull request, one open pull request, several, merged on develop only, on staging, on main,
 // reverted, an unknown stage with its reason, more than ten as cards on the tab "Pull requests", the live reload on the
 // task's frames, a failed re-read, every piece of information once, and German.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -17,10 +17,11 @@ import { epochKey, WG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
+import { frames } from '../../src/core/store/slices/repos';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { glanceOf } from '../../src/core/tasks/glance';
 import { GlancePullsScreen } from '../../src/ui/screens/task/glance/GlancePullsScreen';
-import { GLANCE_SETTLE_MS } from '../../src/ui/screens/task/glance/useGlance';
+import { GLANCE_PULLS_MS, GLANCE_SETTLE_MS } from '../../src/ui/screens/task/glance/useGlance';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { consumptionBody } from '../core/consumption/world';
 import { sealedRow } from '../core/pulls/rows';
@@ -911,6 +912,33 @@ describe('live', () => {
     act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, state: 'closed' }]));
     await waitFor(() => expect(stepState()).toHaveAttribute('data-state', 'succeeded'));
     expect(glanceReads(t)).toBe(before + 1);
+  });
+
+  it('reads the glance again on a frame `pulls` of its organization, which names no task', async () => {
+    let state = 'executing';
+    const { t } = await glancePage({
+      glance: (w, row) => base(w, row, { last_step: { ...(base(w, row).last_step as Json), state } }),
+    });
+    await shown();
+    const before = glanceReads(t);
+    state = 'succeeded';
+    // the frame of another organization reads nothing; several of this one are one read, and a stream of them delays none
+    act(() => frames.pulls(t.store, { org_id: 'another' }));
+    for (let count = 0; count < 5; count += 1) act(() => frames.pulls(t.store, { org_id: t.org }));
+    await new Promise((resolve) => setTimeout(resolve, GLANCE_PULLS_MS / 2));
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(stepState()).toHaveAttribute('data-state', 'succeeded'));
+    expect(glanceReads(t)).toBe(before + 1);
+  });
+
+  it('reads nothing any more for a frame `pulls` once the page is left', async () => {
+    const { t } = await glancePage();
+    await shown();
+    const before = glanceReads(t);
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    cleanup();
+    await new Promise((resolve) => setTimeout(resolve, GLANCE_PULLS_MS * 1.5));
+    expect(glanceReads(t)).toBe(before);
   });
 
   it('keeps the last state after a failed re-read, says so and reads again on request', async () => {

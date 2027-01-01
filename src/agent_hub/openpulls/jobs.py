@@ -57,6 +57,7 @@ from agent_hub.jobs import Job, wake
 from agent_hub.jobs.turns import REFUSED, WAITS_MS, Turns, bound
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.pulls import frames
+from agent_hub.pulls.review_source import HOLD_JOB
 from agent_hub.records import kinds
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.completion import RUNNING
@@ -299,6 +300,7 @@ def _judged(context: Any, found: Sequence[_Found], now: datetime) -> list[Key]:
             orgs |= {decision.tell for decision in changed if decision.tell is not None}
     if orgs:
         frames.send(orgs)  # the job `evaluation.decide` finds no change any more, so the pages are told here
+        wake(HOLD_JOB)  # and what holds the merge follows at once (`agent_hub.evaluation.hold`)
     return held
 
 

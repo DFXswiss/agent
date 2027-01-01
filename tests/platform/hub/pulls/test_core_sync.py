@@ -13,10 +13,11 @@ import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_pool
-from agent_hub.jobs import check_jobs
+from agent_hub.jobs import check_jobs, wakes
 from agent_hub.pulls import core_repos, jobs, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.redbranch import told as red_told
+from agent_hub.pulls.review_source import HOLD_JOB
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 
@@ -407,6 +408,25 @@ def test_the_job_announces_the_repositories_whose_listed_branches_changed_after_
         sync.sync_repos(context(pool, ORG))
         assert told.pop() == expected
     assert told == []
+
+
+def test_a_changed_list_begins_the_job_of_the_merge_holds_and_an_unchanged_one_nothing(
+    pool: Any, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105: the list says in which repositories the hub merges (`coordinated`), so what holds a merge there
+    follows. Red before: a repository that became one of them, or was none any more, woke nothing."""
+    for names, entries, expected in (
+        (["x/one"], (), 1),  # listed for the setting alone
+        (["x/one"], (), 0),
+        (["x/one"], (CoreRepo("x/one", None, ()),), 1),  # the hub merges in it now
+        ([], (CoreRepo("x/one", None, ()),), 0),
+        ([], (), 1),
+    ):
+        monkeypatch.setattr(core_repos, "load", lambda entries=entries: entries)
+        monkeypatch.setattr(sync, "_locked_setting", lambda *_args, names=names: names)
+        before = wakes(HOLD_JOB)
+        sync.sync_repos(context(pool, ORG))
+        assert wakes(HOLD_JOB) - before == expected, (names, entries)
 
 
 def test_the_job_writes_nothing_without_the_organization(pool: Any, writer: psycopg.Connection[Any]) -> None:

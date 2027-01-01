@@ -16,28 +16,35 @@ and that a changed row is read again, in the statement that writes the row, and 
    of the row or of another merge policy, its facts are older than `review_source.FACTS_MAX_AGE_S`, a check of GitHub's
    merge commit that did not pass is newer than they are, or it names a freeze or a gate that is over. That holds for
    every verdict, so an old decision names no blocker of before;
-6. the decision's own condition (`tree.HOLD`), also where its assessment failed;
-7. the hub's merge executor cannot merge for the organization (`agent_hub.merging.policy`): last, so a condition of the
+6. a decision that lets the pull request merge rests on facts that can no longer decide, since their last build failed or
+   the hub cannot read the repository (`REBUILT`, as `agent_hub.evaluation.decide` marks its view then);
+7. the decision's own condition (`tree.HOLD`), also where its assessment failed;
+8. the hub's merge executor cannot merge for the organization (`agent_hub.merging.policy`): last, so a condition of the
    pull request itself is named before it.
 
 The job judges no pull request: it reads the stored decision and what can end it. A pass reads the open pull requests in
-pages of `PAGE` by the index `core_pull_open_number` and writes only the rows whose hold changed, each in a transaction
-of its own by its key, and only while its head and its `changed_at` are the ones it read. A row another writer holds is
-left to the next pass, so the job never waits for a lock, never holds two, and a request never waits for it longer than
-for one such write. After the commits it tells the browsers of the organizations (frame `pulls`).
+pages of `PAGE` by the index `core_pull_open_number` and writes only the rows whose hold changed, `WRITE_ROWS` of them
+per transaction, each only while its head and its `changed_at` are the ones it read. A row another writer holds is
+skipped, so the job never waits for a lock, whatever rows it holds itself, and a request waits for it no longer than for
+one such statement. After each of these commits the status of the tasks, the browsers of the organizations (frame
+`pulls`) and the list of every open pull request (`agent_hub.coordinator.nextstore.changed`) follow, so no page waits
+for the end of the pass.
 
-It begins at once after the events that change its answer (`wake`): a changed decision (`evaluation.decide` and the
-merge executor), a change of the merge freeze and what an event of GitHub or a review record announced
-(`agent_hub.pulls.told.announce`). The age of the facts has no event: a pass that finds facts that end before the next
-one orders that pass for exactly then. The interval is the safety net for the rest, such as the executor's loss of its
-token.
+It begins at once after the events that change its answer (`wake`): a changed decision (`evaluation.decide`,
+`openpulls.step` and the merge executor), a change of the merge freeze, of the repositories the hub merges in
+(`agent_hub.pulls.sync`) and of what the executor may write (`agent_hub.dfx_app.provider`), and what an event of GitHub
+or a review record announced or outdated (`agent_hub.pulls.told`). Two things have no event of their own, so the pass
+orders the one that follows: the age of the facts, for the moment the next ones end (`_order`), and a row it skipped,
+`RETRY_SECONDS` later. The interval is only the safety net: what a pass finds that the timer alone began is logged as a
+defect of the event path (`WATCH`, KONZEPT E-105).
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -47,19 +54,29 @@ from psycopg.types.json import Jsonb
 from agent_hub.db.pool import transaction
 from agent_hub.evaluation import decide
 from agent_hub.features import RECORDS_DECIDE
-from agent_hub.jobs import wake
+from agent_hub.jobs import wake, wakes
 from agent_hub.mergepolicy import engine, tree
 from agent_hub.merging import policy
 from agent_hub.openpulls import noted
-from agent_hub.pulls import frames, overview, review_source
+from agent_hub.pulls import frames, leftovers, overview, review_source
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.evaluation")
 JOB = review_source.HOLD_JOB
 INTERVAL_SECONDS = 5.0
+SPACING_SECONDS = 0.25
+"""The least time between the beginnings of two passes: a burst of events is one pass, and the first one after a quiet
+time still begins at once (`agent_hub.jobs.Job.spacing_seconds`)."""
 PAGE = 500
 """The open pull requests one statement of a pass reads."""
+WRITE_ROWS = 50
+"""The most rows one statement of a pass writes, and so the most locks it holds at once."""
 AFTER_SECONDS = 0.05
-"""How long after the last moment of its facts the pass for a decision begins (`_again`)."""
+"""How long after the last moment of its facts the pass for a decision begins (`_order`)."""
+AHEAD_SECONDS = 2 * INTERVAL_SECONDS
+"""How far ahead a pass orders the one for the end of some facts: later ends are left to the passes before them."""
+RETRY_SECONDS = 0.1
+"""When the pass for a row another writer held follows: such a writer holds it for one short transaction."""
 
 
 def _entry(kind: LiteralString, code: LiteralString) -> LiteralString:
@@ -83,10 +100,24 @@ NO_EXECUTOR = _entry("assessor", "executor_unavailable")
 MERGE_CHECK: LiteralString = (
     "EXISTS (SELECT 1 FROM hub.core_check c WHERE c.repo_id = f.repo_id AND c.head_sha = f.merge_sha"
     " AND f.merge_sha <> p.head_sha AND c.kind IN ('check_run', 'status') AND c.read_at > d.facts_built_at"
-    " AND coalesce(c.conclusion, '') NOT IN ('success', 'neutral', 'skipped'))"
+    " AND coalesce(c.conclusion, '') NOT IN ('success', 'neutral', 'skipped')"
+    " AND NOT (c.kind = 'status' AND jsonb_typeof(f.facts -> '"
+    + leftovers.KEY
+    + "') = 'array' AND jsonb_exists(f.facts -> '"
+    + leftovers.KEY
+    + "', c.name) IS TRUE))"
 )
 """A check of GitHub's merge commit that did not pass and is newer than the facts of the decision, which moves no
-`changed_at` (`agent_hub.merging.conditions`, `_merge_check_changed`)."""
+`changed_at` (`agent_hub.merging.conditions`, `_merge_check_changed`). The status an earlier CI controller left of a
+heavy check is none (`agent_hub.pulls.leftovers`), a check run of its name is one, as there."""
+REBUILT: LiteralString = (
+    "(f.repo_id IS NOT NULL AND (f.facts IS NULL OR f.failure IS NOT NULL))"
+    " OR r.reader IN ('throttled', 'not_configured') OR r.read_error IS NOT NULL"
+    " OR (r.read_failure IS NOT NULL AND r.read_failure <> 'rate_limited')"
+)
+"""The facts of the head can no longer decide, although the decision on them is still the stored one: their last build
+failed, or the hub cannot read the repository. The same words as `decide._STALE`; what that one says of the age and the
+newest change of the row, the cases before this one say."""
 _HOLD: LiteralString = (
     "CASE WHEN h.review1_hidden OR h.review2_hidden THEN "
     + UNREAD
@@ -104,7 +135,9 @@ _HOLD: LiteralString = (
     + " THEN "
     + UNREAD
     + " WHEN d.verdict IN ('merge', 'person') AND cardinality(d.blockers) = 0 AND d.assessed_sha = p.head_sha"
-    " THEN CASE WHEN d.facts_built_at IS NULL THEN "
+    " THEN CASE WHEN d.facts_built_at IS NULL OR "
+    + REBUILT
+    + " THEN "
     + UNREAD
     + " WHEN NOT %(executor)s::boolean OR p.org_id <> ALL(coalesce(%(orgs)s::uuid[], ARRAY[p.org_id])) THEN "
     + NO_EXECUTOR
@@ -132,11 +165,14 @@ READ: LiteralString = (
 """One page of the open pull requests after a place, each with its hold and whether that is another one than the stored
 one."""
 WRITE: LiteralString = (
-    "UPDATE hub.core_pull p SET decision_hold = %(hold)s FROM (SELECT o.id FROM hub.core_pull o WHERE o.id = %(id)s"
-    " AND o.state = 'open' AND o.head_sha = %(head)s AND o.changed_at IS NOT DISTINCT FROM %(changed)s"
-    " FOR NO KEY UPDATE SKIP LOCKED) x WHERE p.id = x.id"
+    "UPDATE hub.core_pull p SET decision_hold = x.hold FROM (SELECT o.id, v.hold"
+    " FROM unnest(%(ids)s::uuid[], %(heads)s::text[], %(changed)s::timestamptz[], %(holds)s::jsonb[])"
+    " AS v(id, head, changed, hold) JOIN hub.core_pull o ON o.id = v.id WHERE o.id = ANY(%(ids)s::uuid[])"
+    " AND o.state = 'open' AND o.head_sha = v.head AND o.changed_at IS NOT DISTINCT FROM v.changed"
+    " FOR NO KEY UPDATE OF o SKIP LOCKED) x WHERE p.id = x.id RETURNING p.id"
 )
-"""The hold of one pull request while it is still the one the pass read; none that another transaction writes now."""
+"""The holds of some pull requests, each while it is still the one the pass read; none that another transaction writes
+now. It waits for nobody, so the rows it holds can be part of no deadlock."""
 
 
 @dataclass(frozen=True)
@@ -204,49 +240,121 @@ def page(
     return found, rows[-1] if len(rows) == PAGE else None, [row[8] for row in rows if row[8] is not None]
 
 
-def write(connection: Connection, item: Changed) -> bool:
-    """Store the hold of one pull request (`WRITE`); whether it was still the one the pass read."""
-    hold = None if item.hold is None else Jsonb(item.hold)
-    values = {"id": item.id, "head": item.head, "changed": item.changed_at, "hold": hold}
-    return connection.execute(WRITE, values).rowcount == 1
+def write(connection: Connection, items: Sequence[Changed]) -> list[Changed]:
+    """Store the holds of these pull requests (`WRITE`); those that were still the ones the pass read and that no other
+    transaction held."""
+    values = {
+        "ids": [item.id for item in items],
+        "heads": [item.head for item in items],
+        "changed": [item.changed_at for item in items],
+        "holds": [None if item.hold is None else Jsonb(item.hold) for item in items],
+    }
+    done = {row[0] for row in connection.execute(WRITE, values).fetchall()}
+    return [item for item in items if item.id in done]
 
 
-def _again(built: Sequence[datetime], now: datetime) -> float | None:
-    """The seconds until the first facts of `built` that count now count no longer, None when the next pass comes
-    before that anyway."""
-    left = [review_source.FACTS_MAX_AGE_S - (now - at).total_seconds() for at in built]
-    first = min((seconds for seconds in left if seconds >= 0), default=None)
-    return None if first is None or first >= INTERVAL_SECONDS else first + AFTER_SECONDS
+@dataclass
+class _Watch:
+    """What the job knows of how its passes began, in the process alone: the runner counts every wake
+    (`agent_hub.jobs.wakes`), those of the events and those the job orders itself."""
+
+    started: bool = False
+    """Whether a pass of this process ran: its first one finds what happened while no process listened."""
+    own: int = 0
+    """The wakes the job ordered itself (`_order`, a skipped row)."""
+    seen: int = 0
+    """The wakes of the events before the newest pass began."""
+    ends: datetime | None = None
+    """The end of some facts a pass is ordered for."""
+    owed: bool = False
+    """The pass that comes next has a cause already: the one before skipped a row, or it failed."""
+    late: list[tuple[UUID, int]] = field(default_factory=list)
+    """The pull requests the newest pass changed when the timer alone began it, judged when the next one begins."""
+
+
+WATCH = _Watch()
+LOST = (
+    "evaluation.hold repo=%s number=%d and %d more changed by the timed pass: no event that changed what holds the merge"
+    " woke the job (a defect of the event path)"
+)
+"""The log line of what only the timed pass found (`_timed`)."""
+
+
+def _timed(now: datetime) -> bool:
+    """Whether the timer alone begins this pass: no event woke the job since the pass before began, and that one
+    ordered none that is due. What the timed pass before changed is logged here, unless an event came since: then that
+    one was on its way while the pass read, and nothing was lost (as `agent_hub.webhooks.relay` judges it)."""
+    told = wakes(JOB) - WATCH.own
+    event = told != WATCH.seen
+    late, WATCH.late = WATCH.late, []
+    if late and not event:
+        LOG.warning(LOST, *late[0], len(late) - 1)
+    ended = WATCH.ends is not None and WATCH.ends <= now
+    timed = WATCH.started and not event and not ended and not WATCH.owed
+    WATCH.started, WATCH.seen = True, told
+    if ended:
+        WATCH.ends = None
+    return timed
+
+
+def _wake(after: float) -> None:
+    """Order a pass of the job itself."""
+    WATCH.own += 1
+    wake(JOB, after=after)
+
+
+def _order(built: Sequence[datetime], now: datetime) -> None:
+    """Order the pass for the moment the first facts of `built` that count at `now` count no longer: at once after the
+    page that read them and by the present time, so neither the writes of the pass nor its other pages delay it. None
+    where a pass is ordered for that moment or an earlier one already, and none for one further ahead than
+    `AHEAD_SECONDS`, before which another pass reads the same facts."""
+    valid = timedelta(seconds=review_source.FACTS_MAX_AGE_S)
+    ends = min((at + valid for at in built if at + valid >= now), default=None)
+    if ends is None or ends - now > timedelta(seconds=AHEAD_SECONDS):
+        return
+    if WATCH.ends is None or ends < WATCH.ends:
+        WATCH.ends = ends
+        _wake((ends - now).total_seconds() + AFTER_SECONDS)
+
+
+def _tell(stored: Sequence[Changed]) -> None:
+    """After the commit: the status of the resting tasks (`agent_hub.openpulls.noted`), the pages of the organizations
+    and the stored list of every open pull request, whose rows say what holds the merge as well, whatever the guard of
+    open pull requests does with them and also while their task works."""
+    from agent_hub.coordinator import nextstore  # noqa: PLC0415 - the coordinator imports this area
+
+    noted.note_pulls([item.key for item in stored])
+    frames.send({item.org for item in stored})
+    nextstore.changed({item.id: item.org for item in stored})
 
 
 def run_job(context: Any) -> int:
-    """One pass of the job (module docstring); the number of pull requests whose hold it changed. The status of their
-    resting tasks rests on it as well and follows each page (`agent_hub.openpulls.noted`)."""
-    now = context.clock()
-    params = asked(of_hub(context), now)
+    """One pass of the job (module docstring); the number of pull requests whose hold it changed."""
+    timed = _timed(context.clock())
+    WATCH.owed = not timed  # until this pass ended: one that fails leaves its cause to the next
+    hub = of_hub(context)
     after = decide.FIRST
-    orgs: set[UUID] = set()
-    built: list[datetime] = []
-    count = 0
+    stored: list[tuple[UUID, int]] = []
+    skipped = False
     while True:
+        now = context.clock()
         with transaction(context.pool) as connection:
             connection.execute(overview.NO_JIT)
-            changed, last, times = page(connection, params, after)
-        built += times
-        stored: list[tuple[UUID, int]] = []
-        for item in changed:
+            changed, last, times = page(connection, asked(hub, now), after)
+        _order(times, context.clock())
+        for start in range(0, len(changed), WRITE_ROWS):
+            items = changed[start : start + WRITE_ROWS]
             with transaction(context.pool) as connection:
-                written = write(connection, item)
+                written = write(connection, items)
             if written:
-                orgs.add(item.org)
-                stored.append(item.key)
-        noted.note_pulls(stored)
-        count += len(stored)
+                _tell(written)
+                stored += [item.key for item in written]
+            skipped = skipped or len(written) < len(items)
         if last is None:
             break
         after = (last[2], last[3])
-    frames.send(orgs)
-    wait = _again(built, now)
-    if wait is not None:
-        wake(JOB, after=wait)
-    return count
+    WATCH.owed = skipped
+    WATCH.late = stored if timed else []
+    if skipped:
+        _wake(RETRY_SECONDS)  # what the writer that held the row changed, or what it kept from being stored
+    return len(stored)

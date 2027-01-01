@@ -21,6 +21,7 @@ import pytest
 from agent_hub import features
 from agent_hub.automerge import selfmerge
 from agent_hub.automerge.rules import policy
+from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.coordinator import store as coordinated
 from agent_hub.crypto.encoding import format_time
@@ -216,6 +217,73 @@ def test_a_pull_request_the_hub_holds_is_waiting_and_names_its_condition(
     assert store(desk) == 1
     rows = {item["number"]: item for item in read(desk)["pulls"]}
     assert (rows[6]["state"], rows[6]["merge_hold"], rows[6]["next"]) == ("ready", None, "merge")
+
+
+@pytest.fixture
+def named(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
+    """The wakes of `nextstore` (no job loop runs in a test), with no pull request named before the test."""
+    woken: list[tuple[str, float]] = []
+    monkeypatch.setattr(nextstore, "wake", lambda name, after=0.0: woken.append((name, after)))
+    monkeypatch.setattr(nextstore, "CHANGED", nextstore.Changed())
+    return woken
+
+
+def test_a_named_pull_request_and_its_figures_are_stored_by_its_own_event(
+    desk: Desk, seed: Seed, named: list[tuple[str, float]]
+) -> None:
+    """KONZEPT E-105: the job of the merge holds names what it changed, and no pass of `coordinator.next_steps` and no
+    guard of open pull requests runs here. Red before: the row and the figures said "ready" until that pass."""
+    states_world(seed)
+    put(desk, ["Example-Org/App"])
+    hub = desk.hub.app.state.hub
+
+    def ready() -> tuple[str, int, int]:
+        rows = {item["number"]: item for item in read(desk)["pulls"]}
+        counts = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").json()
+        states = counts["figures"]["feature"]["states"]
+        return rows[6]["state"], states["ready"], states["waiting"]
+
+    assert ready() == ("ready", 1, 1)
+    [(ident,)] = desk.fleet.rows("SELECT id FROM hub.core_pull WHERE number = 6")
+    nextstore.changed({})
+    assert named == []  # nothing changed, nothing to store
+    seed.judge(number=6, verdict="blocked", blockers=["checks"], hold=EARLIER)
+    assert ready() == ("ready", 1, 1)
+    nextstore.changed({ident: UUID(seed.org)})
+    assert named == [(nextstore.CHANGED_JOB, 0.0)]
+    assert nextstore.store_changed(hub) == 1
+    assert ready() == ("waiting", 0, 2)
+    assert (nextstore.store_changed(hub), named[1:]) == (0, [])  # nothing is left over
+
+
+def test_the_named_pull_requests_of_a_page_another_hub_holds_are_stored_right_after_it(
+    desk: Desk, seed: Seed, named: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other hub may have read its snapshot before the change, so its own write is no substitute. A lost connection
+    keeps every named pull request for the next pass."""
+    states_world(seed)
+    put(desk, ["Example-Org/App"])
+    hub, org = desk.hub.app.state.hub, UUID(seed.org)
+    [(ident,)] = desk.fleet.rows("SELECT id FROM hub.core_pull WHERE number = 6")
+    seed.judge(number=6, verdict="blocked", blockers=["checks"], hold=EARLIER)
+    monkeypatch.setattr(nextstore, "_pause", lambda: None)
+    nextstore.changed({ident: org})
+    with desk.hub.pool.connection() as other, shown.held(other, [org]):
+        assert nextstore.store_changed(hub) == 0
+    assert named == [(nextstore.CHANGED_JOB, 0.0), (nextstore.CHANGED_JOB, nextstore.PAUSE_SECONDS)]
+
+    def lost(*_args: Any, **_named: Any) -> Any:
+        raise psycopg.OperationalError("the server closed the connection")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(nextstore, "_written", lost)
+        with pytest.raises(psycopg.OperationalError):
+            nextstore.store_changed(hub)
+    assert nextstore.store_changed(hub) == 1
+    assert read(desk, state="ready")["total"] == 0
+    assert [job.name for job in coordinator_jobs.JOBS if job.wakeable and job.run is nextstore.store_changed] == [
+        nextstore.CHANGED_JOB
+    ]
 
 
 def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(desk: Desk, seed: Seed) -> None:
