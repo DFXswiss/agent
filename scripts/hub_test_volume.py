@@ -2583,25 +2583,28 @@ class Seeder:
 
     def red_branch(self, org: Org, count: int) -> None:
         """`main` of the core repository of `core_pulls` is red by a defect of the code (ADR-4679): more failed checks
-        than its card shows, and the first `count` pull requests in question, at most the 200 a cause names - rows as
-        the judge of the branches writes them, inserted directly. The lane runs no GitHub reader and the head has no
-        check, so the judge waits for one and leaves the branch red. A shrunken data set of 0 writes nothing."""
+        than its card shows, and the numbers 1 to `count` as the pull requests in question, at most the 200 a cause
+        names. The rows are inserted directly while the hub runs: the head has no check, so the judge of the branches
+        waits for one and leaves the branch red, and the last attempt of the repair failed (ADR-4983), so the hub orders
+        none in this data set. A shrunken data set of 0, or one without the branch, writes nothing."""
         if count <= 0:
             return
         at = now()
-        head, red = "a" * 40, str(uuid7())
+        head, red, cause = "a" * 40, str(uuid7()), str(uuid7())
         checks = [f"volume check {index:02}" for index in range(12)]
         with self.pool.connection() as connection, connection.transaction():
             row = connection.execute(
                 "UPDATE hub.core_branch b SET ci = 'failure', light_state = 'red', light_since = %s FROM hub.core_repo r"
                 " WHERE r.id = b.repo_id AND r.org_id = %s AND r.full_name = 'dfxswiss/agent' AND b.name = 'main'"
-                " RETURNING b.id",
+                " RETURNING b.id, r.id",
                 (at, org.id),
             ).fetchone()
-            assert row is not None, "core_lists writes the branches"
-            connection.execute(
+            if row is None:
+                return
+            connection.execute(  # the judge may have seen the head already
                 "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, seen_at, kinds)"
-                " VALUES (%s, %s, %s, %s, ARRAY['code'])",
+                " VALUES (%s, %s, %s, %s, ARRAY['code'])"
+                " ON CONFLICT (branch_id, head_sha) DO UPDATE SET kinds = EXCLUDED.kinds",
                 (row[0], org.id, head, at),
             )
             connection.execute(
@@ -2613,7 +2616,12 @@ class Seeder:
                 "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
                 " first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
                 " VALUES (%s, %s, %s, 'code', 'failed_check', %s, '[]', 0, %s, %s, 0, %s, 0, %s)",
-                (str(uuid7()), org.id, red, at, head, "c" * 40, list(range(1, min(count, 200) + 1)), checks),
+                (cause, org.id, red, at, head, "c" * 40, list(range(1, min(count, 200) + 1)), checks),
+            )
+            connection.execute(
+                "INSERT INTO hub.core_branch_repair (id, org_id, repo_id, cause_id, state, reason, attempt, head_sha,"
+                " since) VALUES (%s, %s, %s, %s, 'person', 'gave_up', 3, %s, %s)",
+                (str(uuid7()), org.id, row[1], cause, head, at),
             )
 
     def measuring_runs(self, org: Org, count: int) -> None:

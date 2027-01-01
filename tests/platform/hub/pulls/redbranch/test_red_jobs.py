@@ -24,6 +24,7 @@ from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.pulls.redbranch import jobs as red_jobs
 from agent_hub.pulls.redbranch import store, told
+from agent_hub.redrepair import store as repairs
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.mirror.support import as_the_mirror
@@ -106,19 +107,33 @@ def test_a_delivery_announces_the_repository_after_its_commit(world: World, woke
     assert woken == [red_jobs.JOB.name]
 
 
-@pytest.mark.parametrize(("count", "named"), [(0, None), (12, 12), (250, 200)])
+@pytest.mark.parametrize(
+    ("list_rows", "count", "named"), [(0, 12, None), (1, 0, None), (1, 12, 12), (1, 250, 200)], ids=str
+)
 def test_the_red_branch_of_the_volume_seed_stays_red(
-    world: World, context: Any, pool: Any, monkeypatch: pytest.MonkeyPatch, count: int, named: int | None
+    world: World,
+    context: Any,
+    pool: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    list_rows: int,
+    count: int,
+    named: int | None,
 ) -> None:
     """`Seeder.red_branch` of `scripts/hub_test_volume.py`: the list page of the branches has its rows in the volume
-    gate, also after the judge looked at the branch."""
+    gate, also when the judge looked at the branch before and after, and the hub orders no repair there."""
     volume: Any = script("hub_test_volume")
     monkeypatch.setattr(volume, "now", world.clock)
     seeder, org = volume.Seeder(Director(pool)), SimpleNamespace(id=ORG)
-    seeder.core_pulls(org, "abcdef03-0000-7000-8000-000000000003", 3, list_rows=1)
+    seeder.core_pulls(org, "abcdef03-0000-7000-8000-000000000003", 3, list_rows=list_rows)
+    red_jobs.Passes().run(context)
     seeder.red_branch(org, count)
     world.clock.advance(3600)
     red_jobs.Passes().run(context)
+    due = repairs.due(world.writer)
+    hub: Any = None  # a decision that asked for anything of the hub would fail here
+    assert {repairs.step(world.writer, cause, repo, world.clock(), hub).kind for cause, repo, _new in due} <= {"left"}
+    assert len(due) == (named is not None)
     found = [light for light in store.lights(world.writer, world.org) if light.branch == "main"]
     if named is None:
         assert found == []
