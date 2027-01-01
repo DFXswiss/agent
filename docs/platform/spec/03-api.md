@@ -4376,6 +4376,11 @@ The kind `workgroup.merge_constraints` (ADR-1316 D-7, to the organization's admi
 
 The kind `measuring.standstill` (ADR-2852) has a measuring run as its `ref` and the detail `{run}`, and opens the page of the organization's measuring runs (target kind `measuring` `{org}`); it is not pushed.
 
+The kinds `branch.red` and `branch.green` (ADR-4979) have the `ref` `<red phase>:<causes>:<owner>/<name>:<branch>` and the detail `{red, causes, repo, branch}`.
+They open the page of everything behind the repository's red branches (target kind `repo_branches` `{org, owner, name}`); they are not pushed.
+A `ref` with a name of another form has no detail and opens the organization's home.
+Their preference `branches` holds whether work management is on or not; `GET /v1/me` answers it and `PUT /v1/me/settings` takes it only while it is on, as every key of `work_notifications`.
+
 Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every
 notification row keeps its content-free `ref` for older clients and carries `detail`, the hub's split of `ref` per
 kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{category,reason,occasion}`,
