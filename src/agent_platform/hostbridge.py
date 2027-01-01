@@ -1041,7 +1041,7 @@ def register(tree: Tree) -> None:
         _release,
         "release the laptop bridge to a workgroup of your private organization where you alone write",
         example="agent-platform host release --wg <wg_id>",
-        words="freigeben freigabe release " + words,
+        words="laptop freigeben freigabe release " + words,
         then="agent-platform host status",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID")
