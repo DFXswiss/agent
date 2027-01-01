@@ -242,6 +242,9 @@
       "_admit_negatives": "test",
       "admit_builder": "test"
     },
+    "agent_runner.crypto.log.wraps": {
+      "ACT_WINDOW": "format"
+    },
     "agent_runner.dfxdebug.client": {
       "TIMEOUT_SECONDS": "transport"
     },
