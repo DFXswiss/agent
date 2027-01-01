@@ -23,6 +23,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.evaluation.hold import Hub
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES, Switches
+from agent_hub.http import maximum
 from agent_hub.mergepolicy import engine
 from agent_hub.pulls import review_source
 from agent_hub.records import outside
@@ -1144,8 +1145,8 @@ def test_the_recheck_follows_the_pull_requests(kept: Pulls, published: MemoryPub
 
 @pytest.mark.timing
 def test_the_statement_of_the_job_answers_within_the_bound(kept: Pulls) -> None:
-    """ADR-1191: every statement within 100 ms in each single run, also with as many tasks as the job names in one and
-    as many open links of each as it reads, each a pull request with its decision, facts and newer checks."""
+    """ADR-1191: every statement within the maximum in each single run, also with as many tasks as the job names in one
+    and as many open links of each as it reads, each a pull request with its decision, facts and newer checks."""
     tasks = []
     for place in range(jobs.PULLED):
         kept.open_task()
@@ -1177,7 +1178,7 @@ def test_the_statement_of_the_job_answers_within_the_bound(kept: Pulls) -> None:
             slowest = max(slowest, time.perf_counter() - started)
             assert pages == dict.fromkeys(tasks, "pull_checks_running")
     print(f"ADR-1191 lacks_sent ({jobs.PULLED} tasks, {pulls.LINKS} links each): {slowest * 1000:.2f} ms")
-    assert slowest < 0.1
+    assert slowest < maximum.DEFAULT_SECONDS
 
 
 def test_no_task_sends_no_statement() -> None:

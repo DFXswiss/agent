@@ -1,10 +1,10 @@
 """U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each, their task
 links (`timing_links`) and 500,000 changes, a reader who ignores 500 of them; the p95 of 200 calls of each read route
-(the list with `task=none`, the ignore list and the feed with `ignored=0` and `ignored=1` included) stays below 100 ms
-in the hub's process, on a real PostgreSQL. Each pull request has a stored decision (`hub.core_pull_decision`), which
-one pull request reads by its key while `pull_decision_read` and `e93_agent_db_authority` are on, as in the test hub,
-and four A38 review comments; every seeded task has main and subagent sessions. Every single request of one pull
-request stays below 100 ms as well.
+(the list with `task=none`, the ignore list and the feed with `ignored=0` and `ignored=1` included) stays below the
+maximum in the hub's process, on a real PostgreSQL. Each pull request has a stored decision (`hub.core_pull_decision`),
+which one pull request reads by its key while `pull_decision_read` and `e93_agent_db_authority` are on, as in the test
+hub, and four A38 review comments; every seeded task has main and subagent sessions. Every single request of one pull
+request stays below the maximum as well.
 Each call is a member's signed request through the hub app, as the route tests make it: the signature and rights
 check, the worker thread, the read audit, the statement and the JSON encoding of the answer are all inside the
 measured time (the client's contract validation of the answer is not, it is no part of the hub)."""
@@ -20,7 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import limits
+from agent_hub.http import limits, maximum
 from agent_hub.mergepolicy import engine
 from agent_hub.pulls import read
 from tests.platform.hub.conftest import HubDatabase
@@ -47,8 +47,8 @@ DISPLAYS, GENUINE = 40, 100
 """The check runs of the mirror on the head: those of the hub's App that only show a run, and the others."""
 FIELDS = 700
 """The further fields of each display's delivery: about 33 KiB, twice what GitHub sends of a check run."""
-P95_SECONDS = 0.100
-SLOWEST_SECONDS = 0.100
+P95_SECONDS = maximum.DEFAULT_SECONDS
+SLOWEST_SECONDS = maximum.DEFAULT_SECONDS
 """Every single request of one pull request (owner's rule of ADR-1191: percentiles never excuse a request)."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 CLASSES = "ARRAY['waiting','draft','conflict','red','merge_ready','superseded','release']"
@@ -211,7 +211,7 @@ def p95(desk: Desk, path: str, params: dict[str, str], kept: list[float] | None 
 
 
 @pytest.mark.timing
-def test_every_route_stays_below_100_ms_at_the_95th_percentile(
+def test_every_route_stays_below_the_maximum_at_the_95th_percentile(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The test measures the reads, not the rate limit: its 1,006 calls of one browser session within the fixed test

@@ -1,6 +1,6 @@
 """U-HUB-automerge (timing, ADR-695 section 10 point 9, ADR-1191): the statements the hub's own decision of finished
-links adds run within 100 ms on every call in the hub's process, the first cold call after the seed included, on a real
-PostgreSQL, over the volume of the core pull requests' own timing test
+links adds run within the maximum on every call in the hub's process, the first cold call after the seed included, on a
+real PostgreSQL, over the volume of the core pull requests' own timing test
 (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50 repositories with 1,000 open pull requests each,
 500,000 changes, about 303,000 task links of 2,000 tasks), with kept facts for every pull request, a quarter of them
 finished by the reader's rows (12,500, far more than are ever open), and an involvement and a link for every task link.
@@ -11,7 +11,7 @@ A pass reads in three kinds of call (`hubdecide.decide_finished`), and each is t
 statement after its cursor (`hubdecide._scan` with one window; a sweep makes up to `WINDOWS_PER_SWEEP` such calls, each
 within the bound), the live attempts it asks (`hubdecide._asked_live`, `LIVE_LIMIT` of them) and the due pull requests
 it reads by name with their links and live attempts (`hubdecide._candidates`: its statements of the pull requests,
-`_LINKS_OF` and `_LIVE_OF`). Every call the test makes is timed and held to 100 ms, the first one of each state
+`_LINKS_OF` and `_LIVE_OF`). Every call the test makes is timed and held to the maximum, the first one of each state
 included, and the test checks the answer of that first call (`measure`; Review 2 of #4209 at 75dffb98, finding 3:
 several first calls were made outside the measured time). The states: every finished pull request, the pull requests of
 one build, every link of a finished pull request holding a handed attempt whose request is open
@@ -22,7 +22,7 @@ among the 50,000 open ones (the usual state, served by the partial index `core_p
 (`hubdecide._FINISHED_DRAFTS`, `core_pull_finished_draft`) and the pull requests whose Review 2 follows the merge
 (`hubdecide._REVIEWED_ONCE`, `core_pull_review1_clean`), and every window of two rounds past thousands of finished pull
 requests without fresh facts or without a task link (`unqualified_ahead`, Review 1 of #4209). Every hub statement of the
-test, the first cold one included, is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th
+test, the first cold one included, is held to the maximum by `tests/platform/hub/statement_budget.py`; the maximum, 99th
 percentile and median are printed only as an aid for reports. The rest of the decision is the report's own
 (`store.prefetch`, `store.decide`), whose statements the report route's timing tests measure
 (`test_merge_orders_timing.py`)."""
@@ -531,7 +531,7 @@ def unqualified_ahead(
 
 
 @pytest.mark.timing
-def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
+def test_the_statement_of_the_hubs_decision_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -631,11 +631,11 @@ def full_list(now: datetime) -> None:
 
 
 @pytest.mark.timing
-def test_the_work_on_the_waiting_list_stays_below_100_ms(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_work_on_the_waiting_list_stays_below_the_maximum(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #4209 at ac436270, finding 4d: what a pass, a build and a writer do on the full waiting list
     (`WAITING_MAX` entries) under `_WAITING_LOCK` - put a sweep's 500 finds in past the bound (`_enter`, `_bounded`),
     take the due ones (`_taken`), settle `SCAN_LIMIT` pull requests (`_settle`), wake a workgroup and every pull request
-    (`again`) - each call within 100 ms, the first one included. Memory only: no statement."""
+    (`again`) - each call within the maximum, the first one included. Memory only: no statement."""
     monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
     now = datetime(2026, 12, 29, 10, 0, tzinfo=UTC)
     measured: dict[str, list[float]] = {}

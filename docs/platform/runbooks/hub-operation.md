@@ -38,6 +38,13 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   rotate it, set a new hash and a new token together.
   Without the settings the route answers `404`, without the
   token every request `401`.
+- **Keep the hub's clock right by slewing, and do not pause its host.**
+  The hub says how old an admin's start past the review rule is, and the CI controller tells by it whether the pull request closed after the start (ADR-4463).
+  A wall clock set back alone makes no start younger, nor does a suspended Linux host.
+  Two cases are not covered: a hypervisor that stops every clock of the guest while the wall clock afterwards is behind by less than the start's true age, and clocks of hub and device that run apart by more than 0.2 %.
+  On a system without `CLOCK_BOOTTIME` a suspended host counts like the first one.
+  Then a start given before a closure may run its check without the Review 1.
+  After such a pause restart the hub: every start no controller has read yet is then over (`pull_request_left`), and the admin gives it again.
 - `TEST`-variables (`AGENT_HUB_TEST_*`) are for the test suites only.
 - **Update the hub before the runners.**
   A release may relax a limit the runners rely on; the hub of a release
@@ -700,7 +707,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | devices offline in the UI while running | WebSocket blocked, clock skew, `DEVICE_ONLINE_SECONDS` too low | `agent-runner doctor` on the device (hub, clock) |
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
-| a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
+| a route or statement over its maximum | slow statement, lock wait, a held request | §7 |
 | alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
 | alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 | alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
@@ -722,45 +729,46 @@ The table `hub.hub_wait` keeps it, also when the log no longer reaches back that
   `idle in transaction` means that it computed or waited elsewhere meanwhile; `place` names where, innermost first.
 - `queue`: nothing was closed for `waited_seconds`; `holder` and `place` name the thread that works on the queue, or what the worker did instead.
 
-## 7. Durations of requests and statements (the 100 ms rule)
+## 7. Durations of requests and statements (the maximum of each endpoint)
 
-Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
+Owner rule of 2026-12-30: every API call of the hub answers within the maximum of its endpoint, 500 ms by default, server-side, from the request received to the response sent, for every request ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
+The maximum of an endpoint stands in [response-times.csv](../measurements/response-times.csv).
 The hub writes its lines on the logger `agent_hub.timing`, on its standard error.
 
 - One line per request (INFO):
-  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1`.
-- One line per statement over 100 ms (WARNING):
-  `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
-- `budget` is `over` when `ms` is above 100 and `ok` otherwise.
+  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 max_ms=500 budget=ok statements=4 db_ms=3.1`.
+- One line per statement over its maximum (WARNING):
+  `hub.statement owner="GET /v1/tasks/{task}" ms=631.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
+- `budget` is `over` when `ms` is above `max_ms`, the maximum of the route, and `ok` otherwise.
+- The maximum of a statement is the default of 500 ms or, when that is higher, the maximum of its request; a statement of a job has the default.
 - A statement's `sql` carries no values: its quoted and numeric constants are `?`, its parameters are not part of it.
 - In pipeline mode psycopg gives no duration per statement: a statement queued in a pipeline counts its send under its own shape, and the server's time counts under `sql="PIPELINE WAIT"` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
 **The alarms** (ADR-1191 section 7; 08-monitoring.md §3.1).
 
-- `agent-hub-request-over-budget`: a route that is no open call had a request over 100 ms in the last 15 minutes.
-  B is its worst duration in seconds, E its requests over 100 ms in that time; the labels name `method`, `route` and `kind`.
-- `agent-hub-open-call-over-budget`: the same for an open call of ADR-1191 section 5 (open until the owner decides, not exempt), so the two can be routed apart.
-  A stream fires only when its response start is slow and a WebSocket when its accept or close is; a long poll is measured to its answer, so `POST /v1/me/host/poll` and `POST /v1/device/host/request`, which hold up to 20 s on purpose, fire on every hold.
-  That is what the rule, read strictly, produces until the owner decides on those calls; nothing here suppresses it.
-- `agent-hub-statement-over-budget`: a statement of a request ran over 100 ms in the last 15 minutes.
+- `agent-hub-request-over-budget`: a route had a request over the maximum of its endpoint in the last 15 minutes.
+  B is its worst duration in seconds, E its requests over the maximum in that time; the labels name `method`, `route` and `kind`.
+  A stream fires only when its response start is slow and a WebSocket when its accept or close is.
+  `POST /v1/me/host/poll` and `POST /v1/device/host/request`, which hold up to 20 s on purpose, have a higher maximum for that reason.
+- `agent-hub-statement-over-budget`: a statement of a request ran over its maximum in the last 15 minutes.
   The labels name the `owner` (the request), the `statement` hash and the start of its text (`sql`); B and E as above.
-- One alert per route or statement: it stays firing while the route or statement keeps breaking the bound and clears 15 minutes after the last time.
+- One alert per route or statement: it stays firing while the route or statement stays over its maximum and clears 15 minutes after the last time.
   Each is a bug of rule E-87, repaired in its own pull request with figures before and after (ADR-1191 section 6); the known ones are listed with their repairs where ADR-1191 section 7 keeps them.
 - The statements of jobs and other work of the hub raise no alarm (they are no calls, ADR-1191 section 3); the dashboard shows them.
 
 **The view.**
 
-The dashboard "Agent platform: hub calls over 100 ms" (`agent-platform-hub`) lists, for the chosen time range, the routes and statements over 100 ms with their count, worst duration, last minute over the bound and, for a route, its median and 95th percentile.
+The dashboard "Agent platform: hub calls over their maximum" (`agent-platform-hub`) lists, for the chosen time range, the routes and statements over their maximum with their count, worst duration, last minute over it and, for a route, its median and 95th percentile.
 It reads Prometheus, so it spans hub restarts.
 
-**List the routes over 100 ms by hand.**
+**List the routes over their maximum by hand.**
 
 - From the log: `grep 'hub.request ' | grep 'budget=over'`, then count by `route` and `kind`.
-- From Prometheus, the routes with answers over 100 ms in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.
+- From Prometheus, the routes with answers over their maximum in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.
 - Their 99th percentile: `histogram_quantile(0.99, sum by (route, le) (rate(agent_hub_request_duration_seconds_bucket[1h])))`; the median with `0.5`.
 - Their maximum: `max_over_time(agent_hub_request_duration_seconds_max[1h])`.
 
-**List the statements over 100 ms.**
+**List the statements over their maximum.**
 
 - From the log: `grep 'hub.statement '`.
 - From Prometheus: `sum by (owner, statement) (increase(agent_hub_statements_over_budget_total[1h])) > 0`, joined with `agent_hub_statement_info` on `statement` for the text.

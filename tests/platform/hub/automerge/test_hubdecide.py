@@ -490,7 +490,7 @@ def test_a_report_and_the_hub_at_the_same_moment_order_one_merge(checkpoints: Ch
     """Never two orders for one head: while the audit lock is held (here), the device's report waits for it and the
     hub's pass, which never waits for it (Review 2 of #2083 at 8f80b55a, ADR-1191), ends at once and remembers nothing;
     once the lock is let go the report orders, and the hub's next pass finds the link `merging` and orders nothing.
-    Every hub statement of the pass stays within 100 ms (`tests/platform/hub/statement_budget.py`)."""
+    Every hub statement of the pass stays within the maximum (`tests/platform/hub/statement_budget.py`)."""
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts())
@@ -547,7 +547,7 @@ def test_a_held_audit_lock_leaves_the_link_to_the_next_pass(checkpoints: Checkpo
 def test_a_held_link_row_leaves_the_link_to_the_next_pass(checkpoints: Checkpoints) -> None:
     """Review 1 of #2083 at 89229700: a writer that holds the link's row `FOR UPDATE` (`pr link`, `pr unlink`, an
     assignee) waits for the audit lock while it holds the row; the hub's key share does not wait for it
-    (`FOR KEY SHARE NOWAIT`), the pass ends at once and remembers nothing, every statement within 100 ms
+    (`FOR KEY SHARE NOWAIT`), the pass ends at once and remembers nothing, every statement within the maximum
     (`tests/platform/hub/statement_budget.py`), and the next pass hands the link over."""
     ready(checkpoints)
     core_repo(checkpoints)

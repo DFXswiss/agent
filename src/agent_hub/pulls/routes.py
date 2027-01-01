@@ -70,6 +70,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
@@ -635,6 +636,7 @@ async def put_overview(
     answer, changed = await asyncio.to_thread(run)
     if changed:
         frames.send([org_id])  # after the commit: the page and the reader's rows of the organization changed
+        nextstore.saved(org_id)  # its figures now, not at the next pass; a second frame follows them (E-105)
     return answer
 
 

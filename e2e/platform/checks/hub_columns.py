@@ -700,6 +700,7 @@ core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clea
   failed_at:time blob_sha:code written_at:time refused_sha:code refused:code asked_at:time
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
   duration:number cores:number result:code ignored_until:time ignored_unreadable:flag gone_at:time
+  maximum:number
 core_merge_rule: corepulls | org_id:uuid repo:code base:clear merge_after:code pulls:code set_by:uuid set_at:time
   repair_ignores:flag verified_rows:flag database_notice:flag
 core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag labels:clear
@@ -929,6 +930,8 @@ host_release: operations | user_id:uuid wg_id:uuid org_id:uuid enabled:flag set_
 host_request: operations | operation_id:uuid attempt:number type:code org_id:uuid wg_id:uuid task_id:uuid
   session_id:uuid device_id:uuid owner_id:uuid agent_id:uuid state:code outcome:code sealed:json@ciphertext
   created_at:time take_by:time taken_at:time finished_at:time
+ops_item: metrics | key:code kind:code ref:code name:host state:code colour:code value:json measured_at:time
+  stale_at:time changed_at:time rank:number
 hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clean:flag oom_kill:number
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
@@ -1004,6 +1007,8 @@ milestone_transition: milestones | milestone_id:uuid seq:number state:code reaso
   notified:uuid
 model_retry_due: tasks | owner_id:uuid written_at:time done_at:time writes:number after_at:time after_id:uuid
   raised_ids:uuids failures:number due_at:time kinds:json
+model_wake: tasks | id:uuid wake_id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid stop_seq:number event:code
+  reason:code attempt:number first_at:time due_at:time device_id:uuid at:time
 monitor: monitors | task_id:uuid org_id:uuid wg_id:uuid state:code reason:code interval_s:number wakes_per_hour:number
   daily_cost_cap_micro_usd:number check_version:number last_started_at:time last_ok_at:time last_reported_at:time
   last_hit_at:time last_error_code:code paused_by:uuid cap_since:time cost_day:time cost_base_micro_usd:number

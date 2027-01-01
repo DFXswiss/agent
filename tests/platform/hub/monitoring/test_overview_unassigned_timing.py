@@ -9,7 +9,7 @@ device of the `VMS` VMs left the org, so the VMs are the entries, and the `CARRY
 session, so the read of the sessions on a page's VMs finds thousands and cuts them.
 Measured are, newest and oldest first, the first page of 10 rows, the first page of 200 rows and the 200 rows after the
 first page of 10, the first request of each included. The statement budget of the test run fails the test on any
-statement over 100 ms as well."""
+statement over the maximum as well."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ _LEFT = "UPDATE hub.org_member SET removed_seq = 99 WHERE org_id = %(org)s AND p
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @pytest.mark.parametrize("scene", ["loose", "placed", "gone", "unlisted"])
-def test_a_page_of_the_unassigned_entries_answers_every_request_within_100_ms(
+def test_a_page_of_the_unassigned_entries_answers_every_request_within_the_maximum(
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

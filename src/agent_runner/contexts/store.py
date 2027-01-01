@@ -876,7 +876,8 @@ class Touch:
 
 async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int = 50) -> list[Touch]:
     """Succeeded operations of the `INVOLVEMENT_TYPES` not registered yet (and due), oldest first - also those stored
-    before ADR-650 (the back-fill)."""
+    before ADR-650 (the back-fill). A pull request found while another session may have opened it waits
+    `ADOPTED_WAIT_S` for the decision (`operations.creations`), as its link does (`pr_link_work`)."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
@@ -886,8 +887,9 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
         " FROM runner.operation o LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
         " WHERE o.type = ANY(%s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
         " AND (i.operation_id IS NULL OR (i.state = 'pending' AND (i.next_at IS NULL OR i.next_at <= %s)))"
-        " ORDER BY o.created_at, o.id LIMIT %s",
-        (list(INVOLVEMENT_TYPES), at, limit),
+        " AND NOT COALESCE(o.type = 'github.create_pull_request' AND o.result ? 'undecided_at'"
+        " AND o.updated_at > %s, false) ORDER BY o.created_at, o.id LIMIT %s",
+        (list(INVOLVEMENT_TYPES), at, at - timedelta(seconds=ADOPTED_WAIT_S), limit),
     )
     return [Touch(**row) for row in await cursor.fetchall()]
 

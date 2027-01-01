@@ -1,5 +1,5 @@
 """U-HUB-failover (timing, ADR-1191): the calls and statements the hold rule of a suspended session reads (#1859) stay
-within 100 ms on a real PostgreSQL.
+within the maximum on a real PostgreSQL.
 
 The rule: a session suspended for model quota holds its prompts while `wait_until` is set, while its current access
 order still waits (`hub.session_access.wait`, `agent_hub.failover.watchdog.HOLDS_SQL`) or, credit first, while its
@@ -151,7 +151,7 @@ def _operations(ops: Ops, owner: psycopg.Connection[Any], session: str) -> None:
 
 
 @pytest.mark.timing
-def test_the_queue_and_the_attention_of_a_held_task_stay_below_100_ms(
+def test_the_queue_and_the_attention_of_a_held_task_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seeded, _listed = _seed(ops, owner, monkeypatch)
@@ -181,7 +181,7 @@ def test_the_queue_and_the_attention_of_a_held_task_stay_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_statements_of_the_watchdog_stay_below_100_ms(
+def test_the_statements_of_the_watchdog_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The watchdog is a job, no request, but its statements hold rows a request may wait for: its candidates

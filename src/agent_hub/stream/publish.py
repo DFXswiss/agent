@@ -55,6 +55,7 @@ BROWSER_FRAMES = frozenset(
         "direct_message",
         "ci_waits",
         "platform_alerts",
+        "platform_operations",
         "platform_ops_sources",
         "resync",
     }
