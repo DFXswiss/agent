@@ -318,13 +318,15 @@ def _order(built: Sequence[datetime], now: datetime) -> None:
 
 
 def _tell(stored: Sequence[Changed]) -> None:
-    """After the commit: the status of the resting tasks (`agent_hub.openpulls.noted`), the pages of the organizations
-    and the stored list of every open pull request, whose rows say what holds the merge as well, whatever the guard of
-    open pull requests does with them and also while their task works."""
+    """After the commit: the status of the resting tasks (`agent_hub.openpulls.noted`), the pages of the organizations,
+    the counts of the repositories (`agent_hub.pulls.counts`) and the stored list of every open pull request, whose rows
+    say what holds the merge as well, whatever the guard of open pull requests does with them and also while their task
+    works."""
     from agent_hub.coordinator import nextstore  # noqa: PLC0415 - the coordinator imports this area
 
     noted.note_pulls([item.key for item in stored])
     frames.send({item.org for item in stored})
+    wake(frames.COUNTS)
     nextstore.changed({item.id: item.org for item in stored})
 
 

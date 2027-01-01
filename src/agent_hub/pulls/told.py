@@ -38,6 +38,7 @@ from agent_hub.cicontrol import PLAN_JOB
 from agent_hub.jobs import wake
 from agent_hub.merging import basewait
 from agent_hub.openpulls import noted
+from agent_hub.pulls import frames
 from agent_hub.pulls.review_source import HOLD_JOB
 
 JOB = "pulls.ready"
@@ -201,7 +202,8 @@ def outdated() -> None:
     can be read or is one the hub merges in: the job `evaluation.decide` marks the stored views that rest on facts that
     do not any more and decides those again that do once more (`agent_hub.evaluation.decide.outdated`), and the job
     `evaluation.hold` stores what holds the merges now, whatever `evaluation.decide` finds
-    (`agent_hub.evaluation.hold`). In the mirror process the hub is told. Memory only, after the commit."""
+    (`agent_hub.evaluation.hold`). The job `pulls.counts` counts the pull requests again (`agent_hub.pulls.counts`). In
+    the mirror process the hub is told. Memory only, after the commit."""
     to = _RELAY[0]
     if to is not None:
         to(())
@@ -210,6 +212,7 @@ def outdated() -> None:
 
     decide.outdated()
     wake(HOLD_JOB)
+    wake(frames.COUNTS)
 
 
 def again(key: Key, *, steady: bool = False) -> None:

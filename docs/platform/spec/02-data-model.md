@@ -3105,6 +3105,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The writer has the grants SELECT, INSERT, UPDATE.
   - Keys: index (`org_id`, `created_at` DESC, `pull_id` DESC) WHERE `counted` (`core_pull_shown_counted`)
   - Notes: what the lists of open pull requests show of a row and select it by (hub migration `20261229140500_pull_figures`, as `core_pull_counted`, `core_pull_figure` and the three `core_pull_open_*` tables below), written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`, `agent_hub.pulls.shown`) when it changed.
+    A pull request of which the job `evaluation.hold` changed what holds its merge is written at once by the job `coordinator.changed_pulls`, with the figures over it (CONTRIBUTING E-105).
     `work` is what happens next on it (ADR-3368) for a caller who reads all of `wgs` (the workgroups `work` names: of the task and of the merge request), `outside` the answer for every other one.
     `merge_hold` (hub migration `20261231000500_core_pull_shown_merge_hold`) is the condition of the hub's merge that holds a `waiting` one whose reviews, checks and merge state are clean (ADR-1869 section 7), null for every other.
     `counted`: open, of a repository of the overview setting with a current count; an ended pull request keeps its last row, no longer counted.
@@ -3118,6 +3119,15 @@ The backup exports none of them: a restored hub projects its audit again.
     `counted_at` is when a pass last worked out every open pull request of the repositories with a current read and checked the figures against the rows.
     The first save of a setting writes the row, and the migration did for the settings before it; the job `coordinator.next_steps` keeps it.
     After every change of the setting the job `coordinator.saved_settings` writes it at once by the last pass that ended (CONTRIBUTING E-105): a repository counts when that pass worked out every open pull request of it and each still has the row `core_pull_shown` of its present facts, and `worked_at` and `counted_at` stay at that pass's end.
+- Table: `core_pull_count` **(new, KONZEPT E-101)**
+  - Columns: `id` PK, `org_id`, `repo_id` NULL (over every listed core repository), `user_id` NULL (for everybody), the counts `open`, `draft`, `conflict`, `red`, `merge_ready`, `superseded`, `release`, `ignored`, `listed`, `listed_draft`, `listed_conflict`, `listed_red`, `listed_ready`, `listed_waiting`, `listed_superseded`, `state_open`, `state_conflict`, `state_red`, `state_ready`, `state_review`, `state_progress`, and `stored_at`
+    The writer has the grants SELECT, INSERT, UPDATE.
+  - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `repo_id`, `user_id`) (`core_pull_count_once`)
+  - Notes: how many open pull requests each listed core repository has (hub migration `20270101183200_core_pull_count`), written by the job `pulls.counts` (`agent_hub.pulls.counts`) when a number changed.
+    Every event of a pull request, of what holds its merge or of the caller's ignore list wakes the job, and it sends the frame `pulls` after its commit.
+    `open` to `ignored` are the counts of `GET /v1/orgs/{org}/pulls/summary`, `listed` to `listed_superseded` the `total` of `GET /v1/orgs/{org}/pulls` without a release pull request, in all and by class, and the `state_*` the counts of `GET /v1/orgs/{org}/github/{owner}`.
+    A person who ignores a pull request has rows of their own without the ignored ones; the `state_*` are the same for every member.
+    Derived (§2.10, class `3c`) and in no export: a restored hub counts it again.
 - Table: `core_pull_figure` **(new, ADR-1516 section 13)**
   - Columns: `id` PK, `org_id`, `wg_id` NULL, `person_id` NULL (only with `wg_id`), `age` (`all`, `24h`, `3d`, `7d`), `kind` (`all`, `feature`, `release`), `name` (`open`, `state`, `next`, `repo`, `no_task`), `key`, `value`, `stored_at`; writer grants SELECT, INSERT, UPDATE
   - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `wg_id`, `person_id`, `age`, `kind`, `name`, `key`) (`core_pull_figure_once`)

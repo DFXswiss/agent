@@ -6,8 +6,8 @@ pull request of half the repositories merged in the second part and a history of
 random order, and with the planner's statistics gone in the third: a page and its count must not depend on a plan that
 only fresh statistics bring about.
 
-Measured `ROUNDS` times each: the first page of every filter of the page, over every repository and over one - the
-count meets its end (`read.TOTAL_MAX`) or reads the whole filter; every filter but the one of nobody has rows in every
+Measured `ROUNDS` times each: the first page of every filter of the page, over every repository and over one - with its
+number where the hub stored one (`read._stored`); every filter but the one of nobody has rows in every
 part, the one of `RARE` only `RARE_ROWS`, so a filter with few or no matches is measured against the whole history -,
 a late page over every repository, which goes on in the last one of the list with such rows, the full page a request
 without `limit` gets of the merged ones (`FULL`), and in the first part every form of the summary; once, there, every
@@ -32,6 +32,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
+from tests.platform.hub.pulls.routes.support import count
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import PULLS, REPOS, SEED, SEEDED, V7
 from tests.platform.hub.quiet import quiet
 
@@ -87,6 +88,8 @@ LISTS: dict[str, dict[str, str]] = {
     "releases": {"release": "1"},
     "ready": {"merge_ready": "1"},
 }
+UNCOUNTED = ("an author", "without a task", "ready")
+"""The filters of open pull requests whose number the hub does not store (`read._stored`)."""
 FULL: dict[str, dict[str, str]] = {
     "every repository": {},
     "not ready": {"merge_ready": "0"},
@@ -137,9 +140,13 @@ def _first_pages(call: Call, part: str, state: str, repo: str, page_sizes: tuple
         one = {"repo": repo} if "repo" in query else {}
         for limit in page_sizes:
             asked = {**query, **one, "state": state, "limit": str(limit), "total": "true"}
-            total = call(f"{part}: {name}", "", asked)["total"]
-            assert (total > 0) == (name != "nobody"), (part, name)
-            assert name != "every repository" or total == read.TOTAL_MAX + 1, part
+            body = call(f"{part}: {name}", "", asked)
+            total = body.get("total")
+            assert bool(body["pulls"]) == (name != "nobody"), (part, name)
+            # a number the hub stored before, or the one of a page that holds them all
+            stored = state == "open" and name not in UNCOUNTED
+            assert (total is not None) == (stored or not body["more"]), (part, name)
+            assert name != "every repository" or total == (read.TOTAL_MAX + 1 if stored else None), part
             # in the open part every row of the rare author is open still
             assert name != "a rare author" or total == RARE_ROWS * (2 if part == "open" else 1), part
 
@@ -201,6 +208,7 @@ def test_every_short_page_answers_within_the_maximum(
     owner.execute(FEW, params)
     owner.execute(JUDGE, judge(desk.hub.clock()))  # the hub's merge decision holds none of them
     settle(owner, desk.hub.clock())
+    count(owner, desk.hub.clock())
     # the seed's checkpoint and autovacuum before the first timed call
     quiet(migrated_db, *SEEDED, "hub.core_pull_decision")
     figures = HubFigures()
@@ -219,8 +227,7 @@ def test_every_short_page_answers_within_the_maximum(
     owner.execute(MERGED, params)
     owner.execute(HISTORY, params)
     owner.execute(JUDGE, judge(desk.hub.clock()))
-    # a merged pull request keeps the hold its insert gave it; the pages of merged ones are asked for ready ones too
-    owner.execute("UPDATE hub.core_pull SET decision_hold = NULL WHERE state = 'merged' AND decision_hold IS NOT NULL")
+    count(owner, desk.hub.clock())
     quiet(migrated_db, *SEEDED, "hub.core_pull_decision")
     for _ in range(ROUNDS):
         _first_pages(call, "merged", "merged", names[0], (10,))

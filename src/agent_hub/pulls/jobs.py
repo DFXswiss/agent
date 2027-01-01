@@ -36,6 +36,9 @@ the budget of each installation (ADR-4518, `agent_hub.pulls.covered`).
 event, and look every five seconds as the safety net whether there is something to do (ADR-1516 section 17,
 `agent_hub.pulls.lives`, `agent_hub.pulls.course`).
 
+`pulls.counts` counts the open pull requests of each core repository for the summary, the page of a GitHub owner and the
+totals of the list, at once after an event, every five seconds as the safety net (KONZEPT E-101, `agent_hub.pulls.counts`).
+
 `pulls.red_branches` judges the listed branches from the stored checks and lists, at once after an event, with a
 sweep every minute behind it: which one is red, since when and why (ADR-4679, `agent_hub.pulls.redbranch`).
 
@@ -47,7 +50,7 @@ when a link's outcome is stored or a repository can no longer be read (ADR-4675,
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.pulls import course, frames, history, linked, lives, page_link, ready, reconciler, skips
+from agent_hub.pulls import counts, course, frames, history, linked, lives, page_link, ready, reconciler, skips
 from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.covered import repos as covered_repos
@@ -94,5 +97,6 @@ JOBS = (
     Job(covered_created.JOB, covered_created.PASS_SECONDS, covered_created.run_job, wakeable=True),
     Job(lives.JOB, lives.PASS_SECONDS, lives.run_job, initial_delay_seconds=lives.PASS_SECONDS, wakeable=True),
     Job(frames.COURSE, course.PASS_SECONDS, course.run_job, initial_delay_seconds=course.PASS_SECONDS, wakeable=True),
+    counts.JOB,
     redbranch.JOB,
 )

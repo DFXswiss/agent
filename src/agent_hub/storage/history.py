@@ -1560,6 +1560,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "which repositories of the overview setting have a current count, replaced as core_pull_shown"
             " (20261229140500_pull_figures); the setting is in core_pull_overview, the read in core_repo",
         ),
+        "core_pull_count": (
+            "3c",
+            "how many open pull requests each core repository has, replaced when the job pulls.counts counts another"
+            " number (20270101183200_core_pull_count); derived from core_pull and core_pull_ignore, which keep their own"
+            " history",
+        ),
         "core_pull_figure": (
             "3c",
             "the figures over the rows of core_pull_shown, replaced in the transaction that changes these"

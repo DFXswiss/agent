@@ -20,6 +20,9 @@ from agent_hub.stream.publish import Audience, publish
 FRAME = "pulls"
 COURSE = "pulls.course"
 """The job of the chart over time (`agent_hub.pulls.course`)."""
+COUNTS = "pulls.counts"
+"""The job of the counts of the core repositories (`agent_hub.pulls.counts`), wakeable; its name stands here because
+modules that job imports wake it."""
 
 
 def send(org_ids: Iterable[UUID | str]) -> list[UUID]:

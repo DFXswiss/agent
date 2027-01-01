@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.pulls import ignores, read
+from agent_hub.pulls import counts, ignores, read, routes
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
@@ -239,12 +239,21 @@ def test_a_stranger_ignores_nothing(desk: Desk, seed: Seed) -> None:
     unignore(desk, row["id"], status=403, actor=stranger)
 
 
-def test_the_reads_leave_out_what_the_caller_ignores(desk: Desk, seed: Seed) -> None:
+def test_the_reads_leave_out_what_the_caller_ignores(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each change wakes the job that counts for the person (`agent_hub.pulls.counts`, KONZEPT E-105)."""
+    woken: list[str] = []
+    monkeypatch.setattr(routes, "wake", woken.append)
     ids = estate(seed)
     before = get(desk, "/summary")
     assert (before["repos"][0]["ignored"], before["ignored"]) == (0, 0)
-    for number in (2, 3, 4, 5):
-        ignore(desk, "dfxswiss/agent", number)
+    rows = [ignore(desk, "dfxswiss/agent", number) for number in (2, 3, 4, 5)]
+    assert woken == [counts.JOB.name] * 4
+    assert ignore(desk, "dfxswiss/agent", 2)["added"] is False
+    assert len(woken) == 4  # the active row: nothing changed
+    assert get(desk, "/summary")["totals"] == before["totals"]  # no request counts
+    assert seed.count() == 2  # the person's row of the repository and the one of all of them
     summary = get(desk, "/summary")
     agent = summary["repos"][0]
     # the draft and the merge-ready one leave the counts, the release one the release count; the merged one is no open
@@ -276,6 +285,12 @@ def test_the_reads_leave_out_what_the_caller_ignores(desk: Desk, seed: Seed) -> 
     assert get(desk, "/dfxswiss/agent/1")["ignored"] is False
     assert get(desk, "/dfxswiss/agent/2", actor=desk.scene.writer)["ignored"] is False
     assert ids["one"] in {item["id"] for item in get(desk)["pulls"]}
+    # the last one no longer ignored: the person's rows stay and say what everybody's do
+    for row in rows:
+        unignore(desk, row["id"])
+    assert len(woken) == 8
+    assert seed.count() == 2
+    assert get(desk, "/summary") == before
 
 
 def test_the_change_feed_leaves_out_what_the_caller_ignores(

@@ -57,9 +57,14 @@ def seed(hub_pool: ConnectionPool[Connection]) -> Seed:
 
 @pytest.fixture
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
-    """What the job wakes, and after how many seconds; a test that appends to it is an event."""
+    """The passes the job orders of itself, and after how many seconds; a test that appends to it is an event."""
     found: list[tuple[str, float]] = []
-    monkeypatch.setattr(hold, "wake", lambda name, after=0.0: found.append((name, after)))
+
+    def wake(name: str, after: float = 0.0) -> None:
+        if name == hold.JOB:
+            found.append((name, after))
+
+    monkeypatch.setattr(hold, "wake", wake)
     monkeypatch.setattr(hold, "wakes", lambda _name: len(found))
     return found
 
@@ -189,7 +194,8 @@ def test_the_end_of_the_facts_is_ordered_before_the_writes_and_by_the_present_ti
     monkeypatch.setattr(hold, "wake", lambda name, after=0.0: steps.append((name, round(after, 3))))
     monkeypatch.setattr(frames, "send", lambda _orgs: steps.append(("frame", 0.0)))
     assert hold.run_job(context(seed.pool, clock)) == 1
-    assert steps == [(hold.JOB, 2 + hold.AFTER_SECONDS), ("frame", 0.0)]
+    # the counts of the repositories follow the change as well (`agent_hub.pulls.counts`)
+    assert steps == [(hold.JOB, 2 + hold.AFTER_SECONDS), ("frame", 0.0), (frames.COUNTS, 0.0)]
 
 
 def test_a_hub_that_cannot_merge_says_so_and_only_for_its_organizations(

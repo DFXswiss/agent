@@ -16,6 +16,7 @@ A request without the new parameters gets exactly the answer of before.
   - Added: `limit` (`1` to `50`; without it a page holds 1000 as before) and `total` (`true`), only with `limit`.
 - Contract: `api/pulls.response.json`
   - Added: the optional `total` on the first page of a request with `total`: the pull requests of the filter, at most 1,001, which says more than 1,000.
+    Since 2027-01-01 it is absent where the hub stores no such number and the page does not hold every row (KONZEPT E-101).
 - A malformed value is `400 request_invalid` at the name of the parameter.
 
 ## Meaning
@@ -33,13 +34,13 @@ Both ship in one hub image and one release, so there is no separate deployment a
 
 ## Hub
 
-- `agent_hub.pulls.read.summary` keeps its one statement and picks the repositories out of its rows: the totals need every one of them.
-- `agent_hub.pulls.read.pulls` counts the filter in a second statement, only when the first page does not hold every pull request and only up to 1,001, so no counter is stored.
-  With `total` both statements read one snapshot (`REPEATABLE READ`), so a pull request written meanwhile is in both or in neither.
-  An exact count reads the row of every pull request changed since the last vacuum, up to 316 ms for 10,000 open ones from a cold disk.
-  `total` goes only with `limit`: a page of 1000 rows is near the bound of 100 ms already (`docs/platform/hub-call-inventory/V37.md`), and a count beside it would add to it.
-- Page and count read the repositories first and the pull requests of each by its own range of an index, and ask per pull request whether the caller ignores it (`agent_hub.pulls.ignores.NOT_IGNORED`).
-  With `ignored` they read the caller's ignored ones, at most 500, by their keys and ahead of the scan (`agent_hub.pulls.read.READ_AHEAD`).
+- `agent_hub.pulls.read.summary` reads every listed repository and picks the ones of the query out of its rows.
+  The counts of pull requests and their totals are stored rows (`hub.core_pull_count`, `agent_hub.pulls.counts`); until 2027-01-01 the request counted them.
+- `agent_hub.pulls.read.pulls` reads the stored number of the filter in a second statement, only when the first page does not hold every pull request; until 2027-01-01 it counted them there, up to 1,001.
+  With `total` both statements read one snapshot (`REPEATABLE READ`), so a number the hub stores meanwhile is not read beside an older page.
+  `total` goes only with `limit`.
+- The page reads the repositories first and the pull requests of each by its own range of an index, and asks per pull request whether the caller ignores it (`agent_hub.pulls.ignores.NOT_IGNORED`).
+  With `ignored` it reads the caller's ignored ones, at most 500, by their keys and ahead of the scan (`agent_hub.pulls.read.READ_AHEAD`).
   Joined freely, as before, the planner could walk the merged pull requests of every organization for a page of 10, or compare every pull request with every ignored one; no answer changes.
 - Migration `20261226162500_core_pull_ended_list`: four partial indexes of the merged and closed pull requests of `hub.core_pull`, built without blocking its writers, so a filter with few or no matches does not read every one the hub ever kept.
   Migration `20261226185500_core_pull_open_list`: one more of the open ones, so their filters and their count read no row of the others either.

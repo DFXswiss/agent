@@ -112,6 +112,7 @@ def volume(desk: Desk) -> Seed:
                 connection.execute(statement, values)
             connection.commit()
             connection.execute("ANALYZE " + ", ".join(TABLES))
+        seed.count()
     return seed
 
 

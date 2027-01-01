@@ -743,6 +743,11 @@ core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number
   changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
   counted_at:time
+core_pull_count: corepulls | id:number org_id:uuid repo_id:uuid user_id:uuid open:number draft:number conflict:number
+  red:number merge_ready:number superseded:number release:number ignored:number listed:number listed_draft:number
+  listed_conflict:number listed_red:number listed_ready:number listed_waiting:number listed_superseded:number
+  state_open:number state_conflict:number state_red:number state_ready:number state_review:number
+  state_progress:number stored_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
   value:number stored_at:time
 core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code age:code kind:code name:code key:code

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.pulls import derive, read
+from agent_hub.pulls import derive
 
 HEAD = "a" * 40
 OLD = "b" * 40
@@ -81,8 +81,6 @@ def test_a_pull_request_with_every_condition_is_merge_ready_and_counted() -> Non
 def test_the_first_class_that_applies(change: dict[str, Any], pull_class: str, merge_ready: bool) -> None:
     found = derive.derive(replace(READY, **change), "develop")
     assert (found.pull_class, found.merge_ready) == (pull_class, merge_ready)
-    # the summary looks for the ready ones it counts in these classes alone
-    assert not (found.counted and found.merge_ready) or found.pull_class in read.READY_CLASSES
 
 
 def test_merge_ready_takes_the_reviews_of_every_merge() -> None:
