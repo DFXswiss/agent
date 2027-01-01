@@ -4404,7 +4404,7 @@ The kind `measuring.standstill` (ADR-2852) has a measuring run as its `ref` and 
 
 The kinds `branch.red` and `branch.green` (ADR-4979) have the `ref` `<red phase>:<causes>:<owner>/<name>:<branch>` and the detail `{red, causes, repo, branch}`.
 They open the page of everything behind the repository's red branches (target kind `repo_branches` `{org, owner, name}`); they are not pushed.
-A `ref` with a name of another form has no detail and opens the organization's home.
+A `ref` with a name of another form is answered as null, has no detail and opens the organization's home.
 Their preference `branches` holds whether work management is on or not; `GET /v1/me` answers it and `PUT /v1/me/settings` takes it only while it is on, as every key of `work_notifications`.
 
 Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every
