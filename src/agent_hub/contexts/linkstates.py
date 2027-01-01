@@ -1695,7 +1695,7 @@ def _moved() -> bool:
 
 
 def _leave(tell: set[tuple[UUID, UUID]], *, moved: bool) -> None:
-    """Leave to the next pass what this one could not do: the workgroups of `TELL`, and with `moved` the mark `MOVED`."""
+    """Leave to the next pass what this one could not do: the workgroups of `TELL`, with `moved` the mark `MOVED`."""
     TELL.add(tell)
     if moved:
         MOVED.set()
