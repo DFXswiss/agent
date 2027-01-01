@@ -182,6 +182,7 @@ PLATFORM_DECISIONS: dict[str, Any] = {
         "claude-opus-5-6": "CLI-355-default-models",
         "claude-sonnet-5-6": "CLI-355-default-models",
     },
+    "vm_held_warn_s": 86_400,
 }
 """The decisions of a platform device without a class (ADR-820, migration 20261221211500_device_decision), with the
 first program's default models of the test catalog and the guest changes its models need (`agent_hub.models.decisions`,

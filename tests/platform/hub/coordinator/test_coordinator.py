@@ -90,9 +90,10 @@ def _session(ops: Ops, session: str, state: str) -> None:
     ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
 
 
-def _tied(ops: Ops, task: str) -> str:
+def _tied(ops: Ops, task: str, at: datetime | None = None) -> str:
     """A listed repository of the hub's state and the task's link by the title to its pull request `NUMBER`, which the
-    reader has not read yet (ADR-1137)."""
+    reader has not read yet (ADR-1137); the link is of `at`, by default of the database's time. No test can move it
+    later: `hub.core_pull_task` is append-only."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -103,12 +104,13 @@ def _tied(ops: Ops, task: str) -> str:
     )
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
-        " 'title', now())",
+        " 'title', coalesce(%s::timestamptz, now()))",
         str(uuid7()),
         ops.desk.org,
         repo,
         NUMBER,
         task,
+        at,
     )
     return repo
 
