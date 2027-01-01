@@ -307,7 +307,7 @@ def test_the_head_of_a_new_pull_request_nobody_wrote_in_the_repository_is_unknow
     assert error(client.get(path(session, act="pull", branch="other"))) == named(writer)
 
 
-def placed(ops: Ops, repo_id: str, *, present: bool, at: float, branch: str = "feature") -> None:
+def placed(ops: Ops, repo_id: str, *, present: bool | None, at: float, branch: str = "feature") -> None:
     """The last delivered push or deletion of `branch`, `at` seconds after the hub's time."""
     ops.desk.execute(
         "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at) VALUES (%s, %s, %s, %s, %s)"
@@ -382,6 +382,41 @@ def test_githubs_own_time_of_a_deletion_orders_it_with_the_tasks_write(ops: Ops,
     ask = f"{path(session, act='pull', branch='feature')}&here=1&wrote={written(ops, 30)}"
     assert error(client.get(ask)) == none("fork")
     ops.desk.execute("UPDATE hub.core_branch_place SET pushed_at = %s", ops.hub.clock() + timedelta(seconds=25))
+    assert error(client.get(ask)) == named(writer)
+
+
+def test_a_deletion_delivered_late_takes_no_later_write_of_a_task_away(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: a task made the branch again after its deletion, and the deletion is delivered last. By
+    GitHub's time the write is the later one, so the pull request does not go to a fork."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = path(session, act="pull", branch="feature")
+    wrote(ops, repo_id, task, at=30)
+    placed(ops, repo_id, present=False, at=40)
+    assert error(client.get(ask)) == none("fork")  # without GitHub's time the delivery counts
+    for deleted, expected in ((25, named(writer)), (30, named(writer)), (31, none("fork"))):
+        when = ops.hub.clock() + timedelta(seconds=deleted)
+        ops.desk.execute("UPDATE hub.core_branch_place SET pushed_at = %s", when)
+        assert error(client.get(ask)) == expected
+
+
+def test_a_place_the_deliveries_do_not_prove_is_unknown_until_a_write_since(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: a push and a deletion of the same second (`handoff.PLACE`). Neither the repository nor the
+    fork is named, unless a task wrote the branch since."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = path(session, act="pull", branch="feature")
+    wrote(ops, repo_id, task, at=10)
+    placed(ops, repo_id, present=None, at=20)
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 19)}")) == none("unknown")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 21)}")) == named(writer)
+    assert error(client.get(path(session, branch="feature"))) == named(writer)  # a write makes the branch
+    wrote(ops, repo_id, task, at=21)
     assert error(client.get(ask)) == named(writer)
 
 
