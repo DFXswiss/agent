@@ -164,6 +164,7 @@ from agent_hub.sessions.derive import CLOSED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import (
     HUB,
+    LINKS_SIGNAL,
     Actor,
     TaskRow,
     audit,
@@ -1013,6 +1014,8 @@ def _report(
     settling = obligations.settle_page_sent(connection, kept, tasks, now)
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
     held = settling()
+    for task_id in sorted(cast(obligations.Page, kept.page).moved):
+        effects.signal(LINKS_SIGNAL, task_id=task_id)  # what the lists of the links show of an obligation, its figure
     verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked, close_at_most=CLOSE_IN_REQUEST)
     verdicts.update({task_id: Verdict(ALREADY_CLOSED) for task_id in quiet})
     # new link counts and maybe the "no PR" mark (PR-LINKS), the rows read once; a completed task was framed

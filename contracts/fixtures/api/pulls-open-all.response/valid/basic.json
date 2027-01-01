@@ -1,5 +1,5 @@
 {
-  "total": 2,
+  "total": 3,
   "uncounted": 1,
   "pulls": [
     {
@@ -28,7 +28,8 @@
         "by": { "kind": "review", "id": "01900000-0000-7000-8000-000000000030" },
         "since": "2026-12-22T09:01:00.000Z",
         "until": "2026-12-22T13:00:00.000Z",
-        "overdue": false
+        "overdue": false,
+        "repeats": { "reason": "many_rounds", "count": 12 }
       }
     },
     {
@@ -58,6 +59,36 @@
         "since": null,
         "until": null,
         "overdue": false
+      }
+    },
+    {
+      "id": "01900000-0000-7000-8000-000000000013",
+      "repo": "Example-Org/App",
+      "number": 40,
+      "title": "01900000 - Add the filter",
+      "author": "example-user",
+      "draft": true,
+      "base": "develop",
+      "release": false,
+      "created_at": "2026-12-20T08:00:00.000Z",
+      "updated_at": "2026-12-22T09:00:00.000Z",
+      "changed_at": "2026-12-22T09:05:00.000Z",
+      "state": "review_missing",
+      "blockers": ["draft", "review2_missing"],
+      "task": { "id": "01900000-0000-7000-8000-000000000020", "number": 17 },
+      "task_hidden": false,
+      "person_id": "01900000-0000-7000-8000-000000000001",
+      "next": "hub",
+      "age": "24h",
+      "work": {
+        "kind": "waiting",
+        "step": "unknown",
+        "unknown": "heavy_queue",
+        "by": { "kind": "hub", "id": null },
+        "since": "2026-12-22T09:01:00.000Z",
+        "until": null,
+        "overdue": false,
+        "place": 1
       }
     }
   ],

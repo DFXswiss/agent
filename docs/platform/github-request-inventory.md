@@ -731,6 +731,8 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   The bound is the most the ledger's own design sends: 120 passes an hour, each with at most 13 pages and 4 redeliveries, which are 1 560 pages and 480 redeliveries.
   Of the 5 000 requests an hour assumed for the App's JWT, it leaves 2 960 to the token mints and the providers' verification; no answer of GitHub confirmed the 5 000 so far.
   At the bound the ledger stops as below the floor (`throttled`, the reason `list_failed`) and goes on as the hour rolls; the count begins anew with the hub process.
+  Amended on 2026-12-31 (ADR-4716): the mirror process and the hub may take the job from each other, each with a count of its own, so the job begins a pass of a hook only 29 seconds after the end of the last one, whichever process ran it (`REST_SECONDS`, read from the hook's row).
+  Any 60 minutes therefore meet at most 125 passes, `HANDED_PER_HOUR` = 2 125 requests, 85 more than the bound of one process and 2 875 below the assumed 5 000, however often the job changes hands.
   With a reading nothing changes, and `budget_unknown` is only recorded on the hook's row: it is no reason of an unhealthy hook.
   A rate limit answer to the ledger's own request holds only the ledger.
 - The import until S3: above 2 000 missing deliveries of one walk (`failed` and `unstored` gaps), above 2 000 open `signature` gaps once a delivery is accepted again, or after three days without a complete walk, the job records the import and closes those gaps `import`.
@@ -798,6 +800,11 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   S1c is built against the double; no run of its tests that need the hub's PostgreSQL is recorded for the final state of this change, and the one earlier run of the timing file on another commit is no evidence for it (`hub-call-inventory/F-PR2187.md`).
   Its tests (`tests/platform/hub/monitoring/test_delivery_redelivery.py`, `test_delivery_ledger_timing.py`) need the hub's PostgreSQL and are heavy test runs of the suite `platform-runner`, which run in no workflow ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)); only such a run would show that S1c works against the double.
   On GitHub's real hook it can be seen only after the release: the answer to a redelivery of the App's webhook and `GET /app/hook/config`.
+- Amended on 2026-12-31 (#4715): a gap no longer stays open after its last ask.
+  15 minutes later the job reads the delivery with its content (`GET /app/hook/deliveries/{id}`) and stores it through the route's checks, or closes its gap ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), amendment of that day).
+  The reads count in the same 4 a pass and 240 an hour as the asks, so the ledger's most requests stay the same; normally it is one read per delivery five redeliveries did not bring.
+  A gap also closes `settled` once GitHub lists a later attempt the route refused with `400`, `403` or `413`.
+  Its tests are `tests/platform/hub/monitoring/test_delivery_reserve.py`.
 
 ### S2: hook kinds and every event
 

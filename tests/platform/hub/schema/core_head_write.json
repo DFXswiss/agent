@@ -27,10 +27,11 @@
       "the head a succeeded push, rebase or creation of a branch of a session published in a listed core repository and",
       "the head the branch was at before, and of a push the head's boundary commits, the proof of its content (ADR-695,",
       "addendum of 2026-12-29, migration 20261229120000_owner_head_writes), with the default branch's head the walk",
-      "passed over (base_sha, migration 20261229160000_core_default_head)"
+      "passed over (base_sha, migration 20261229160000_core_default_head); also the hub's own merge of the base into a",
+      "merge owner's pull request (ADR-695, addendum of 2026-12-31)"
     ],
     "primary_key": [
-      "one per operation"
+      "one per operation, or per row of hub.base_take for a base merge of the hub"
     ],
     "plaintext_allowed": [
       "the repository's row ID and the branch of a listed core repository of the core organization, which the device",

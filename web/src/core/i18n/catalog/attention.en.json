@@ -170,6 +170,8 @@
   "reason.pull_late_carry_pending": "Review not started, check of earlier reviews missing",
   "reason.pull_late_light_missing": "Light checks not started",
   "reason.pull_late_review2_unread": "Review 2 not evaluated",
+  "reason.pull_many_rounds": "Many rounds, no end in sight",
+  "reason.pull_job_again": "Same job again and again without a result",
   "reason.pull_draft": "Pull request is a draft",
   "reason.pull_conflict": "Pull request has a conflict",
   "reason.pull_checks_red": "Checks failed",

@@ -17,6 +17,7 @@ import yaml
 from agent_monitoring import assets, sample
 from agent_monitoring import rules as agent_rules
 
+from agent_hub.coordinator import standstill
 from agent_hub.health import restarts
 from agent_hub.http import timing
 from agent_runner import threads
@@ -186,6 +187,7 @@ SPEC_RULES = {
     "agent-hub-pulls-read-slow": "10m",  # ADR-1137 section 7: the p95 of a read route above 100 ms
     "agent-hub-pulls-read-failing": "15m",  # ADR-1316 P5: more than 5 failed reads of the pull reader in 15 minutes
     "agent-hub-pull-facts-late": "0m",  # follow-up of #2576: the reader measures the wait itself, one is enough
+    "agent-hub-coordinator-standstill": "5m",  # ADR-1417: the hub counts 2 and 15 minutes itself; passes may repair it
     "agent-hub-mirror-projector-late": "2m",  # ADR-4716: the projector runs every second
     "agent-hub-mirror-reconciliation-late": "2m",  # ADR-4716: the mirror accepts at most 120 s
     "agent-hub-github-reports-unfolded": "2m",  # ADR-4716: no report waits longer than a minute
@@ -510,6 +512,19 @@ def test_the_restart_rule_reads_what_the_hub_writes() -> None:
     now = datetime(2026, 12, 22, 20, 0, tzinfo=UTC)
     state = restarts.State(starts=((now, False),), started=True)
     assert 'agent_hub_unclean_starts{window="24h"} 1' in restarts.prom_lines(state, now)
+
+
+def test_the_standstill_rule_reads_what_the_hub_writes() -> None:
+    """ADR-1417: one led pull request that waits without a reason, starts late or whose decision keeps failing is an
+    error, by cause; the text of the rule names every cause the hub writes."""
+    rule = rules(alert_doc())["agent-hub-coordinator-standstill"]
+    found = rule["data"]
+    expr = " ".join(found[0]["model"]["expr"].split())
+    assert expr == f"max by (server, cause) ({standstill.NAME})"
+    assert found[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
+    for cause in standstill.CAUSES:
+        assert f'{standstill.NAME}{{cause="{cause}"}} 1' in standstill.lines({cause: 1})
+        assert f"({cause})" in rule["annotations"]["description"]
 
 
 def test_the_task_wipe_rule_fires_on_a_failed_wipe_of_the_last_two_hours() -> None:

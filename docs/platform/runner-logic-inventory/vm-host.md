@@ -410,6 +410,7 @@
 - kind: fallback, schedule, local-state
 - decides: that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory.
   Since the ADR-093 addendum of 2026-12-22 no VM is made either when no session of the lost VM waits to continue (`vm.rebuild_unneeded`).
+  A stopped VM whose instance is gone takes the same way within one `vm-pool` pass (`missing_pass`, ADR-093 addendum PR-4761).
 - inputs: Lima's answer, in-memory `_rebuild`.
 - hub knows today: the outcome (`deleted`, a new VM).
 - two devices differ: after a restart the rebuild is forgotten.

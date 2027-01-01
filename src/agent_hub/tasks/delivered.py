@@ -21,7 +21,8 @@ The rule (`held`, None when it holds) reads the hub's own rows only. The task is
 5. nobody reopened the task since the turn began: a task reopened by its status alone waits for the turn that follows;
 6. every pull request it opened ended and owes nothing (`obligations.holds`), none lacks its link, and none it created,
    adopted, pushed, rebased, resolved the conflicts of or gave its title is still open (`open_pull`);
-7. no to-do of it is open, whatever the switch `task_todos` says;
+7. no to-do of it is open, whatever the switch `task_todos` says: work kept on its list while the switch was on is not
+   lost to a close after it was turned off, and without a to-do the count is 0;
 8. the early-stop check (`agent_hub.earlystop`) does not say the work was broken off: that turn end has no case, or one
    decided `legitimate`; an undecided or continued case and every other decision keep the task open, and so do an early
    stop of an earlier turn nothing settled since (`agent_hub.tasks.pending.ended_early_sql`: the answer to a mere

@@ -256,7 +256,7 @@ def enabled_in(features: Any) -> bool:
 
 def counted_runs(rows: Sequence[derive.CheckRow]) -> list[str | None]:
     """`derive.counted_results` of check runs, the same list in the same order, in linear time instead of comparing
-    every two runs. The pull reader's rule (`derive._superseded`) supersedes a run only by a run of the same name with
+    every two runs. The pull reader's rule (`derive.superseded_by`) supersedes a run only by a run of the same name with
     a higher ID whose workflow is the same or where either workflow is empty. So a run with a workflow `w` is superseded
     exactly when the highest ID among its name's runs of workflow `w` or of the empty workflow is above its own, and a
     run with the empty workflow exactly when the highest ID among all its name's runs is above its own; both highest
@@ -333,7 +333,7 @@ def head_checks(
     as_of = max(times) if times else None
     if reasons:  # decided before the rollup, which a commit read whole and current only needs
         return HeadChecks(UNKNOWN, as_of, reasons=tuple(reasons))
-    # The pull reader's rule supersedes only a check run by a check run (`derive._superseded`), so only the runs go
+    # The pull reader's rule supersedes only a check run by a check run (`derive.superseded_by`), so only the runs go
     # through it (`counted_runs`, the same results in linear time); a status counts once per context at its newest, as
     # read above. A commit with a run or a counted status (no `not_held`) has a result: `success`, `failure` or
     # `pending`.

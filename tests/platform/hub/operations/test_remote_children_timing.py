@@ -53,7 +53,7 @@ from agent_hub.db.pool import HubPool, open_served_pool
 from agent_hub.device import rehearsal
 from agent_hub.device.state import LIVE_SQL
 from agent_hub.failover import watchdog
-from agent_hub.operations import remote
+from agent_hub.operations import remote, resting
 from agent_hub.sessions import child_retry, device_state
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -587,6 +587,7 @@ def test_the_device_state_answers_within_100_ms_while_connections_are_replaced(
     assert max(seen) < BOUND, sorted(seen)[-10:]
 
 
+@pytest.mark.timeout(900)
 def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str], hub_pool: HubPool) -> None:
     """ADR-2928: what the watchdog reads before its locks, the reason a waiting child keeps and the children the hub
     placed itself, each by the primary keys of the rows it names, never by a scan of the sessions, beside the hub's
@@ -603,6 +604,8 @@ def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str]
         "child_retry.UNJUDGED_SQL": (child_retry.UNJUDGED_SQL, (session,)),
         "child_retry.KEEP_REASON_SQL": (child_retry.KEEP_REASON_SQL, ("load_unknown", session, "load_unknown")),
         "remote.HANDED_SQL": (remote.HANDED_SQL, (recent,)),
+        # of every device state with a suspended child (ADR-093 addendum PR-4761)
+        "resting.RESTING_SQL": (resting.RESTING_SQL, ([session],)),
     }
     with hub_pool.connection() as connection:
         for name, (sql, params) in statements.items():

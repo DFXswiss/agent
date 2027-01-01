@@ -436,6 +436,8 @@ def _step(
     )
     if page is not None:
         page.steps.append((obligation.id, *step))
+        if kind != "instructed":  # no list shows whether the instruction was handed (`view`)
+            page.moved.add(obligation.task_id)
     else:
         connection.execute(
             f"INSERT INTO hub.merge_obligation_step ({_STEP_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -516,6 +518,9 @@ class Page:
     """The rows of `hub.merge_obligation` the page adds."""
     steps: list[tuple[Any, ...]] = field(default_factory=list)
     """The rows of `hub.merge_obligation_step` the page adds (`_STEP_COLUMNS`)."""
+    moved: set[UUID] = field(default_factory=set)
+    """The tasks of which the page opened an obligation or took one on: what the lists of the links show of it, and its
+    figure, are worked out again after the commit (`agent_hub.sessions.taskstate.LINKS_SIGNAL`)."""
 
     def pull(self, name: Name) -> Pull | None:
         """The core pull request of a name, None for a name of no listed core repository."""
@@ -1243,15 +1248,16 @@ def moves(connection: Connection, pull: Pull) -> tuple[bool, Obligation | None]:
     return any(not each.met and (each.id in fixes or each.state == MET) for each in owed), found
 
 
-def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> Obligation | None:
+def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> tuple[Obligation | None, bool]:
     """The hub's facts of one core pull request (`observe_core`) and what the obligations of its task now meet
-    (`settle`), under the job's advisory lock; its obligation after it, None without one."""
+    (`settle`), under the job's advisory lock; its obligation after it, None without one, and whether an obligation of
+    the task opened or moved on: its newest step is of `now`."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
     found = observe_core(connection, pull, now)
     if found is None:
-        return None
-    settle(connection, found.task_id, now)
-    return find_pull(connection, pull)
+        return None, False
+    owed = settle(connection, found.task_id, now)
+    return find_pull(connection, pull), any(each.steps and each.steps[-1][8] == now for each in owed)
 
 
 def sweep_job(context: Any) -> int:
@@ -1259,7 +1265,10 @@ def sweep_job(context: Any) -> int:
     core pull request in a transaction of its own, so a pass holds one task's lock at a time; the number of open
     obligations of the core pull requests it looked at. One that would write nothing takes no lock (`moves`), and a
     step waits for a lock only for a moment and comes first in the next pass otherwise (`SWEEP`,
-    `agent_hub.jobs.turns`)."""
+    `agent_hub.jobs.turns`). One that opened or moved on begins the pass of the links' stored states after its commit
+    (`agent_hub.contexts.linkstates.wake`): their lists and figures show it."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
+
     with transaction(context.pool) as connection:
         pulls = due(connection, context.clock())
     still = 0
@@ -1273,9 +1282,11 @@ def sweep_job(context: Any) -> int:
             still += found is not None and found.state in OPEN_STATES
     with SWEEP.round() as pass_:
         for pull in pass_.turns(moved):
-            found = None
+            found, stepped = None, False
             with pass_.step(pull) as wait_ms, transaction(context.pool) as connection:
                 bound(connection, wait_ms)
-                found = sweep_pull(connection, pull, context.clock())
+                found, stepped = sweep_pull(connection, pull, context.clock())
+            if stepped:
+                linkstates.wake()
             still += found is not None and found.state in OPEN_STATES
     return still

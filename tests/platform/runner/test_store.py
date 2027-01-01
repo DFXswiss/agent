@@ -283,6 +283,8 @@ TABLES = {
     "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
     # 20261227132219_workvm_placement_end (ML-18): the ends of placements without a VM row, until the hub took them
     "workvm_placement_end": ["placement", "reason", "given_up_at"],
+    # 20261231221100_workvm_unheard: the failures of a work VM its session did not get, for the next call
+    "workvm_unheard": ["workvm_id", "kind", "message", "failed_at"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
     "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
     # 0006 (RUN-09): the last response number of a device request
@@ -326,7 +328,10 @@ TABLES = {
     "metric_pending": ["id", "taken_at", "samples"],
     # 0008 (RUN-14): content-free session pings handed to guests
     # 20261210102738_wait_wake: `wake` false for a ping that never wakes an idle session
-    "ping": ["id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at", "wake"],
+    # hub_id, via: 20261231233501_ping_hub_id
+    "ping": [
+        *("id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at", "wake", "hub_id", "via"),
+    ],
     # 20261211125621_auto_merge_attempt (ADR-695 section 10): the auto-merge attempts the watching device carried out
     "auto_merge_attempt": [
         "id",

@@ -65,13 +65,14 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   and ``POST /app/installations/{id}/access_tokens`` (``{repositories?, permissions?}`` narrow the token; ``201
   {token: "ghs_…", expires_at (one hour), permissions, repository_selection, repositories?}``; ``422`` for a
   repository or permission the installation lacks), and the App's webhook (ADR-2032 S1): ``GET /app/hook/deliveries``,
-  ``POST /app/hook/deliveries/{id}/attempts`` and ``GET /app/hook/config`` (`hookdeliveries.HookLedger`). An
-  installation token acts as the bot user ``<slug>[bot]``: it reaches only its repositories (``404`` otherwise; a
-  public repository's data it reads like anyone, as at GitHub), writes only with its permissions (``403 Resource not
-  accessible by integration``), has no user routes (``GET /user`` and the others are ``403``), lists ``GET
-  /installation/repositories``, and expires (``401 Bad credentials``). Pull requests, comments and reviews it creates
-  are the bot's (``user.type`` ``Bot``). ``POST …/git/commits`` with it and without ``author``, ``committer`` and
-  ``signature`` makes the bot author and committer (``<bot id>+<slug>[bot]@users.noreply.github.com``) and is
+  ``GET /app/hook/deliveries/{id}``, ``POST /app/hook/deliveries/{id}/attempts`` and ``GET /app/hook/config``
+  (`hookdeliveries.HookLedger`). An installation token acts as the bot user ``<slug>[bot]``: it reaches only its
+  repositories (``404`` otherwise; a public repository's data it reads like anyone, as at GitHub), writes only with
+  its permissions (``403 Resource not accessible by integration``), has no user routes (``GET /user`` and
+  the others are ``403``), lists ``GET /installation/repositories``, and expires (``401 Bad credentials``).
+  Pull requests, comments and reviews it creates are the bot's (``user.type`` ``Bot``).
+  ``POST …/git/commits`` with it and without ``author``, ``committer`` and ``signature`` makes the bot author and
+  committer (``<bot id>+<slug>[bot]@users.noreply.github.com``) and is
   verified ``valid`` (signed by GitHub; the double stores the commit object without GitHub's ``gpgsig`` and names its
   signature only in ``verification``); with a custom author or committer it stays ``unsigned``. A ref update (or a
   new ref) with it to a commit that changes ``.github/workflows/`` or holds a file there that differs from the default
@@ -314,6 +315,7 @@ ROUTES = (
     Route("GET", "/app/installations/{installation_id}", "api", "app_installation"),
     Route("POST", "/app/installations/{installation_id}/access_tokens", "api", "app_access_token"),
     Route("GET", "/app/hook/deliveries", "api", "app_hook_deliveries"),
+    Route("GET", "/app/hook/deliveries/{attempt_id}", "api", "app_hook_delivery"),
     Route("POST", "/app/hook/deliveries/{attempt_id}/attempts", "api", "app_hook_redeliver"),
     Route("GET", "/app/hook/config", "api", "app_hook_config"),
     Route("GET", "/installation/repositories", "api", "token_repositories"),
@@ -460,6 +462,7 @@ JWT_ROUTES = frozenset(
         "app_access_token",
         "repo_installation",
         "app_hook_deliveries",
+        "app_hook_delivery",
         "app_hook_redeliver",
         "app_hook_config",
     }
@@ -1427,6 +1430,16 @@ class _Handler(DoubleHandler):
             query = urlencode({"per_page": str(per_page), "cursor": following})
             headers.append(("link", f'<{self.double.urls.api}{call.entry.path}?{query}>; rel="next"'))
         return 200, items, headers
+
+    def _r_app_hook_delivery(self, call: Call) -> Result:
+        """``GET /app/hook/deliveries/{id}`` with the App's JWT (ADR-2032, amendment of 2026-12-31,
+        `hookdeliveries.HookLedger.content`): one attempt with its headers and payload, ``404`` for one the App's
+        webhook does not list."""
+        assert call.app is not None
+        found = self.double.hooks.content(call.app.id, int(call.params["attempt_id"]), int(self.double.clock()))
+        if found is None:
+            raise not_found()
+        return 200, found, []
 
     def _r_app_hook_redeliver(self, call: Call) -> Result:
         """``POST /app/hook/deliveries/{id}/attempts`` with the App's JWT (ADR-2032 S1c,
@@ -2476,6 +2489,7 @@ class _Handler(DoubleHandler):
             nodes.append(
                 {
                     "number": pull.number,
+                    "fullDatabaseId": str(pull.id),  # GraphQL's BigInt is a decimal text
                     "title": pull.title,
                     "isDraft": pull.draft,
                     "createdAt": iso(pull.created),

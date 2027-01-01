@@ -170,6 +170,8 @@
   "reason.pull_late_carry_pending": "Review nicht gestartet, Prüfung früherer Reviews fehlt",
   "reason.pull_late_light_missing": "Leichte Checks nicht gestartet",
   "reason.pull_late_review2_unread": "Review 2 nicht ausgewertet",
+  "reason.pull_many_rounds": "Viele Runden, kein Ende in Sicht",
+  "reason.pull_job_again": "Derselbe Auftrag immer wieder ohne Ergebnis",
   "reason.pull_draft": "Pull Request ist ein Entwurf",
   "reason.pull_conflict": "Pull Request hat einen Konflikt",
   "reason.pull_checks_red": "Prüfungen fehlgeschlagen",

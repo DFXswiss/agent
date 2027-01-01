@@ -23,7 +23,9 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
   switch ends it the way its parent's end does (`Retire.release`, which checks the same again; the parent gets a
   `subagent.finished` notice of its own for this end, and `get_subagent_result` answers `stopped` with the last
   result), judges again and only then goes on with step 4 (the new VM, or none). A working or idle child and a child
-  of a parent that works hold the VM;
+  of a parent that works hold the VM. Of a parent without a row on this device - it runs on another one, or its row is
+  gone - the hub says in the device state whether it rests (`parent_rests` of the child, addendum PR-4761); without
+  that word such a child holds the VM;
 - each paused session has a complete newest checkpoint or nothing to save, as the retire hooks judge it
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
   session no hook vouches for is held). A session that never worked holds nothing (HOT-24);
@@ -181,8 +183,9 @@ class Verdict:
     """The `idle` main sessions: they hold the VM (`session_active`) until the switch pauses them (HOT-38)."""
     resting: tuple[str, ...] = ()
     """The `suspended` children whose parent rests - `suspended`, ending or ended, or one of `idle`, which the switch
-    pauses first - and that nothing else keeps (`Retire.rests`, the subagents area): they hold the VM (`subagent`)
-    until the switch ends them, its last step before the new VM (`Retire.release`, addendum PR-540)."""
+    pauses first, or without a row here and resting by the hub's word - and that nothing else keeps (`Retire.rests`, the
+    subagents area): they hold the VM (`subagent`) until the switch ends them, its last step before the new VM
+    (`Retire.release`, addendum PR-540)."""
 
     def blocking(
         self, forced: frozenset[str] = frozenset(), *, pausing: bool = False, releasing: bool = False
@@ -224,7 +227,9 @@ async def judge(env: VmEnv, retire: Retire, row: VmRow) -> Verdict:
     candidates = [
         child.id
         for child in children
-        if child.state == "suspended" and (child.parent_state in RESTING_PARENT or child.parent_id in idle)
+        if child.state == "suspended"
+        # a parent without a row here (another device, or gone) rests only by the hub's word, which `rests` asks
+        and (child.parent_state is None or child.parent_state in RESTING_PARENT or child.parent_id in idle)
     ]
     rests = await retire.rests(row, candidates) if candidates else {}
     resting = tuple(sid for sid in candidates if rests[sid])
