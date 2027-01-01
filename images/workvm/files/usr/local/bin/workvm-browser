@@ -292,7 +292,7 @@ function buildSnapshot(prefix) {
 // ---- secrets of the vault (ADR-5285) ------------------------------------------------------------------------------
 //
 // The daemon draws an X25519 key at its start and names its public half (`browser_key`). The person's tool seals
-// {origin, value} to it (HPKE base mode, X25519, HKDF-SHA256, AES-256-GCM: `agent_runner.crypto.hpke`), so nothing
+// {url, value} to it (HPKE base mode, X25519, HKDF-SHA256, AES-256-GCM: `agent_runner.crypto.hpke`), so nothing
 // between that tool and this process reads the value.
 
 const SECRET_INFO = Buffer.from('agent.dfx.swiss/v1/browser-secret\0');
@@ -342,17 +342,18 @@ function newKeyPair() {
   return { privateKey: pair.privateKey, raw: der.subarray(der.length - 32) };
 }
 
-// {origin, value} of a sealed secret; one error for every failure, which never names what was inside
+// {origin, value} of a sealed secret {url, value}; one error for every failure, which never names what was inside. The
+// origin is the browser's own reading of the address.
 function openSecret(pair, sealed) {
   try {
     const found = JSON.parse(hpkeOpen(pair, SECRET_INFO, Buffer.from(String(sealed), 'base64url')).toString('utf8'));
+    const { origin } = new URL(found.url);
     const valid =
-      typeof found.origin === 'string' &&
-      (found.origin.startsWith('https://') || (LOOPBACK && found.origin.startsWith('http://127.0.0.1:'))) &&
+      (origin.startsWith('https://') || (LOOPBACK && origin.startsWith('http://127.0.0.1:'))) &&
       typeof found.value === 'string' &&
       found.value.length > 0 &&
       found.value.length <= SECRET_LIMIT;
-    if (valid) return { origin: found.origin, value: found.value };
+    if (valid) return { origin, value: found.value };
   } catch (error) {
     // falls through to the one error
   }
@@ -479,15 +480,20 @@ class Browser {
     this.queue = Promise.resolve();
     this.pair = newKeyPair();
     this.secrets = []; // the forms of every vault secret typed so far, in this process only
-    this.filled = []; // the fields a vault secret was typed into
-    this.scripted = new WeakSet(); // pages whose document ran an expression of `browser_evaluate`
+    this.told = new Set(); // pages whose document took a vault secret
+    this.scripted = new Set(); // pages an expression of `browser_evaluate` used (`taint`)
     for (const page of context.pages()) this.adopt(page, false);
     context.on('page', (page) => this.adopt(page, this.internal === 0));
   }
 
   adopt(page, activate) {
     page.on('dialog', (dialog) => this.answerDialog(dialog));
-    page.on('domcontentloaded', () => this.scripted.delete(page));
+    if (this.open(this.scripted)) this.scripted.add(page);
+    page.on('domcontentloaded', () => {
+      this.told.delete(page);
+      // a new document is free of an expression only when no other page can have carried it over
+      if (!this.open(this.scripted, page)) this.scripted.delete(page);
+    });
     page.on('download', (download) => {
       if (!page.__wbExpectDownload) {
         this.note(`A download started (${download.suggestedFilename()}); use browser_download to keep a file.`);
@@ -508,7 +514,8 @@ class Browser {
   answerDialog(dialog) {
     const kind = dialog.type();
     const verb = this.dialog.action === 'dismiss' ? 'dismissed' : 'accepted';
-    this.note(`The ${kind} dialog ${JSON.stringify(text(dialog.message(), 300))} was ${verb}.`);
+    const said = text(maskSecrets(dialog.message(), this.secrets), 300); // masked before the limit cuts it
+    this.note(`The ${kind} dialog ${JSON.stringify(said)} was ${verb}.`);
     const done = this.dialog.action === 'dismiss' ? dialog.dismiss() : dialog.accept(this.dialog.text);
     done.catch(() => {});
   }
@@ -527,17 +534,15 @@ class Browser {
     return answer;
   }
 
-  // whether a field still holds a vault secret; fields of pages that are gone are forgotten
-  async holdsSecret() {
-    const kept = [];
-    for (const field of this.filled) {
-      const holds = await field
-        .evaluate((el) => el.isConnected && (el.isContentEditable ? el.innerText : el.value || '') !== '')
-        .catch(() => false);
-      if (holds) kept.push(field);
-    }
-    this.filled = kept;
-    return kept.length > 0;
+  // whether a page of `marked` other than `except` is still open
+  open(marked, except) {
+    for (const page of marked) if (page.isClosed()) marked.delete(page);
+    return Array.from(marked).some((page) => page !== except);
+  }
+
+  // the document of the page is complete, so the event that ends the marks of a former one is over
+  async complete(page) {
+    await page.waitForLoadState('domcontentloaded', { timeout: ACTION_MS });
   }
 
   // whether the page shows a vault secret as readable text: in its text or in a field that is not covered
@@ -557,14 +562,32 @@ class Browser {
     return false;
   }
 
+  // the field a text typed at `element` goes into, as `fill` finds it: a label stands for its field
+  async textField(element) {
+    const found = await element.evaluateHandle((el) => {
+      const field = el.matches('input, textarea') || el.isContentEditable ? el : (el.closest('label') || {}).control;
+      if (!field || !(field.matches('input, textarea') || field.isContentEditable)) return null;
+      let host = field; // what is edited as a whole
+      while (host.isContentEditable && host.parentElement && host.parentElement.isContentEditable) host = host.parentElement;
+      return host;
+    });
+    const field = found.asElement();
+    if (!field) throw new Error('The target is no field a vault secret can be typed into: name the input itself.');
+    return field;
+  }
+
   async typeSecret(args, answer) {
     answer.masked = true;
     const secret = openSecret(this.pair, args.secret);
     const page = await this.page();
-    if (this.scripted.has(page)) {
-      throw new Error('browser_evaluate ran in this page: reload it (browser_navigate) before a vault secret is typed.');
+    if (this.open(this.scripted)) {
+      throw new Error(
+        'browser_evaluate ran in an open page and could read the secret: close the other tabs, then load this page again ' +
+          'or reload it (browser_navigate), before a vault secret is typed.',
+      );
     }
-    const field = await (await this.target(args.target)).elementHandle({ timeout: ACTION_MS });
+    const field = await this.textField(await (await this.target(args.target)).elementHandle({ timeout: ACTION_MS }));
+    await this.complete(page);
     const frame = await field.ownerFrame();
     let origin = '';
     try {
@@ -579,7 +602,7 @@ class Browser {
     this.secrets.sort((a, b) => b.length - a.length);
     // covered before the value is in it, whatever type the page gives the field later
     await field.evaluate((el) => el.style.setProperty('-webkit-text-security', 'disc', 'important'));
-    this.filled.push(field);
+    this.told.add(page);
     await field.fill(secret.value, { timeout: ACTION_MS }); // bound to this document: a page that moved on gets nothing
     if (args.submit) {
       await field.press('Enter', { timeout: ACTION_MS });
@@ -930,11 +953,20 @@ const TOOLS = {
   async browser_evaluate(args, answer) {
     if (typeof args.expression !== 'string' || !args.expression) throw new Error('expression is required.');
     const page = await this.page();
-    if (await this.holdsSecret()) {
-      throw new Error('A field holds a secret of the vault: send the form or clear the field before browser_evaluate.');
+    if (this.open(this.told)) {
+      throw new Error(
+        'An open page holds a secret of the vault: send its form, or reload or close that page, before browser_evaluate.',
+      );
     }
-    this.scripted.add(page);
-    const value = await page.evaluate(args.expression);
+    await this.complete(page);
+    for (const reached of this.pages()) this.scripted.add(reached);
+    let value;
+    try {
+      value = await page.evaluate(args.expression);
+    } finally {
+      await this.complete(page).catch(() => {}); // a document that came meanwhile may be the one it ran in
+      for (const reached of this.pages()) this.scripted.add(reached);
+    }
     let json = JSON.stringify(value);
     if (json === undefined) json = 'null';
     json = maskSecrets(json, this.secrets); // before the limit cuts it

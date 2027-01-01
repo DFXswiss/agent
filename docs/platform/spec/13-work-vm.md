@@ -2276,17 +2276,18 @@ search is not switched on: open a search page with url, like a person."
 - The device answers `{step: "operate", key}`, joins `GET /v1/device/vnc/{request}` and reads messages (`vnc/messages.py`): four bytes of length, one JSON object of at most 4 MiB, then the bytes it announces.
 - A step is `{tool, arguments, files?: [{name, bytes}]}`.
   `tool` is a tool of §13.4 or one of:
-  - `open` `{url?, idle_seconds?: 60–3600}`: like `browser.open`, recorded `implicit: true`; the answer also has `closes_at` and `session_vm`, the device's state of the VM the session itself runs in;
+  - `open` `{url?, idle_seconds?: 60–3600}`: like `browser.open`, recorded `implicit: true`; the answer also has the answer of the page that is open then (of the navigation to `url`, else of a snapshot) and `session_vm`, the device's state of the VM the session itself runs in;
   - `close` `{}`: like `browser.close`;
-  - `key` `{}`: the public key of the browser's helper.
+  - `key` `{}`: the public key of the browser's helper; `unavailable` when the browser was started again for it, since its page is gone.
 - The answer is `{ok: true, result, file?: {name, bytes}}` or `{ok: false, error: {code, message}}`.
   `result` is the answer of §13.4 with `idle_seconds`, `closes_at` and `human_check` (`widget`, `page` or null).
-- `browser_type` takes `secret` instead of `text`: `{origin, value}` sealed to the helper's key with HPKE (04-crypto.md §4.13a).
-  The helper types it only into a field of that origin, masks it in every later answer and refuses a screenshot that would show it; the record's text is `"••••"`.
+- `browser_type` takes `secret` instead of `text`: `{url, value}` sealed to the helper's key with HPKE (04-crypto.md §4.13a).
+  The helper reads the origin of `url` itself, types the value only into a field of that origin (a label stands for its field), masks it in every later answer and refuses a screenshot that would show it; the record's text is `"••••"`.
+  `browser_evaluate` and a vault value are kept apart: each is refused until the pages the other one used are closed or loaded again.
 - The files of `browser_upload` follow the step, at most 100 MiB together; a download or a screenshot follows its answer.
   Nothing of them reaches the session's workspace.
 - An action without an open browser is `not_found`; it opens none.
-- The conversation ends `closed` (the tool left), `idle` (120 s without a step), `timeout`, `unpaired`, `broken` or `unreachable`.
+- The conversation ends `closed` (the tool left), `idle` (120 s without a step or a byte of its files), `timeout`, `unpaired`, `broken` or `unreachable`.
   Nothing of a step is logged; the log lines `runner.operate offered|closed|failed` name the session, the request and the reason.
 
 ### 13.5 Events

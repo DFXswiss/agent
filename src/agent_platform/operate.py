@@ -16,9 +16,9 @@ section 13): `browser open`, one command per action, `browser run` for several s
   file or, for `browser run`, the directory to write. So the text on stdin never names a path of this computer, and the
   path rules of a platform session (`relay.PATH_OPTIONS`) hold.
 - **Secrets.** `type` takes a vault item and field instead of a text. This process opens the item with the user's own
-  key, seals the value with the origin of the item's `url` to the key of the browser's helper (`seal_secret`) and sends
-  only that; the device hands it on. The value is in no result, no error and no output. The helper types it only into a
-  field of that origin.
+  key, seals the value with the item's `url` to the key of the browser's helper (`seal_secret`) and sends only that; the
+  device hands it on. The value is in no result, no error and no output. The helper types it only into a field of the
+  origin of that `url`.
 - **A check for humans** is never answered here (ADR-100). The answer names it at once (`human_check`) with what to do
   (`HUMAN_NOTE`).
 - **The hand-over** (`browser handover`). The same browser opens on the user's screen, as with `agent-platform vnc`;
@@ -233,24 +233,21 @@ def parse_steps(text: str, local: Local) -> list[Step]:
 
 @dataclass(frozen=True, repr=False)
 class Secret:
-    """A value of a vault item and the origin it may be typed into; its text never shows either way (no `repr`)."""
+    """A value of a vault item and the item's `url`, whose origin alone it may be typed into; its text never shows
+    either way (no `repr`)."""
 
-    origin: str
+    url: str
     value: str
 
 
-def origin_of(url: object) -> str | None:
-    """The `https` origin of an item's `url` as a browser writes it, None when it has none."""
+def web_address(url: object) -> bool:
+    """Whether an item's `url` is an `https` address with a host. Its origin is read by the browser's
+    helper."""
     try:
         parts = urlsplit(url) if isinstance(url, str) else None
-        if parts is None or parts.scheme != "https" or not parts.hostname:
-            return None
-        host = parts.hostname if ":" in parts.hostname else parts.hostname.encode("idna").decode("ascii")
-        port = parts.port
-    except ValueError:  # also a name IDNA does not take
-        return None
-    host = f"[{host}]" if ":" in host else host
-    return f"https://{host}" + ("" if port in (None, 443) else f":{port}")
+        return parts is not None and parts.scheme == "https" and bool(parts.hostname)
+    except ValueError:
+        return False
 
 
 def secret_of(account: Account, item_id: str, name: str) -> Secret:
@@ -263,12 +260,12 @@ def secret_of(account: Account, item_id: str, name: str) -> Secret:
     except vault.Unverifiable as error:
         raise unverified(error.code) from None
     fields = body["fields"]
-    origin, value = origin_of(fields.get("url")), fields.get(name)
-    if origin is None:
+    url, value = fields.get("url"), fields.get(name)
+    if not web_address(url):
         raise _wrong("item_url", item_id=item_id)
     if name == "url" or not isinstance(value, str):
         raise _wrong("item_field", item_id=item_id, fields=sorted(set(fields) - {"url"}))
-    return Secret(origin, value)
+    return Secret(str(url), value)
 
 
 def _past(value: object) -> bool:
@@ -286,7 +283,7 @@ def seal_secret(key: str, secret: Secret) -> str:
         public = b64u_decode(key, 32)
     except CryptoError:
         raise PlatformError("browser_failed", reason="answer_invalid") from None
-    plain = json.dumps({"origin": secret.origin, "value": secret.value}, ensure_ascii=False).encode("utf-8")
+    plain = json.dumps({"url": secret.url, "value": secret.value}, ensure_ascii=False).encode("utf-8")
     return b64u_encode(hpke.seal(public, SECRET_INFO, plain))
 
 
@@ -566,7 +563,7 @@ def open_browser(account: Account, args: Any, context: Context) -> dict[str, Any
     step = Step("open", {name: value for name, value in arguments.items() if value is not None})
     if args.session is not None:
         session = uuid_argument(args.session)
-        return {"session_id": session, **_opened(account, session, step, deadline)}
+        return _first_page({"session_id": session, **_opened(account, session, step, deadline)})
     wg = args.wg or home_wg(account)
     if wg is None:
         raise PlatformError("no_org")
@@ -577,9 +574,19 @@ def open_browser(account: Account, args: Any, context: Context) -> dict[str, Any
             raise
     else:
         if found.get("session_vm") not in STANDING or OPTIONS.clock() >= deadline:
-            return found
+            return _first_page(found)
         task_close(account, str(found["task_id"]))
-    return _sandbox(account, wg, step, deadline)
+    return _first_page(_sandbox(account, wg, step, deadline))
+
+
+def _first_page(found: dict[str, Any]) -> dict[str, Any]:
+    """What `browser open` answers: the page it opened, or `browser_failed` `action_failed` when that page did not
+    load. The browser is open either way, so its session is named and its task stays."""
+    worked, message = found.pop("ok"), found.pop("error")
+    if worked is True:
+        return found
+    place = {name: found.pop(name) for name in ("session_id", "task_id", "url") if name in found}
+    raise PlatformError("browser_failed", reason="action_failed", message=message, failed=found, **place)
 
 
 def _sandbox(account: Account, wg: str, step: Step, deadline: float) -> dict[str, Any]:
@@ -595,13 +602,14 @@ def _sandbox(account: Account, wg: str, step: Step, deadline: float) -> dict[str
 
 
 def _opened(account: Account, session: str, step: Step, deadline: float) -> dict[str, Any]:
-    """Open the browser of the session and wait for it at most until `deadline`."""
+    """Open the browser of the session and wait for it at most until `deadline`; with `ok` and `error` of its page."""
     _await_session(account, session, deadline, OPTIONS)
 
     async def opening(talk: Talk) -> dict[str, Any]:
         return await talk.ask(step, max(1.0, deadline - OPTIONS.clock()))
 
-    return shown(session, converse(account, session, opening))
+    answer = converse(account, session, opening)
+    return {**shown(session, answer), "ok": answer.get("ok"), "error": answer.get("error")}
 
 
 def _lost(error: PlatformError) -> bool:

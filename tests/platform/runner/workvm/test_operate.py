@@ -136,7 +136,7 @@ def test_a_person_opens_operates_and_closes_the_browser_of_a_session(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world.browser.script = [
-        browser_answer(),
+        browser_answer(human_check="page"),
         browser_answer(human_check="widget"),
         browser_answer(ok=False, error="no"),
     ]
@@ -159,6 +159,8 @@ def test_a_person_opens_operates_and_closes_the_browser_of_a_session(
     assert (opened["ok"], opened["result"]["created"], opened["result"]["url"]) == (True, True, PAGE_URL)
     closes = (START + timedelta(seconds=120)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     assert (opened["result"]["idle_seconds"], opened["result"]["closes_at"]) == (120, closes)
+    first = opened["result"]  # the page is told like that of an action
+    assert (first["ok"], first["human_check"], first["snapshot"]) == (True, "page", clicked["result"]["snapshot"])
     result = clicked["result"]
     assert (result["ok"], result["human_check"], result["idle_seconds"], result["closes_at"]) == (
         True,
@@ -203,13 +205,14 @@ def test_an_action_of_a_persons_tool_counts_for_a_move_and_a_moving_task_takes_n
         return await served(monkeypatch, vms, talk, flow=flow)
 
     _flow, (effects, ended, refused) = world.run(body)
-    assert (effects, ended) == (1, 2)
+    assert (effects, ended) == (2, 2)  # the page of the opened browser and the key
     assert refused["error"] == {"code": "unavailable", "message": moving.MOVING}
 
 
 def test_files_travel_over_the_tunnel_only(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     large = b"\x89PNG" + bytes(300_000)
     world.browser.script = [
+        browser_answer(),  # the page of the opened browser
         browser_answer(),
         browser_answer(file=SHOT),
         browser_answer(file={**SHOT, "path": "/var/lib/workvm-browser/downloads/1/r.pdf", "name": "r.pdf"}),
@@ -241,7 +244,7 @@ def test_files_travel_over_the_tunnel_only(world: World, monkeypatch: pytest.Mon
     assert uploaded["result"]["ok"] is True
     [(destination, sent)] = world.browser.uploads
     assert sent == {"0/a.txt": b"A" * 200_000, "1/b.txt": b""}
-    request = world.browser.requests[0][1]
+    request = world.browser.requests[1][1]
     assert request["arguments"]["files"] == [f"{destination}/0/a.txt", f"{destination}/1/b.txt"]
     assert "paths" not in request["arguments"]
     assert shot["file"] == {"name": "1-ab.png", "bytes": 4}
@@ -249,6 +252,54 @@ def test_files_travel_over_the_tunnel_only(world: World, monkeypatch: pytest.Mon
     assert files == [b"\x89PNG", large]
     assert (odd["ok"], odd["result"]["ok"], "file" in odd) == (True, False, False)
     assert world.imports == []  # nothing reached the session's workspace
+
+
+def test_a_first_page_that_does_not_load_is_told_with_its_cause(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.browser.script = [browser_answer(ok=False, error="net::ERR_NAME_NOT_RESOLVED")]
+
+    async def talk(tool: Tool) -> Any:
+        found = await tool.ask("open", {"url": "https://nowhere.test/"})
+        await tool.channel.end()
+        return found["result"]
+
+    async def body(vms: WorkVms) -> tuple[Flow, Any]:
+        return await served(monkeypatch, vms, talk)
+
+    _flow, found = world.run(body)
+    assert (found["ok"], found["error"], found["state"]) == (False, "net::ERR_NAME_NOT_RESOLVED", "open")
+
+
+def test_the_files_of_a_step_may_take_longer_than_the_idle_time(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The time without a byte ends the conversation, not the time of the whole transfer."""
+
+    async def main() -> bytes:
+        client, device, pipe = ends()
+        step = parse_step({**UPLOAD, "files": [{"name": "a", "bytes": 4}]})
+
+        async def slowly() -> None:
+            for piece in (b"1", b"2", b"3", b"4"):
+                await asyncio.sleep(0.06)
+                await client.write(piece)
+
+        receive = pipe.recv
+
+        async def waiting() -> bytes:
+            while not pipe.records:
+                await asyncio.sleep(0.005)
+            return await receive()
+
+        monkeypatch.setattr(pipe, "recv", waiting)
+        sending = asyncio.ensure_future(slowly())
+        [path] = await requests._take_files(device, step, tmp_path, 0.2)
+        await sending
+        taken = path.read_bytes()
+        with pytest.raises(TimeoutError):
+            await requests._take_files(device, step, tmp_path, 0.02)
+        return taken
+
+    assert asyncio.run(main()) == b"1234"
 
 
 def test_an_upload_the_vm_does_not_take_is_a_failed_action(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -272,6 +323,7 @@ def test_a_vault_secret_is_handed_on_sealed_and_recorded_as_a_mask(
 ) -> None:
     public = "B" * 43
     world.browser.script = [
+        browser_answer(),  # the page of the opened browser
         browser_answer(result=public),
         browser_answer(masked=True),
         browser_answer(ok=False, error='Unknown tool "browser_key".'),
@@ -300,8 +352,8 @@ def test_a_vault_secret_is_handed_on_sealed_and_recorded_as_a_mask(
         "timeout",
         browser.FAILED_ERROR,
     ]
-    assert world.browser.requests[1][1]["arguments"] == {"target": "#pw", "secret": SEALED}
-    [action] = events(world, "browser.action")  # asking for the key is no action of the page
+    assert world.browser.requests[2][1]["arguments"] == {"target": "#pw", "secret": SEALED}
+    [_opened, action] = events(world, "browser.action")  # asking for the key is no action of the page
     assert (action["action"], action["target"], action["text"]) == ("type", "#pw", browser.MASK)
     assert SEALED not in repr(world.events) + flow.log() + repr(world.logs)
 
@@ -317,13 +369,17 @@ def test_the_key_and_the_actions_wait_for_a_lost_browser_to_come_back(
         found = [lost, await tool.ask("key"), await tool.ask("browser_snapshot"), await tool.ask("open")]
         world.fail.clear()
         found.append(await tool.ask("browser_snapshot"))
+        world.dead.add(events(world, "browser.state")[-1]["workvm_id"])
+        await tool.ask("browser_press", {"key": "Enter"})
+        found.append(await tool.ask("key"))  # started again for the key: its page is gone
         await tool.channel.end()
         return found
 
     async def body(vms: WorkVms) -> tuple[Flow, Any]:
         return await served(monkeypatch, vms, talk)
 
-    _flow, (lost, key, snapshot, opened, back) = world.run(body)
+    _flow, (lost, key, snapshot, opened, back, renewed) = world.run(body)
+    assert renewed["error"] == {"code": "unavailable", "message": browser.RESTARTED_ERROR}
     assert lost["result"]["error"] == browser.LOST_ERROR
     for failed in (key, snapshot):
         assert failed["error"]["code"] == "unavailable"
@@ -626,6 +682,18 @@ def test_a_message_and_its_bytes_arrive_unchanged_whatever_the_records() -> None
         assert await device.receive() == {"n": 2}
         with pytest.raises(ChannelEnded):
             await device.receive()
+
+    asyncio.run(main())
+
+
+def test_a_record_may_carry_a_message_and_its_bytes() -> None:
+    async def main() -> None:
+        key, pipe = new_key(), Pipe()
+        request = "01930060-0000-7000-8000-000000000201"
+        sealing, device = Tunnel(key, request, CLIENT), Channel(pipe, Tunnel(key, request, DEVICE))
+        pipe.records = [sealing.seal(b'\0\0\0\7{"a":1}AB'), sealing.seal(b"C")]
+        assert await device.receive() == {"a": 1}
+        assert b"".join([piece async for piece in device.read(3)]) == b"ABC"
 
     asyncio.run(main())
 

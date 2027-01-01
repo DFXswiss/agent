@@ -293,20 +293,33 @@ class Browsers:
         (`for_operation`: a cut sets it aside only while that start waits), and the navigation to `url` that reached
         the browser VM counts as an effect of the task (`moving.watch`, ADR-631 section 6 step 2)."""
         with for_operation(ctx.operation.id):
-            return await self._open(ctx.env, ctx.context, ctx.session, ctx.params, ctx.operation.id)
+            opened, _page = await self._open(ctx.env, ctx.context, ctx.session, ctx.params, ctx.operation.id)
+        return opened
 
-    async def open_for(self, context: Any, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
-        """`open` for a person's tool (module docstring), also with `closes_at`."""
-        opened = await self._open(None, context, session, params, None)
-        return {**opened, "closes_at": self._closes_at(int(opened["idle_seconds"]))}
+    async def open_for(
+        self, context: Any, session: LocalSession, params: Mapping[str, Any], exchange: Exchange
+    ) -> dict[str, Any]:
+        """`open` for a person's tool (module docstring): with the answer of the page that is open then, like that of an
+        action (`call`), so a page that did not load and a check for humans are told at once."""
+        opened, page = await self._open(None, context, session, params, None, exchange=exchange)
+        return {**page, **opened}
 
     def _closes_at(self, idle_seconds: int) -> str:
         """When the browser session closes without a further call."""
         return _iso(self.now() + timedelta(seconds=idle_seconds))
 
     async def _open(
-        self, env: Any, context: Any, session: LocalSession, params: Mapping[str, Any], operation_id: str | None
-    ) -> dict[str, Any]:
+        self,
+        env: Any,
+        context: Any,
+        session: LocalSession,
+        params: Mapping[str, Any],
+        operation_id: str | None,
+        *,
+        exchange: Exchange | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The result of `browser.open` and the answer of the page: of the navigation to `url`, for a person's tool
+        (`exchange`) without one of a snapshot, else empty."""
         begun = self.clock()
         idle = int(params.get("idle_seconds", self.settings.idle_seconds))
         async with self._lock(session.id):
@@ -324,30 +337,35 @@ class Browsers:
                 vm, restarted = await self._ensure(session, row, wait=True)
                 notices = [RESTART_NOTICE] if restarted else []
             ready_ms = int((self.clock() - begun) * 1000)
+            page: dict[str, Any] = {}
             url, title = row.url, ""
-            if "url" in params:
+            if "url" in params or exchange is not None:
+                tool, arguments = "browser_snapshot", {}
+                if "url" in params:
+                    tool, arguments = "browser_navigate", {"url": params["url"]}
                 moves = moving.moves_of(context)
                 with moving.watch() as found:
                     try:
-                        answer = await self._act(
+                        page = await self._act(
                             env,
                             session,
                             row,
                             vm,
-                            tool="browser_navigate",
-                            arguments={"url": params["url"], "snapshot": False},
+                            tool=tool,
+                            arguments=arguments if exchange is not None else {**arguments, "snapshot": False},
                             begun=self.clock(),
                             notices=notices,
                             restarted=False,
                             moves=moves,
+                            exchange=exchange,
                         )
                     except _Moved:  # its session leaves: the navigation never went out (ADR-631 section 6)
                         raise OperationFailed("device_short", message=WITHDRAWN) from None
                     finally:  # also a navigation that failed after it reached the browser VM
-                        if moving.effect_of("browser_navigate", bool(found)):
+                        if moving.effect_of(tool, bool(found)):
                             moves.effect(session.task_id)
-                url, title = str(answer["url"]), str(answer["title"])
-        return {
+                url, title = str(page["url"]), str(page["title"])
+        opened = {
             "browser_id": row.browser_id,
             "created": created,
             "state": "open",
@@ -357,6 +375,7 @@ class Browsers:
             "url": url,
             "title": title,
         }
+        return opened, page
 
     async def close(self, ctx: OperationContext) -> dict[str, Any]:
         """The `browser.close` executor (`close_for`)."""
@@ -387,10 +406,12 @@ class Browsers:
             if row is None:
                 raise CallFailed("not_found", NO_BROWSER)
             try:
-                vm, _restarted = await self._ensure(session, row, wait=True)
+                vm, restarted = await self._ensure(session, row, wait=True)
             except OperationFailed as failed:
                 message = failed.message or failed.code
                 raise CallFailed("unavailable", f"The browser VM could not be started again: {message}") from None
+            if restarted:  # the page the secret was meant for is gone: told here, since the next step finds the browser
+                raise CallFailed("unavailable", RESTARTED_ERROR)
             answer = await self._run(row, vm, "browser_key", {"snapshot": False})
         if answer.ok and answer.result is not None:
             return answer.result

@@ -92,6 +92,11 @@ PAGES: dict[str, tuple[str, bytes]] = {
   pw.value === again.value ? 'same ' + pw.value.length : 'different'">Compare</button>
 <button onclick="pw.type = 'text'">Reveal</button>
 <button onclick="document.getElementById('said').textContent = 'It is ' + pw.value">Tell</button>
+<button onclick="alert('x'.repeat(292) + pw.value)">Alert</button>
+<button onclick="pw.value = ''">Clear</button>
+<label id="empty"><b>Empty</b></label>
+<label>Note<textarea id="note"></textarea></label>
+<div contenteditable="true"><p id="inner">edit</p></div>
 <p id="said">nothing</p>
 </body></html>""",
     ),
@@ -506,9 +511,9 @@ CANARY = 'Pw"1 <&+\u00fc/CANARY-42'
 """A value whose forms in HTML, JSON, a URL and base64 all differ."""
 
 
-def sealed(helper: Helper, origin: str, value: str = CANARY) -> str:
+def sealed(helper: Helper, url: str, value: str = CANARY) -> str:
     """The value as the person's tool seals it, with the tool's own code: one implementation against the other."""
-    return seal_secret(helper.call("browser_key", snapshot=False)["result"], Secret(origin, value))
+    return seal_secret(helper.call("browser_key", snapshot=False)["result"], Secret(url, value))
 
 
 def unseen(answer: dict[str, Any]) -> bool:
@@ -527,7 +532,7 @@ def test_a_vault_secret_is_typed_twice_and_never_answered(helper: Helper, site: 
     assert f"same {len(CANARY)}" in compared["snapshot"]
     refused = helper.call("browser_evaluate", expression="document.getElementById('pw').value")
     assert refused["ok"] is False
-    assert "holds a secret of the vault" in refused["error"]
+    assert "An open page holds a secret of the vault" in refused["error"]
     # the page shows the field as text: the answer masks it and the picture shows dots
     revealed = helper.call("browser_click", target="text=Reveal")
     assert re.search(r'textbox "Password" \[ref=e[0-9]+\] value="\u2022{4}"', revealed["snapshot"])
@@ -570,12 +575,98 @@ def test_a_vault_secret_goes_only_to_its_own_site_and_browser(helper: Helper, si
     assert unseen(sent)
 
 
+def test_a_vault_secret_typed_through_a_label_is_guarded_in_its_field(helper: Helper, site: str) -> None:
+    """A label stands for its field."""
+    backwards = "[...document.querySelectorAll('input, textarea')].map((el) => [...el.value].reverse().join(''))"
+    for target in ("text=Password", "text=Note", "#inner", "#note"):
+        helper.call("browser_navigate", url=f"{site}/signup")
+        typed = helper.call("browser_type", target=target, secret=sealed(helper, f"{site}/login?x=1"))
+        assert (typed["ok"], typed["masked"]) == (True, True), typed["error"]
+        assert unseen(typed)
+        assert helper.call("browser_evaluate", expression=backwards)["ok"] is False
+    helper.call("browser_navigate", url=f"{site}/signup")
+    for target in ("text=Empty", "#said", "text=Compare"):
+        refused = helper.call("browser_type", target=target, secret=sealed(helper, site))
+        assert refused["ok"] is False
+        assert "no field a vault secret can be typed into" in refused["error"]
+    helper.call("browser_type", target="text=Password", secret=sealed(helper, site))
+    told = helper.call("browser_click", target="text=Alert")  # the limit of a notice cuts the value
+    assert "was accepted" in told["notice"]
+    assert unseen(told)
+    helper.call("browser_click", target="text=Clear")  # the page may keep what its field no longer shows
+    assert helper.call("browser_evaluate", expression="1")["ok"] is False
+    helper.call("browser_navigate", history="reload")
+    assert helper.call("browser_evaluate", expression="1")["ok"] is True
+
+
+def test_an_expression_reaches_no_page_a_vault_secret_is_typed_into(helper: Helper, site: str) -> None:
+    """After an expression no open page takes a secret until the pages are closed or loaded again alone."""
+
+    def typed() -> dict[str, Any]:
+        return helper.call("browser_type", target="#pw", secret=sealed(helper, site))
+
+    helper.call("browser_navigate", url=f"{site}/signup")
+    opened = helper.call("browser_evaluate", expression="void (window.other = window.open('/signup'))")
+    assert opened["ok"] is True
+    helper.call("browser_wait", ms=500)
+    assert len(helper.call("browser_tabs", action="list")["tabs"]) == 2
+    for index in (0, 1):
+        helper.call("browser_tabs", action="select", index=index)
+        assert "close the other tabs" in typed()["error"]
+        helper.call("browser_navigate", url=f"{site}/signup")  # loading one of them again is not enough
+        assert "close the other tabs" in typed()["error"]
+    helper.call("browser_tabs", action="close", index=0)
+    assert typed()["ok"] is False
+    helper.call("browser_navigate", history="reload")
+    assert typed()["ok"] is True, "the last page, loaded again"
+
+
 def test_a_check_for_humans_is_named_until_it_is_passed(helper: Helper, site: str) -> None:
     """ADR-100, ADR-5285: nothing here answers a check; every answer names one that is open."""
     assert helper.call("browser_navigate", url=f"{site}/")["human_check"] is None
     assert helper.call("browser_navigate", url=f"{site}/moment")["human_check"] == "page"
     assert helper.call("browser_navigate", url=f"{site}/checked", snapshot=False)["human_check"] == "widget"
     assert helper.call("browser_click", target="text=Pass")["human_check"] is None
+
+
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        ("https://a.test/login?x=1", "https://a.test"),
+        ("https://A.test:443", "https://a.test"),
+        ("https://a.test:8443/", "https://a.test:8443"),
+        ("https://[::1]/", "https://[::1]"),
+        ("https://b\u00fccher.test/", "https://xn--bcher-kva.test"),
+        ("https://stra\u00dfe.test/", "https://xn--strae-oqa.test"),
+        ("https://a.test\\@b.test/", "https://a.test"),
+        ("http://a.test/", None),
+        ("https:///", None),
+        ("a.test", None),
+    ],
+)
+def test_the_origin_of_a_secret_is_the_browsers_own_reading(
+    node_env: dict[str, str], url: str, origin: str | None
+) -> None:
+    script = """
+const { newKeyPair, openSecret } = require(process.argv[1]);
+const pair = newKeyPair();
+process.stdout.write(pair.raw.toString('base64url') + '\\n');
+process.stdin.once('data', (sealed) => {
+  let found = null;
+  try { found = openSecret(pair, sealed.toString().trim()).origin; } catch (error) { found = null; }
+  process.stdout.write(JSON.stringify(found) + '\\n');
+  process.exit(0);
+});
+"""
+    with subprocess.Popen(
+        ["node", "-e", script, str(HELPER)], env=node_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as ran:
+        assert ran.stdin is not None
+        assert ran.stdout is not None
+        key = ran.stdout.readline().decode().strip()
+        ran.stdin.write(seal_secret(key, Secret(url, "x")).encode() + b"\n")
+        ran.stdin.flush()
+        assert json.loads(ran.stdout.readline()) == origin
 
 
 def test_every_form_of_a_secret_is_masked_also_one_that_a_limit_cut(node_env: dict[str, str]) -> None:

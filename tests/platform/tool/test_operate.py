@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_platform import devicereq, hubend, operate, tasks, vault, vnc
 from agent_platform.errors import PlatformError
-from agent_platform.operate import Local, Options, checked_step, origin_of, parse_steps
+from agent_platform.operate import Local, Options, checked_step, parse_steps, web_address
 from agent_platform.wsclient import HandshakeFailed
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
@@ -342,11 +342,11 @@ def test_one_item_fills_the_password_and_its_confirmation_unseen(
     code, found = act(tool, session, "run", stdin=json.dumps(steps))
     assert code == 0, found
     assert [step["tool"] for step in device.steps] == ["key", "browser_type", "browser_type", "browser_type"]
-    origin = "https://shop.test"
+    url = "https://Shop.test/new"  # its origin is read by the browser alone
     assert [_sealed(private, step) for step in device.steps[1:]] == [
-        {"origin": origin, "value": "ada"},
-        {"origin": origin, "value": password},
-        {"origin": origin, "value": password},
+        {"url": url, "value": "ada"},
+        {"url": url, "value": password},
+        {"url": url, "value": password},
     ]
     assert device.steps[3]["arguments"]["submit"] is True
     assert password not in repr([added, found, device.steps])
@@ -401,23 +401,20 @@ def test_an_item_the_tool_cannot_prove_is_never_typed(
 
 
 @pytest.mark.parametrize(
-    ("url", "origin"),
+    ("url", "valid"),
     [
-        ("https://a.test/login?x=1", "https://a.test"),
-        ("https://A.test:443", "https://a.test"),
-        ("https://a.test:8443/", "https://a.test:8443"),
-        ("https://[::1]/", "https://[::1]"),
-        ("https://bücher.test/", "https://xn--bcher-kva.test"),
-        ("http://a.test/", None),
-        ("https:///x", None),
-        ("https://a.test:x/", None),
-        ("https://a..test/", None),
-        ("a.test", None),
-        (None, None),
+        ("https://a.test/login?x=1", True),
+        ("https://[::1]/", True),
+        ("https://straße.test/", True),
+        ("http://a.test/", False),
+        ("https:///x", False),
+        ("https://[::1", False),
+        ("a.test", False),
+        (None, False),
     ],
 )
-def test_the_origin_of_an_item(url: object, origin: str | None) -> None:
-    assert origin_of(url) == origin
+def test_only_an_https_address_can_take_an_item(url: object, valid: bool) -> None:
+    assert web_address(url) is valid
 
 
 # --- failures ---
@@ -524,9 +521,8 @@ def sandboxes(hub: HubFake, session: str, monkeypatch: pytest.MonkeyPatch) -> li
     return made
 
 
-def _opened(vm: str | None = "running") -> dict[str, Any]:
-    answer = page()
-    del answer["result"]["ok"], answer["result"]["error"]
+def _opened(vm: str | None = "running", **changes: Any) -> dict[str, Any]:
+    answer = page(**changes)
     answer["result"] |= {"session_vm": vm, "created": True, "idle_seconds": 600}
     return answer
 
@@ -546,6 +542,37 @@ def test_a_sandbox_opens_and_closes_without_a_prompt(
     assert (closed["closed"], closed["task_closed"]) == (True, True)
     assert hub.tasks[made["task_id"]]["task"]["state"] == "closed"
     assert len(device.steps) == 1  # the end of the task ends the browser
+
+
+def test_the_first_page_is_answered_with_its_check_for_humans_or_its_failure(
+    tool: Tool, hub: HubFake, device: Device, session: str, sandboxes: list[dict[str, Any]]
+) -> None:
+    device.answers = [_opened(human_check="page")]
+    code, found = tool.run("browser", "open", "--url", "https://a.test/")
+    assert (code, found["human_check"], found["snapshot"]) == (0, "page", '- button "Go" [ref=e1]')
+    assert f"browser handover --session {found['session_id']}" in found["human_note"]
+    assert "ok" not in found or found["ok"] is True
+    device.answers = [_opened(ok=False, error="net::ERR_NAME_NOT_RESOLVED")]
+    code, found = tool.run("browser", "open", "--url", "https://nowhere.test/")
+    assert (code, found["error"], found["reason"]) == (1, "browser_failed", "action_failed")
+    assert found["message"] == "net::ERR_NAME_NOT_RESOLVED"
+    made = sandboxes[1]
+    assert (found["session_id"], found["task_id"]) == (made["session_id"], made["task_id"])
+    assert found["failed"]["closes_at"] == CLOSES
+    assert hub.tasks[made["task_id"]]["task"]["state"] != "closed"  # the browser is open
+    device.answers = [_opened(ok=False, error="A person has the screen.")]
+    found = tool.run("browser", "open", "--session", session)[1]
+    assert (found["reason"], found["session_id"]) == ("action_failed", session)
+
+
+def test_the_offer_of_a_device_is_asked_for_until_it_comes(monkeypatch: pytest.MonkeyPatch) -> None:
+    steps, slept = iter(["waiting", "waiting", "operate"]), list[float]()
+    monkeypatch.setattr(operate, "read", lambda *_: {"state": "sent"})
+    monkeypatch.setattr(operate, "progress", lambda _: {"step": next(steps)})
+    options = Options(clock=lambda: 0.0, sleep=slept.append, poll=0.5)
+    account: Any = None
+    assert operate._offer(account, {}, 10.0, options) == {"step": "operate"}
+    assert slept == [0.5, 0.5]
 
 
 def test_the_browser_of_a_session_opens_and_closes_without_its_task(

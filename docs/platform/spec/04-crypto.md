@@ -1255,7 +1255,7 @@ Implementations: `agent_hub.crypto.browserframe`, the runner's copy
 A person's tool that types a field of a vault item into a sandbox browser seals it to the browser's helper, so that the device carries ciphertext and no record holds the value:
 
 - the helper draws an X25519 key pair at its start and keeps it in its process only; the step `key` of `browser.operate` answers the public half (b64u, 32 B);
-- `sealed = b64u(HPKE(pk_helper, info=P‖"browser-secret\0", {"origin","value"}))`, mode base with the suite of §1, empty AAD; `origin` is the `https` origin of the item's `url`, `value` 1 to 4096 characters;
+- `sealed = b64u(HPKE(pk_helper, info=P‖"browser-secret\0", {"url","value"}))`, mode base with the suite of §1, empty AAD; `url` is the item's `url`, an `https` address whose origin the helper alone reads (as its browser does), `value` 1 to 4096 characters;
 - the helper opens it, types the value only into a field of a frame of exactly that origin, and masks it in every later answer.
 
 The public key has no signature.

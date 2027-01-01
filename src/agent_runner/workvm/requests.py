@@ -213,7 +213,7 @@ async def perform(
         return _refusal("unavailable", MOVING)
     try:
         if step.tool == OPEN:
-            opened = await browsers.open_for(context, session, step.arguments)
+            opened = await browsers.open_for(context, session, step.arguments, exchange)
             result = {**opened, "session_vm": await session_vm(context, session.id)}
         elif step.tool == CLOSE:
             result = await browsers.close_for(session)
@@ -238,13 +238,15 @@ async def perform(
     return {"ok": True, "result": result}
 
 
-async def _take_files(channel: Channel, step: Step, scratch: Path) -> list[Path]:
-    """The files that follow a step, each in the scratch directory of the task."""
+async def _take_files(channel: Channel, step: Step, scratch: Path, idle: float) -> list[Path]:
+    """The files that follow a step, each in the scratch directory of the task; `TimeoutError` when nothing of them
+    came for `idle` seconds, however long they take together."""
     sent: list[Path] = []
     for index, size in enumerate(step.sizes):
         path = scratch / f"sent-{index}"
         async with bulkio.FileSink(path) as sink:
-            async for piece in channel.read(size):
+            pieces = channel.read(size)
+            while (piece := await asyncio.wait_for(anext(pieces, None), idle)) is not None:
                 await sink.write(piece)
         sent.append(path)
     return sent
@@ -260,7 +262,7 @@ async def _step(flow: Flow, browsers: Browsers, session: LocalSession, channel: 
         return False
     async with bulkio.scratch_dir(browsers.workvms.deps.scratch, session.task_id) as scratch:
         exchange = Exchange(Path(scratch))
-        exchange.sent = await asyncio.wait_for(_take_files(channel, step, exchange.scratch), idle)
+        exchange.sent = await _take_files(channel, step, exchange.scratch, idle)
         current = await session_of(flow.context, session.id, flow.user)
         if current is None:
             await channel.send(_refusal("not_found", ENDED))
