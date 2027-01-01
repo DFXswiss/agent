@@ -21,6 +21,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
 from agent_hub.coordinator import light
+from agent_hub.dfx_app import display
 from agent_hub.pulls import derive, device_pull, graphql, handoff, leftovers, sync, told
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.core_repos import CoreRepo
@@ -565,12 +566,23 @@ def test_a_run_the_reader_named_a_workflow_for_keeps_its_row(writer: Connection)
 
 
 def stored_check(writer: Connection, repo: UUID, check: tuple[str, str, str, int], kind: str = "check_run") -> None:
-    """A row `(workflow, name, conclusion, github_id)` of `hub.core_check` of HEAD as the reader writes it."""
+    """A row `(workflow, name, conclusion, github_id)` of `hub.core_check` of HEAD as a read a second ago wrote it."""
     workflow, name, conclusion, github_id = check
     writer.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
         " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'completed', %s, %s, %s)",
-        (sync.new_id(FIXED_NOW), ORG, repo, HEAD, kind, workflow, name, conclusion, github_id, FIXED_NOW),
+        (
+            sync.new_id(FIXED_NOW),
+            ORG,
+            repo,
+            HEAD,
+            kind,
+            workflow,
+            name,
+            conclusion,
+            github_id,
+            FIXED_NOW - timedelta(seconds=1),
+        ),
     )
 
 
@@ -1263,14 +1275,93 @@ def test_a_late_start_of_a_pass_the_mirror_proves_hides_no_failure_github_names(
     # Review 1 of #4928: nor does it in another read that asked at the same time, as for two branches at one commit
     for _ in range(2):
         read_head(writer, repo, kind, ident=40, conclusion="failure")
-        assert stored_ci(writer, kind) == ("failure", {"failure": 1, "pending": 1})
-        assert sync.head_ci(writer, repo, HEAD)[0] == "failure"
-        assert ("CI", "build", "completed", "failure", 40) in [item[2:] for item in checks(writer)]
-    # the next read asks GitHub after that delivery, and it ends the run
-    writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW,))
-    read_head(writer, repo, kind, ident=40, conclusion="failure")
+        # Review 2 of #4974: its end counts at once
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1}) == sync.head_ci(writer, repo, HEAD)
+        assert {item[2:] for item in checks(writer)} == {
+            ("CI", "build", "completed", "failure", 40),
+            (derive.apart(41), "build", "completed", "success", 41),
+        }
+    # the next read asks GitHub after that delivery, and it gives the run its place
+    read_head(writer, repo, kind, ident=40, conclusion="failure", now=FIXED_NOW + timedelta(seconds=2))
     assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
     assert ("", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
+
+
+LINT = graphql.Check("check_run", "lint", "CI", "completed", "success", 7, None, None)
+"""An unrelated pass of the head."""
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["the answer", "an earlier read"])
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
+def test_two_reads_of_one_moment_know_the_workflow_of_a_late_pass_from_its_suite(
+    writer: Connection, first: str, last: str, named: bool
+) -> None:
+    """Review 2 of #4974: GitHub's answer names the suite of run 41, which the first read had not stored yet; that one
+    kept the run unfinished and the second one did not."""
+    repo = branch_too(writer)
+    if not named:
+        stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    writer.execute("UPDATE hub.gh_check_run SET suite_id = 500")
+    suite = graphql.Check("check_suite", "Vendor", "CI", "completed", "success", 500, None, None)
+    for kind in (first, last):
+        read_head(writer, repo, kind, named=(LINT, suite) if named else (LINT,))
+        assert stored_ci(writer, kind) == ("success", {"success": 2})
+        assert ("CI", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_late_pass_beside_no_other_run_of_its_name_counts_at_once(writer: Connection, kind: str) -> None:
+    """Review 2 of #4974: nothing competes with run 41, yet it stayed unfinished, and no delivery orders a read of a
+    branch."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    for _ in range(2):
+        read_head(writer, repo, kind, named=(LINT,))
+        assert stored_ci(writer, kind) == ("success", {"success": 2}) == sync.head_ci(writer, repo, HEAD)
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_an_end_is_written_as_its_proof_was_judged(
+    writer: Connection, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4974: after the proven failure of run 41 was read, the mirror's writer stored a later pass that
+    proves nothing; the pass took the proof of the failure."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
+    stored_check(writer, repo, ("CI", "build", "failure", 40))
+    deliver(writer, 2, 41, None, TORN, at=1100)
+    mirrored_end(writer, "failure", VENDOR)
+    writer.execute("UPDATE hub.gh_check_run SET suite_id = 500")
+    judge = display.unproven
+
+    def meanwhile(app_id: Any, slug: Any) -> bool:
+        writer.execute(
+            "UPDATE hub.gh_check_run SET conclusion = 'success', app_id = %s, app_slug = %s, as_of = %s WHERE id = 41",
+            (TORN["id"], TORN["slug"], at(1400)),
+        )
+        return judge(app_id, slug)
+
+    monkeypatch.setattr(display, "unproven", meanwhile)
+    read_head(writer, repo, kind, named=(LINT,))
+    assert ("CI", "build", "completed", "failure", 41) in [item[2:] for item in checks(writer)]
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
+def test_two_reads_of_one_moment_count_the_failure_the_first_took_from_the_mirror(
+    writer: Connection, first: str, last: str
+) -> None:
+    """Review 2 of #4974: GitHub leaves run 41 out; the first read gave its failure a place, and the second one dropped
+    it."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100)
+    mirrored_end(writer, "failure", VENDOR)
+    for kind in (first, last):
+        read_head(writer, repo, kind, named=(LINT,))
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
 
 
 @pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])

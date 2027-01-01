@@ -2871,7 +2871,8 @@ The backup exports none of them: a restored hub projects its audit again.
     The same holds between two runs the answer leaves out: what a read that asked later counted beside each other supersedes one another in no earlier read that is written last.
     A read that ends a run from the mirror therefore gives the rows it counted of that run's name one `read_at`, the newest of them.
     One limit stays: of two runs of a name without a known workflow only the newer has a row, so an earlier read written last shows the result of that one alone until the next read.
-    A run that stands apart and that the answer leaves out, whose start a delivery wrote after the reader asked and whose end in the mirror proves it as passed, stays apart and unfinished while its workflow is not known, until a read that asked after that start ends it.
+    A run that stands apart and that the answer leaves out, whose start a delivery wrote after the reader asked and whose end in the mirror proves it as passed, ends but stays apart while neither the hub nor the answer knows its workflow: it counts as passed and supersedes nothing.
+    The reader then queues another read of the pull request or branch at once, and the first read that asked after that start gives the run its place.
     An older run of GitHub's list does not take the row of a newer one that was displaced so or just ended by the mirror and did not pass, and in the build of a merge commit of no newer one that failed.
     A run that proves later to be a display of the hub's App (ADR-3794) loses its row on the webhook route.
     Both take the transaction-level advisory lock of the commit's checks (`core_check_head:<repo_id>:<head_sha>`, `agent_hub.pulls.sync.lock_head`) before any row of its pull requests, branches or checks, since the route writes the check first and the reader the pull request first; the build takes it for GitHub's merge commit.

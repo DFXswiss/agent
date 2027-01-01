@@ -1099,12 +1099,13 @@ class Reader:
             relisted = False
             store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
-                wrote, moved, older, listed = store.write_branch(
+                wrote, moved, older, listed, waits = store.write_branch(
                     connection, repo, branch, now, written=context.clock(), known=tips
                 )
                 changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
                 if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
                     refused.add(branch.name)
+                if older or waits:  # or a run that began since GitHub was asked waits for its place (`sync.end_apart`)
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
                 if moved and self.beside and self.reconciles:  # the hub's reader comes here by an event alone
                     pushed = store.pushed_sha(connection, repo.id, branch.name)
@@ -1360,6 +1361,8 @@ class Reader:
             self.queue.enqueue(Key.pull(repo.id, number), "reconcile" if by_reconcile else "pull_request")
             return False
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
+        if written.waits:  # a run that began since GitHub was asked waits for its place (`sync.end_apart`)
+            self.queue.enqueue(Key.pull(repo.id, number), "check")
         self._answer(Key.pull(repo.id, number), whole, written.ci, now)
         if self.beside and written.pending:
             self.asked[Key.pull(repo.id, number)] = now
