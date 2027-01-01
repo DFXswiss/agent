@@ -33,6 +33,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered, looks, pending
 from agent_runner.pings import note, wake
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
+from tests.platform.hub.measuring.support import prompted
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, _added, _repo
 from tests.platform.hub.resting_sessions import unreported
@@ -480,8 +481,13 @@ def _offline(ops: Ops, _task: str, session: str) -> None:
 
 
 def _retired(ops: Ops, _task: str, session: str) -> None:
+    """An operator retired the device (ADR-1006): who, when and why, and its state `removed`, go together."""
     _turn(ops, session)
-    ops.desk.execute("UPDATE hub.device SET retired_at = %s WHERE id = %s", ops.hub.clock(), ops.device.id)
+    ops.desk.execute(
+        "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
+        " WHERE id = %s",
+        *(ops.hub.clock(), ops.scene.admin.id, ops.device.id),
+    )
 
 
 WAITS: dict[str, tuple[Callable[[Ops, str, str], None], str]] = {
@@ -695,6 +701,13 @@ def test_a_task_whose_turn_end_nobody_checked_stays_open_as_unknown(ops: Ops, ve
     assert _closed(ops, task)
 
 
+def _as_subagent(ops: Ops, session: str) -> None:
+    """The session counts as a subagent's: the hub keeps its depth, its parent and its agent path together."""
+    ops.desk.execute(
+        "UPDATE hub.session SET depth = 1, parent_session_id = id, agent_path = '1' WHERE id = %s", session
+    )
+
+
 def test_the_proof_of_a_checked_turn_binds_to_its_own_end_alone(ops: Ops) -> None:
     """The report proves the session's newest transition, and only when that one is the end of a turn; a version of the
     rule the hub never wrote and a subagent's session are refused."""
@@ -709,7 +722,8 @@ def test_the_proof_of_a_checked_turn_binds_to_its_own_end_alone(ops: Ops) -> Non
     assert checked(ops, session) == "ok"
     newest = "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s"
     assert ops.desk.rows(kept, session) == ops.desk.rows(newest, session)
-    ops.desk.execute("UPDATE hub.session SET depth = 1, checked_turn_seq = NULL WHERE id = %s", session)
+    _as_subagent(ops, session)
+    ops.desk.execute("UPDATE hub.session SET checked_turn_seq = NULL WHERE id = %s", session)
     assert checked(ops, session) == "rejected"
     assert ops.desk.rows(kept, session) == [(None,)]
 
@@ -814,7 +828,7 @@ def test_a_report_counts_for_its_own_rest_alone(ops: Ops, owner: psycopg.Connect
     ops.desk.transition(session, "suspended")
     assert reported(ops, session) == "ok"
     assert _why(ops, task) != "files_unknown"
-    ops.desk.execute("UPDATE hub.session SET depth = 1 WHERE id = %s", session)
+    _as_subagent(ops, session)
     assert reported(ops, session) == "rejected"
 
 
@@ -1116,15 +1130,16 @@ EVENTS: dict[str, tuple[Callable[[Ops, str, str], None], Callable[[Ops, str, str
 def test_an_event_that_finishes_a_task_closes_it_in_the_next_pass(
     ops: Ops, caplog: pytest.LogCaptureFixture, case: str
 ) -> None:
-    """Red before: only the hourly look found it, so the task stayed open for up to an hour."""
+    """Red before: only the hourly look found it, so the task stayed open for up to an hour. The event names its tasks
+    on the notification worker, which only a hub that runs its jobs binds (`agent_hub.app._live_started`)."""
     hold, end = EVENTS[case]
     task, session = _asked(ops)
     hold(ops, task, session)
     _wait(ops)
     _unwatched(ops, task)
     assert (_pass(ops), _state(ops, task)[0]) == (0, "idle")
-    end(ops, task, session)
-    worker.wait()
+    with prompted(ops.hub.app.state.hub):
+        end(ops, task, session)
     assert _pass(ops) == 1
     assert _closed(ops, task)
     assert not [line for line in caplog.messages if "its event was lost" in line]

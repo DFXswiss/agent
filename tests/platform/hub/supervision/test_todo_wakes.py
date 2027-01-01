@@ -21,7 +21,6 @@ from agent_hub.attention import store as attention
 from agent_hub.contexts import jobs as context_jobs
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices.routes import NOTICE_HINT
-from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import jobs, rules, store, texts, todos
@@ -29,6 +28,7 @@ from agent_hub.tasks import delivered, looks
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.test_volume import V7
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measuring.support import prompted
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_delivered import _child, _mode, ends
 from tests.platform.hub.operations.test_task_todos import NUMBER, _added, _done, _ours, _repo
@@ -504,7 +504,9 @@ def test_a_pass_wakes_its_share_and_the_next_one_the_rest(ops: Ops, monkeypatch:
 def test_a_task_an_event_names_is_woken_in_the_next_pass_also_when_another_transaction_holds_it(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The return of the device names it (`agent_hub.tasks.signals`). Red before: only the hourly look found it."""
+    """The return of the device names it (`agent_hub.tasks.signals`), on the notification worker, which only a hub that
+    runs its jobs binds. Red before: only the hourly look found it. A pass that finds the task held keeps its name for
+    the next one (`looks.Looks.keep`), so the wake is not lost."""
     task, session, _found = _settled(ops)
     _offline(ops, task, session)
     _wait(ops)
@@ -514,12 +516,15 @@ def test_a_task_an_event_names_is_woken_in_the_next_pass_also_when_another_trans
         _wait(ops, 60)
     ops.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", ops.device.id)
     assert _sweep(ops) == 0
-    signals.emit("device.presence", device_id=UUID(ops.device.id), online=1)
-    worker.wait()
+    with prompted(ops.hub.app.state.hub):
+        signals.emit("device.presence", device_id=UUID(ops.device.id), online=1)
+    assert looks.TODOS._tasks == {UUID(task)}
     with monkeypatch.context() as held:
         held.setattr(store, "hold", lambda _connection, _task: None)
         assert _sweep(ops) == 0
+    assert looks.TODOS._tasks == {UUID(task)}
     assert _sweep(ops) == 1
+    assert looks.TODOS._tasks == set()
     assert _events(ops, task) == [("woken", None)]
 
 
