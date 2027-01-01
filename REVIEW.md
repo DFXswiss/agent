@@ -748,7 +748,8 @@ Each of these is a defect of a change:
 - The change adds a route, command, operation, tool or option for one side only, or refuses it to one side only, without naming the gap it leaves in ADR-1750 section 4.
 - The change makes the connection origin alone decide whether a platform action is granted or denied.
 - The change adds a manual step or a delegation that only one side needs for the same action.
-- The change opens a step for one side only, or lets anybody but the person's own agents with full access pass a personal confirmation or a hardware-backed proof (E-107 above opens such a step for both sides alike).
+- The change opens a step for one side only, or lets anybody but the person's own agents with full access take a step that asks for a personal confirmation or a hardware-backed proof.
+  Such an agent takes it with its own signature, for both sides alike, and never with a copy or an imitation of the person's proof (E-107 above).
 - The change cites ADR-1528, ADR-320 or a merge rule as a permanent exception to this rule.
 
 ## Every VM is self-contained (E-92)

@@ -113,14 +113,19 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Never copy or export a person's passkey or hardware key, never imitate a gesture, and never record an agent's act as the person's own gesture.
   The agent has exactly its person's rights, never more and never another person's: a right the person lacks, the agent lacks.
   Full access have the locally connected agent and the hosted orchestrator of the same person; an ordinary task session or subagent keeps its limits, and a revoked or replaced agent has no access.
-  The audit names the agent and its person; the person is informed of security-relevant acts and can revoke the agent at any time, and informing never delays or blocks the act.
-  A revocation also ends the agent's pending requests and every approval of it whose merge or rollout has not happened yet.
+  The audit names the agent and its person, and the person can revoke the agent at any time; informing the person never delays or blocks an act.
+  Today the hub informs the person in the app of each account-changing act of their agent, written with the act and sent after it (`src/agent_hub/agents/notify.py`, the acts in `ACCOUNT_ACTIONS` of `src/agent_hub/notifications/view.py`).
+  The notice of every other security-relevant act is not built yet: pull request #4880 builds it as `agent_act`, for each act the agent proves with its own key.
+  Today a revocation ends the agent's access at once, deletes its sealed identity, closes its open streams and screens and tells the device of a revoked session orchestrator to end it (`src/agent_hub/agents/revocation.py`).
+  That it also ends the agent's pending requests and every approval of it whose merge or rollout has not happened yet is not built yet: pull request #4880 builds the base (`agents/proofend.py`).
+  The pull requests that open the steps build on it: #5003 for agents, sign-in and keys, and #4990 for acts on GitHub.
+  A step is opened to the agent only together with both, the notice and that end (ADR-4749 sections 2 and 7).
   A person and their agent are one approver, never two, wherever a second one is asked for.
   Being able to is not being told to: the agent acts on its person's order, and the working rules on when an agent acts, for example who merges into `main`, stay as they are.
   Where this file or [REVIEW.md](REVIEW.md) leaves a step to a person, their agent with full access may take it on that person's word as well, and where either says that an agent is refused such a step, it means a session or a subagent without full access.
   A decision or an order that a rule asks of a person stays that person's; the agent passes it on and carries it out.
   What a third party or hardware outside the platform demands is named with the closest possible way (ADR-4749 section 6).
-  The steps the code still keeps for the person are defects, listed with the group that opens each in ADR-4749 section 4; never add one.
+  The steps the code still keeps for the person, each gesture it does not yet take as the agent's own signature among them, are defects, listed with the group that opens each in ADR-4749 section 4; never add one.
   Parity is measured by the effect and not by the existence of a command: a new writing route comes with its case in the guard that runs the action once as the person and once as their agent.
 - **Local agents and the hosted orchestrator have the same platform actions** ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every action available on agent.dfx.swiss to a locally connected agent is equally available to the hosted platform orchestrator, and vice versa.
   With the same user rights, resource, state and inputs, both have the same effective capabilities, scope, approval requirements and results.
@@ -130,7 +135,10 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   What a step asks for is the same for both; a person's confirmation that both still need is a defect of the rule above, and the agent's own signature takes its place for both alike.
   It covers platform actions only (Agent API routes, agent tool commands and platform operations), for every agent program, Codex included, and not the functions of the local computer (ADR-1750 section 2).
   Never add a platform action, tool or step to one side only; offer it to both in the same change, or name the gap the change leaves.
-  Never close a gap by opening a step to anybody but the person's own agents with full access, and never for one side only; the hardware-backed proofs of the devices (for DFX the per-device age keys and the YubiKeys) stay.
+  Never close a gap by opening a step to anybody but the person's own agents with full access, and never for one side only.
+  A step that asks for a personal confirmation or a hardware-backed proof (for DFX the per-device age keys and the YubiKeys) such an agent takes with its own signature, for both sides alike (the rule above).
+  Nobody else passes it, and the proof itself is never copied, exported or imitated.
+  Where the code still asks the person for it, the step is not opened yet (ADR-4749 section 4); what hardware outside the platform demands is named with its closest way (ADR-4749 section 6).
   Older restrictions that treat the two sides differently, ADR-1528 and the merge rules included, are implementation gaps listed in ADR-1750 section 4 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permanent exceptions and never a permission to go around a refusal.
 - **A runner device is only hardware** ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)): a runner device provides Lima VMs to the platform and nothing else.
   It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
@@ -686,7 +694,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - The task's instructions stay binding: an order that says draft only, no merge or Ready only asks for no merge, and a person's hold or opt-out keeps the pull request as it is.
   - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends a merge manager, on its person's word and with that person's rights at the hub.
     Every admin of the organization has the right to set grants, and needs none for their own request into a base that is no release branch (ADR-1660, amendment of 2026-12-29); `github.merge` of a session always needs one.
-  - A locally connected agent and the hosted orchestrator do the same for their person, on that person's word, with holds, the opt-out, grants into a release base (`staging`, `main`) and the freeze; only a text kept the last two for the person (ADR-4749 section 4, B7).
+  - A locally connected agent and the hosted orchestrator do the same for their person, on that person's word, with holds, the opt-out, grants into a release base (`staging`, `main`) and the freeze; the hub refuses none of these to them (ADR-4749 section 4, B7).
     The code still keeps these steps to production for the person: approving a release, the approval keys, registering a deploy target, signing a deploy and, through the approval it needs, the canary of a release.
     Each is a defect to be opened and no permission (ADR-4749 section 4, B1 to B5); for **A person's own act** the mark stands there.
     An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
@@ -706,7 +714,8 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The hub records the class of each head in the audit, and after it merged a head in the class `markdown` or `tests` the merge account posts one comment that names the class and the head.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
   A person, or their agent with full access on that person's order, still merges the release pull request into `main`, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
-  They merge them on the platform or on GitHub (**A person's own act** above).
+  The person merges them on the platform or on GitHub; the agent with full access merges them through the platform, with the same result.
+  Both are **A person's own act** above, which also names what the code does not take from the agent yet.
   The hub merges no release pull request by itself; who merges the one into `staging` says [docs/a38.md](docs/a38.md#ready-and-who-merges).
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent that acts as a session never writes a merge itself and never switches auto-merge on, and it may switch it off.
   An authorized agent asks the hub's executor for one merge as its person (ADR-1905, above); that is no auto-merge setting.
@@ -1361,7 +1370,7 @@ Ready for review requires all of:
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
 8. The hub's executor merges, only with every check of the head green and the reviews a merge needs (**Merge** above): by itself for a pull request in a class or under a merge order (**Auto-merge** above), and on request of an authorized agent or a person under that person's merge grant (ADR-1905).
-   Beyond that, a person merges by hand only what the hub may not merge, or has their agent with full access merge it.
+   Beyond that, a person merges by hand only what the hub may not merge, or has their agent with full access merge it through the platform.
    An admin's own request into a base that is no release branch needs no merge grant ([ADR-1660](docs/platform/adr/1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of 2026-12-29).
    A rules pull request waits for an admin's release of exactly its head on each of these ways ([Rules documents](#rules-documents)).
    A person, or their agent with full access on that person's word, may merge past open conditions (**A person's own act** above).
