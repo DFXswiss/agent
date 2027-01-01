@@ -553,8 +553,9 @@ def test_a_reconciliation_answered_before_a_delivered_push_never_sets_the_branch
     """Follow-up of #4731 and #4777 (MEDIUM): the hand-off of a push to `develop` stored the pushed head while a
     reconciliation waited for GitHub, whose answer names the branch as it was before - another head, or no branch -;
     it wrote the older head over it and marked itself complete. The number of the branch's newest move
-    (`agent_hub.pulls.moves`) says that it moved: the row keeps its head, the branch is queued again and no reconciliation is
-    marked (`store.BranchWritten.older`). A push forced back to the head the hub knew is such a move as well."""
+    (`agent_hub.pulls.moves`) says that it moved: the row keeps its head, the branch is queued again and no
+    reconciliation is marked (`store.BranchWritten.older`). A push forced back to the head the hub knew is such a move
+    as well."""
     branches = scene.github.repos[NAME].branches
     if case == "created":
         del branches["develop"]
