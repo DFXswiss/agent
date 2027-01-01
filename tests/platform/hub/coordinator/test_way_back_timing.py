@@ -249,9 +249,7 @@ def test_the_readers_of_the_other_driving_task_stay_below_100_ms(ops: Ops, migra
 
 
 @pytest.mark.timing
-def test_the_mode_routes_stay_below_100_ms(
-    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_mode_routes_stay_below_100_ms(ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
     """`DELETE` and `PUT` of the mode `coordinator` by a person, for a task with `KEPT + 1` kept pull requests: the
     switch-off writes a row of each with its own, the switch-on after the hub's end names each reason again, and the one
     after a person's end starts afresh. The mode is set back outside the timer before each call."""

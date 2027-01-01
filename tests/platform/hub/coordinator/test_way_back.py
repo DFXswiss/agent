@@ -604,6 +604,7 @@ def test_a_state_that_cannot_be_read_stops_no_end(ops: Ops) -> None:
 def test_a_withdrawn_job_is_not_lost_and_a_standstill_after_the_end_counts(ops: Ops, way: str) -> None:
     """Red on the old state: the job counted as lost, and its row named the standstill, so no wait was counted."""
     task, _session_id, _repo, _at = _driven(ops)
+    ops.hub.clock.advance(1)  # the end follows the job, never in the same instant
     _leave(ops, task, way)
     found = _figures(ops, task, 3)
     assert _counts(found, "lost", "doubled", "repeated", "waits") == (0, 0, 0, 1)
@@ -629,6 +630,7 @@ def test_a_reason_that_still_stands_is_named_again_after_off_and_on(ops: Ops) ->
     assert _post(ops, job["id"], session).status_code == 200
     reason = Jsonb({"wait_reason": machine.REVIEW_RUNNING})
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state || %s WHERE task_id = %s", reason, task)
+    ops.hub.clock.advance(1)  # the end follows the job, never in the same instant
     _leave(ops, task, "setting")
     lead(ops.desk)
     assert _enrol(ops) == 1
