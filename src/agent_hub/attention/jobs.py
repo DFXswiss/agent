@@ -230,7 +230,7 @@ def recheck(context: Any) -> int:
         for start in range(0, len(found), BATCH):
             due += _due(connection, found[start : start + BATCH], context, lacking)
         before = _reasons(connection, due)
-        changed = _refreshed(context, connection, RECORDS, due, lacking, timed=set(timed) - set(lacking))
+        changed = _refreshed(context, connection, RECORDS, due, lacking, timed=set(timed))
         late_or_ripened = late | _ripened(before, _reasons(connection, changed))
     corrected = [task_id for task_id in changed if task_id not in late_or_ripened]
     if corrected:
@@ -290,7 +290,8 @@ def _refreshed(
 ) -> list[UUID]:
     """Derive the records of `tasks` anew, each in a transaction of its own with bounded waits (module docstring); those
     that changed. One that fails is logged and stops no other. `timed`: the tasks whose wait passed its time, each
-    settled with its state in the same step, as the job of the times does (`signals.settle`)."""
+    settled with its state in the same step, as the job of the times does (`signals.settle`), also one whose pull
+    requests moved (`known`): its record then follows its state with what is known of them."""
     changed: list[UUID] = []
     with left.round() as pass_:
         for task_id in pass_.turns(tasks):
@@ -300,7 +301,8 @@ def _refreshed(
                     with connection.transaction():
                         bound(connection, wait_ms)
                         if task_id in timed:
-                            written = signals.settle(connection, task_id, context.clock(), effects)
+                            moved = known if task_id in known else None
+                            written = signals.settle(connection, task_id, context.clock(), effects, pull_known=moved)
                         else:
                             written = store.refresh(connection, task_id, context.clock(), effects, pull_known=known)
                     if written:

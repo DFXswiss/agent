@@ -347,6 +347,24 @@ def _interrupted(alias: str) -> str:
     )
 
 
+def _no_access(alias: str) -> str:
+    """SQL over a `hub.session` row `alias`: its access order names no access because none exists (ADR-4686), read by
+    `session_access_unserved`."""
+    return (
+        f"EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = {alias}.id AND q.kind IS NULL"
+        f" AND q.wait IS NOT NULL AND q.cause ->> 'reason' = '{ACCESS_UNAVAILABLE}')"
+    )
+
+
+def turn_held_sql(alias: str) -> str:
+    """SQL over a `hub.session` row `alias` in the state `working`: its own columns say that its turn does not run, as
+    `_session` decides before it looks at the state - its device failed, its model requests are held (the quota, the
+    hold by urgency) or no access exists for it. A reader of the stored meaning asks this beside it
+    (`agent_hub.attention.store`): the write of a meaning is skipped while another transaction holds the session
+    (`agent_hub.sessions.taskstate`), and the outdated `work` must never count as work until it is written."""
+    return f"({_interrupted(alias)} OR {alias}.wait_until IS NOT NULL OR {_no_access(alias)})"
+
+
 _HELD_LIST = ", ".join(f"'{name}'" for name in HELD_SENDS)
 _OPEN_HOLD = "h.operation_id = o.id AND h.confirm_by IS NOT NULL AND h.decided_at IS NULL"
 """A hold of the operation `o` nobody decided yet (by the primary key of `hub.vault_send`)."""
@@ -392,8 +410,7 @@ def parts_sql(task: str) -> str:
         " s.github_wait_until, s.github_wait_at, s.retry_wait_until, s.retry_wait_at,"
         " (SELECT n.received_at FROM hub.session_transition n WHERE n.session_id = s.id ORDER BY n.seq DESC LIMIT 1),"
         # its access order names no access because none exists: it goes on only once a person provides one (ADR-4686)
-        " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = s.id AND q.kind IS NULL"
-        f" AND q.wait IS NOT NULL AND q.cause ->> 'reason' = '{ACCESS_UNAVAILABLE}')))"
+        f" {_no_access('s')}))"
         " FROM hub.session s LEFT JOIN hub.device d ON d.id = s.device_id"
         f" WHERE s.task_id = {task} AND s.state NOT IN ('stopped', 'failed') AND s.state <> 'stopping'"
         f" AND d.retired_at IS NULL AND {more}),"
