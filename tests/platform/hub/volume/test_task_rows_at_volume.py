@@ -21,7 +21,11 @@ statement (`agent_hub.http.timing`).
   workgroup's list in each further order (`LIST_ORDERS`); of the organization's list also the page behind the
   first largest one, asked for with its cursor (`behind`): only there a second statement walks from the cursor,
   while a later page of the workgroup's list walks once, with the cursor as a condition of its first page's statement;
+  and the workgroup's list in the order of a query (`QUERY_ORDERS`, `agent_hub.tasks.query.ordered_page`);
+- `GET /v1/tasks/{task}` of a task of the second program, the read of one row by `rows.tasks_json`;
 - `PUT /v1/tasks/{task}/fields`, the urgency of a task of the second program changed in turn;
+- `POST /v1/tasks/rank`, `MOVED` tasks moved at once in turn behind and in front of their neighbours (`ranked`), whose
+  answer is the read of their rows by `rows.tasks_json`;
 - `POST /v1/tasks` without a named program (the first program, by the column's default) and with the named
   combination of the second program (`tests.platform.hub.tasks.support.CODEX`): the insert of its
   `hub.task_combination` row fires the trigger `task_combination_program` of migration
@@ -143,6 +147,13 @@ LIST_ORDERS = ("activity", tasks_read.URGENCY, tasks_read.RANK, "tokens")
 """The orders of the workgroup's task list besides its default, one of each statement of `agent_hub.tasks.read`: a time
 column (`rows.task_rows`), the urgency (`_by_urgency`), the rank a person sets (`_by_rank`) and a consumption figure
 (`_by_figure`)."""
+QUERY_ORDERS = (("created", "desc"), ("due", "asc"))
+"""The orders of a query the workgroup's task list is read in (`agent_hub.tasks.query.ordered_page`): by a time, whose
+key is the time in the resolution of the API, and by a day a task may lack, whose keys put the tasks with one first."""
+QUERY_SHOWN = {"created": "created_at", "due": "due_date"}
+"""The field of a task row that shows the value a query orders by."""
+MOVED = 10
+"""The tasks one request of `POST /v1/tasks/rank` moves."""
 STEP_SECONDS = 0.2
 BOUND = timing.BUDGET_SECONDS
 SESSION_REQUESTS = 10_000_000
@@ -511,6 +522,11 @@ def attention(built: Built, count: int) -> Check:
     return check
 
 
+def one_task(_index: int, response: httpx.Response) -> None:
+    """The task of the second program, read alone (`agent_hub.tasks.read.get_task`, one read of `rows.tasks_json`)."""
+    assert response.json()["task"]["agent_program"] == SECOND, response.json()["task"]
+
+
 def behind(desk: Desk) -> Call:
     """The page behind the first largest page of the organization's task list, asked for with that page's cursor
     (`next_before`). The scene holds more tasks than `tasks_read.ORG_TOTAL_MAX`, so the walk that counts the list ends
@@ -547,6 +563,56 @@ def behind(desk: Desk) -> Call:
         check,
         ready,
     )
+
+
+def queried(desk: Desk, field: str, direction: str) -> Call:
+    """The first page of the workgroup's task list in the order of a query (`agent_hub.tasks.query.ordered_page`, the
+    statement of `rows.task_rows` with the keys of the query): by one field, and the answer in that order."""
+    asked = json.dumps({"order": [{"field": field, "dir": direction}]})
+    shown = QUERY_SHOWN[field]
+
+    def check(index: int, response: httpx.Response) -> None:
+        values = [row[shown] for row in response.json()["tasks"]]
+        assert None not in values, f"a task without {shown} stands before the tasks with one"
+        assert values == sorted(values, reverse=direction == "desc"), f"not in the order of {field} {direction}"
+        rows(tasks_read.LIST_DEFAULT, "tasks")(index, response)
+
+    return Call(
+        f"GET workgroup tasks (query order {field} {direction})",
+        "GET",
+        "/v1/workgroups/{wg}/tasks",
+        lambda _i: desk.scene.writer.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params={"query": asked}),
+        check,
+    )
+
+
+def ranked(desk: Desk) -> Call:
+    """`POST /v1/tasks/rank` (`agent_hub.boards.ranks.move_many`, whose answer and frames are one read of
+    `rows.tasks_json`) of `MOVED` tasks at once: the workgroup's first `MOVED` + 2 tasks by rank, read once before the
+    cell's first request, unmeasured (`Call.ready`); those between the first and the last of them go behind the last
+    and then in front of the first, in turn, so every request changes the rank of each."""
+    writer = desk.scene.writer.browser
+    first: list[str] = []
+
+    def ready() -> None:
+        if first:
+            return
+        listed = {"order": tasks_read.RANK, "limit": str(MOVED + 2)}
+        response = writer.get(f"/v1/workgroups/{desk.wg}/tasks", params=listed)
+        assert response.status_code == 200, f"the first tasks by rank: {response.status_code} {response.text[:300]}"
+        first.extend(row["task_id"] for row in response.json()["tasks"])
+        assert len(first) == MOVED + 2, f"{len(first)} tasks by rank, not {MOVED + 2}"
+
+    def send(index: int) -> httpx.Response:
+        place = {"after_task_id": first[-1]} if index % 2 == 0 else {"before_task_id": first[0]}
+        return writer.post("/v1/tasks/rank", json={"task_ids": first[1:-1], **place})
+
+    def check(index: int, response: httpx.Response) -> None:
+        moved = [row["task_id"] for row in response.json()["tasks"]]
+        assert moved == first[1:-1], "the answer does not hold the moved tasks in the order named"
+        rows(MOVED, "tasks")(index, response)
+
+    return Call("POST tasks/rank", "POST", "/v1/tasks/rank", send, check, ready)
 
 
 def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) -> list[Call]:
@@ -726,6 +792,7 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
             )
             for order in LIST_ORDERS
         ),
+        *(queried(desk, field, direction) for field, direction in QUERY_ORDERS),
         Call(
             "GET org tasks",
             "GET",
@@ -742,12 +809,20 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
         ),
         behind(desk),
         Call(
+            "GET task",
+            "GET",
+            "/v1/tasks/{task}",
+            lambda _i: writer.get(f"/v1/tasks/{built.second_task}"),
+            one_task,
+        ),
+        Call(
             "PUT fields",
             "PUT",
             "/v1/tasks/{task}/fields",
             lambda i: writer.put(writes, json={"urgency": URGENCIES[i % 4]}),
             changed,
         ),
+        ranked(desk),
         Call(
             "POST tasks (no program named)",
             "POST",
