@@ -29,7 +29,7 @@ import psycopg
 import pytest
 
 from agent_hub.tasks import hub_outcomes
-from tests.platform.hub.automerge.reasons_timing import BOUND_SECONDS, SEEDED, prepare
+from tests.platform.hub.automerge.reasons_timing import BOUND_SECONDS, REPO, SEEDED, prepare
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN
