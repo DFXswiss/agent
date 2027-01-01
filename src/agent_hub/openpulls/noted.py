@@ -2,8 +2,9 @@
 
 **Notes.** An event names the pull request or the task it changed, after its commit: a delivery or a review record
 (`agent_hub.pulls.told.announce`, also the close and the merge), facts that were kept
-(`agent_hub.automerge.hubfacts`), a stored next step that changed (`agent_hub.coordinator.nextstore`), the end of a turn
-or of an operation (`agent_hub.openpulls.signals`). The notes are those of the coordinator's step
+(`agent_hub.automerge.hubfacts`), a stored next step that changed (`agent_hub.coordinator.nextstore`), what
+holds the merge when it changed (`agent_hub.evaluation.hold`), the end of a turn or of an operation
+(`agent_hub.openpulls.signals`). The notes are those of the coordinator's step
 (`agent_hub.coordinator.noted.Noted`), in an instance of their own: one entry in memory, no statement and no wait for
 whoever notes. The first note after a pass wakes the job `SETTLE_S` later, every further one joins that pass.
 

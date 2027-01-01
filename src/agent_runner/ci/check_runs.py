@@ -8,7 +8,9 @@ reader has to see (waiting, running) and has to know, also after a restart, whic
 `Book` holds one `Place` per repository, commit and name, and the commit statuses of the App that stand on the same
 commits (`Book.standing`). It is one file in the controller's spool (`FILE`), beside the ledger: written atomically
 (mode 0600) after every change and also before a creation is sent (`Place.asked`), so a creation whose answer never came
-is known by its ID to the hub, which alone decides whether it is sent again (`ci.reports`, KONZEPT E-76). A file that
+is known by its ID to the hub, which alone decides whether it is sent again (`ci.reports`, KONZEPT E-76). While the file
+cannot be written no check run is created: after a restart nobody would know of it, and it would be sent a second time
+without the hub's word. What changes or ends a check run that stands goes out all the same. A file that
 is missing or does not read is an empty book: what stands on the open heads is then taken from the hub's record of
 GitHub, once per commit (`Book.standing`). This module calls nothing; `ci.github` does."""
 
@@ -74,11 +76,14 @@ class Creation:
     over: bool = False
     """The hub answered `done` or `status`: nothing is created for it, and it may be forgotten once nobody follows its
     commit."""
+    report: str | None = None
+    """What the check run of the newest attempt was asked to show (`REPORTS`), by which the hub knows its run again;
+    None in a file from before it was kept."""
 
     def entry(self) -> dict[str, Any]:
         sent = None if self.sent is None else self.sent.entry()
         counts = {"attempts": self.attempts, "known": self.known, "unproven": self.unproven, "over": self.over}
-        return {"id": self.id, "at": self.at, "sent": sent, **counts}
+        return {"id": self.id, "at": self.at, "sent": sent, "report": self.report, **counts}
 
 
 @dataclass
@@ -166,7 +171,8 @@ def _creation_of(value: object, at: object, sent: object) -> Creation | None:
         counted = type(attempts) is int and attempts > 0 and type(known) is int and known >= 0
         if counted and since is not None and is_uuid7(ident):
             word, unproven, over = _word_of(entry.get("sent")), entry.get("unproven") is True, entry.get("over") is True
-            return Creation(str(ident), since, entry["attempts"], entry["known"], word, unproven, over)
+            report = entry["report"] if entry.get("report") in REPORTS else None
+            return Creation(str(ident), since, entry["attempts"], entry["known"], word, unproven, over, report)
         value, at, sent = True, entry.get("at"), entry.get("sent")  # the hub cannot know it: as from before
     since = _time_of(at) if value is True else _time_of(value)
     if value is not True and since is None:
@@ -270,8 +276,8 @@ class Book:
 
     def save(self) -> bool:
         """Write the file when the book changed; whether it says what the book says. A write that fails is logged and
-        tried again with the next change: the report goes to GitHub all the same, since the result counts more than the
-        note of it. Only a creation that is sent again waits for its note (`AppGitHub._create_run`)."""
+        tried again with the next change: a check run that stands gets its report all the same, since the result counts
+        more than the note of it. Only a creation waits for its note (`AppGitHub._create_run`)."""
         if self.path is None:
             return True
         standing = [

@@ -8,10 +8,13 @@ from datetime import timedelta
 
 import pytest
 
-from agent_hub.attention import jobs
-from agent_hub.attention.derive import BEFORE_4759
+from agent_hub import signals
+from agent_hub.attention import jobs, store
+from agent_hub.attention.derive import BEFORE_4759, QUIET_WAITS
+from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs import Job
 from agent_hub.operations import jobs as operation_jobs
+from agent_hub.orchestration import events
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.sessions import work
 from agent_hub.sessions.effects import Effects
@@ -135,6 +138,103 @@ def test_recheck_derives_a_record_of_before_adr_4759_once(situation: Situation, 
     assert jobs.recheck(context) == 1
     assert situation.kind(task) == ("done", "idle")
     assert jobs.recheck(context) == 0
+
+
+def test_a_wait_without_a_turn_begins_its_own_since_and_ends_it(situation: Situation) -> None:
+    """ADR-4783, KONZEPT E-106: `since` of a wait is the beginning of the wait, not of the work before it, and the work
+    after it is not counted from before it; beside a running turn the wait changes nothing. `stands_since` is null
+    while the turn runs and names the beginning of the standstill after it."""
+    task, session = situation.working()
+    began = situation.record(task)
+    assert began is not None
+    asked = situation.hub.clock()
+    situation.desk.execute("UPDATE hub.session SET github_wait_at = %s WHERE id = %s", asked, session)
+
+    def stands() -> object:
+        [(found,)] = situation.desk.rows("SELECT stands_since FROM hub.task_attention WHERE task_id = %s", task)
+        return found
+
+    def wait(minutes: int | None) -> tuple[object, int, str]:
+        situation.hub.clock.advance(60)
+        until = None if minutes is None else situation.hub.clock() + timedelta(minutes=minutes)
+        situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", until, session)
+        effects = Effects()
+        with situation.hub.pool.connection() as connection, connection.transaction():
+            row = lock_task(connection, task)
+            assert row is not None
+            refresh_task(connection, row, situation.hub.clock(), HUB, effects)
+        effects.flush()
+        record = situation.record(task)
+        assert record is not None
+        answer = situation.scene.writer.browser.get(f"/v1/tasks/{task}").json()["attention"]
+        return record.since, record.seq, answer["agent_state"]
+
+    assert wait(20) == (began.since, began.seq, "working")  # the turn runs while an operation waits
+    assert stands() is None
+    situation.step(session, "idle")
+    waits = situation.record(task)
+    assert waits is not None
+    assert (waits.kind, waits.since) == (("pending", "github_wait"), asked)
+    ended = situation.hub.clock()
+    assert stands() == ended  # the turn ran until now, whatever began to wait before
+    assert wait(40) == (asked, waits.seq, "waits")  # another time of the same wait
+    # the wait ends and nobody works yet: the rest begins now, the standstill began with the end of the turn
+    rests = wait(None)
+    assert (rests[0], rests[2], stands()) == (situation.hub.clock(), "result", ended)
+    situation.step(session, "working")
+    again = situation.record(task)
+    assert again is not None
+    assert (again.kind, again.since, stands()) == (("working", "working"), situation.hub.clock(), None)
+
+
+def test_a_wait_that_ends_by_itself_tells_nobody(situation: Situation) -> None:
+    """ADR-4783: no signal of the notifications and no event of an orchestrator, as while it stood in `working`."""
+    task, session = situation.working()
+    situation.step(session, "idle")
+    seen: list[str] = []
+    found = {name: list(items) for name, items in signals.configure().items()}
+    found.setdefault(store.SIGNAL, []).append(lambda _name, ids: seen.append(str(ids["reason"])))
+    signals.configure(found)
+    try:
+        until = situation.hub.clock() + timedelta(minutes=20)
+        situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", until, session)
+        situation.refresh(task)
+    finally:
+        signals.configure()
+    assert situation.kind(task) == ("blocked", "model_retry")
+    assert seen == []
+    assert {events.kind_of(*wait) for wait in QUIET_WAITS} == {None}
+
+
+def test_the_comparison_of_the_states_finds_a_device_that_went_silent_without_a_word(
+    situation: Situation, published: MemoryPublisher
+) -> None:
+    """ADR-4783: a task whose device is silent is not said to work; the record names when the device went silent, and
+    its standstill began then."""
+    _task, session = situation.working()
+    context = situation.hub.app.state.hub
+    assert operation_jobs.settle_lagging(context) == 0
+    situation.hub.clock.advance(60)
+    silent = situation.hub.clock()
+    situation.desk.execute(
+        "UPDATE hub.device SET offline_since = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        silent,
+        session,
+    )
+    situation.hub.clock.advance(60)
+    published.clear()
+    assert operation_jobs.settle_lagging(context) == 1
+    [(_wg, frame)] = attention_frames(published)
+    assert (frame["hub_next"], frame["since"], frame["stands_since"]) == (
+        "unknown",
+        format_time(silent),
+        format_time(silent),
+    )
+    situation.desk.execute("UPDATE hub.device SET offline_since = NULL")
+    published.clear()
+    assert operation_jobs.settle_lagging(context) == 1
+    [(_wg, frame)] = attention_frames(published)
+    assert (frame["hub_next"], frame["stands_since"]) == ("works", None)
 
 
 def test_a_device_of_the_whole_organization_counts_as_assigned(situation: Situation) -> None:

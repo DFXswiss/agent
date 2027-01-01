@@ -216,12 +216,14 @@ def test_a_refused_item_of_a_push_without_a_turn_waits_for_the_audit_lock_only_i
             other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
             answers = [callers.submit(outbox.statuses, *items, device=device) for device, items in pushes]
             until = time.monotonic() + LIMIT
-            while len(asked) < len(pushes):
-                assert not _waiting(other), "a push waits for the audit lock without a turn"
-                assert time.monotonic() < until, f"{len(asked)} pushes asked for a turn"
-                time.sleep(STEP)
-            assert _open(other) == 0
-            free.set()
+            try:
+                while len(asked) < len(pushes):
+                    assert not _waiting(other), "a push waits for the audit lock without a turn"
+                    assert time.monotonic() < until, f"{len(asked)} pushes asked for a turn"
+                    time.sleep(STEP)
+                assert _open(other) == 0
+            finally:
+                free.set()  # also after a failure: the callers end, and the test says what failed
             while _waiting(other) < len(pushes):
                 assert time.monotonic() < until, "the pushes never waited in their turns"
                 time.sleep(STEP)

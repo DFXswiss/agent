@@ -556,9 +556,9 @@ class Link:
 
 
 PULL_OFF = (
-    "EXISTS (SELECT 1 FROM (SELECT 1) one LEFT JOIN ("
-    + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
-    + ") mp ON true WHERE "
+    "EXISTS (SELECT 1 FROM (SELECT {link}.wg_id, {link}.epoch, {link}.tag, {link}.task_id) g LEFT JOIN LATERAL ("
+    + merge_requests.TIE
+    + ") mp(repo_id, number) ON true WHERE "
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
     # one question of every pull request the link may be: `OFFSET 0` keeps it from being planned for each of the three
     + " OR EXISTS (SELECT 1 FROM (SELECT u.org_id, u.full_name, mp.number FROM hub.core_repo u"
@@ -571,11 +571,12 @@ PULL_OFF = (
     + "))"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
-the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
-`merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
-keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
-`merging.requests.PULL_OFF`), or, for that pull request once the organization took its repository off the list, for the
-one the links marked same with a link without a tie are tied to then (`merging.requests.GROUP_TIE`), or for the one the
+the link's pull request (that of its newest involvement row with a task link among its `NEWEST_ROWS` newest, else the
+one its watch row names and its task worked on, `merging.requests.TIE`), probed for a link not `merged` set `off` of any
+session, task and workgroup the hub keeps for the same core pull request, under every key epoch
+(`merging.requests.off_at`, the pull request's side of `merging.requests.PULL_OFF`), or, for that pull request once the
+organization took its repository off the list, for the one the links marked same with a link without a
+tie are tied to then (`merging.requests.GROUP_TIE`), or for the one the
 link or the links marked same with it name (`merging.requests.NAMED_PULL`), a link named as it or tied to it or an
 unnamed one marked same with such a link (`merging.requests.LINKS_OFF`), which is how the links of a repository outside
 the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that

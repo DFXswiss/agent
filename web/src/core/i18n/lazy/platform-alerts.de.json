@@ -8,7 +8,7 @@
   "sort.urgent": "Dringendste zuerst",
   "sort.since": "Neueste Änderung zuerst",
   "evaluated": "Geprüft {time}",
-  "outdated": "Der Hub hat die Regeln zuletzt am {time} geprüft. Seither sind ihre Zustände nicht bekannt.",
+  "outdated": "Der Hub hat die Regeln zuletzt am {time} geprüft. Die grauen Zustände sind seither nicht bekannt.",
   "loading": "Alarme werden geladen…",
   "failed": "Die Alarme konnten nicht geladen werden: {reason}",
   "empty": "Der Hub hat die Alarmregeln noch nicht geprüft.",

@@ -137,6 +137,7 @@ Decision:
    At most two such pushes and three registrations run at a time per event loop, the steps of a start sent ahead (next amendment) counted among the registrations; the other calls that take this lock have no turn.
    Any other push begins without a turn, and that one of its items is refused, which leaves an audit row too, shows only while it runs.
    It takes the lock for that row without waiting; while another transaction holds the lock the part is rolled back, and the push gives its thread and its connection back and goes on with that part in its turn.
+   The order of the locks is the same there: the rows of the organizations, the audit lock, the scope heads.
 5. The tasks of the reported steps are settled once a part, after its last item, and a step sends its statements in two pipelines.
    Every answer the hub waits for behind the audit lock also costs a wait for the interpreter, so the lock is held for fewer of them.
    A task whose operation begins and ends in one part keeps no transition in between.

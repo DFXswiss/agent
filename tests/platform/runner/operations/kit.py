@@ -114,6 +114,9 @@ class OpsHub:
         def route(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
             if (method, target) == ("POST", "/v1/device/operations"):
                 return self.handle(body)
+            if method == "GET" and target.startswith("/v1/device/core-writer/"):
+                # no company account writes here: the acting account goes on as it may
+                return 200, {"writer": None, "reason": "author" if "act=change" in target else "no_writer"}
             return original(method, target, body)
 
         hub.route = route  # type: ignore[method-assign]
