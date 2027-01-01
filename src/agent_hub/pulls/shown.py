@@ -316,10 +316,11 @@ WAIT_LOCK: LiteralString = (
 )
 """`LOCK` as a wait in the queue of the lock, bounded by the `lock_timeout` of `_BOUND_WAIT` (`held` with `wait_ms`)."""
 _BOUND_WAIT: LiteralString = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
-WAIT_MS = 50
+WAIT_MS = 300
 """The longest wait of `held` with `wait_ms` for a writer that holds an organization: longer than one page of a pass
-holds it, and a tenth of the maximum of a statement (`agent_hub.http.maximum`, ADR-1191), which the waiting statement
-keeps with its own work."""
+holds it (at most 204 ms at 45,000 open pull requests, median 41 ms, the row `WORK coordinator.next_steps_page` of the
+response times, Review 1 of #5163), and below the maximum of a statement (`agent_hub.http.maximum`, 500 ms, ADR-1191),
+which the waiting statement keeps."""
 
 
 class Contended(Exception):
@@ -721,7 +722,8 @@ def worked_out(
     """Note the core repositories of which a pass worked out every open pull request it listed (`listed`: those pull
     requests per repository; `done`: the ones it worked out and stored) at `now` (`WORKED`); how many. The settlement
     after a save reads it (`settle`)."""
-    repos = sorted(repo for repo, pulls in listed.items() if all(pull in done for pull in pulls))
+    worked = frozenset(done)
+    repos = sorted(repo for repo, pulls in listed.items() if worked.issuperset(pulls))
     if repos:
         connection.execute(WORKED, {"repos": repos, "now": now})
     return len(repos)
