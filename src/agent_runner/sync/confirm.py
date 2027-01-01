@@ -17,6 +17,8 @@ so nothing is lost, and only the hub knows whether another device took it.
 
 The wait is for the hub's answer, never for the rest of the device's outbox: `outcome` has the steps of the start sent
 ahead of it at once (`ahead`, `Pusher.start_ahead`, ADR-048), and the first answer to one of the two copies counts.
+Both copies and the device state answer on requests of their own, so an old `ok` may come late: the end of the session
+counts more than any `ok` (`_Waiting.learn`).
 """
 
 from __future__ import annotations
@@ -56,6 +58,12 @@ class _Waiting:
     outcome: str | None = None
     """`CONFIRMED`, or the state the hub ended the session in (`WITHDRAWN` when it named none); None: no answer."""
 
+    def learn(self, outcome: str | None) -> None:
+        """Keep what an answer or the device state says (None: nothing). A session the hub ended never starts again, so
+        its end counts whatever comes before or after it: an `ok` that was late on its way is older than the end."""
+        if outcome is not None and self.outcome in (None, CONFIRMED):
+            self.outcome = outcome
+
 
 class Confirmations:
     """The starts of this daemon that wait for the hub (module docstring). In memory: a start does not outlive the
@@ -93,9 +101,9 @@ class Confirmations:
         if waiting is None:
             return
         if status == "ok":
-            waiting.outcome = CONFIRMED
+            waiting.learn(CONFIRMED)
         elif status == "rejected":
-            waiting.outcome = _outcome(hub_state)
+            waiting.learn(_outcome(hub_state))
         waiting.answered.set()
 
     async def outcome(self, session_id: str) -> str:
@@ -117,8 +125,7 @@ class Confirmations:
                 due = due or not waiting.answered.is_set()
                 if waiting.outcome is None:
                     waiting.answered.clear()
-                    listed = await self._listed(session_id)
-                    waiting.outcome = waiting.outcome or listed
+                    waiting.learn(await self._listed(session_id))
         finally:
             if sending is not None:
                 sending.cancel()

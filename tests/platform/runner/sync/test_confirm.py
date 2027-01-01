@@ -122,6 +122,46 @@ def test_an_answer_that_comes_while_the_state_is_read_counts() -> None:
     run(body)
 
 
+@pytest.mark.parametrize("late", ["while the state is read", "after the state was read"])
+@pytest.mark.parametrize(
+    ("state", "outcome"),
+    [("stopping", "stopping"), ("failed", "failed"), (None, WITHDRAWN), ("requested", CONFIRMED)],
+)
+def test_a_late_ok_never_confirms_a_session_the_hub_ended(late: str, state: str | None, outcome: str) -> None:
+    """Review 2 of #5026: the hub took the steps that went ahead and its `ok` was late; it stopped the session, the queue
+    got `replayed`, and the `ok` came while the device state was read: the start was confirmed."""
+
+    async def body() -> None:
+        reading, read, sent = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def states() -> Mapping[str, object]:
+            reading.set()
+            await read.wait()
+            return listing(state)
+
+        async def ahead(_sid: str) -> None:
+            sent.set()
+            try:
+                await asyncio.Event().wait()
+            finally:  # the answer is there when the wait for it ends
+                if late == "after the state was read":
+                    found.answered(SID, "ok")
+
+        found = Confirmations(states, ahead=ahead)
+        found.expect(SID)
+        waiting = asyncio.ensure_future(found.outcome(SID))
+        await sent.wait()
+        found.answered(SID, "replayed")
+        await reading.wait()
+        if late == "while the state is read" or state == "requested":
+            found.answered(SID, "ok")
+        read.set()
+        async with asyncio.timeout(8):
+            assert await waiting == outcome
+
+    run(body)
+
+
 def test_the_push_reports_the_answer_to_vm_ready_only(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env:
