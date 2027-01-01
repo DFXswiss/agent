@@ -84,7 +84,8 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   it stays, for example a pending check that fails) - never while a required light workflow has no run on the
   head and no check but the verdicts on A38 failed (`light_missing`, `red_checks`: the hub has the light checks started
   or waits for them). An outcome names the head of its attempt, a waiting reason the head of the report's facts. The
-  device hands the notice to the link's live session; the hub never sees its text. A closed task is told nothing.
+  device hands the notice to the link's live session; the hub never sees its text. A closed task is told nothing. A
+  reason of `FILE_HOLDS` is told only to a device that announced `hold.files`; until then it is not marked told.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
   it has not taken: one the executor carries out (`Link.handed`), or one a hub before WP-29a ordered a device to carry
   out right after the report that ordered it. For the latter `POST /v1/device/pr-outcomes`, the
@@ -345,6 +346,9 @@ TOLD = (
 finished pull request until a person or the session acts. `guard`, `checks` and `migrations` only for a state that
 is `failure` (a missing, pending or running one is waited for, `_told`), `not_admin` only once nothing else holds the
 head (`_to_tell`)."""
+FILE_HOLDS = frozenset({"rules_mixed", "rules_release", "files_unread"})
+"""The reasons of `TOLD` only a runner that announced `hold.files` has a text for (ADR-4767,
+`agent_hub.device.features.HOLD_FILES`); an older one is told nothing of them (`_words_reason`)."""
 AUDIT_RELEASE, AUDIT_SETTING, AUDIT = "workgroup.auto_merge", "pr.auto_merge_setting", "pr.auto_merge"
 FACT_FLAGS = (
     "open",
@@ -1395,10 +1399,10 @@ class Prefetched:
     """The most hand-overs this round tries (`_hand_over`): None for a device's report, whose bound is
     `HAND_OVERS_PER_REPORT`; the hub's own bound per pass for its decision of finished links
     (`agent_hub.automerge.hubdecide.HAND_OVERS_PER_PASS`)."""
-    runners: dict[UUID | None, Runner] = field(default_factory=dict)
-    """Whether the reporting device announced `ready.hub` and the runner version it reported (`_runner`), read at most
-    once per report in one statement: a report that tells `not_ready` or decides a Ready for many links probes the
-    device once, not once per link (ADR-1191, #1939)."""
+    runners: dict[UUID | None, tuple[frozenset[str], int | None]] = field(default_factory=dict)
+    """The features the reporting device announced and the runner version it reported (`_announced`), read at most once
+    per report in one statement: a report that tells `not_ready` or a reason of `FILE_HOLDS`, or decides a Ready, for
+    many links probes the device once, not once per link (ADR-1191, #1939)."""
     looks: readying.Looks | None = None
     """The Ready reads of the report's links whose state marks a head readied, and of its drafts (`readying.Looks`,
     registered by `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191,
@@ -2268,6 +2272,14 @@ def decide(
         # `Pull requests: write`, "does not try again"), which is wrong for the hub's Ready: such a device is told
         # nothing of it, the event stays audited (Review 1 of #1939)
         tell = None
+    if (
+        tell is not None
+        and tell["event"] == WAITING_EVENT
+        and not _words_reason(connection, scope.device, tell["reason"], prefetched)
+    ):
+        # an older runner drops a waiting reason it has no text for, so it gets no notice and nothing is marked told:
+        # the first report of a runner that words the reason tells it (ADR-4767)
+        tell = None
     if tell is not None and tell["reason"] == "guard" and facts is not None and facts.guard_source is not None:
         # the source of a red guard in the hub's own facts, which the device words (it reads no facts of its own)
         tell["guard_source"] = facts.guard_source
@@ -2368,20 +2380,33 @@ def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Pr
     return _runner(connection, device, prefetched)[0]
 
 
+def _words_reason(connection: Connection, device: UUID | None, reason: str | None, prefetched: Prefetched) -> bool:
+    """The watching device has a text for the waiting `reason`: one of `FILE_HOLDS` only when it announced `hold.files`
+    (read only for such a reason, at most once per report: `_announced`), every other reason of `TOLD` always."""
+    from agent_hub.device.features import HOLD_FILES  # noqa: PLC0415 - kept local like `readying`
+
+    return reason not in FILE_HOLDS or HOLD_FILES in _announced(connection, device, prefetched)[0]
+
+
 def _runner(connection: Connection, device: UUID | None, prefetched: Prefetched) -> Runner:
-    """Whether the reporting device announced `ready.hub` and the runner version it reported, in one statement
+    """Whether the reporting device announced `ready.hub` and the runner version it reported (`_announced`)."""
+    from agent_hub.device.features import READY_HUB  # noqa: PLC0415 - kept local like `readying`
+
+    features, version = _announced(connection, device, prefetched)
+    return READY_HUB in features, version
+
+
+def _announced(
+    connection: Connection, device: UUID | None, prefetched: Prefetched
+) -> tuple[frozenset[str], int | None]:
+    """The features the reporting device announced and the runner version it reported, in one statement
     (`features.features_and_version`, a probe of the primary key), read at most once per report
     (`Prefetched.runners`); without a device (the hub's own decision, `hubdecide`) neither, and nothing is read."""
-    from agent_hub.device.features import READY_HUB, features_and_version  # noqa: PLC0415 - kept local like `readying`
+    from agent_hub.device.features import features_and_version  # noqa: PLC0415 - kept local like `readying`
 
-    if device in prefetched.runners:
-        return prefetched.runners[device]
-    found: Runner = (False, None)
-    if device is not None:
-        features, version = features_and_version(connection, device)
-        found = (READY_HUB in features, version)
-    prefetched.runners[device] = found
-    return found
+    if device not in prefetched.runners:
+        prefetched.runners[device] = (frozenset(), None) if device is None else features_and_version(connection, device)
+    return prefetched.runners[device]
 
 
 def orders_ready(version: int | None) -> bool:
