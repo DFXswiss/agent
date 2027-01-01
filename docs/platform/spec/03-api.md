@@ -8550,10 +8550,11 @@ JSON bodies except tar streams.
     Until then, also after a resume on another VM, it sends the registration again without `again`, which the guest takes as at the hand-over (Review 2 of #2335 at 4872965, finding 2).
     Such a registration without `again` creates the continuation anew in two cases only, the first when the guest refused it at the same turn and the runner has not read that refusal yet.
     The second is when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that guest's answer or not.
-    `attempt` (the same change, a UUID, only with `turn`, else `400 request_invalid`): the runner's identity of this registration; the row keeps the one of the newest registration it took and names it as `attempt` in its `prompt_accepted` and `prompt_refused`.
+    `attempt` (the same change, a UUID; without `turn` only since the guest change `COORDINATOR-ATTEMPT`, an older guest answers that `400 request_invalid`): the runner's identity of this registration; the row keeps the one of the newest registration it took and names it as `attempt` in its `prompt_accepted` and `prompt_refused`.
     The runner's attempts of one prompt ascend in the time that opens their UUIDv7; the guest keeps the newest it took after the row went, until the session is forgotten, and answers a registration with an older one `409 state_conflict`, creating and journaling nothing (Review 2 of #2335 at 217e299, point 2).
     The runner sends a new one with every registration that may create the row and the bound one with `again`, and a refusal settles the continuation `held` only when it names the bound one or none (Review 2 of #2335 at 25f020d, finding 3).
     So the refusal of an earlier registration that the runner reads after the row was created anew settles nothing.
+    Without `turn` it goes with every registration of a prompt with jobs of the coordinator, and once such an attempt is bound only the refusal that names it releases those jobs (#4786).
     After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there; its effects outside the VM can then happen twice (no at-most-once guarantee, ADR-2194).
 - Endpoint: `POST /v1/sessions/{id}/control`
   - Request → Response: `{action:"interrupt"|"stop"|"suspend"|"end_turn"|"purge",task_id?}` → `{}`; `end_turn` (CHECKPOINT-CAUSE): a `working` session whose Stop hook never came ends its turn (journal `idle`, no key into the pane) only when it waits for input - its conversation ends with a final answer and was quiet for a minute, the pane shows an input box and no running turn -,
@@ -8661,7 +8662,7 @@ JSON bodies except tar streams.
 
 - Kind: `session.state`
   - Body: `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id,attempt?}`, `prompt_refused {prompt_id,reason,attempt?}` and `sandbox_ready {question_rule?,question_attempt?}`.
-    `attempt` of `prompt_accepted` and `prompt_refused`: the runner's attempt of the newest registration with `turn` the row took (#2335, guest change `WORK-THROUGH-HANDOVER`).
+    `attempt` of `prompt_accepted` and `prompt_refused`: the runner's attempt of the newest registration the row took (#2335, guest change `WORK-THROUGH-HANDOVER`; without `turn` #4786, `COORDINATOR-ATTEMPT`).
     `question_rule` of a main session's `sandbox_ready`: the question rule of the start it accepts, null for none (#2310, guest change `WORK-THROUGH-ACCEPTED`).
     `question_attempt` of a main session's `sandbox_ready`: the runner's attempt of that start (#2335, guest change `WORK-THROUGH-HANDOVER`).
 - Kind: `session.output`
