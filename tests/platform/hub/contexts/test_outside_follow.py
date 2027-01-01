@@ -48,7 +48,8 @@ from tests.platform.hub.operations.support import Ops
 
 __all__ = ["core_org", "frames_sent"]  # the fixtures of the modules they come from
 
-LOST = "corrected by the timed pass"
+CORRECTED = "corrected by the timed pass"
+IN_DOUBT = "a wake came right after it"
 
 
 @pytest.fixture
@@ -88,8 +89,8 @@ class Follower:
         return outside_merge.follow(context(self.ops, ON))
 
     def lost(self) -> list[logging.LogRecord]:
-        """The lines that name a lost event."""
-        return [record for record in self.caplog.records if LOST in record.getMessage()]
+        """The lines that name a correction of the timed pass, of a lost event or in doubt."""
+        return [record for record in self.caplog.records if CORRECTED in record.getMessage()]
 
 
 @pytest.fixture
@@ -219,23 +220,55 @@ def test_what_only_the_timed_pass_corrects_is_logged_once(ops: Ops, job: Followe
     assert len(job.lost()) == 1
 
 
-@pytest.mark.parametrize("wake", ["before", "after"])
-def test_a_correction_with_its_wake_is_no_lost_event(ops: Ops, job: Follower, wake: str) -> None:
-    """Also when the wake comes right after the pass that already read the committed change."""
+def test_a_correction_after_its_wake_is_no_lost_event(ops: Ops, job: Follower) -> None:
     ready(ops, guardless(wording=False))
     merged(ops)
     job()
     job()
     set_to(ops, created_link(ops), "off")
-    if wake == "before":
-        outside_hold.wake()
-    job()
-    if wake == "after":
-        outside_hold.wake()
+    outside_hold.wake()
+    for _pass in range(3):
+        job()
     assert shown(ops) == ("pr_text", "person")
-    job()
-    job()
     assert job.lost() == []
+
+
+def test_a_wake_right_after_the_timed_pass_leaves_its_correction_in_doubt(ops: Ops, job: Follower) -> None:
+    """The change had committed right before the pass and its wake follows: it is named once, but not as lost."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    job()
+    job()
+    set_to(ops, created_link(ops), "off")
+    job()
+    outside_hold.wake()
+    for _pass in range(2):
+        job()
+    [line] = job.lost()
+    assert (line.levelno, IN_DOUBT in line.getMessage()) == (logging.WARNING, True)
+
+
+def test_a_wake_of_another_row_right_after_the_timed_pass_hides_no_lost_event(ops: Ops, job: Follower) -> None:
+    """Review 2 of #4999: two unrelated rows within `WAKE_SECONDS`. The event of the first one is lost, and the wake of
+    the second one dropped it in silence."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    [(lost,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull SELECT (jsonb_populate_record(p, jsonb_build_object("
+        "'id', gen_random_uuid(), 'number', p.number + 1))).* FROM hub.pull_record_pull p"
+    )
+    job()
+    job()
+    unsettle = "UPDATE hub.pull_record_pull SET by_person = NOT by_person WHERE (id = %s) = %s"
+    ops.desk.execute(unsettle, lost, True)  # nobody is woken
+    job()
+    ops.desk.execute(unsettle, lost, False)
+    outside_hold.wake()
+    for _pass in range(2):
+        job()
+    assert ops.desk.rows("SELECT DISTINCT by_person FROM hub.pull_record_pull") == [(False,)]
+    assert [line.getMessage() for line in job.lost()] == [outside_merge.IN_DOUBT % lost]
 
 
 def test_a_later_wake_of_another_change_hides_no_lost_event(
@@ -254,7 +287,8 @@ def test_a_later_wake_of_another_change_hides_no_lost_event(
     monkeypatch.setattr(outside_merge, "monotonic", lambda: later)
     outside_hold.wake()
     job()
-    assert len(job.lost()) == 1
+    [line] = job.lost()
+    assert IN_DOUBT not in line.getMessage()
 
 
 def test_the_first_pass_of_a_process_logs_nothing(ops: Ops, new_process: Follower) -> None:

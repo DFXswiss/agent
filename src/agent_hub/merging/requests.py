@@ -1012,6 +1012,8 @@ _TIED_OFF = (
 without a name: what `PULL_OFF` asks of the core pull request of that name right before the executor's write."""
 _TIE_OF = NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
 """`{newest}` of the ties of `agent_hub.pulls.held`."""
+TIE = held.TIE.format().replace("{newest}", _TIE_OF)
+"""The pull request `(repo_id, number)` the link `g` is tied to (`held.TIE`)."""
 TIED_LINKS = held.TIED_LINKS.replace("{{newest}}", _TIE_OF)
 """The links tied to the pull request `{pull}`, with or without a name (`held.TIED_LINKS`)."""
 _SAME = f" JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND ({_ROOT.format(a='fl')}) = ({_ROOT.format(a='fm')})"
