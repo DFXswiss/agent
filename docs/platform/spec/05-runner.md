@@ -673,8 +673,11 @@ Steps (each idempotent):
   `replayed` with the hub's position at the item proves the first measurement: the item is divided and the others follow.
   With a position beyond it the receipt may have been deleted since the conflict, so the combined item is sent once more (`question=again`).
   A conflict proves that the receipt is still there and the first measurement was compared: nothing follows (`runtime_taken origin_seq=… as=first`).
-  A combined item that is answered `replayed` by a hub beyond it while a conflict of several items is narrowed is checked with its first measurement in the same way (`question=check`): a conflict proves that the hub has the combined item (`as=combined`).
-  `replayed` to either question proves that the receipt is gone: an item written less than 30 minutes ago (the hub keeps a receipt for an hour) was never taken by the hub, and the conflict is handled like any other; for an older one it is fatal (`conflict_fatal reason=unproven`).
+  A combined item written less than 30 minutes ago that is answered `replayed` by a hub beyond it while a conflict of several items is narrowed is checked with its first measurement in the same way (`question=check`): a conflict proves that the hub has the combined item (`as=combined`).
+  An older one counts as acknowledged, because its receipt may have gone long before the conflict.
+  `replayed` to either question from a hub whose position is the item was compared and proves the body that was sent.
+  The question stands in `runner.sync_state` (`outbox_asked`), so a restart goes on with it.
+  `replayed` to either question from a hub beyond the item proves that the receipt is gone: an item written less than 30 minutes ago (the hub keeps a receipt for an hour) was never taken by the hub, and the conflict is handled like any other; for an older one it is fatal (`conflict_fatal reason=unproven`).
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
