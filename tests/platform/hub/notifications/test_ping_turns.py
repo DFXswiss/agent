@@ -17,9 +17,10 @@ from agent_hub.device import state
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
 from agent_hub.notifications import pings
-from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.conftest import HubDatabase, HubHarness
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.test_state_plans import _executed
+from tests.platform.hub.models.test_program_limits_timing import clone
 from tests.platform.hub.notifications.test_fanout import _page, _rounds, _session, _two_rounds, _waiting
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.whiteboards.support import Board
@@ -29,6 +30,8 @@ PAGE = 8
 """The page of these tests: six pings at its front and two in its turning part."""
 STORED = "SELECT round_at, turn_ends_at, from_ping, to_ping FROM hub.device_ping_turn WHERE device_id = %s"
 INDEXES = {"session_ping_open", "session_ping_open_kind", "session_ping_pkey"}
+GENERIC, CUSTOM = "force_generic_plan", "force_custom_plan"
+"""One plan for all values, as the route has it (`STATE_SNAPSHOT`), and one for the values of the read."""
 
 
 def _stored(board: Board) -> tuple[Any, ...] | None:
@@ -340,14 +343,19 @@ def _nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return [plan, *(node for child in plan.get("Plans", ()) for node in _nodes(child))]
 
 
-def _read_rows(connection: psycopg.Connection[Any], device: UUID, now: datetime, name: str) -> int:
-    """At most how many rows of `hub.session_ping` the page reads as the route runs it; only by the indexes for it."""
+def _read_rows(connection: psycopg.Connection[Any], device: UUID, now: datetime, name: str, plan: str = GENERIC) -> int:
+    """At most how many rows of `hub.session_ping` the page reads as the route runs it, or with another `plan`; only by
+    the indexes for it, one ping at a time and none of them sorted."""
     with connection.transaction():
         connection.execute(STATE_SNAPSHOT)
+        connection.execute(f"SET LOCAL plan_cache_mode = {plan}")
         read = pings.undelivered_read(device, now)
-        plan = _executed(connection, name, read.query, read.params)["Plan"]
-    found = [node for node in _nodes(plan) if node.get("Relation Name") == "session_ping"]
+        nodes = _nodes(_executed(connection, name, read.query, read.params)["Plan"])
+    found = [node for node in nodes if node.get("Relation Name") == "session_ping"]
     assert {node.get("Index Name") for node in found} == INDEXES, found
+    assert all(node["Actual Rows"] + node.get("Rows Removed by Filter", 0) <= 1 for node in found), found
+    sorts = [node for node in nodes if node["Node Type"] in ("Sort", "Incremental Sort")]
+    assert not [node for node in sorts if node["Plans"][0].get("Relation Name") == "session_ping"], sorts
     # `Actual Rows` is the rounded mean of the loops
     return sum(
         node["Actual Loops"] * (max(node["Actual Rows"], 1) + node.get("Rows Removed by Filter", 0)) for node in found
@@ -380,3 +388,87 @@ def test_a_larger_backlog_reads_no_more_rows(
             rows.append(_read_rows(connection, device, now, f"page_{number}"))
     assert max(rows) <= 6 * pings.STATE_LIMIT, rows
     assert abs(rows[1] - rows[0]) <= pings.STATE_LIMIT // 10, rows
+
+
+OTHERS, BACKLOG = 500, 10_000
+_OTHERS_ID = "('00000000-0000-7000-8000-' || lpad(to_hex(i), 12, '0'))::uuid"
+"""The ID of another session: before every real one, so the turning part comes to the long backlog last."""
+_BACKLOG = """
+INSERT INTO hub.session_ping (id, session_id, kind, ref, created_at)
+SELECT gen_random_uuid(), s.id, CASE WHEN n %% 2 = 0 THEN 'operation.finished' ELSE 'whiteboard.entry' END,
+  'ping-' || n, %(now)s::timestamptz - make_interval(secs => n)
+FROM hub.session s, generate_series(1, CASE WHEN s.id = %(session)s THEN %(backlog)s ELSE 2 END) n
+WHERE s.device_id = %(device)s
+"""
+"""`BACKLOG` waiting pings of one session, and two of every other one of the device."""
+_TURN_AFTER = """
+INSERT INTO hub.device_ping_turn (device_id, round_at, turn_ends_at, from_ping)
+SELECT %(device)s, %(now)s, %(now)s::timestamptz + interval '1 day', id FROM hub.session_ping
+WHERE session_id = %(session)s ORDER BY created_at DESC, id DESC OFFSET %(behind)s LIMIT 1
+ON CONFLICT (device_id) DO UPDATE SET from_ping = EXCLUDED.from_ping
+"""
+"""A turn that goes on after the ping of the session that has `behind` newer ones."""
+
+
+def test_a_long_backlog_beside_many_sessions_reads_one_ping_at_a_time(
+    board: Board, hub: HubHarness, migrated_db: HubDatabase
+) -> None:
+    """Beside many sessions with a few pings each, fresh statistics expect a few of every session. With the plain
+    session in both indexes the planner then took the one of the front for the turning part, and read and sorted the
+    whole backlog of the session for each single ping of a turn. Near the beginning of that session and in the last turn
+    of the round, with one plan for all values and with one for these, each read gives one ping, and the page runs as a
+    statement of the hub, whose time the suite watches (`tests/platform/hub/statement_budget.py`)."""
+    _task, session = _session(board.scene, state="idle")
+    device, now = UUID(board.scene.device.id), hub.clock()
+    values = {"device": device, "now": now, "session": session, "backlog": BACKLOG}
+    turning = pings.STATE_LIMIT // pings.TURNING_SHARE
+    with migrated_db.admin() as admin:
+        admin.execute("SET session_replication_role = replica")  # volume: copies without the rows the triggers want
+        clone(admin, "session", session, OTHERS, {"id": _OTHERS_ID, "task_id": "gen_random_uuid()"})
+        written = admin.execute(_BACKLOG, values).rowcount
+        assert written == BACKLOG + 2 * OTHERS
+        admin.execute("VACUUM ANALYZE hub.session_ping")
+        admin.execute("ANALYZE hub.session")
+        for behind, last in ((BACKLOG - 2, False), (turning, True)):
+            admin.execute(_TURN_AFTER, {**values, "behind": behind})
+            for plan in (GENERIC, CUSTOM):
+                with hub.pool.connection() as connection:
+                    read = _read_rows(connection, device, now, f"page_{behind}_{plan}", plan)
+                    with connection.transaction():
+                        connection.execute(STATE_SNAPSHOT)
+                        connection.execute(f"SET LOCAL plan_cache_mode = {plan}")
+                        rows = kept.rows(connection, pings.undelivered_read(device, now))
+                assert read <= 8 * pings.STATE_LIMIT, (behind, plan, read)
+                turned = [row for row in rows if row[6] is not None]  # its place in the turning part
+                assert {str(row[1]) for row in turned} == {session}
+                assert (len(turned) <= turning) == last, (behind, plan, len(turned))
+
+
+def test_a_turn_that_cannot_be_stored_keeps_no_state_from_the_device(
+    board: Board,
+    hub: HubHarness,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The database refuses the row of the turn: the fault is logged and the device gets its state with the page. The
+    next read that can store it does so."""
+    _waiting(hub, _session(board.scene, state="idle")[1], "wake", 20)
+    monkeypatch.setattr(pings, "STATE_LIMIT", PAGE)
+    client = Fleet(board.scene.world).client(board.scene.device)
+    fault = f"what the state of device {board.scene.device.id} has to store was not stored"
+    owner.execute("ALTER TABLE hub.device_ping_turn ADD CONSTRAINT refused CHECK (false)")
+    refused = client.get(ROUTE)
+    assert refused.status_code == 200, refused.text
+    assert len(refused.json()["pings"]) == PAGE
+    assert _stored(board) is None
+    [record] = [record for record in caplog.records if record.getMessage() == fault]
+    assert record.name == "agent_hub.device"
+    assert record.exc_info is not None
+    assert isinstance(record.exc_info[1], psycopg.errors.CheckViolation)
+    owner.execute("ALTER TABLE hub.device_ping_turn DROP CONSTRAINT refused")
+    caplog.clear()
+    answer = client.get(ROUTE)
+    assert answer.json()["pings"] == refused.json()["pings"]
+    assert _stored(board) is not None
+    assert fault not in caplog.text

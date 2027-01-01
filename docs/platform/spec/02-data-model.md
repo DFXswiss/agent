@@ -2042,7 +2042,8 @@ The backup exports none of them: a restored hub projects its audit again.
     Partial index `session_ping_due` (`next_at`, `id`) WHERE `next_at` IS NOT NULL, built concurrently, hub migration `20261231071100_step_wake_indexes`.
     Partial index `session_ping_subagent` (`ref`, `created_at`) WHERE `kind` = `subagent.finished`, built concurrently, hub migration `20270101031700_session_ping_subagent`: whether a ping of a subagent's end was written already, delivered or not.
     Two partial indexes WHERE `delivered_at` IS NULL AND `attempts` IS DISTINCT FROM 0, built concurrently, hub migration `20270101180100_session_ping_open`, for the page of a device (`agent_hub.notifications.pings.undelivered_read`):
-    `session_ping_open_kind` (`session_id`, the kind on the page as an expression, `created_at`, `id`) and `session_ping_open` (`session_id`, `created_at` in UTC as an expression, `id`).
+    `session_ping_open_kind` (the session, the kind on the page as an expression, `created_at`, `id`) and `session_ping_open` (the session, `created_at`, `id`).
+    Each holds the session as an expression of its own, which only the read it is for names, so no statistics make the planner take another index (ADR-4685, "Bounds").
 - Table: `device_ping_turn`
   - Columns: `device_id` PK, `round_at`, `turn_ends_at`, `from_ping` NULL, `to_ping` NULL
   - Notes: one row per device whose page of pings once left some out (ADR-4685 §4): where the last quarter of its page is in its round through all waiting pings.

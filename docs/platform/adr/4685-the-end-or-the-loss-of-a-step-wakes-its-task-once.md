@@ -121,6 +121,7 @@ What the three tasks show:
   While the page holds every ping, nothing is written at all.
   The write replaces only the turn the read found, so two reads at once, also of two hub processes, move on one turn and not two.
   A restart changes nothing; a restored hub has no row and begins a round.
+  When the write fails, the hub logs the fault and the device gets its state all the same; the next read finds the same turn to store.
 - **The ping that a step was closed** carries the end of its step (`step_ended_at`), so the kind on the page is a matter of the ping's own row and an index can hold it.
   Before, the page looked for a task with the ID the ping names.
 - **Rejected ways for that quarter:**
@@ -212,12 +213,17 @@ What the three tasks show:
 - The device state reads the page of pings in one statement and sends at most 1,000; the statement counts no backlog and runs once per request.
   It asks an index once per session of the device that has not ended, and three times more for each with a waiting ping.
   Then it reads single pings, each by its index: at most 1,001 for each of the three parts of the front (wakes, whiteboard pings, and those nobody takes now), and for the last quarter the 251 it needs, those of the front it comes past and one more per session.
-  So a larger backlog of the same sessions reads no more rows, also when all its pings have the same time.
-  It is measured with a large backlog of every kind and with successors after `runner_not_updated` (`tests/platform/hub/sessions/test_device_state_timing.py`), and its rows are counted in `tests/platform/hub/notifications/test_ping_turns.py`.
+  So a larger backlog of the same sessions reads no more rows, also when all its pings have the same time and when it belongs to one session beside many others.
+- This holds whatever the statistics of the table say, because each of these reads can use one index alone.
+  `session_ping_open` and `session_ping_open_kind` each begin with the session as an expression of their own, and a read names only the expression of its index.
+  With the plain column in both, PostgreSQL 16 took `session_ping_open_kind` for the last quarter beside 500 sessions with a few pings each: it read and sorted all 10,000 pings of a session for each single one.
+  The page is measured with a large backlog of every kind and with successors after `runner_not_updated` (`tests/platform/hub/sessions/test_device_state_timing.py`).
+  Its rows are counted in `tests/platform/hub/notifications/test_ping_turns.py`, for one session alone and for one beside 500 others, with one plan for all values and with one for these.
 - While a page leaves pings out, each of them is on a page before the round after the one it arrived in ends, whatever arrives, is delivered, held or released.
   A round over n waiting pings has at most one turn per 250 of them, and a turn ends with the first read after 90 seconds (the first one of a round after 90 or 180 seconds).
   With a read every 30 seconds two rounds so take at most 11 minutes with 500 pings, 47 minutes with 2,750 and 95 minutes with 5,750.
-  A device that reads less often gets another turn with every read, so its bound is the same number of turns, each as long as the distance between two reads.
+  A device that reads at most once in 180 seconds gets another turn with every read, so its bound is the same number of turns, each as long as the distance between two reads.
+  One that reads every 90 to 180 seconds can get the first turn of a round, which may last 180 seconds, with two reads, so its bound is up to one read more per round.
   In applied pages the bound holds while the runner applies a page of every turn (section 4).
   A ping whose session moves to another device begins there as one that arrived.
 - The record reads two more lookups per refresh, by `session_ping_undelivered` and by the primary key of the device.

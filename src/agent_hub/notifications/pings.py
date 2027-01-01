@@ -43,10 +43,15 @@ OPEN_SQL = "p.delivered_at IS NULL AND p.attempts IS DISTINCT FROM 0"
 """SQL over `hub.session_ping p`: the device still has to be sent it. A ping the hub only keeps, since the device told
 its working session itself (attempt 0, `agent_hub.notifications.steps`), is not. The condition of both indexes of
 `20270101180100_session_ping_open`, word for word."""
-TIME_SQL = "(p.created_at AT TIME ZONE 'UTC')"
-"""SQL over `hub.session_ping p`: its time as the index `session_ping_open` holds it. The older index
-`session_ping_undelivered` has the plain column and no ID: read by that one, all pings of a session that came at one
-time would be read and sorted for each page."""
+TURNING_SESSION_SQL = "(CASE WHEN p.delivered_at IS NULL THEN p.session_id END)"
+"""SQL over `hub.session_ping p`: the session of an open ping as the index `session_ping_open` holds it, and no other.
+A read of single pings never names the plain column: every index that begins with it (`session_ping_undelivered`) would
+serve such a condition as well, and by the statistics of the day the planner may take one of them and then read and sort
+all waiting pings of the session for each single one. So each of the two reads has a form of the session of its own,
+which only its index has."""
+FRONT_SESSION_SQL = "(CASE WHEN p.attempts IS DISTINCT FROM 0 THEN p.session_id END)"
+"""SQL over `hub.session_ping p`: the same session as the index `session_ping_open_kind` holds it, and no other
+(`TURNING_SESSION_SQL`)."""
 WAKE, WHITEBOARD, GIVEN_UP = 0, 1, 2
 """The kinds of ping a page tells apart, in the order it lists them (`KIND_SQL`)."""
 KIND_SQL = (
@@ -133,7 +138,7 @@ def _walk(name: str, streams: str) -> str:
         f" FROM streams t WHERE {streams} ORDER BY place) newest"
         " UNION ALL SELECT w.turn + 1, w.place, w.session_id, w.kind, n.created_at, n.id"
         f" FROM {name}_walk w CROSS JOIN LATERAL (SELECT p.created_at, p.id FROM hub.session_ping p"
-        f" WHERE p.session_id = w.session_id AND {KIND_SQL} = w.kind AND {OPEN_SQL}"
+        f" WHERE {FRONT_SESSION_SQL} = w.session_id AND {KIND_SQL} = w.kind AND {OPEN_SQL}"
         " AND (p.created_at, p.id) < (w.created_at, w.id) ORDER BY p.created_at DESC, p.id DESC LIMIT 1) n),"
         f" {name} AS MATERIALIZED (SELECT w.id, w.turn, w.place FROM {name}_walk w LIMIT {STATE_LIMIT + 1})"
     )
@@ -171,7 +176,9 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
     that have one three times for the newest ping of a kind. Then it reads at most `STATE_LIMIT` + 1 pings for each of
     the three parts of the front, and for the turning part those it shows, those of the front it skips and one more per
     session it comes past. Every one of these reads asks an index for the next single ping (`LIMIT 1`): with a larger
-    limit the planner may read and sort all pings of a session, and how many these are has no bound.
+    limit the planner may read and sort all pings of a session, and how many these are has no bound. Which index that is
+    does not follow from the statistics, because only one has the session in the form the read names it
+    (`TURNING_SESSION_SQL`, `FRONT_SESSION_SQL`).
 
     The page itself is sorted by kind, the wakes the hub still tries first, each kind from the oldest to the newest."""
     from agent_hub.failover import watchdog  # noqa: PLC0415 - as in `steps.holds_sql`
@@ -181,13 +188,13 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
     return Read(
         "WITH RECURSIVE waiting AS MATERIALIZED (SELECT s.id, s.state = ANY(%(rests)s) AS rests,"
         f" {steps.holds_sql()} AS held FROM hub.session s CROSS JOIN LATERAL (SELECT 1 FROM hub.session_ping p"
-        f" WHERE p.session_id = s.id AND {OPEN_SQL} ORDER BY {TIME_SQL} LIMIT 1) o"
+        f" WHERE {TURNING_SESSION_SQL} = s.id AND {OPEN_SQL} ORDER BY p.created_at LIMIT 1) o"
         " WHERE s.device_id = %(device)s AND s.state NOT IN ('stopped', 'failed')),"
         # the newest ping of each session and kind
         f" streams AS MATERIALIZED (SELECT w.id AS session_id, k.kind, w.held OR k.kind = {GIVEN_UP} AS later,"
         f" w.rests AND k.kind = {WHITEBOARD} AS rests, n.created_at, n.id"
         f" FROM waiting w CROSS JOIN (VALUES ({WAKE}), ({WHITEBOARD}), ({GIVEN_UP})) k (kind)"
-        f" CROSS JOIN LATERAL (SELECT p.created_at, p.id FROM hub.session_ping p WHERE p.session_id = w.id"
+        f" CROSS JOIN LATERAL (SELECT p.created_at, p.id FROM hub.session_ping p WHERE {FRONT_SESSION_SQL} = w.id"
         f" AND {KIND_SQL} = k.kind AND {OPEN_SQL} ORDER BY p.created_at DESC, p.id DESC LIMIT 1) n),"
         f"{_walk('wakes', f'NOT t.later AND t.kind = {WAKE}')},"
         f"{_walk('entries', f'NOT t.later AND t.kind = {WHITEBOARD}')},"
@@ -200,10 +207,9 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
         " front AS MATERIALIZED (SELECT r.id FROM ranked r CROSS JOIN fuller u"
         f" WHERE r.nth <= CASE WHEN u.left_out THEN {STATE_LIMIT - turning} ELSE {STATE_LIMIT} END),"
         # where the turning part is now, only for a page that leaves pings out; a ping is never deleted
-        " turn AS MATERIALIZED (SELECT o.over, b.begins, b.round_at, b.round_at AT TIME ZONE 'UTC' AS until,"
-        " t.turn_ends_at, f.id AS from_ping, t.to_ping,"
+        " turn AS MATERIALIZED (SELECT o.over, b.begins, b.round_at, t.turn_ends_at, f.id AS from_ping, t.to_ping,"
         " COALESCE(f.session_id, '00000000-0000-0000-0000-000000000000'::uuid) AS from_session,"
-        " COALESCE(f.created_at AT TIME ZONE 'UTC', '-infinity'::timestamp) AS from_at,"
+        " COALESCE(f.created_at, '-infinity'::timestamptz) AS from_at,"
         " e.session_id AS to_session, e.created_at AS to_at"
         " FROM fuller u LEFT JOIN hub.device_ping_turn t ON t.device_id = %(device)s"
         " CROSS JOIN LATERAL (SELECT COALESCE(t.turn_ends_at <= %(now)s::timestamptz, true) AS over) o"
@@ -217,14 +223,17 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
         " turned AS MATERIALIZED (SELECT r.id, row_number() OVER (ORDER BY r.session_id, r.at, r.id) AS nth"
         " FROM (SELECT w.id AS session_id, n.at, n.id FROM (SELECT x.id FROM waiting x"
         " WHERE x.id >= (SELECT from_session FROM turn) ORDER BY x.id) w CROSS JOIN LATERAL (WITH RECURSIVE"
-        f" step (at, id) AS ((SELECT {TIME_SQL}, p.id FROM hub.session_ping p WHERE p.session_id = w.id AND {OPEN_SQL}"
-        f" AND {TIME_SQL} <= (SELECT until FROM turn) AND ({TIME_SQL}, p.id) >"
-        " (CASE WHEN w.id = (SELECT from_session FROM turn) THEN (SELECT from_at FROM turn) ELSE '-infinity'::timestamp"
-        " END, COALESCE((SELECT from_ping FROM turn), '00000000-0000-0000-0000-000000000000'::uuid))"
-        f" ORDER BY {TIME_SQL}, p.id LIMIT 1) UNION ALL SELECT m.at, m.id FROM step CROSS JOIN LATERAL"
-        f" (SELECT {TIME_SQL} AS at, p.id FROM hub.session_ping p WHERE p.session_id = w.id AND {OPEN_SQL}"
-        f" AND {TIME_SQL} <= (SELECT until FROM turn) AND ({TIME_SQL}, p.id) > (step.at, step.id)"
-        f" ORDER BY {TIME_SQL}, p.id LIMIT 1) m)"
+        " step (at, id) AS ((SELECT p.created_at, p.id FROM hub.session_ping p"
+        f" WHERE {TURNING_SESSION_SQL} = w.id AND {OPEN_SQL}"
+        " AND p.created_at <= (SELECT round_at FROM turn) AND (p.created_at, p.id) >"
+        " (CASE WHEN w.id = (SELECT from_session FROM turn) THEN (SELECT from_at FROM turn)"
+        " ELSE '-infinity'::timestamptz END,"
+        " COALESCE((SELECT from_ping FROM turn), '00000000-0000-0000-0000-000000000000'::uuid))"
+        " ORDER BY p.created_at, p.id LIMIT 1) UNION ALL SELECT m.created_at, m.id FROM step CROSS JOIN LATERAL"
+        " (SELECT p.created_at, p.id FROM hub.session_ping p"
+        f" WHERE {TURNING_SESSION_SQL} = w.id AND {OPEN_SQL}"
+        " AND p.created_at <= (SELECT round_at FROM turn) AND (p.created_at, p.id) > (step.at, step.id)"
+        " ORDER BY p.created_at, p.id LIMIT 1) m)"
         f" SELECT at, id FROM step WHERE id NOT IN (SELECT id FROM front) LIMIT {turning + 1}) n"
         f" ORDER BY w.id, n.at, n.id LIMIT {turning + 1}) r)"
         " SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at, x.nth,"
