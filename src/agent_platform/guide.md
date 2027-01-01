@@ -1298,6 +1298,8 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `working` holds only while something demonstrably runs: a turn of any session of the task, or a machine that carries out an operation of it, such as a test run whose VM runs it.
 - `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks` or `github_wait`) and `task.state_at` its beginning.
   The reason `model_retry` means that the task waits for nothing but the continuation of a turn the model provider refused: its record is `blocked/model_retry`, and `stop` names the class of the refusal.
+  That class is the one of the session the `model_retry` entry of `task.waits` names, never the one of another session of the task.
+  `stop.reason` is null where the answer does not show the stop of that session, or where such entries name sessions of different classes.
 - `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
   With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
 - `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
@@ -2882,6 +2884,7 @@ agent-platform subscriptions check --request <request_id> --relay   # give the a
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
 agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>
 agent-platform vnc --session <session_id>   # the same for the open platform browser of one session
+agent-platform vnc --session <session_id> --trace vnc-trace.jsonl   # only when the viewer loses the screen: type, size and time of every message, never its content
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider

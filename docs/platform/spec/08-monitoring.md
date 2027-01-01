@@ -1602,7 +1602,8 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   So a device that connects and is lost again between two passes waits for the whole `for` again, and the period in which it fired is kept until the pass that finds so.
   After a stop of the hub for ten minutes or longer a device that is not back at the first pass fires at once; after a crash, which stamps no end, up to 30 s later.
   The time of a pass is PostgreSQL's, one clock for all hub processes; the connections are stamped by the hub's, so the begin of a loss and the age of a heartbeat are off by the difference between the two.
-  A firing period that takes the place of another begins at the very time that one ended.
+  Where a row it judges has a later time stored, the pass takes that one, so time never runs backwards for a stored alert.
+  A firing period that takes the place of another begins at the very time that one ended, or with its pass when that is later.
   In the first pass of a new release over the rows of the one before, a period that goes on can be split once into two; no device and no alert is lost by it.
   A pass reads each connection once: what is committed after that read belongs to the next pass as a whole, whatever its stamp ([ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md) has the table of the orders).
   A pass of this job that changes nothing in the list stores and tells nothing; the pass once a minute renews every row.
@@ -1732,7 +1733,8 @@ The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows 
 - The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
 - `alerts` is green only while the evaluation of every rule the hub measures holds, each was judged and nothing fires.
   Each of these rules counts by its own row, and the line is as old as the oldest of them: a pass over one rule alone, as over the connections, never prolongs it.
-  It is `unknown` when the hub never evaluated and when one of these rows has ended or is dated in the future.
+  It is `unknown` when the hub never evaluated and when one of these rows has ended.
+  The age of an evaluation only says whether it is too old: one dated after the hub's clock, since it has PostgreSQL's time, counts as made now, for the line and for each alert.
   It is `not_judged` while they hold and a rule the hub measures has no row yet or a listed one that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
   Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many measured rules that are (`not_judged`, `rules`).
   A rule whose missing series means that all is well by its expression is stored as in order by the evaluation and is none of them.
