@@ -797,7 +797,9 @@ def test_the_refusal_of_an_earlier_registration_releases_no_job_of_the_newer_one
         assert await delivery.run_once(ctx) == 1
         assert len(env.prompts) == 2  # both of `PROMPT`
         if named:
-            assert first is not None and newest is not None and first < newest
+            assert first is not None
+            assert newest is not None
+            assert first < newest
             await _refusal(pool, ctx, newest)
         else:
             assert (first, newest) == (None, None)

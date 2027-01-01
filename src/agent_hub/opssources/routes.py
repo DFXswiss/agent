@@ -160,7 +160,7 @@ async def post_report(request: Request, context: Context) -> dict[str, Any]:
     if token is None:
         raise _refused()
 
-    def work(connection: Any) -> tuple[str, list[UUID]]:
+    def work(connection: Any) -> tuple[str, list[UUID] | None]:
         source = store.by_token(connection, token)
         if source is None:
             raise _refused()
@@ -175,7 +175,7 @@ async def post_report(request: Request, context: Context) -> dict[str, Any]:
         if not in_time(result, now):
             raise HubError("request_invalid")
         if not store.put(connection, source.id, result, now):
-            return "superseded", []
+            return "superseded", None
         return "stored", store.readers(connection)
 
     status, users = await _in_transaction(context, work)

@@ -374,9 +374,9 @@ GATES = {
         "MOVED_TARGET_RUNNER",
     ),
 }
-"""The runner version gates of the hub's notices and the raise file each one names (ADR-1299, amendment of
-2026-12-22). The kind `early_stop` (#2194) has none: it is listed only to the device that reported its case, whose
-runner carries the change (`agent_hub.notices.early_stop`)."""
+"""The runner version gates of the hub and the raise file each one names (ADR-1299, amendment of 2026-12-22). The
+notice kind `early_stop` (#2194) has none: it is listed only to the device that reported its case, whose runner carries
+the change (`agent_hub.notices.early_stop`)."""
 
 
 def merge_versions(root: Path) -> dict[str, int]:

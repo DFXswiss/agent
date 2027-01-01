@@ -18,9 +18,10 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   ready <pull>` sends that task's session one Ready order (`READY_TEXT`) for exactly the head the hub keeps (ADR-1905):
   the session first checks that the pull request is still a draft at that head, then requests
   `github.update_pull_request` with `draft` false, and reports Ready or the refusal; the platform's Ready rule takes it
-  out of draft only with Review 1 and a clean Review 2 of exactly that head and no person's draft hold (ADR-1298). The
-  order asks for no merge: a merge needs its own authorized order (`pr merge`, or the session's `github.merge` on an
-  instruction that asks for it), and the task's own instructions stay binding. `pr ready` decides nothing and never
+  out of draft only with Review 1 and a clean Review 2 of exactly that head, or Review 1 alone where Review 2 follows
+  the merge (ADR-1153), and no person's draft hold (ADR-1298). The order asks for no merge: a merge needs its own
+  authorized order (`pr merge`, or the session's `github.merge` on an instruction that asks for it), and the task's own
+  instructions stay binding. `pr ready` decides nothing and never
   calls GitHub; it refuses a pull request that is not open, is a release, is no draft or has no task, and `--all` never
   takes a draft out of draft.
 - **The person's own account** (ADR-3819, `personacts`). What the hub refuses, and every pull request of a repository it
@@ -52,6 +53,10 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   requester or an admin) or `failed` (the hub could not complete the write after its attempts), each with its reason.
 - **Outcomes.** `merged` (with `merge_sha`), `blocked` (refused, or never asked: every blocker), `pending`, `unclear`,
   `cancelled` and `failed` (with the hub's reason as their line).
+- **Success.** `ok` is true for a pull request that merged, that waits with the hub (`pending`) or whose Ready was
+  handed to its task (`handed`); every other outcome is named in `refused` and fails the command (`agent_platform.
+  refusals`): `not_done`, and `partly_refused` with `--all` when another pull request went on. The drafts and the
+  release pull requests `--all` never asks for fail nothing.
 - **Live requests.** A request of the same pull request that is still queued or running (`duplicate`) is followed
   instead of asked again; when the workgroup's list does not show it live (it ended meanwhile, or another workgroup
   holds it), the outcome is `unclear` - an ended request of the list may be an old one and is never taken as the
@@ -79,10 +84,10 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import mergerequests, missionclaim, personacts, pulls, pullstate, sessions, tasks
+from agent_platform import mergerequests, missionclaim, personacts, pulls, pullstate, refusals, sessions, tasks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.errors import PlatformError
+from agent_platform.errors import ACT_UNCLEAR, PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
@@ -128,6 +133,8 @@ NOT_LIFTED = frozenset(
 """The blockers an act of the person does not pass over either. `not_mergeable` is none of them: the hub names it also
 while only a rule of GitHub holds the merge, for example a missing approval, which the person may pass over where GitHub
 lets them (ADR-3726); the page of the act refuses a real conflict itself."""
+NEVER_ASKED = frozenset({"draft", "release_pull"})
+"""What `pr merge --all` leaves out by its own meaning ("every ready one"): shown as blocked, no refusal."""
 UNANSWERED = (
     "The hub did not answer as expected, so whether it holds a merge request is unknown and it may still merge:"
     " check with merge list --wg <wg_id> or merge show <request_id> --follow before asking again."
@@ -305,6 +312,7 @@ def _ask(run: Run, wg: str, ref: str, row: dict[str, Any]) -> dict[str, Any]:
             if live is not None:
                 return {"request": live}
             raise
+        refusals.settled(error)  # the blocker names it, and the command's answer the blocked merge (`_report`)
         refused = reason if isinstance(reason, str) else code
         if refused == "no_grant":
             remedy = _grant_remedy(run, wg, repo, str(row["base"]))
@@ -370,7 +378,8 @@ def _verified(run: Run, ref: str, result: dict[str, Any]) -> dict[str, Any]:
     repo, number = pulls.parse_ref(ref)
     try:
         found = run.hub.row(run.org, repo, number)
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("verification", error, pull=ref)
         found = None
     if found is None:
         verification = "unreadable"
@@ -395,7 +404,8 @@ def _run(run: Run, items: list[tuple[str, dict[str, Any]]], wait: int) -> list[d
     if waiting and wait > 0:
         try:
             followed = _follow(run.account, waiting, wait)
-        except PlatformError:
+        except PlatformError as error:
+            refusals.not_read("merge_requests", error, org_id=run.org)
             followed = {}  # the requests stay `pending` with their IDs: `merge show --follow` reads them again
         for ident, request in followed.items():
             wg, ref = waiting[ident]
@@ -417,9 +427,11 @@ def _recovered(
 ) -> tuple[dict[str, Any], str | None]:
     """After a call whose answer did not come as expected: the pull request's live request in the workgroup's list,
     followed like any other, else `unclear` (the request may exist or may have ended meanwhile)."""
+    refusals.settled(error)  # followed below, or named with the outcome `unclear` (`_report`)
     try:
         live = _live(account, wg, str(row["repo"]), int(row["number"]))
-    except PlatformError:
+    except PlatformError as unread:
+        refusals.not_read("merge_requests", unread, wg_id=wg)
         live = None
     if live is None:
         return _unclear(ref, wg, error), None
@@ -434,7 +446,8 @@ def _one(run: Run, ref: str, row: dict[str, Any]) -> tuple[dict[str, Any], str |
     if code is None:
         try:
             wg = run.places.of(row)
-        except PlatformError:
+        except PlatformError as error:
+            refusals.not_read("task", error, pull=ref)
             code = "task_unreadable"
     if code == "draft":
         return _blocked(ref, [_blocker(code)], remediation=[ready_remedy(ref)]), None
@@ -487,8 +500,17 @@ def _own(
     org, page = found
     if page["outside"] is None and mergerequests.is_release(page["base"]):
         result = _blocked(f"{repo}#{number}", [_blocker("release_pull")])
-        return {**result, "lines": lines_of(result)}
+        return personacts.named({**result, "lines": lines_of(result)}, act)
     return personacts.give(account, org, page, act, method=method, wait=wait)
+
+
+def _report(result: dict[str, Any], act: str, *, part: bool = False) -> dict[str, Any]:
+    """The result as the command answers it: an act that did not come about is named in `refused`
+    (`personacts.named`), and so is a merge the hub's row shows at another head than the one asked for."""
+    if result.get("verification") == "head_mismatch":
+        why = PlatformError("hub_refused", reason="head_mismatch", outcome=result["outcome"], next=ACT_UNCLEAR)
+        refusals.refuse(act, why, pull=result["pull"])
+    return personacts.named(result, act, part=part)
 
 
 def pr_merge(
@@ -509,11 +531,11 @@ def pr_merge(
             return given
     if org is None or row is None:
         result = _blocked(shown, [_blocker("not_kept")])
-        return {**result, "lines": lines_of(result)}
+        return _report({**result, "lines": lines_of(result)}, "merge")
     if method is not None:
         raise PlatformError("invalid_argument", reason="method_needs_own_account")
     [result] = _run(_prepared(account, hub, org, wg), [(shown, _checked(row))], seconds)
-    return _offered(result, "pr merge")
+    return _report(_offered(result, "pr merge"), "merge")
 
 
 def _open_rows(account: Account, org: str, repo: str) -> list[dict[str, Any]]:
@@ -549,6 +571,10 @@ def pr_merge_all(account: Account, repo: str, *, wg: str | None, wait: int | Non
     names = ("merged", "blocked", "pending", "unclear")
     groups = {name: [r for r in results if r["outcome"] == name] for name in names}
     others = [r for r in results if r["outcome"] not in groups]
+    asked = [r for r in results if not {item["code"] for item in r.get("blockers") or []} & NEVER_ASKED]
+    went = any(r["outcome"] in personacts.UNDER_WAY for r in asked)
+    for result in asked:
+        _report(result, "merge", part=went)
     return {
         "repo": repo.lower(),
         "org_id": org,
@@ -569,7 +595,8 @@ def ready_remedy(ref: str) -> dict[str, Any]:
         "missing": "ready",
         "steps": [
             {
-                "who": "the pull request's task takes it out of draft once both reviews name its head (ADR-1905)",
+                "who": "the pull request's task takes it out of draft once both reviews name its head, or Review 1"
+                " alone where Review 2 follows the merge (ADR-1905, ADR-1153)",
                 "command": f"agent-platform pr ready {ref}",
             }
         ],
@@ -581,7 +608,8 @@ READY_TEXT = (
     " {head}. First read the pull request (github.get_pull_request): when its head is no longer {head} or it is no"
     " longer a draft, change nothing and answer that. Otherwise request github.update_pull_request with repo {repo},"
     " number {number} and draft false. The platform grants it only with Review 1 and a clean Review 2 of exactly the"
-    " current head and no person's draft hold (ADR-1298); if it refuses, change nothing else and answer the refusal and"
+    " current head, or a clean Review 1 alone where Review 2 follows the merge (ADR-1153), and no person's draft hold"
+    " (ADR-1298); if it refuses, change nothing else and answer the refusal and"
     " its reason. Then answer whether the pull request is ready, and stop. This order asks for no merge: do not request"
     " github.merge for it; a merge needs its own authorized instruction, and your task's own instructions stay binding."
 )
@@ -620,7 +648,7 @@ def pr_ready(account: Account, ref: str, *, own: bool = False) -> dict[str, Any]
     if code is not None or row is None:
         result = _blocked(shown, [_blocker(code or "not_kept")])
         shown_as = {**result, "lines": lines_of(result)}
-        return _offered(shown_as, "pr ready") if code == "no_task" else shown_as
+        return _report(_offered(shown_as, "pr ready") if code == "no_task" else shown_as, "ready")
     text = READY_TEXT.format(ref=shown, head=row["head_sha"], repo=repo, number=number)
     sent = tasks.task_prompt(account, str(task), text)
     result = {
@@ -691,7 +719,8 @@ def register(tree: Tree) -> None:
         "ready",
         _ready,
         "hand a finished draft to its task's session to take it out of draft (ADR-1905); the platform's Ready rule"
-        " grants it only with both reviews of exactly the head and no person's draft hold",
+        " grants it only with both reviews of exactly the head, or Review 1 alone where Review 2 follows the merge, and"
+        " no person's draft hold",
         writes=True,
         example="agent-platform pr ready <owner>/<name>#<n>",
         words="bereit ready entwurf draft aus dem entwurf nehmen leave draft handoff",

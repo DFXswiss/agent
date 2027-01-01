@@ -188,6 +188,27 @@ def test_gate_state_of_one_context(runs: Any, statuses: Any, state: str) -> None
     assert inputs.gate_state(("release gate",), runs, statuses) == state
 
 
+@pytest.mark.parametrize("ident", [None, 2**63])
+@pytest.mark.parametrize(
+    ("unnamed", "named", "state"),
+    [
+        (("completed", "failure"), "success", "failure"),
+        (("in_progress", None), "success", "pending"),
+        (("completed", "success"), "failure", "failure"),
+        (("completed", "success"), "success", "success"),
+    ],
+)
+def test_a_run_without_an_id_neither_hides_another_one_nor_is_hidden(
+    unnamed: tuple[str, str | None], named: str, state: str, ident: int | None
+) -> None:
+    """Red before for the first two without an ID: it sorted as the oldest, so a newer green one hid it; and for the
+    third with `2**63`, which is no ID (`checks.github_id`): it sorted as the newest and hid the failed one."""
+    odd = {"name": "check", "status": unnamed[0], "conclusion": unnamed[1], "id": ident}
+    runs: list[dict[str, Any]] = [odd, {"name": "check", "status": "completed", "conclusion": named, "id": 2}]
+    for listed in (runs, runs[::-1]):
+        assert inputs.gate_state(("check",), listed, []) == state
+
+
 def test_gate_state_takes_the_worst_and_none_without_a_context() -> None:
     assert inputs.gate_state((), [], []) == "none"
     statuses = [{"context": "a", "state": "success"}, {"context": "b", "state": "pending"}]

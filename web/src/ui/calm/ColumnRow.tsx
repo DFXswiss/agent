@@ -5,6 +5,7 @@
 // `columnSorts` gives the list page the orders of the table's heads.
 import type { RowProps } from '../lists/WindowedList';
 import type { SortDef } from './FullListPage';
+import { ofWhole } from './orders';
 import type { Column } from './ResponsiveTable';
 import { compareColumn, firstDirection } from './useTableSort';
 
@@ -48,12 +49,13 @@ export function ColumnRow<T>({ item }: RowProps<ColumnItem<T>>) {
 }
 
 /** The orders of a list page as the heads of the table give them: by each column that orders, in its first
- *  direction. */
+ *  direction. Each is one of the whole list (`ofWhole`): a list still read in pages keeps its own order until then. */
 export function columnSorts<T>(columns: readonly Column<T>[], locale: string): readonly SortDef<ColumnItem<T>>[] {
   return columns
     .filter((column) => column.sortable === true && column.sortValue !== undefined)
     .map((column) => {
       const compare = compareColumn(column, firstDirection(column), locale);
-      return { id: column.id, label: column.header, compare: (a, b) => compare(a.row, b.row) };
+      const byRow = (a: ColumnItem<T>, b: ColumnItem<T>): number => compare(a.row, b.row);
+      return { id: column.id, label: column.header, compare: ofWhole(byRow) };
     });
 }

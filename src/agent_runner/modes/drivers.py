@@ -58,7 +58,7 @@ from agent_runner.operations.journal import CHANNEL
 from agent_runner.orchestrator import gate
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
-from agent_runner.prompts import speaker
+from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.wake import instruction_waits, running_vm, wake_vm
 from agent_runner.sessions import records
@@ -224,10 +224,13 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
 async def _may_go_on(deliverer: Any, session_id: str, still: Callable[[], Awaitable[bool]] | None) -> bool:
     """Before the session's lock (`deliver`): with `still` the prompt goes on only while no instruction of a person
     waits (it is not handed first, the prompt waits instead), else after a waiting instruction was handed first
-    (`_instruction_first`)."""
+    (`_instruction_first`). It also waits while the platform still continues a turn the model provider refused
+    (`queue.continuation_due`)."""
+    async with deliverer.env.transaction() as conn:
+        refused = await queue.continuation_due(conn, session_id)
     if still is not None:
-        return not await instruction_waits(deliverer, session_id)
-    return await _instruction_first(deliverer, session_id)
+        return not refused and not await instruction_waits(deliverer, session_id)
+    return await _instruction_first(deliverer, session_id) and not refused
 
 
 async def deliver(

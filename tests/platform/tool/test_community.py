@@ -442,7 +442,7 @@ def test_the_tool_prints_the_hubs_figures_and_actions(tool: Tool, hub: HubFake, 
     assert [(m["seq"], m["actions"]) for m in shown["messages"]] == [
         (row["seq"], row["actions"]) for row in reversed(READER["messages"])
     ]
-    assert (shown["unread"], shown["head_seq"], shown["last_read_seq"]) == (3, 5, 1)
+    assert (shown["unread"], shown["head_seq"], shown["last_read_seq"]) == (2, 5, 1)
     route = ("DELETE", f"/v1/community/messages/{READER['messages'][1]['id']}")
     hub.hooks[route] = lambda body, request: (200, {"deleted": "moderator"})  # the old answer form
     assert fails(tool, "community", "delete", "--id", READER["messages"][1]["id"])["reason"] == "response_invalid"
@@ -638,7 +638,8 @@ def test_serving_many_and_unusable_requests(
     junk = ["junk", {"id": "x", "kem_pub": "y"}, {"id": uuid7(), "kem_pub": b64u_encode(bytes(32))}]
     route = ("GET", "/v1/community/requests")
     hub.hooks[route] = lambda body, request: (200, {"requests": junk})
-    unusable = ok(tool, "community", "serve")
+    unusable = fails(tool, "community", "serve")
+    assert unusable["error"] == "partly_refused"
     assert (unusable["offered"], unusable["stored"], unusable["skipped"]) == (15, 0, 15)
     hub.hooks[route] = lambda body, request: (200, {"requests": None})
     assert fails(tool, "community", "serve")["reason"] == "response_invalid"

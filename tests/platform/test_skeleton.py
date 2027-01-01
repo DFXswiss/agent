@@ -14,6 +14,7 @@ from types import ModuleType
 import pytest
 
 import agent_doubles
+import agent_gitmirror
 import agent_guest
 import agent_hub
 import agent_runner
@@ -65,6 +66,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "ghmirror",
         "github",
         "github_budgets",
+        "gitmirror",
         "glance",
         "guestlink",
         "handling",
@@ -99,6 +101,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "offers",
         "openpulls",
         "operations",
+        "ops",
         "opssources",
         "orchestration",
         "orgs",
@@ -215,6 +218,7 @@ AREAS: dict[ModuleType, list[str]] = {
     ],
     agent_guest: ["api_routes", "control_routes", "hook_addons", "mcp_tools", "monitorkit", "sandbox"],
     agent_doubles: ["atk", "ci", "common", "github", "login_cli", "mail", "model", "mtproto"],
+    agent_gitmirror: [],
 }
 COMMANDS: dict[str, tuple[Callable[[Sequence[str] | None], int], str]] = {
     "agent-runner": (runner_main, agent_runner.__version__),
@@ -270,7 +274,13 @@ def test_hub_help(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("module", "name"), [("agent_runner", "agent-runner"), ("agent_guest", "agent-guest"), ("agent_hub", "agent-hub")]
+    ("module", "name"),
+    [
+        ("agent_runner", "agent-runner"),
+        ("agent_guest", "agent-guest"),
+        ("agent_hub", "agent-hub"),
+        ("agent_gitmirror", "agent-gitmirror"),
+    ],
 )
 def test_module_entry_point(module: str, name: str) -> None:
     done = subprocess.run([sys.executable, "-m", module, "--version"], capture_output=True, text=True, check=True)

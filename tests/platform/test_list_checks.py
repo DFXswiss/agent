@@ -54,8 +54,9 @@ def route(repository: Repository, name: str) -> None:
 
 
 def measured(repository: Repository, **rows: str) -> None:
-    lines = [f"GET /{name},3.0,{at}," for name, at in rows.items()]
-    repository.write(TIMES, "\n".join(["endpoint,duration_ms,measured_at,ignored_until", *lines]) + "\n")
+    lines = [f"GET /{name},3.0,{at},,500," for name, at in rows.items()]
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason"
+    repository.write(TIMES, "\n".join([header, *lines]) + "\n")
 
 
 @pytest.fixture
@@ -88,7 +89,7 @@ def test_green_lists_say_what_the_release_gate_says(repository: Repository, hold
     heavy, times = judged(repository, hold, 0)
     assert (heavy["state"], heavy["level"]) == (times["state"], times["level"]) == ("success", "notice")
     assert heavy["description"] == "All 5 heavy test runs passed within 72 h, 0 ignored"
-    assert times["description"] == "All 2 routes measured within 72 h, 0 ignored; 0 over 100 ms"
+    assert times["description"] == "All 2 routes measured within 72 h, 0 ignored; 0 over maximum"
 
 
 @pytest.mark.parametrize(("run", "words"), [(OLD, "1 too old"), (RED, "1 failed"), ("0,0,,", "1 never ran")])
@@ -209,7 +210,7 @@ def test_the_endpoints_are_judged_the_same_way(repository: Repository) -> None:
     measured(repository, a=AGED, b=MEASURED)
     develop(repository)
     _heavy, times = judged(repository, "all", 1)
-    message = "Response times: 0 over 100 ms; 0 ignored, 1 too old; oldest 2026-12-20T11:00Z"
+    message = "Response times: 0 over maximum; 0 ignored, 1 too old; oldest 2026-12-20T11:00Z"
     assert times["description"] == message
     _heavy, times = judged(repository, "own", 0)
     assert times["description"].startswith("Not of this change. Response times: ")
@@ -287,13 +288,13 @@ def test_the_values_beside_the_response_times_count_on_both_sides(
     beside = Path(TIMES).parent
     values = f"endpoint,duration_ms,measured_at\n{A},3.0,{MEASURED}\n"
     repository.write((beside / "production-values.csv").as_posix(), values)
-    repository.write((beside / "volume-values.csv").as_posix(), values.replace("3.0", "180.0"))
+    repository.write((beside / "volume-values.csv").as_posix(), values.replace("3.0", "580.0"))
     develop(repository)
     assert lists.times_before(repository.root, "base")[A].duration_ms == "3.0"
     times = judged(repository, "all", 0)[1]
     assert times["state"] == "success"
-    assert times["description"].endswith("; 0 over 100 ms, 1 in production, 1 at volume")
-    assert f"- `{A}`: 180.0 ms in the volume scenes, measured {MEASURED}\n" in capsys.readouterr().out
+    assert times["description"].endswith("; 0 over maximum, 1 in production, 1 at volume")
+    assert f"- `{A}`: 580.0 ms in the volume scenes, measured {MEASURED}\n" in capsys.readouterr().out
 
 
 def test_what_cannot_be_judged_is_an_error_of_that_list_alone(repository: Repository) -> None:

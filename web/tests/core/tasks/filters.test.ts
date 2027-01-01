@@ -115,6 +115,8 @@ describe('the overview of the open tasks (ADR-108)', () => {
       'pull',
       'result',
       'todo',
+      'unknown',
+      'pending',
       'working',
     ]);
     const params = new URLSearchParams();

@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import refusals
 from agent_platform.account import Account, LogUnverifiable, unverified
 from agent_platform.commands import Context, Tree, text_argument
 from agent_platform.community import clean_text
@@ -149,6 +150,7 @@ def send(account: Account, org: str, to: str, text: str, reply_to: str = "") -> 
     except PlatformError as error:
         if not _readers_changed(error):
             raise
+        refusals.again(error)
     account.forget(org)  # the hub's log names other readers: read it again and seal once more; a second refusal stays
     return _post(account, org, to, text, reply_to=reply_to, message_id=message_id)
 

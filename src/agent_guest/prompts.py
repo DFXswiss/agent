@@ -149,6 +149,18 @@ def _keep_attempt(db: sqlite3.Connection, session_id: str, prompt_id: str, attem
         )
 
 
+def _bind(db: sqlite3.Connection, session_id: str, prompt_id: str, turn: int | None, attempt: str | None) -> None:
+    """The row ``prompt_id`` holds the turn and the attempt of the registration it just took; a registration that names
+    neither changes nothing of what is kept (module docstring)."""
+    if turn is not None:
+        db.execute(
+            "INSERT OR REPLACE INTO guest_meta (key, value) VALUES (?, ?)",
+            (_hold_key(session_id, prompt_id), str(turn)),
+        )
+    if turn is not None or attempt is not None:
+        _keep_attempt(db, session_id, prompt_id, attempt)
+
+
 def prompt_record(
     state: str, prompt_id: str, at: str, attempt: str | None, reason: str | None = None
 ) -> dict[str, str]:
@@ -371,13 +383,7 @@ class PromptRegistry:
                     " VALUES (?, ?, ?, ?, NULL, ?)",
                     (session_id, digest, prompt_id, iso_ms(self.journal.clock.now()), speaker),
                 )
-            if turn is not None:
-                db.execute(
-                    "INSERT OR REPLACE INTO guest_meta (key, value) VALUES (?, ?)",
-                    (_hold_key(session_id, prompt_id), str(turn)),
-                )
-            if turn is not None or attempt is not None:
-                _keep_attempt(db, session_id, prompt_id, attempt)
+            _bind(db, session_id, prompt_id, turn, attempt)
 
     def check(self, session_id: str, prompt: str | None, *, delivering: bool = False) -> bool:
         return self.decide(session_id, prompt, delivering=delivering)[0]

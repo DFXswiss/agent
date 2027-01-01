@@ -65,13 +65,14 @@ from agent_hub.contexts import watch_text
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.whole import whole_results
 from agent_hub.features import AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB, Switches
+from agent_hub.http import maximum
 from agent_hub.http.timing import TimedConnection, TimedCursor
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_device_record_reads_load import busy
 from tests.platform.hub.quiet import quiet
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 """ADR-1191 section 1: every single execution."""
 EXECUTIONS = 16
 """Executions of the measured statement on one connection."""
@@ -337,7 +338,7 @@ def test_the_assignment_beside_a_busy_thread_waits_for_the_interpreter_once(
 ) -> None:
     """The overruns after #2450 and #2497 (#2703): production's timer read up to 442.6 ms for a statement the server
     answers in under 20 ms, because every part of its answer waited for the busy interpreter. Received whole, every
-    single execution stays below 100 ms beside the busy thread and answers the rows of a plain connection."""
+    single execution stays below the maximum beside the busy thread and answers the rows of a plain connection."""
     wgs, measured, _other = seeded
     parameters = _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as plain:
@@ -496,8 +497,9 @@ def test_the_auto_fix_read_and_the_whole_assignment_run_a_fixed_few_statements(
 ) -> None:
     """The statements #2497 names, on the seed with `FIXES`: auto-fix's read of a page of `ASSIGNED_MAX` links
     (`autofix.store.fixing`) is two - the orders with their turns (`_FIXING`) and their pull requests - and the whole
-    assignment of `GET /v1/device/pr-watch` with auto-fix on (`watch.assigned`) is five: the links, their auto-merge
-    state, those two and the notices (a device outside the core organization reads no core repositories)."""
+    assignment of `GET /v1/device/pr-watch` with auto-fix on (`watch.assigned`) is six: the links, their auto-merge
+    state with the setting before it (`automerge.store.NO_JIT`), those two and the notices (a device outside the core
+    organization reads no core repositories)."""
     wgs, measured, _other = fixed
     monkeypatch.setitem(autofix_pulls._state, "bound", autofix_pulls._DEFAULT)  # ADR-1137's tables, as the hub binds
     switches = Switches("test", frozenset({AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB}))
@@ -514,7 +516,8 @@ def test_the_auto_fix_read_and_the_whole_assignment_run_a_fixed_few_statements(
         answer = hub_watch.assigned(
             cast(Any, counting), cast(Any, Assigned(wgs)), measured, now=datetime.now(UTC), switches=switches
         )
-        assert len(counting.statements) == 5, counting.statements
+        assert len(counting.statements) == 6, counting.statements
+        assert connection.execute("SHOW jit").fetchone() == ("off",)  # also without a transaction around the read
     assert len(answer["items"]) == hub_watch.ASSIGNED_MAX
     assert all("auto_fix" in item for item in answer["items"])
     assert answer["core_repos"] == []

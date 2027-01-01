@@ -3,7 +3,8 @@ run whose results are entered (`writer`), with a text from a template (`text`). 
 
 A run belongs to the open pull request of the branch, when there is one: that then holds the changed rows of every run
 it was written for, the newest sound one per row (`changes`), so a night that did not finish a row does not take back
-the result of the night before. Only the newest `RUNS` count: an older result no longer serves a release (72 hours).
+the result of the night before. Only the newest `RUNS` count: an older result no longer serves a release (72 hours). A
+run that renews a few rows before they are too old (`agent_hub.measuring.renewal`) comes beside them.
 
 The hub reads its rows and keeps the end each in a transaction of its own, and asks GitHub outside of every transaction
 (ADR-1191 section 3). A pass that fails is repeated by the next one; `GIVE_UP` after its last VM a run fails with the
@@ -48,8 +49,10 @@ from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN, SERVES, SERVING
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
+from agent_hub.http import maximum
 from agent_hub.measuring import night, rules, store, text, writer
 from agent_hub.pulls import lists
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.measuring")
 GIVE_UP = timedelta(hours=6)
@@ -66,7 +69,6 @@ AGAIN = timedelta(minutes=10)
 than a request to GitHub can last (`dfx_app.provider.TIMEOUT_SECONDS`)."""
 ASKED: dict[UUID, datetime] = {}
 """When this process last looked at the conflict of a run."""
-BOUND_MS = 100.0
 ROUNDED_MS = 1.0
 """Less than this a repository's script may round a duration it enters."""
 _RUN = (
@@ -91,10 +93,14 @@ both places); its head is then that commit or still the one before it. All of it
 is what the central synchronization read, so a pull request somebody pointed at another branch is not refreshed. A text
 of another commit than the run's is none: an earlier version of the hub keeps none."""
 _OF_PULL = (
-    "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
-    " ORDER BY created_at DESC, id DESC LIMIT %s"
+    "SELECT id FROM (SELECT id, created_at, count(*) FILTER (WHERE num_nonnulls(night, started_by) = 1)"
+    " OVER (ORDER BY created_at DESC, id DESC) AS whole FROM hub.measuring_run"
+    " WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s) m WHERE whole <= %s"
+    " ORDER BY created_at DESC, id DESC"
 )
-_HELD = "l.state, l.at, l.duration, l.result, l.ignored_until, l.ignored_unreadable"
+"""The earlier runs of a pull request. One of a few rows (`agent_hub.measuring.renewal`) counts for nothing here, so it
+never pushes the rows of a whole one out."""
+_HELD = "l.state, l.at, l.duration, l.result, l.ignored_until, l.ignored_unreadable, l.maximum"
 _DEVELOP = (
     " LEFT JOIN hub.core_list_row l ON l.repo_id = %s AND l.branch = %s AND l.list = r.list AND l.entry = r.entry"
     " AND l.gone_at IS NULL"
@@ -105,6 +111,15 @@ _CHANGES = (
     f" FROM hub.measuring_row r JOIN hub.measuring_run m ON m.id = r.run_id{_DEVELOP}"
     " WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
+)
+_CARRIED = (
+    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, m.created_at,"
+    f" CASE WHEN p.state IS DISTINCT FROM 'merged' THEN m.number END, {_HELD}"
+    " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id AND r.was IS NOT NULL AND r.at > %s"
+    f" JOIN unnest(%s::text[], %s::text[]) AS d(list, entry) ON d.list = r.list AND d.entry = r.entry{_DEVELOP}"
+    " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
+    " WHERE m.org_id = %s AND m.repo_id = %s AND m.state = 'done' AND CASE WHEN p.number IS NULL THEN m.ended_at > %s"
+    " WHEN p.state = 'open' THEN p.base = 'develop' ELSE p.merged_at > %s END"
 )
 _ROWS = (
     "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
@@ -138,18 +153,30 @@ class Run:
     conflict: bool = False
 
 
+def _limit(row: lists.Row) -> float:
+    """The maximum in ms the row is judged by, in every repository: its own, or the default for one that names none."""
+    return maximum.DEFAULT_MS if row.maximum is None else row.maximum
+
+
+def _over(row: lists.Row | None) -> float | None:
+    """The duration of the row when it is over its maximum, else None."""
+    if row is None or row.duration is None:
+        return None
+    return row.duration if row.duration > _limit(row) else None
+
+
 def _good(row: lists.Row | None) -> bool:
     if row is None or row.state != lists.RUN:
         return False
-    return row.result == "pass" if row.duration is None or row.result else row.duration <= BOUND_MS
+    return row.result == "pass" if row.duration is None or row.result else row.duration <= _limit(row)
 
 
 def _develop(entry: str, held: Sequence[Any]) -> lists.Row | None:
     """The row of develop's list from the columns `_HELD`, None when the hub has none."""
-    state, at, duration, result, until, unreadable = held
+    state, at, duration, result, until, unreadable, limit = held
     if state is None:
         return None
-    return lists.Row(entry, state, at, duration, None, result, until, unreadable)
+    return lists.Row(entry, state, at, duration, None, result, until, unreadable, limit)
 
 
 def _before(row: lists.Row, now: lists.Row | None) -> bool:
@@ -190,8 +217,8 @@ def _set_meanwhile(before: lists.Row, after: lists.Row, develop: lists.Row) -> b
 
 
 def _faster(verdict: str | None, milliseconds: float | None, value: float) -> bool:
-    """Whether the VM was not slower than `value`, a duration over the bound: by the duration it reported, and only by
-    its verdict when it reported none."""
+    """Whether the VM was not slower than `value`, a duration over the maximum of its row: by the duration it reported,
+    and only by its verdict when it reported none."""
     return verdict == "pass" if milliseconds is None else milliseconds <= value
 
 
@@ -206,16 +233,16 @@ def returned(
     does before it enters a result the VM measured faster. Nobody measured a row whose line in the file holds no run, or
     whose row in develop's list with its entries (`develop`) holds none: the line of a row that left the list and came
     back may still have its run from before (ADR-3245 point 3). The hub reads no values of production here and knows the
-    line by what no result of the run can be: a duration over the bound from before the run began (`begun`), with a VM
+    line by what no result of the run can be: a duration over its maximum from before the run began (`begun`), with a VM
     that was not slower. Such a line only makes a row worse than its VM found it, so it hides nothing."""
     if change.list != lists.TIMES:
         return False
     before, after = lists.row_of(change.list, change.was), lists.row_of(change.list, change.becomes)
-    if before is None or after is None or after.at is None or after.duration is None:
+    if before is None or after is None or after.at is None or (value := _over(after)) is None:
         return False
     if lists.NEVER not in (before.state, None if develop is None else develop.state):
         return False
-    return after.duration > BOUND_MS and after.at < begun and _faster(verdict, milliseconds, after.duration)
+    return after.at < begun and _faster(verdict, milliseconds, value)
 
 
 def _fixed(name: str, line: str) -> tuple[str, ...] | None:
@@ -288,8 +315,8 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Collec
             continue
         if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
             holds = develop if change is None else lists.row_of(name, becomes)
-            value = holds.duration if holds is not None and name == lists.TIMES else None
-            if entered and value is not None and value > BOUND_MS and _faster(verdict, milliseconds, value):
+            value = _over(holds) if name == lists.TIMES else None
+            if entered and value is not None and _faster(verdict, milliseconds, value):
                 kept.append(text.Row(entry, f"kept {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
@@ -338,6 +365,28 @@ def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[
             if run_id != run.id:
                 earlier.add(row)
     return found, earlier
+
+
+def carried(
+    connection: Connection,
+    org_id: UUID,
+    repo_id: UUID,
+    entries: Collection[Entry],
+    *,
+    since: datetime,
+    merged: datetime,
+) -> dict[Entry, int | None]:
+    """Those of these rows whose result from after `since` stands in an open pull request of a measuring run, with its
+    number, or only in one that was merged after `merged`, whose rows the hub may not have read yet, with None. A pull
+    request the hub does not know yet counts as open while its run ended after `merged`. A line that stays out (`sound`)
+    carries nothing."""
+    names, rows = [name for name, _entry in entries], [entry for _name, entry in entries]
+    asked = (since, names, rows, repo_id, BASE, org_id, repo_id, merged, merged)
+    found: dict[Entry, int | None] = {}
+    for name, entry, was, becomes, verdict, milliseconds, begun, number, *held in connection.execute(_CARRIED, asked):
+        if sound(store.Change(name, entry, was, becomes), verdict, milliseconds, _develop(entry, held), begun):
+            found[name, entry] = number or found.get((name, entry))
+    return found
 
 
 def _repository(run: Run) -> writer.Repository:
@@ -453,10 +502,14 @@ def _ends(context: Any, run: Run, code: str, now: datetime) -> bool:
 
 
 def publish_waiting(context: Any) -> int:
-    """One pass of the job `measuring.publish` (module docstring); the number of runs that ended."""
+    """One pass of the job `measuring.publish` (module docstring); the number of runs that ended. The transaction that
+    ends one stores the rows that need a person anew (`renewal.keep`)."""
+    from agent_hub.measuring import renewal  # noqa: PLC0415 - the renewal asks this module what a pull request carries
+
     with transaction(context.pool) as connection:
         found = [Run(*row) for row in connection.execute(_RUNS, (rules.PUBLISHING,)).fetchall()]
     count = 0
+    effects = Effects()
     for run in found:
         try:
             written = _publish(context, run)
@@ -471,6 +524,8 @@ def publish_waiting(context: Any) -> int:
                 count += store.published(
                     connection, run.id, written.commit, written.number, now, text=written.text, again=now + AGAIN
                 )
+                renewal.keep(connection, run.org_id, now, effects=effects)
+            effects.flush()
             signals.emit(rules.MOVED, run_id=run.id)
             LOG.info("measuring.publish run=%s pr=%d commit=%s", run.id, written.number, written.commit)
             continue
@@ -480,6 +535,8 @@ def publish_waiting(context: Any) -> int:
             with transaction(context.pool) as connection:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)
+                renewal.keep(connection, run.org_id, now, effects=effects)
+            effects.flush()
             signals.emit(rules.MOVED, run_id=run.id)
     _refresh_conflicts(context)
     return count

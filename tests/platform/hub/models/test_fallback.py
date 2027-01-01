@@ -11,12 +11,12 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.attention import jobs as attention_jobs
-from agent_hub.attention.derive import STOP_REPORT_WAIT
 from agent_hub.billing import binding
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.models import moves
 from agent_hub.notifications import rules
+from agent_hub.operations import jobs as operation_jobs
+from agent_hub.sessions.work import STOP_REPORT_WAIT
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -69,8 +69,8 @@ def test_a_paused_session_keeps_its_wait_and_offers_the_choice(keys: Keys) -> No
     # the session continues: the wait is cleared and the record has no wait time
     _transition(keys, session, "resuming")
     assert keys.rows("SELECT wait_until, dfx_choice FROM hub.session WHERE id = %s", session) == [(None, False)]
-    assert _attention(keys, task)[:2] == ("working", "starting")
-    assert "wait_until" not in _listed(keys, "working")[0]
+    assert _attention(keys, task)[:2] == ("pending", "starting")
+    assert "wait_until" not in _listed(keys, "pending")[0]
 
 
 @pytest.mark.parametrize("hours", [3, None], ids=["changed", "cleared"])
@@ -281,25 +281,30 @@ def _github_wait(keys: Keys, session: str, until: str | None, at: str) -> tuple[
 
 
 def test_a_github_quota_wait_shows_in_the_overview_with_its_time(keys: Keys) -> None:
-    """HOT-52: an operation of the session waits for the GitHub account's quota - the task is "In progress" and names
-    the time it goes on; the model-quota wait of the session is not touched."""
+    """HOT-52, ADR-4759: an operation of the session waits for the GitHub account's quota - beside a running turn the
+    wait stands in the task's `waits`, and once nothing of the task works the task is `pending` and names the time it
+    goes on; the model-quota wait of the session is not touched."""
     task, session = keys.bill.meter.session("subscription")
     _transition(keys, session, "working")
     until = keys.bill.meter.time(1200)
     assert _github_wait(keys, session, until, keys.bill.meter.time(-1)) == ("ok", None)
-    assert _attention(keys, task) == ("working", "github_wait", None, None, parse_time(until))
+    assert _attention(keys, task) == ("working", "working", None, None, None)
+    ((waits,),) = keys.rows("SELECT waits FROM hub.task WHERE id = %s", task)
+    assert [(wait["cause"], wait["until"], wait["session_id"]) for wait in waits] == [("github_wait", until, session)]
+    _transition(keys, session, "idle")
+    assert _attention(keys, task) == ("pending", "github_wait", None, None, parse_time(until))
     assert keys.rows("SELECT wait_until, github_wait_until FROM hub.session WHERE id = %s", session) == [
         (None, parse_time(until))
     ]
     # an older report changes nothing
     assert _github_wait(keys, session, None, keys.bill.meter.time(-30)) == ("ok", None)
-    assert _attention(keys, task)[:2] == ("working", "github_wait")
+    assert _attention(keys, task)[:2] == ("pending", "github_wait")
     # the attention row of the API carries the time
     row = keys.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task)
     assert row == [(parse_time(until),)]
-    # cleared: the task works again
+    # cleared: the task rests
     assert _github_wait(keys, session, None, keys.bill.meter.time()) == ("ok", None)
-    assert _attention(keys, task)[:2] == ("working", "working")
+    assert _attention(keys, task)[:2] == ("done", "idle")
     # an ended session's wait does not hold the task
     assert _github_wait(keys, session, until, keys.bill.meter.time()) == ("ok", None)
     _transition(keys, session, "failed", "agent_exited")
@@ -321,7 +326,7 @@ def test_every_github_quota_wait_is_a_recorded_defect(keys: Keys) -> None:
     """ADR-1914, the owner's rule of 2026-12-21: every wait for a GitHub quota is a defect. Each report of a new end
     of a session's GitHub quota wait writes the audit row `github.quota_wait` for the session and its task and adds to
     the counter of the lane `operation`; a repeat, an older report and a cleared wait record nothing. Red on the old
-    state: the wait only showed as `working/github_wait`, nothing recorded it."""
+    state: the wait only showed in the record of the task, nothing recorded it."""
     task, session = keys.bill.meter.session("subscription")
     _transition(keys, session, "working")
     until = keys.bill.meter.time(1200)
@@ -358,20 +363,20 @@ def _retry_wait(keys: Keys, session: str, until: str | None, at: str) -> tuple[s
 def test_a_continuation_after_a_model_error_shows_in_the_overview_with_its_time(keys: Keys) -> None:
     """FIX-02 amendment 2026-12-11: a turn ended on a rate limit (`429`) and the session sat idle; nothing showed that
     the platform would continue it, so a person wrote to it. The runner reports when it continues the turn (cause
-    `model_retry`): the task is "In progress" and names that time, kept apart from both other waits."""
+    `model_retry`): the record of the task names that time, kept apart from both other waits."""
     task, session = keys.bill.meter.session("subscription")
     _transition(keys, session, "working")
     _transition(keys, session, "idle")
     assert _attention(keys, task)[:2] == ("done", "idle")
     until = keys.bill.meter.time(37)
     assert _retry_wait(keys, session, until, keys.bill.meter.time(-1)) == ("ok", None)
-    assert _attention(keys, task) == ("working", "model_retry", None, None, parse_time(until))
+    assert _attention(keys, task) == ("blocked", "model_retry", None, None, parse_time(until))
     assert keys.rows(
         "SELECT wait_until, github_wait_until, retry_wait_until FROM hub.session WHERE id = %s", session
     ) == [(None, None, parse_time(until))]
     # an older report changes nothing
     assert _retry_wait(keys, session, None, keys.bill.meter.time(-30)) == ("ok", None)
-    assert _attention(keys, task)[:2] == ("working", "model_retry")
+    assert _attention(keys, task)[:2] == ("blocked", "model_retry")
     # handed over: the session is idle and nothing is due any more
     assert _retry_wait(keys, session, None, keys.bill.meter.time()) == ("ok", None)
     assert _attention(keys, task)[:2] == ("done", "idle")
@@ -393,16 +398,16 @@ def test_the_continuation_reported_after_a_refused_turn_replaces_the_expected_ti
     _transition(keys, session, "idle", "model_rate_limit")
     assert keys.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task) == [("idle", "model_rate_limit")]
     expected = _attention(keys, task)
-    assert expected[:2] == ("working", "model_retry")
+    assert expected[:2] == ("blocked", "model_retry")
     until = keys.bill.meter.time(180)
     assert _retry_wait(keys, session, until, keys.bill.meter.time()) == ("ok", None)
-    assert _attention(keys, task) == ("working", "model_retry", None, None, parse_time(until))
+    assert _attention(keys, task) == ("blocked", "model_retry", None, None, parse_time(until))
     assert parse_time(until) != expected[4]
     # the runner gave up: nothing is due any more; once the expected time has passed too, the record names the stop
     assert _retry_wait(keys, session, None, keys.bill.meter.time(1)) == ("ok", None)
     keys.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
-    assert attention_jobs.recheck(keys.hub.app.state.hub) == 1
-    assert _attention(keys, task)[:4] == ("blocked", "model_refused", "session", session)
+    assert operation_jobs.settle_lagging(keys.hub.app.state.hub) == 1
+    assert _attention(keys, task)[:4] == ("needs_decision", "model_refused", "session", session)
 
 
 def test_a_failed_session_keeps_the_continuation_it_owed(keys: Keys) -> None:

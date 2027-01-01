@@ -6,6 +6,7 @@ Until this change nothing said that such VMs had been held for days, nor that a 
 
 - `common.json`: `$defs/device_storage_notice` `{held_vms, low_disk}`.
   `held_vms` names the stopped VMs a cause has held for longer than `after_seconds`: `count`, `bytes`, and per cause its number of VMs and its oldest `since`.
+  The causes are `$defs/vm_upgrade_hold_reason`, which `vm_upgrade_hold` uses as well; its values are the ones `vm_upgrade_hold` had before.
   `low_disk` names a disk that does not hold the larger of two needs: `need` is `start` for one more VM start, or `build` for the build of the next image where a start still fits.
   Beside it stand the free bytes of the volume that binds and the bytes that need takes of it, its reserve included.
   Both needs are figures the hub places by already: the charge of a start (`diskroom.START_MIB`), and the whole disk of a build VM of the default size, at least the clone base the device reports.

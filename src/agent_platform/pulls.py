@@ -74,6 +74,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   in another form is null too and counted as `auto_fix_unverified`; a read that fails is `auto_fix_error` and never
   fails the command. `pr auto-fix <pull> [on|off] [--wg]` shows or sets the setting of the pull request in each
   organization of its links (`autofix.read`, `autofix.put`).
+- `pr show` also reads whether the pull request merges after Review 1 and by whose release, whatever became of it
+  (`merge_release`, `merge_release_line`, `merge_release_error`; `mergeafter.shown`, ADR-1153).
 """
 
 from __future__ import annotations
@@ -88,7 +90,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import autofix, involvement, tasks, tickets, weblinks
+from agent_platform import autofix, involvement, mergeafter, refusals, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -217,7 +219,13 @@ AUTO_MERGE_NEXT = {
     "ready_unread": (
         "the hub reads the draft hold, the approval rules and the heavy test runs again, or a person marks it ready"
     ),
-    "refused": "the hub tries again when the pull request changes",
+    "refused": (
+        "the hub tries again when the pull request changes, since GitHub or a check of the hub refused the merge"
+    ),
+    "outdated": (
+        "the hub checks again by itself: the last attempt ended without a decision on this head, or another merge"
+        " request or a merge freeze comes first"
+    ),
     "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
 }
 """What comes next and who does it - the hub, the task, a person - for a reason a pull request waits or is stopped for
@@ -820,12 +828,14 @@ def _with_auto_fix(account: Account, links: list[dict[str, Any]]) -> dict[str, A
         if not autofix.enabled(account):
             return result
     except PlatformError as error:
+        refusals.not_read("auto_fix", error)
         return {**result, "auto_fix_error": _error_code(error)}
     for org in dict.fromkeys(str(link["org_id"]) for link in named):
         mine = [link for link in named if link["org_id"] == org]
         try:
             found, dropped = autofix.read(account, org, [(str(link["repo"]), int(link["number"])) for link in mine])
         except PlatformError as error:
+            refusals.not_read("auto_fix", error, org_id=org)
             result["auto_fix_error"] = _error_code(error)
             continue
         result["auto_fix_unverified"] += dropped
@@ -1002,13 +1012,20 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: 
     name = str(links[0]["repo"]) if links else repo
     shown: dict[str, Any] = {"outcome": links[0]["outcome"] if links else None}
     _ended(shown)
+    # the state of the organization of its link, else of the tasks that took part (ADR-650), never of a device
+    states, orgs = ShownStates(account), _state_orgs(account, found, links, wg)
     if shown["merge_state"] is None:
-        # the state of the organization of its link, else of the tasks that took part (ADR-650), never of a device
-        shown.update(_shown_state(ShownStates(account), _state_orgs(account, found, links, wg), name, number))
+        shown.update(_shown_state(states, orgs, name, number))
+    # a release stands until an admin takes it back, also after the merge; only a core repository takes one, which
+    # `Hub.repos` alone says
+    released = mergeafter.shown(
+        account, lambda: next((org for org in orgs if name.lower() in states.hub.repos(org)), None), name, number
+    )
     fields = ("pull", "merge_state", "state_source", "state_current", "status_error", "hub", "state_line")
     return {
         **result,
         **{key: shown[key] for key in fields},
+        **released,
         "watch": kept,
         "fixable": fixable(shown["pull"]),
         **({"fresh": FRESH_NOTE} if fresh else {}),
@@ -1136,6 +1153,7 @@ def _auto_fix_of(account: Account, org: str, pull: autofix.Ref, setting: str | N
         return autofix.put(account, org, pull, setting)
     except PlatformError as error:
         if error.fields.get("reason") == autofix.NOT_KEPT:
+            refusals.settled(error)  # another organization keeps it, else the command fails (`pr_auto_fix`)
             return None
         raise
 

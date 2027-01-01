@@ -77,6 +77,7 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
    All other frames and hints are
    delivered locally at once and sent as JSON on `hub_stream` (`{"i","a","f","d","w"}`); a process skips its own
    messages by its instance ID.
+   The one exception is the wake of a job from outside the process (ADR-4753): it travels with the job's name alone on `hub_job_wake`, so a hub process that does not know such a wake never receives it.
 6. **Oversized frames.**
    PostgreSQL limits a notification to 8000 bytes.
    A frame over 7900 bytes travels as
@@ -165,6 +166,7 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
     HUB-09 subscribes in `scheduler/signals.py`.
     A reconnect within the window is no presence
     change; a disconnect followed by a reconnect gives `online=0` then `online=1`.
+    Amended by ADR-4753: such a reconnect gives `device.renewed` (`device_id`), because the new connection may name another runner or host.
 19. **Heartbeat content.**
     Capacity, session and VM lists are validated against `contracts/ws/device/heartbeat.json`;
     only the capacity is stored (`device.capacity`).

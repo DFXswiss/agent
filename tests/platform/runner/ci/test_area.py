@@ -48,6 +48,7 @@ from agent_runner.ci.tail import TAIL_BYTES
 from agent_runner.crypto.encoding import b64u_encode, body_json, format_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
+from agent_runner.operations import creations
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.orgs.keys import store_scope_key
@@ -164,12 +165,20 @@ async def _pull_operation(
     owner: Owner = PR_OWNER,
     existing: bool = False,
     minute: int = 0,
+    pull_id: int | None = 1,
+    undecided: str | None = None,
 ) -> None:
     """A `github.create_pull_request` row as the pipeline stores it; `existing`: the executor found the pull request
-    already open (`github/pulls.py`) and opened nothing; `minute`: when the row was created and last updated."""
-    result: dict[str, Any] = {"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}
-    if existing:
+    already open (`github/pulls.py`) and opened nothing; `minute`: when the row was created and last updated;
+    `pull_id`: GitHub's ID of the pull request in the result, None for a result without one; `undecided`: found after a
+    lost answer while the `POST` of that row may have opened it (`operations.creations`)."""
+    result: dict[str, Any] = {"number": number, "url": "https://github.test/pr", "draft": True}
+    if pull_id is not None:
+        result["id"] = pull_id
+    if existing or undecided:
         result["existing"] = True
+    if undecided:
+        result["undecided_by"] = [undecided]
     async with area.db.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation"
@@ -333,6 +342,82 @@ def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_
         assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] == OTHER_OWNER.body()
 
     _run(world, body)
+
+
+def test_an_undecided_find_counts_once_the_other_session_is_excluded(world: World) -> None:
+    """Session A found its own creation again after a lost answer while the `POST` of session B may have opened it. Once
+    B's is known to have opened nothing, A is the creator CI asks for; while it is on its way or its answer is lost,
+    nobody is, nor where B's opened it. Another repository's rows stay as they are."""
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        async def owner(repo: str) -> Any:
+            return (await area.handle("pull", {"repo": repo, "number": 7}))["owner"]
+
+        posts = {}
+        for n, repo in enumerate((REPO, "example-org/lost", "example-org/theirs"), 1):
+            posts[repo] = uuid7()
+            await _pull_operation(area, repo, 7, n=n, undecided=posts[repo])
+            async with area.db.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at)"
+                    " VALUES (%s, %s, %s, %s, 'example-org:feature', 'develop', %s)",
+                    (posts[repo], uuid7(), OTHER_OWNER.session_id, repo.lower(), START),
+                )
+        assert await owner(REPO) is None
+        async with area.db.connection() as conn:
+            await creations.end(conn, posts[REPO], "refused")
+            await creations.end(conn, posts["example-org/lost"], "sent")
+            await creations.end(conn, posts["example-org/theirs"], "opened", 1)
+        assert await owner("Example-Org/Example-Repo") == OWNER
+        assert await owner(REPO) == OWNER  # settled once, and stays
+        assert await owner("example-org/lost") is None
+        assert await owner("example-org/theirs") is None
+
+    _run(world, body)
+
+
+def test_a_creation_that_names_another_pull_request_id_does_not_count(world: World) -> None:
+    """Follow-up of #4598 (to-do 179 point 3): a repository made anew under its name numbers its pull requests from 1
+    again, so the controller names GitHub's ID of the pull request (`pull_id`) and a creation whose result names
+    another ID is not the creator of this one; a missing ID on either side separates nothing (`SAME_PULL`). The hub's
+    link names repository and number only: the link the old creator's session registered does not count either."""
+    asked: list[tuple[str, int, str | None]] = []
+    elsewhere = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": "0193000c-0000-7000-8000-0000000000e5"}
+
+    class Pulls:
+        async def find(self, repo: str, number: int, org_id: str | None = None) -> Any:
+            asked.append((repo, number, org_id))
+            # the link of #7 is the one the old creator's session registered; #9 has one of another device's session
+            return owner_of(OWNER) if number == 7 else owner_of(elsewhere) if number == 9 else None
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        await _pull_operation(area, REPO, 7, pull_id=101)  # the old #7 of the repository before it was made anew
+        await _pull_operation(area, REPO, 8, n=2, pull_id=None)  # a result without an ID
+        await _pull_operation(area, REPO, 9, n=5, pull_id=109)  # the old #9; the new one came from another device
+        await _pull_operation(area, REPO, 12, n=3, pull_id=105)
+        await _pull_operation(area, REPO, 12, n=4, owner=OTHER_OWNER, minute=1, pull_id=106)
+
+        async def owner(number: int, pull_id: int | None) -> Any:
+            body: dict[str, Any] = {"repo": REPO, "number": number}
+            if pull_id is not None:
+                body["pull_id"] = pull_id
+            return (await area.handle("pull", body))["owner"]
+
+        assert await owner(7, 202) is None
+        assert await owner(7, 101) == OWNER
+        assert await owner(7, None) == OWNER  # an older controller names no ID
+        assert await owner(8, 303) == OWNER
+        assert await owner(9, 209) == elsewhere
+        # of two creations of #12 the one with the same ID counts, though the other is newer
+        assert await owner(12, 105) == OWNER
+        assert await owner(12, 106) == OTHER_OWNER.body()
+        for bad in (True, 0, -1, "105", 1.5, 2**63):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("pull", {"repo": REPO, "number": 7, "pull_id": bad})
+
+    _run(world, body, pulls=Pulls())
+    # the new #7 and #9 are asked at the hub, like any pull request no creation of this device names
+    assert asked == [(REPO, 7, None), (REPO, 9, None)]
 
 
 def test_a_pull_request_another_devices_session_created_comes_from_the_hub(world: World) -> None:

@@ -29,6 +29,8 @@ parent's and the child's device locally before:
   with `reason`: the failure reason of a failed child, or why a child without a device waits, as the scheduler judged it
   last (`state_reason` of the waiting child, ADR-2928) - left out while no pass has judged it -, or `access_pending`
   (`agent_hub.models.pending.UNDECIDED`): the child has its device, and the hub has not decided its model access yet.
+  A child between two turns is listed with `wait` when the hub's record names what it waits for
+  (`agent_hub.sessions.child_wait`, ADR-4686).
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, or one that has not ended with an instruction routed to it that its device has
   neither accepted nor refused while its operation is `accepted` or `executing` (a refused instruction, or one whose
@@ -66,6 +68,7 @@ from agent_hub.models.pending import UNDECIDED
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import ChildPromptBody
 from agent_hub.scheduler import load
+from agent_hub.sessions import child_wait
 from agent_hub.sessions.derive import FINAL, STOPPED, STOPPING
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
@@ -170,7 +173,7 @@ def handed(connection: Connection, session_ids: list[str]) -> dict[str, tuple[bo
 
 _CHILD_COLUMNS = (
     "id, parent_session_id, state, subagent_setting_model, state_reason, retry_of, origin_operation_id, device_id,"
-    " created_at"
+    " created_at, retry_wait_until"
 )
 _REMOTE_CHILD = (
     "parent_device_id = d.device AND parent_device_id IS NOT NULL AND parent_device_id IS DISTINCT FROM device_id"
@@ -186,7 +189,8 @@ _LISTING_COLUMNS = (
     f" AND o.type = %(instruct)s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %(max)s),"
     " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL,"
     " EXISTS (SELECT 1 FROM hub.access_pending u WHERE u.occasion = 'session' AND u.subject = c.id::text"
-    " AND u.trigger = 'child' AND u.decided_at IS NULL)"
+    " AND u.trigger = 'child' AND u.decided_at IS NULL),"
+    f" {child_wait.COLUMNS}"
 )
 _LISTING_FROM = (
     " FROM (SELECT %(device)s::uuid AS device OFFSET 0) d"
@@ -194,6 +198,7 @@ _LISTING_FROM = (
     f" UNION ALL (SELECT {_CHILD_COLUMNS} FROM hub.session WHERE {_REMOTE_CHILD}"
     " AND ended_at > %(since)s AND ended_at <= %(until)s::timestamptz)) c"
     " CROSS JOIN LATERAL (SELECT p.device_id FROM hub.session p WHERE p.id = c.parent_session_id LIMIT 1) p"
+    f"{child_wait.JOINS}"
     f" WHERE p.device_id = d.device AND {ELSEWHERE}"
     " ORDER BY c.created_at, c.id"
 )
@@ -219,7 +224,8 @@ keeps after its first runs: the window is a range with two parameters, the upper
 excludes nothing - with a lower bound alone a generic plan takes a third of the index for it
 (`agent_hub.central.device_state.ROUTED`); and the parent is a lateral subquery with `LIMIT 1`, one probe of
 `session_pkey` per child, which the planner can neither pull up nor turn into a join that starts from the device's
-sessions (`session_device`). The rows, their order and their fields are those of the join before."""
+sessions (`session_device`). The rows, their order and their fields are those of the join before; what a child between
+two turns waits for comes with them by probes of two primary keys (`agent_hub.sessions.child_wait.JOINS`)."""
 UNTIL = "infinity"
 """The upper bound of the window of ended children in `LISTING_SQL`: none (module docstring of `LISTING_SQL`)."""
 
@@ -241,7 +247,7 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
     for row in rows:
-        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting, undecided = row
+        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting, undecided, *waits = row
         item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
         if accepted:
             item["accepted"] = list(accepted)
@@ -255,6 +261,9 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
             if state == "requested" and undecided:
                 judged = UNDECIDED
             item |= _retry_fields(first, request, state, judged)
+        wait = child_wait.wait_of(state, waits, now)
+        if wait is not None:
+            item["wait"] = wait
         found.append(item)
     return found
 

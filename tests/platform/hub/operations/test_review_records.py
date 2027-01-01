@@ -102,11 +102,12 @@ def seed(ops: Ops, task: str | None, *, head: str = HEAD, listed: bool = True) -
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
         " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
-        " false, now(), 'reconcile')",
+        " false, %s, 'reconcile')",
         new_id(),
         ops.desk.org,
         repo,
         head,
+        ops.hub.clock(),  # a later read by the hub's clock writes the row again (ADR-4716)
     )
     if task is not None:
         ops.desk.execute(
@@ -1173,7 +1174,7 @@ def test_a_repository_the_hub_does_not_coordinate_or_no_longer_lists_keeps_the_c
 def test_the_recorded_pull_statement_reads_by_keys(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
 ) -> None:
-    """`reviews.RECORDED_PULL` (ADR-1191: every statement under an endpoint within 100 ms): with scans off it finds
+    """`reviews.RECORDED_PULL` (ADR-1191: every statement under an endpoint within the maximum): with scans off it finds
     the watch by its primary key and the repository by its key - no sequential scan, no sort."""
     scene = make_scene(writer)
     watch(owner, scene, KEPT, scene.repo)

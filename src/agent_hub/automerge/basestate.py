@@ -9,15 +9,17 @@
 - **Never guessed**: GitHub cuts the files of a comparison at 300. A list that long is not used; the names, modes and
   object IDs of the directories of the pull request's own paths at both commits decide instead (`_changed`), which
   GitHub gives whole. A directory a commit does not have is an answer (null); a field that is missing, a part GitHub
-  reported an error for and an entry out of form are none. Whatever does not read makes the state `unread`, on which
-  nothing is merged or written.
+  reported an error for and an entry out of form are none, nor is a directory without a file the pull request changed,
+  removed or renamed there, nor a rename that does not name its old path, nor an entry that names neither its status nor
+  an old path. Whatever does not read makes the state `unread`, on which nothing is merged or written.
 - **The head commit**: its parents, whether GitHub verified its signature, and whether the platform's own App is its
   author (`BOT`). The hub merges no base merge of its own whose commit GitHub did not verify, and
   `agent_hub.automerge.takenin` proves one to be the hub's. GitHub's answer is fixed by the commit's SHA, so a build
   keeps it (`bare_commit`), unless GitHub could not check the signature yet (`unsettled`): that state is `unread`.
 - **Kept** (`with_state`): under `KEY` in the facts of the head (`hub.core_pull_facts.facts`). Paths, SHAs and counts
   are no copy of code (E-67). Auto-merge decides nothing on it and the key of the facts leaves it out
-  (`hubfacts.UNKEYED`), so a base that moves orders nothing again by itself.
+  (`hubfacts.UNKEYED`), so a base that moves orders nothing again by itself. Facts built before the rule reached the
+  pull request have none: they are built once more instead of renewed (`owed`, `hubfacts._renew`).
 - **Taken** (`known`): by the merge executor alone (`agent_hub.merging.basetake`), from the hub's own row: it reads
   nothing at GitHub (KONZEPT E-93).
 """
@@ -32,7 +34,7 @@ from uuid import UUID
 
 from agent_hub.automerge import admins, owners
 from agent_hub.automerge.rules.read import is_holding
-from agent_hub.coordinator.basemerge import changed_paths
+from agent_hub.coordinator.basemerge import COMPARE_FILES, changed_paths, misses_old_path
 from agent_hub.dfx_app import identity
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -65,6 +67,13 @@ no name in the code (CONTRIBUTING.md, "A rule about a repository, branch or pers
 Every other author keeps the rules of before. The keys `core_pull_task_created`, those of `admins.creation_counts` and
 `owners.AUTHOR` and the primary key of the setting."""
 _ONE: LiteralString = "SELECT " + COVERED + " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+_OWED: LiteralString = (
+    "SELECT CASE WHEN f.facts -> '" + KEY + "' IS NULL THEN " + COVERED + " ELSE false END FROM hub.core_pull p"
+    " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+)
+"""The rule reaches the pull request, but its kept facts are of a build from before it did, so they have no state. The
+unique keys of both rows, and those of `COVERED` only for facts without a state."""
 KEPT = 20
 """The common paths kept and named at most; `total` counts all."""
 PATHS = 300
@@ -163,8 +172,22 @@ def _entries(answer: Mapping[str, Any], alias: str) -> dict[str, tuple[int, str]
     return found
 
 
-async def _changed(read: Any, repo: str, paths: Iterable[str], old: str, new: str) -> set[str]:
-    """Which of `paths` differ between two commits, by the entries of their directories (module docstring)."""
+def _named(files: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether every entry of a list of changed files names its file, and a rename its old path as well: an entry that
+    does not say what happened to its file may be one (`misses_old_path`)."""
+    return all(isinstance(name := item.get("filename"), str) and name and not misses_old_path(item) for item in files)
+
+
+def _held_before(files: Iterable[Mapping[str, Any]]) -> set[str]:
+    """The paths of the pull request's own list that its merge base has for certain: those it changed, removed or
+    renamed."""
+    of = {"modified": "filename", "changed": "filename", "removed": "filename", "renamed": "previous_filename"}
+    return {str(item[key]) for item in files if (key := of.get(str(item.get("status")))) is not None}
+
+
+async def _changed(read: Any, repo: str, paths: Iterable[str], old: str, new: str, *, held: set[str]) -> set[str]:
+    """Which of `paths` differ between two commits, by the entries of their directories (module docstring). `held` are
+    those `old` has for certain: an answer without one of them left it out."""
     app = getattr(read, "app", None)
     if app is None:
         raise Unread
@@ -194,6 +217,8 @@ async def _changed(read: Any, repo: str, paths: Iterable[str], old: str, new: st
         for index, directory in enumerate(part):
             before[directory] = _entries(answer, f"a{index}")
             after[directory] = _entries(answer, f"b{index}")
+    if any(path.rpartition("/")[2] not in before[_directory(path)] for path in held):
+        raise Unread
     return {
         path
         for path in wanted
@@ -201,13 +226,21 @@ async def _changed(read: Any, repo: str, paths: Iterable[str], old: str, new: st
     }
 
 
-async def _common(read: Any, repo: str, paths: Iterable[str], merge_base: str, tip: str) -> list[str]:
-    """The paths of the pull request the base changed from `merge_base` to `tip`."""
+async def _common(
+    read: Any, repo: str, files: Iterable[Mapping[str, Any]], paths: Iterable[str], merge_base: str, *, tip: str
+) -> list[str]:
+    """The `paths` of the pull request's `files` the base changed from `merge_base` to `tip`."""
     if merge_base == tip:
         return []
-    theirs = changed_paths(await read.get(f"/repos/{repo}/compare/{merge_base}...{tip}"))
-    if theirs is None:
-        theirs = frozenset(await _changed(read, repo, paths, merge_base, tip))
+    compared = _object(await read.get(f"/repos/{repo}/compare/{merge_base}...{tip}"))
+    listed = compared.get("files")
+    if isinstance(listed, list) and len(listed) >= COMPARE_FILES:
+        theirs = frozenset(await _changed(read, repo, paths, merge_base, tip, held=_held_before(files)))
+    else:
+        found = changed_paths(compared)
+        if found is None:
+            raise Unread
+        theirs = found
     return sorted(set(paths) & theirs)
 
 
@@ -218,12 +251,13 @@ async def state(read: Any, repo: str, number: int, head: str, base_ref: str) -> 
     try:
         pull = _object(await read.get(f"/repos/{repo}/pulls/{number}"))
         tip = _sha(await hubfacts._tip(read, repo, base_ref))
-        paths = hubfacts.paths_of(await hubfacts.changed_files(read, repo, number, pull.get("changed_files")))
-        if paths is None:
+        files = await hubfacts.changed_files(read, repo, number, pull.get("changed_files"))
+        paths = hubfacts.paths_of(files)
+        if files is None or paths is None or not _named(files):
             raise Unread
         compared = _object(await read.get(f"/repos/{repo}/compare/{tip}...{head}"))
         merge_base = _sha(_object(compared.get("merge_base_commit")).get("sha"))
-        common = await _common(read, repo, paths, merge_base, tip)
+        common = await _common(read, repo, files, paths, merge_base, tip=tip)
         commit = _object(await read.get(f"/repos/{repo}/git/commits/{head}"))
         parents = commit.get("parents")
         if commit.get("sha") != head or not isinstance(parents, list) or unsettled(commit):
@@ -255,6 +289,12 @@ async def with_state(context: Any, read: Any, pull: Any, built: Built) -> Built:
             return built
     found = await state(read, pull.full_name, pull.number, built.head_sha, built.base_ref)
     return replace(built, facts={**built.facts, KEY: found})
+
+
+def owed(connection: Any, repo_id: UUID, number: int) -> bool:
+    """Whether the kept facts of the pull request lack a state the rule asks for by now (`_OWED`)."""
+    found = connection.execute(_OWED, {"repo": repo_id, "number": number, "app": list(APP)}).fetchone()
+    return found is not None and found[0] is True
 
 
 def unread(facts: Mapping[str, Any]) -> bool:

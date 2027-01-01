@@ -312,7 +312,7 @@ def _json(body: dict[str, Any]) -> bytes:
 async def _encoded(body: dict[str, Any]) -> Response:
     """`body` (plain JSON values only) as the JSON response FastAPI would write for it, encoded off the event loop: the
     list and the figures of a user with hundreds of subscriptions are answers of hundreds of KB, and their encoding on
-    the loop held every other request of the page (owner rule 2026-12-12: the page loads within 100 ms)."""
+    the loop held every other request of the page (rule E-87: the page loads within its maximum)."""
     return Response(await asyncio.to_thread(_json, body), media_type="application/json")
 
 

@@ -103,7 +103,8 @@ class Read:
     the hub merges at once (`agent_hub.automerge.owners`), or an admin of the repository released its rules documents
     at this head (`agent_hub.automerge.rulesrelease`), read by the same statement: each lifts `not_admin`."""
     review2_after: str | None = None
-    """The base Review 2 follows into by the organization's setting (`agent_hub.automerge.mergerules.FACT`)."""
+    """The base Review 2 follows into by an admin's release or the organization's setting
+    (`agent_hub.automerge.mergerules.FACT`)."""
     head_sha: str | None = None
     """The current head by the reader's row: whether a reason the hub stored still speaks of it
     (`agent_hub.automerge.store._holds_draft`)."""

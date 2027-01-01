@@ -989,8 +989,13 @@ Decided by the pull request, each with its reason:
    The hub names the result for such a task itself, as `unpinned` of the model (`state`, `until`, `selectable`, judged with the preference and the fallback settings), so no client derives it (rule E-58).
    The web client shows it in the model switch of a task without a pin, so a barred model is listed with that reason and cannot be chosen (`unpinnedModels`); the agent tool shows it with `models`.
 3. **The pin holds in both directions.**
-   A task pinned like this runs every session and subagent on DFX access; a model of another family is refused with `409 combination_fixed`, and a subagent that names one is refused by its device.
+   A task pinned like this runs its sessions and its subagents on DFX access, with the one exception section 6 names for every task of the first program: the Review 2 reviewer.
+   A subagent with the rights profile `review` that names the preferred Review 2 model of the accepted second program runs that program with a combination of its own ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), `agent_hub.agents.review_child.decide`); the task and every other session of it keep the pin.
+   Where that model cannot be used, the hub falls back to the base's `review2_model` under the task's own pin, which allows no Claude model: the request is refused, and no reviewer starts on another access.
+   A change of the task's model to one of another family is refused with `409 combination_fixed`.
+   A `subagent.request` that names one is refused by the hub with `params_invalid`, before any device is asked (`agent_hub.operations.register`, check H4b; rule E-76: the hub alone judges a subagent's model).
    A task pinned to another family never takes a model of DFX access either.
+   Corrected on 2027-01-01: the text said that every subagent runs on DFX access and that a device refuses the model.
    A session that read production logs stays barred from the family (`combinations.LOG_PROVIDERS`).
 4. **A client offers a pinned task only the models its access kind runs.**
    The web client shows for a known access kind the models of that kind: for DFX access the models of the catalog's platform list, for a subscription or an API key the models of the family.

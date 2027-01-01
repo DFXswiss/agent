@@ -2,10 +2,10 @@
 costs, measured through its route over the large workgroup of `query_cost_scene` (40,000 tasks), each task with figures
 of its own.
 
-Every single request, the first one too, stays below 100 ms, measured around the hub app's whole ASGI stack (`Timer`,
-ADR-1191 section 2): each order without a filter, with one that keeps many tasks and with one that keeps none, which no
-walk along the order could end early, the first page and the next one. Marked `timing` (`tests/platform/pytest.ini`) and
-in a file of its own, as `test_query_cost_timing.py`.
+Every single request, the first one too, stays below the maximum, measured around the hub app's whole ASGI stack
+(`Timer`, ADR-1191 section 2): each order without a filter, with one that keeps many tasks and with one that keeps none,
+which no walk along the order could end early, the first page and the next one. Marked `timing`
+(`tests/platform/pytest.ini`) and in a file of its own, as `test_query_cost_timing.py`.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ FILTERS: tuple[dict[str, str], ...] = (
 
 
 @pytest.mark.timing
-def test_every_page_by_a_figure_answers_within_100_ms(
+def test_every_page_by_a_figure_answers_within_the_maximum(
     seeded: tuple[Desk, large.Large],  # noqa: F811
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,

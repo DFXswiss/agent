@@ -125,10 +125,10 @@ WORKED = (
 by the owner)."""
 STALE = (
     "DELETE FROM hub.subscription_need n USING hub.credential c WHERE c.id = n.credential_id"
-    f" AND n.cause = '{INCOMPLETE}' AND ({REMOVED} OR {WORKED})"
+    f" AND n.cause = '{INCOMPLETE}' AND ({REMOVED} OR {WORKED}) RETURNING n.credential_id"
 )
 """Ends the reports an earlier hub kept of records they do not count for (`standing`), which would stay in no list: the
-device does not tell again that such a need ended. By the partial index `subscription_need_incomplete`."""
+device does not tell again that such a need ended. By the partial index `subscription_need_incomplete`; the records."""
 
 
 def standing(at: str) -> str:
@@ -246,7 +246,7 @@ def unlisted(connection: Connection, now: datetime, records: Sequence[UUID]) -> 
     written = []
     for record, owner in connection.execute(UNLISTED, (list(records),)).fetchall():
         ref = f"{MANUAL}:{record}:{ADDRESS_UNKNOWN}"
-        for person in _recipients(connection, UUID(str(owner))):
+        for person in recipients(connection, UUID(str(owner))):
             if connection.execute(TOLD, (person, KIND, ref)).fetchone() is None:
                 written += rules.write_account(connection, person, KIND, now, ref=ref)
     return written
@@ -261,10 +261,10 @@ def read(connection: Connection, *, owner: UUID, record: UUID, fetched_at: datet
 
 def _tell(connection: Connection, owner: UUID, ref: str, now: datetime) -> list[Notification]:
     """The notifications of a new blocker to everybody who can act on it."""
-    return [row for person in _recipients(connection, owner) for row in notify(connection, person, ref, now)]
+    return [row for person in recipients(connection, owner) for row in notify(connection, person, ref, now)]
 
 
-def _recipients(connection: Connection, owner: UUID) -> list[UUID]:
+def recipients(connection: Connection, owner: UUID) -> list[UUID]:
     """The owner; for an organization's subscription (ADR-1892) every active admin of it, alike."""
     return [UUID(str(row[0])) for row in connection.execute(_ORG_ADMINS, (owner,))] or [owner]
 

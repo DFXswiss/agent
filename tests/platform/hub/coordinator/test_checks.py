@@ -146,6 +146,8 @@ def test_a_plain_failure_is_re_run_once_below_the_third_attempt() -> None:
     assert found == {"stale": 0, "red": True, "checks": "failure", "rerun": [[50, 1], [60, 2]], "going": False}
     read.answers[RUNS] = {"workflow_runs": [workflow(50, 1, 3)]}
     assert triage(read, [run_(1)])["rerun"] == []  # the third attempt is left failed (ADR-692)
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1), {**workflow(60, 2), "check_suite_id": None}]}
+    assert triage(read, [run_(1)])["rerun"] == [[50, 1]]  # a run GitHub names no suite of stops no other one's re-run
 
 
 def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None:
@@ -186,6 +188,17 @@ def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None
         ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 1), workflow(51, 1)]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "id": "x"}]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "run_attempt": 0}]}}, [run_(1)], {}),
+        # an ID out of form names no workflow run; red before, also for a suite out of form (`hubfacts.ODD_SUITE`)
+        ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "id": True}]}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [workflow(0, 1)]}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 0)]}}, [run_(1, suite=0)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [workflow(2**63, 1)]}}, [run_(1)], {}),
+        # a suite out of form equals none of a check run (red before), and its run may be a second one of any suite
+        *(
+            ({notes(1): [], RUNS: {"workflow_runs": [*more, {**workflow(51, 1), **odd}]}}, [run_(1)], {})
+            for odd in ({"check_suite_id": True}, {"check_suite_id": 1.0})
+            for more in ([], [workflow(50, 1)])
+        ),
         ({notes(1): [], RUNS: GitHubAppError("unavailable", 502)}, [run_(1)], {}),
         # something else is red as well: the model has to look anyway
         ({notes(1): []}, [run_(1)], {"merge_runs": [run_(9, suite=None)]}),

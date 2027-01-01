@@ -1,10 +1,11 @@
-"""`scripts/page_times.py`: the list of the page times judges the in-app visit (100 ms desktop, 400 ms phone) and the
-50 ms hub time of the held pages of the volume gate, which no test judges any more (ADR-3753)."""
+"""`scripts/page_times.py`: the list of the page times judges the in-app visit of each held page of the volume gate at
+the maximum of its own row, which no test judges any more (ADR-3753)."""
 
 from __future__ import annotations
 
 import importlib.util
 import io
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -30,10 +31,9 @@ pages = load()
 
 NOW = datetime(2026, 12, 27, 18, 0, tzinfo=UTC)
 """The times of the tests lie before the clock of every run: a measurement in the future counts as older."""
+MAX = pages.times.DEFAULT_MAX_MS
+HEADER = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
 BUDGET = """
-export const PAGE_BUDGET_MS = 100;
-export const HUB_BUDGET_MS = 50;
-export const PHONE_FACTOR = 4;
 export const HELD: ReadonlyMap<string, string> = new Map([
   [
     'route:/community',
@@ -44,16 +44,9 @@ export const HELD: ReadonlyMap<string, string> = new Map([
 ]);
 const OTHER = ['route:/after'];
 """
-ROWS = [
-    "volume route:/community visit",
-    "volume route:/community hub",
-    "volume-mobile route:/community visit",
-    "volume-mobile route:/community hub",
-    "volume route:/o/:org/topics visit",
-    "volume route:/o/:org/topics hub",
-    "volume-mobile route:/o/:org/topics visit",
-    "volume-mobile route:/o/:org/topics hub",
-]
+DESKTOP = "volume route:/community visit"
+PHONE = "volume-mobile route:/community visit"
+ROWS = [DESKTOP, PHONE, "volume route:/o/:org/topics visit", "volume-mobile route:/o/:org/topics visit"]
 
 
 @pytest.fixture
@@ -75,49 +68,83 @@ def rows(path: Path) -> dict[str, tuple[str, str, str]]:
     }
 
 
-def test_the_bounds_and_pages_come_from_the_page_budget() -> None:
-    held, bounds = pages.budget(BUDGET)
+def maxima(path: Path) -> dict[str, tuple[str, str]]:
+    return {name: (row.max_ms, row.max_reason) for name, row in pages.read(path).items()}
+
+
+def visit(project: str, ms: float, at: str = "16:00", page: str = "route:/community") -> str:
+    return f"PAGE-TIME 2026-12-27T{at}:00.000Z {project} {page} visit={ms:g}"
+
+
+def measured(files: tuple[Path, Path]) -> None:
+    """Give every row a fresh value within its maximum."""
+    assert run(files, "--pages") == 0
+    held = ("route:/community", "route:/o/:org/topics")
+    lines = [visit(project, 40, page=page) for page in held for project in pages.PROJECTS]
+    assert run(files, stdin="\n".join(lines)) == 0
+
+
+def test_the_pages_come_from_the_page_budget() -> None:
+    held = pages.held_pages(BUDGET)
     assert held == ["route:/community", "route:/o/:org/topics"]
-    assert bounds == {"visit volume": 100.0, "visit volume-mobile": 400.0, "hub": 50.0}
     assert pages.names(held) == ROWS
 
 
-def test_the_repository_judges_the_held_pages_at_the_bounds_of_section_12_2a() -> None:
-    text = pages.BUDGET.read_text(encoding="utf-8")
-    held, bounds = pages.budget(text)
-    assert bounds == {"visit volume": 100.0, "visit volume-mobile": 400.0, "hub": 50.0}
-    assert {"route:/community", "route:/o/:org/topics"} <= set(held)
+def test_the_list_of_the_repository_holds_every_held_page_with_a_maximum_that_passes() -> None:
+    wanted = pages.names(pages.held_pages(pages.BUDGET.read_text(encoding="utf-8")))
+    held = pages.read(pages.FILE)
+    assert set(ROWS) <= set(wanted)
     # the list has exactly the rows of the held pages (`--pages`)
-    assert set(pages.read(pages.FILE)) == set(pages.names(held))
+    assert set(held) == set(wanted)
+    assert {name: pages.maximum_problem(name, held) for name in held} == dict.fromkeys(held, "")
+
+
+def test_the_volume_gate_reads_the_maxima_of_the_repository_and_holds_no_copy_of_one() -> None:
+    """The web test of `maximum.ts` gets its texts handed over, so the files of the repository are held here to what
+    `maximum.ts` expects of them: its header, a row of its form for every maximum, and the line of the default."""
+    gate = {name: pages.BUDGET.with_name(name).read_text(encoding="utf-8") for name in ("page-budget.ts", "maximum.ts")}
+    copy = re.compile(rf"(?<![\d_.])(50|100|400|{MAX:g})(?![\d_])")
+    assert {name: copy.findall(text) for name, text in gate.items()} == {"page-budget.ts": [], "maximum.ts": []}
+    expected = gate["maximum.ts"]
+    assert f"const HEADER = '{HEADER.strip()}';" in expected
+    row = r'^([^,"]+),[^,]*,[^,]*,[^,]*,([0-9.]+),'
+    assert f"const ROW = /{row}/;" in expected
+    for path in (pages.FILE, pages.times.FILE):
+        header, *lines = path.read_text(encoding="utf-8").splitlines()
+        assert f"{header}\n" == HEADER
+        assert [line for line in lines if line and not re.match(row, line)] == [], path.name
+    default = r"^DEFAULT_MAX_MS = ([0-9.]+)$"
+    assert f"/{default}/m.exec(source)" in expected
+    source = (ROOT / "scripts" / "list_entries.py").read_text(encoding="utf-8")
+    assert [float(value) for value in re.findall(default, source, re.MULTILINE)] == [MAX]
 
 
 @pytest.mark.parametrize(
-    ("text", "message"),
+    "text",
     [
-        (BUDGET.replace("export const HELD", "const HELD"), "holds no page in HELD"),
-        (BUDGET.replace("'route:/community',", "'other',").replace("['route:/o/:org/topics'", "['x'"), "no page"),
-        (BUDGET.replace("HUB_BUDGET_MS = 50", "HUB_BUDGET_MS = x"), "no constant HUB_BUDGET_MS"),
+        BUDGET.replace("export const HELD", "const HELD"),
+        BUDGET.replace("'route:/community',", "'other',").replace("['route:/o/:org/topics'", "['x'"),
     ],
 )
-def test_a_page_budget_without_pages_or_bounds_is_refused(text: str, message: str) -> None:
-    with pytest.raises(ValueError, match=message):
-        pages.budget(text)
+def test_a_page_budget_without_pages_is_refused(text: str) -> None:
+    with pytest.raises(ValueError, match="holds no page in HELD"):
+        pages.held_pages(text)
 
 
-def test_pages_gives_every_held_page_and_project_its_two_rows(
+def test_pages_gives_every_held_page_and_project_its_row_with_the_default(
     files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     path, _ = files
     path.write_text(
-        "endpoint,duration_ms,measured_at,ignored_until\nvolume route:/gone visit,0,0,\n\n"
-        "volume route:/community visit,41,2026-12-27T16:00:00.000Z,\n",
+        f"{HEADER}volume route:/gone visit,0,0,,500,\n\n{DESKTOP},41,2026-12-27T16:00:00.000Z,,300,\n",
         encoding="utf-8",
     )
     assert run(files, "--pages") == 0
-    # in the order of the list: the page, then the project, then the kind
-    assert list(rows(path)) == sorted(ROWS, key=lambda name: (name.split(" ")[1], *name.split(" ")[::2]))
-    assert rows(path)["volume route:/community visit"] == ("41", "2026-12-27T16:00:00.000Z", "")
-    assert rows(path)["volume route:/community hub"] == ("0", "0", "")
+    # in the order of the list: the page, then the project
+    assert list(rows(path)) == ROWS
+    assert rows(path)[DESKTOP] == ("41", "2026-12-27T16:00:00.000Z", "")
+    assert rows(path)[PHONE] == ("0", "0", "")
+    assert maxima(path) == {name: ("300" if name == DESKTOP else f"{MAX:g}", "") for name in ROWS}
     assert "removed, no held page: volume route:/gone visit" in capsys.readouterr().err
     assert "\n\n" in path.read_text(encoding="utf-8")
 
@@ -130,87 +157,142 @@ def test_fed_lines_enter_the_slowest_value_with_the_newest_time(
     log = "\n".join(
         [
             "noise",
-            "  PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=41 hub=9",
-            "PAGE-TIME 2026-12-27T16:01:00.000Z volume route:/community visit=30 hub=0",
-            "PAGE-TIME 2026-12-27T16:02:00.000Z volume-mobile route:/community visit=412 hub=-",
-            "PAGE-TIME 2026-12-27T16:02:00.000Z volume-mobile route:/community visit=- hub=61",
-            "PAGE-TIME 2026-12-27T16:03:00.000Z volume route:/not/held visit=10 hub=5",
-            "PAGE-TIME not-a-time volume route:/community visit=10 hub=5",
+            f"  {visit('volume', 41)}",
+            visit("volume", 30, "16:01"),
+            visit("volume-mobile", MAX + 1, "16:02"),
+            "PAGE-TIME 2026-12-27T16:03:00.000Z volume-mobile route:/community visit=-",
+            visit("volume", 10, "16:03", "route:/not/held"),
+            "PAGE-TIME not-a-time volume route:/community visit=10",
             "PAGE-TIME 2026-12-27T16:03:00.000Z volume",
         ]
     )
     assert run(files, stdin=log) == 0
-    got = rows(path)
-    assert got["volume route:/community visit"] == ("41", "2026-12-27T16:01:00.000Z", "")
-    assert got["volume route:/community hub"] == ("9", "2026-12-27T16:01:00.000Z", "")
-    assert got["volume-mobile route:/community visit"] == ("412", "2026-12-27T16:02:00.000Z", "")
-    assert got["volume-mobile route:/community hub"] == ("61", "2026-12-27T16:02:00.000Z", "")
+    assert rows(path)[DESKTOP] == ("41", "2026-12-27T16:01:00.000Z", "")
+    assert rows(path)[PHONE] == (f"{MAX + 1:g}", "2026-12-27T16:02:00.000Z", "")
     err = capsys.readouterr().err
-    assert "4 rows entered, 2 PAGE-TIME lines skipped" in err
-    assert "left out, no held page: volume route:/not/held hub" in err
-    assert "over its bound: volume-mobile route:/community hub: 61 ms > 50 ms" in err
-    assert "over its bound: volume-mobile route:/community visit: 412 ms > 400 ms" in err
-    assert "volume route:/community visit:" not in err
+    assert "2 rows entered, 2 PAGE-TIME lines skipped" in err
+    assert "left out, no held page: volume route:/not/held visit" in err
+    assert f"over its maximum: {PHONE}: {MAX + 1:g} ms > {MAX:g} ms" in err
+    assert f"{DESKTOP}:" not in err
     # an older line changes nothing, and a zero is a measurement, never the row of one that never ran
-    assert run(files, stdin="PAGE-TIME 2026-12-27T15:00:00.000Z volume route:/community visit=0 hub=0") == 0
-    assert rows(path)["volume route:/community visit"] == ("41", "2026-12-27T16:01:00.000Z", "")
-    assert run(files, stdin="PAGE-TIME 2026-12-27T17:00:00.000Z volume route:/community visit=0 hub=0") == 0
-    assert rows(path)["volume route:/community visit"] == ("0.0", "2026-12-27T17:00:00.000Z", "")
+    assert run(files, stdin=visit("volume", 0, "15:00")) == 0
+    assert rows(path)[DESKTOP] == ("41", "2026-12-27T16:01:00.000Z", "")
+    assert run(files, stdin=visit("volume", 0, "17:00")) == 0
+    assert rows(path)[DESKTOP] == ("0.0", "2026-12-27T17:00:00.000Z", "")
 
 
-def test_a_known_overrun_of_an_incomplete_visit_enters_and_a_value_within_the_bound_proves_nothing(
+def test_each_row_is_judged_by_its_own_maximum_and_no_measurement_changes_it(
     files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`hub=61+` (`pageTimeLine`): a request of the visit named no hub time, another took 61 ms. The overrun is known
-    and enters the row, so an older passing value does not stay; `hub=9+` is no proof that the page keeps the bound and
-    renews no row, neither alone nor beside a complete line."""
     path, _ = files
-    assert run(files, "--pages") == 0
-    passing = "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=41 hub=9"
-    assert run(files, stdin=passing) == 0
+    measured(files)
+    assert run(files, "--maximum", DESKTOP, "60") == 0
+    assert run(files, "--maximum", PHONE, "800", "the phone draws the whole log") == 0
     capsys.readouterr()
-    assert run(files, stdin="PAGE-TIME 2026-12-27T16:05:00.000Z volume route:/community visit=40 hub=61+") == 0
-    assert rows(path)["volume route:/community hub"] == ("61", "2026-12-27T16:05:00.000Z", "")
-    assert rows(path)["volume route:/community visit"] == ("40", "2026-12-27T16:05:00.000Z", "")
-    assert "over its bound: volume route:/community hub: 61 ms > 50 ms" in capsys.readouterr().err
-    # within the bound, the incomplete value renews nothing: the overrun stays with its time
-    assert run(files, stdin="PAGE-TIME 2026-12-27T16:10:00.000Z volume route:/community visit=30 hub=9+") == 0
-    assert rows(path)["volume route:/community hub"] == ("61", "2026-12-27T16:05:00.000Z", "")
-    assert rows(path)["volume route:/community visit"] == ("30", "2026-12-27T16:10:00.000Z", "")
-    # beside a complete line of the same feed it neither adds its time nor its value
-    lines = "\n".join(
-        [
-            "PAGE-TIME 2026-12-27T16:20:00.000Z volume-mobile route:/community visit=300 hub=12",
-            "PAGE-TIME 2026-12-27T16:25:00.000Z volume-mobile route:/community visit=310 hub=40+",
-            "PAGE-TIME 2026-12-27T16:30:00.000Z volume-mobile route:/community visit=- hub=+",
-        ]
+    assert run(files, stdin="\n".join([visit("volume", 60.4, "16:05"), visit("volume-mobile", 800, "16:05")])) == 0
+    err = capsys.readouterr().err
+    assert f"over its maximum: {DESKTOP}: 60.4 ms > 60 ms" in err
+    assert PHONE not in err
+    assert maxima(path)[DESKTOP] == ("60", "")
+    assert maxima(path)[PHONE] == ("800", "the phone draws the whole log")
+    assert run(files, "--check") == 1
+    assert capsys.readouterr().out == f"page times: not passed\n- {DESKTOP}: 60.4 ms > 60 ms\n"
+    assert run(files, stdin=visit("volume", 60, "16:10")) == 0
+    assert run(files, "--check") == 0
+
+
+def test_a_maximum_above_the_default_needs_a_reason_and_one_up_to_it_none(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, _ = files
+    measured(files)
+    before = path.read_text(encoding="utf-8")
+    refused = [
+        (PHONE, f"{MAX + 1:g}"),
+        (PHONE, f"{MAX + 1:g}", " "),
+        (PHONE, "0"),
+        (PHONE, "soon"),
+        ("volume route:/x visit", "300"),
+        (PHONE,),
+        (PHONE, "600", "a reason", "more"),
+    ]
+    for values in refused:
+        assert run(files, "--maximum", *values) == 2, values
+        assert "nothing was written" in capsys.readouterr().err
+    assert path.read_text(encoding="utf-8") == before
+    assert run(files, "--maximum", PHONE, f"{MAX + 1:g}", "it draws the whole log") == 0
+    assert run(files, "--maximum", PHONE, f"{MAX:g}") == 0
+    assert maxima(path)[PHONE] == (f"{MAX:g}", "")
+
+
+def test_the_maximum_of_the_phone_is_never_below_the_desktop_nor_its_floor(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, _ = files
+    measured(files)
+    capsys.readouterr()
+    assert run(files, "--maximum", PHONE, f"{MAX - 1:g}") == 2
+    assert f"{PHONE}: maximum of {MAX - 1:g} ms, the phone needs at least {MAX:g} ms" in capsys.readouterr().err
+    # the desktop never passes the phone: the phone is raised first
+    assert run(files, "--maximum", DESKTOP, "700", "a reason") == 2
+    assert f"{PHONE}: maximum of {MAX:g} ms, the phone needs at least 700 ms" in capsys.readouterr().err
+    assert run(files, "--maximum", PHONE, "700", "a reason") == 0
+    assert run(files, "--maximum", DESKTOP, "700", "a reason") == 0
+    # below the floor also beside a faster desktop
+    assert run(files, "--maximum", DESKTOP, "100") == 0
+    assert run(files, "--maximum", PHONE, f"{pages.PHONE_FLOOR_MS:g}") == 0
+    assert run(files, "--maximum", PHONE, f"{pages.PHONE_FLOOR_MS - 1:g}") == 2
+    # a list written by hand is judged the same way, without the row of the desktop at the floor alone
+    held = pages.read(path)
+    held[PHONE] = held[PHONE]._replace(max_ms="50")
+    assert pages.maximum_problem(PHONE, held) == "maximum of 50 ms, the phone needs at least 400 ms"
+    assert pages.maximum_problem(PHONE, {PHONE: held[PHONE]}) == pages.maximum_problem(PHONE, held)
+    assert pages.maximum_problem(DESKTOP, held) == ""
+
+
+def test_check_fails_on_a_row_without_a_maximum_or_a_reason_also_when_it_is_ignored(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, _ = files
+    measured(files)
+    text = path.read_text(encoding="utf-8")
+    capsys.readouterr()
+    full = f"{DESKTOP},40,2026-12-27T16:00:00.000Z,,{MAX:g},"
+    assert full in text
+    for changed, message in (
+        (full.replace(f",,{MAX:g},", ",,,"), "without maximum"),
+        (full.replace(f",,{MAX:g},", ",2027-01-10T00:00:00Z,,"), "without maximum"),
+        (full.replace(f",,{MAX:g},", ",,x,"), "without maximum"),
+    ):
+        path.write_text(text.replace(full, changed), encoding="utf-8")
+        assert run(files, "--check") == 1
+        assert f"- {DESKTOP}: {message}\n" in capsys.readouterr().out
+    phone = f"{PHONE},40,2026-12-27T16:00:00.000Z,,{MAX:g},"
+    path.write_text(text.replace(phone, phone.replace(f",,{MAX:g},", ",,900,")), encoding="utf-8")
+    assert run(files, "--check") == 1
+    assert f"- {PHONE}: over {MAX:g} ms without reason\n" in capsys.readouterr().out
+    # a list from before the maxima has none at all
+    old = "endpoint,duration_ms,measured_at,ignored_until\n" + "\n".join(
+        f"{name},40,2026-12-27T16:00:00.000Z," for name in ROWS
     )
-    assert run(files, stdin=lines) == 0
-    assert rows(path)["volume-mobile route:/community hub"] == ("12", "2026-12-27T16:20:00.000Z", "")
-    assert rows(path)["volume-mobile route:/community visit"] == ("310", "2026-12-27T16:25:00.000Z", "")
-    assert "0 PAGE-TIME lines skipped" in capsys.readouterr().err
-    # a lower bound just over the bound is over it, one at the bound is within it
-    _, bounds = pages.budget(BUDGET)
-    assert pages.value_of("50.4+", "volume route:/community hub", bounds) == "50.4"
-    assert pages.value_of("50+", "volume route:/community hub", bounds) is None
-    assert pages.value_of("401+", "volume-mobile route:/community visit", bounds) == "401"
-    assert pages.value_of("61+", "other route:/community visit", bounds) == "61"  # no row: left out by `update`
-    assert pages.value_of("-", "volume route:/community hub", bounds) is None
+    path.write_text(old + "\n", encoding="utf-8")
+    assert run(files, "--check") == 1
+    assert capsys.readouterr().out.count("without maximum") == len(ROWS)
 
 
-def test_a_value_within_its_bound_takes_the_ignore_back_and_a_slower_one_keeps_it(files: tuple[Path, Path]) -> None:
+def test_a_value_within_its_maximum_takes_the_ignore_back_and_a_slower_one_keeps_it(files: tuple[Path, Path]) -> None:
     path, _ = files
     assert run(files, "--pages") == 0
-    line = "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=120 hub=51"
-    assert run(files, stdin=line) == 0
-    for name in ("volume route:/community visit", "volume route:/community hub"):
+    slow = [visit("volume", MAX + 20), visit("volume-mobile", MAX + 20)]
+    assert run(files, stdin="\n".join(slow)) == 0
+    for name in (DESKTOP, PHONE):
         assert run(files, "--ignore", name, "2027-01-10T00:00:00Z") == 0
-    line = "PAGE-TIME 2026-12-27T16:05:00.000Z volume route:/community visit=99 hub=52"
-    assert run(files, stdin=line) == 0
-    assert rows(path)["volume route:/community visit"] == ("99", "2026-12-27T16:05:00.000Z", "")
-    assert rows(path)["volume route:/community hub"] == ("52", "2026-12-27T16:05:00.000Z", "2027-01-10T00:00:00Z")
-    assert run(files, "--unignore", "volume route:/community hub") == 0
-    assert rows(path)["volume route:/community hub"][2] == ""
+    lines = [visit("volume", 99, "16:05"), visit("volume-mobile", MAX + 1, "16:05")]
+    assert run(files, stdin="\n".join(lines)) == 0
+    assert rows(path)[DESKTOP] == ("99", "2026-12-27T16:05:00.000Z", "")
+    assert rows(path)[PHONE] == (f"{MAX + 1:g}", "2026-12-27T16:05:00.000Z", "2027-01-10T00:00:00Z")
+    assert run(files, "--unignore", PHONE) == 0
+    assert rows(path)[PHONE][2] == ""
 
 
 def test_an_ignore_is_refused_for_an_unknown_row_or_a_time_too_far(
@@ -219,24 +301,20 @@ def test_an_ignore_is_refused_for_an_unknown_row_or_a_time_too_far(
     assert run(files, "--pages") == 0
     assert run(files, "--ignore", "volume route:/x visit", "2027-01-10T00:00:00Z") == 2
     assert "no row volume route:/x visit; nothing was written" in capsys.readouterr().err
-    assert run(files, "--ignore", "volume route:/community visit", "2027-03-01T00:00:00Z") == 2
-    assert run(files, "--ignore", "volume route:/community visit", "2027-01-10T00:00:00Z") == 0
+    assert run(files, "--ignore", DESKTOP, "2027-03-01T00:00:00Z") == 2
+    assert run(files, "--ignore", DESKTOP, "2027-01-10T00:00:00Z") == 0
     assert "ignored until 2027-01-10T00:00:00Z" in capsys.readouterr().out
 
 
-def test_check_judges_every_row_at_its_bound_and_its_age(
+def test_check_judges_every_row_at_its_maximum_and_its_age(
     files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     path, _ = files
     assert run(files, "--check") == 1
-    assert "- without row: volume route:/community visit" in capsys.readouterr().out
+    assert f"- without row: {DESKTOP}" in capsys.readouterr().out
     assert run(files, "--pages") == 0
-    fresh = "\n".join(
-        f"PAGE-TIME 2026-12-27T16:00:00.000Z {project} {page} visit={visit} hub=50"
-        for page in ("route:/community", "route:/o/:org/topics")
-        for project, visit in (("volume", 100), ("volume-mobile", 400))
-    )
-    assert run(files, stdin=fresh) == 0
+    fresh = [visit(project, MAX, page=page) for page in pages.held_pages(BUDGET) for project in pages.PROJECTS]
+    assert run(files, stdin="\n".join(fresh)) == 0
     capsys.readouterr()
     assert run(files, "--check") == 0
     assert capsys.readouterr().out == "page times: passed\n"
@@ -244,50 +322,21 @@ def test_check_judges_every_row_at_its_bound_and_its_age(
     assert "not within the last 72 hours" in capsys.readouterr().out
     assert run(files, "--check", now=datetime(2026, 12, 27, 15, 0, tzinfo=UTC)) == 1  # a time in the future
     capsys.readouterr()
-    slow = "PAGE-TIME 2026-12-27T16:30:00.000Z volume-mobile route:/community visit=401 hub=51"
-    assert run(files, stdin=slow) == 0
-    capsys.readouterr()
+    # as measured and unrounded: a fraction over the maximum is over it
+    over = f"{PHONE}: {MAX + 0.4:g} ms > {MAX:g} ms"
+    assert run(files, stdin=visit("volume-mobile", MAX + 0.4, "16:30")) == 0
+    assert f"over its maximum: {over}" in capsys.readouterr().err
     assert run(files, "--check") == 1
-    out = capsys.readouterr().out
-    assert "- volume-mobile route:/community visit: 401 ms > 400 ms" in out
-    assert "- volume-mobile route:/community hub: 51 ms > 50 ms" in out
-    for name in ("volume-mobile route:/community visit", "volume-mobile route:/community hub"):
-        assert run(files, "--ignore", name, "2027-01-10T00:00:00Z") == 0
+    assert f"- {over}" in capsys.readouterr().out
+    assert run(files, "--ignore", PHONE, "2027-01-10T00:00:00Z") == 0
     capsys.readouterr()
     assert run(files, "--check") == 0
-    out = capsys.readouterr().out
-    assert "- ignored until 2027-01-10T00:00:00.000Z: volume-mobile route:/community visit: 401 ms > 400 ms" in out
-    # a row never measured does not pass; an unreadable ignore does not hold it
-    assert run(files, "--pages") == 0
+    assert f"- ignored until 2027-01-10T00:00:00.000Z: {over}" in capsys.readouterr().out
+    # an unreadable ignore does not hold the row
     text = path.read_text(encoding="utf-8").replace("2027-01-10T00:00:00Z", "soon", 1)
     path.write_text(text, encoding="utf-8")
     assert run(files, "--check") == 1
-    unreadable = "- volume-mobile route:/community hub: 51 ms > 50 ms; with an unreadable ignored_until"
-    assert unreadable in capsys.readouterr().out
-
-
-def test_a_value_just_over_its_bound_is_over_it_as_measured(
-    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The volume gate writes its times unrounded (`pageTimeLine`): 100.4 ms of a visit and 50.4 ms at the hub are over
-    100 and 50 ms, and so is 400.4 ms on the phone; a value at its bound is within it."""
-    assert run(files, "--pages") == 0
-    lines = "\n".join(
-        [
-            "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=100.4 hub=50.4",
-            "PAGE-TIME 2026-12-27T16:00:00.000Z volume-mobile route:/community visit=400.4 hub=50",
-        ]
-    )
-    assert run(files, stdin=lines) == 0
-    err = capsys.readouterr().err
-    assert "over its bound: volume route:/community visit: 100.4 ms > 100 ms" in err
-    assert "over its bound: volume route:/community hub: 50.4 ms > 50 ms" in err
-    assert "over its bound: volume-mobile route:/community visit: 400.4 ms > 400 ms" in err
-    assert "volume-mobile route:/community hub:" not in err
-    assert run(files, "--check") == 1
-    out = capsys.readouterr().out
-    assert "- volume route:/community visit: 100.4 ms > 100 ms" in out
-    assert "- volume route:/community hub: 50.4 ms > 50 ms" in out
+    assert f"- {over}; with an unreadable ignored_until" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("changed", [[], ["web/e2e/volume/page-budget.ts"]])
@@ -302,7 +351,7 @@ def test_the_guard_of_the_light_check_judges_the_list_when_the_change_touches_it
     monkeypatch.setattr(pages, "touched", lambda root: changed)
     assert run(files, "--touched") == (1 if changed else 0)
     out = capsys.readouterr().out
-    assert ("- without row: volume route:/community visit" in out) == bool(changed)
+    assert (f"- without row: {DESKTOP}" in out) == bool(changed)
 
     def missing(root: Path) -> list[str]:
         raise OSError("git merge-base failed")
@@ -333,21 +382,17 @@ def test_the_guard_compares_with_the_merge_base_of_develop(tmp_path: Path) -> No
         pages.touched(tmp_path / "no checkout")
 
 
-def test_an_ignored_row_within_its_bound_is_named_without_a_verdict(
+def test_an_ignored_row_within_its_maximum_is_named_without_a_verdict(
     files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path, _ = files
     assert run(files, "--pages") == 0
-    assert run(files, "--ignore", "volume route:/community hub", "2027-01-10T00:00:00Z") == 0
-    line = "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=1 hub=60"
-    assert run(files, stdin=line) == 0
-    text = path.read_text(encoding="utf-8").replace(",60,", ",6,")
-    path.write_text(text, encoding="utf-8")
+    assert run(files, stdin=visit("volume", 6)) == 0
+    assert run(files, "--ignore", DESKTOP, "2027-01-10T00:00:00Z") == 0
     capsys.readouterr()
     assert run(files, "--check") == 1
     out = capsys.readouterr().out
-    assert "- ignored until 2027-01-10T00:00:00.000Z: volume route:/community hub\n" in out
-    assert "- volume-mobile route:/community visit: never measured" in out
+    assert f"- ignored until 2027-01-10T00:00:00.000Z: {DESKTOP}\n" in out
+    assert f"- {PHONE}: never measured" in out
 
 
 def test_a_list_of_another_shape_is_refused_and_left_alone(
@@ -355,7 +400,7 @@ def test_a_list_of_another_shape_is_refused_and_left_alone(
 ) -> None:
     path, _ = files
     path.write_text("page,ms\n", encoding="utf-8")
-    assert run(files, stdin="PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=1 hub=1") == 2
+    assert run(files, stdin=visit("volume", 1)) == 2
     assert "nothing was written" in capsys.readouterr().err
     assert path.read_text(encoding="utf-8") == "page,ms\n"
 

@@ -31,7 +31,7 @@ from agent_hub.jobs import Job, wake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 
-from . import enrol, failing, figurestore, nextstore, noted, passes, store, writes
+from . import enrol, failing, figurestore, nextstore, noted, passes, readers, store, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -49,8 +49,11 @@ HELD_S = 0.2
 """When `coordinator.step` tries a task again whose mode another transaction held (it may have read before the event),
 and the notes of a pass that could not read its tasks; each further retry in a row doubles that wait, at most to
 `SWEEP_INTERVAL_SECONDS`."""
-EARLY_S = 0.001
-"""How long before its time a retry counts as come: its wake may come a rounding step early (`_retry_later`)."""
+EARLY_S = 0.002
+"""How long before its time a wait of `coordinator.step` counts as over, and so a retry of `_retry_later` as come: the
+wake asked for it may come early, and a pass that took nothing then would leave the task without a wake (`_due`,
+`_arm`). The event loop of the hub (uvloop) counts its timers in whole milliseconds, so one may end up to about 1.5 ms
+before its time."""
 _unread = [0]
 """How many retries in a row `coordinator.step` set because it could not read its tasks; only its one running pass uses
 it."""
@@ -170,14 +173,14 @@ def _arm() -> None:
         wake(noted.JOB, after=max(0.0, at - _monotonic()))
 
 
-def _due(began: float) -> tuple[list[noted.Key], list[UUID]]:
-    """What a pass that `began` then takes: every note, and of the waiting tasks those that are due, as older than the
-    notes. The others stay in `_waiting` until their time, whatever woke the pass."""
-    if _alarm[0] <= began:
+def _due(until: float) -> tuple[list[noted.Key], list[UUID]]:
+    """What a pass takes: every note, and of the waiting tasks those that are due `until` then (its beginning and
+    `EARLY_S`), as older than the notes. The others stay in `_waiting` until their time, whatever woke the pass."""
+    if _alarm[0] <= until:
         _alarm[0] = math.inf  # its wake has come
     pulls, tasks = noted.NOTED.take()
     fresh = dict.fromkeys(tasks)
-    ripe = [task_id for task_id, at in _waiting.items() if at <= began]
+    ripe = [task_id for task_id, at in _waiting.items() if at <= until]
     for task_id in ripe:
         del _waiting[task_id]
     return pulls, [*(task_id for task_id in ripe if task_id not in fresh), *tasks]
@@ -189,11 +192,12 @@ def step_noted(context: Any) -> int:
     `SWEEP_LIMIT` tasks (`_after`), and when the tasks cannot be read every note is put back and the job woken again
     (`_retry_later`)."""
     began = _monotonic()
-    pulls, tasks = _due(began)
+    until = began + EARLY_S
+    pulls, tasks = _due(until)
     if not pulls and not tasks:
         _arm()
         return 0
-    for task_id in [task_id for task_id, at in _stepped.items() if at + REST_S <= began]:
+    for task_id in [task_id for task_id, at in _stepped.items() if at + REST_S <= until]:
         del _stepped[task_id]
     keys = sorted(pulls)
     named: dict[str, Any] = {"mode": store.MODE, "tasks": sorted(tasks)}
@@ -230,9 +234,12 @@ JOBS = (
     Job(passes.SWEEP, SWEEP_INTERVAL_SECONDS, sweep),
     Job(noted.JOB, SWEEP_INTERVAL_SECONDS, step_noted, wakeable=True),
     nextstore.JOB,
+    nextstore.SAVED_SETTINGS,
+    readers.JOB,
     *writes.JOBS,
     figurestore.JOB,
 )
-"""The decisions of the machine, all of them and those an event noted, the next step of every open pull request
-(`nextstore`), the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21) and the figures somebody
-asked for (`figurestore`); the hub discovers jobs only here."""
+"""The decisions of the machine, all of them and those an event noted, the next step of every open pull request and the
+figures of a setting right after its save (`nextstore`), its figures per person after a change of access (`readers`),
+the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21) and the figures somebody asked for
+(`figurestore`); the hub discovers jobs only here."""
