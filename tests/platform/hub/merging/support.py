@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import basestate
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging.policy import Assessment, Pinned, Written
+from agent_hub.merging.policy import GONE, REMOVED, Assessment, Pinned, Written
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automerge.support import UNMOVED
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -379,7 +379,9 @@ class Writer:
     in_queue: bool = True
     """What `queued` answers for an enqueued request (GitHub still holds it in the merge queue)."""
     leaves: bool = True
-    """What `dequeue` answers (the request is known to be out of the merge queue)."""
+    """Whether `dequeue` answers that the request is known to be out of the merge queue."""
+    gone: bool = False
+    """`dequeue` finds it gone from the queue already (`policy.GONE`), instead of taking it out itself."""
     dequeued: list[str] = field(default_factory=list)
 
     def available(self) -> bool:
@@ -388,9 +390,11 @@ class Writer:
     def queued(self, request: Pinned) -> bool:
         return self.in_queue
 
-    def dequeue(self, request: Pinned) -> bool:
+    def dequeue(self, request: Pinned) -> str | None:
         self.dequeued.append(request.id)
-        return self.leaves
+        if not self.leaves:
+            return None
+        return GONE if self.gone else REMOVED
 
     def merged_at(self, request: Pinned) -> str | None:
         return self.done

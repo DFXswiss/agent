@@ -14,28 +14,44 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.agents.combinations import PROGRAM_FAMILIES
 from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
-from agent_hub.models import access, limits, occasions, pending
+from agent_hub.models import access, limits, pending
 from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.notifications import signals as worker
+from agent_hub.scheduler import jobs as scheduler_jobs
 from agent_hub.scheduler import settings
 from agent_hub.sessions import child_retry, first_start, jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
+from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTION_KINDS
 from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.held_lock import passes_until, queued
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.pending_support import drained, open_count
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _current, _log
+from tests.platform.hub.models.test_access import _current, _log, _session
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_occasions import _mark
-from tests.platform.hub.models.test_review_child import ASTRA, CODEX_RUNTIME, _accepted, _features, _main, _review
+from tests.platform.hub.models.test_pinned import _desk
+from tests.platform.hub.models.test_review_child import (
+    ASTRA,
+    CODEX_RUNTIME,
+    ROOM,
+    _accepted,
+    _attempts_of,
+    _closed,
+    _features,
+    _main,
+    _refused_review_child,
+    _review,
+)
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import frames, hints
+from tests.platform.kind_cases import each_kind
 
 QUEUED = 640
 """Open rows of the queue, as many as production held on 2026-12-31 while children waited."""
@@ -384,79 +400,113 @@ def test_a_child_that_fails_or_is_held_stops_no_other(
     _started_once(keys, published, broken)
 
 
+def _login(keys: Keys, kind: str, after: float = 0.0, **columns: Any) -> None:
+    """The owner stored the own login of `kind` `after` seconds from now: its open row, which no worker decided yet."""
+    at, writer = keys.hub.clock() + timedelta(seconds=after), UUID(keys.bill.scene.writer.id)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), writer, kind, at, **columns)
+
+
+def _renewed(keys: Keys, session: str, after: float = 0.0) -> str:
+    """A block of the owner's own login of the second program, which a request of `session` made, and the login stored
+    again since (`_login`); the key of the login."""
+    key = limits.own_key(keys.bill.scene.writer.id, "openai")
+    _mark(keys, key, "blocked", session)
+    _login(keys, "openai_subscription", after)
+    return key
+
+
+def _ends(keys: Keys, key: str) -> list[Any]:
+    return [ended for (ended,) in keys.rows("SELECT ended_at FROM hub.access_limit WHERE access_key = %s", key)]
+
+
+@pytest.mark.parametrize("after", [0.0, 2.0], ids=["before the child", "at a later time than the child's"])
 @pytest.mark.parametrize("path", ["the registration", "the net"])
-def test_a_login_stored_before_a_child_counts_for_its_first_decision(
-    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch, path: str
+def test_a_login_stored_before_a_child_counts_for_its_first_decision(  # noqa: PLR0917 - the fixtures and the case
+    keys: Keys,
+    parent: tuple[str, Any],
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    after: float,
 ) -> None:
-    """A stored own login ends the blocks of the one before, in its row of the queue. The child does not wait for that
-    row: whoever decides it ends the blocks first, and the row stays open for the live sessions."""
+    """#5159: a login ends the blocks of the one before from its commit on. Whoever decides a child reads it so and
+    writes nothing of it, while another transaction holds the task of another live session of the owner; the end is
+    written by the worker alone."""
     session, _ops = parent
-    writer = keys.bill.scene.writer.id
-    key = limits.own_key(writer, "openai")
     lost = _lost(keys, parent, monkeypatch, queued=True) if path == "the net" else None
-    _mark(keys, key, "blocked", session)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        pending.credential(connection, Effects(), UUID(writer), "openai_subscription", keys.hub.clock())
-    if lost is None:
-        child, _answer = _registered(parent)
-    else:
-        child = lost
-        assert first_start.run(keys.hub) == 1
+    other = _session(keys)
+    key = _renewed(keys, session, after)
+    with keys.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(
+            "SELECT 1 FROM hub.task WHERE id = (SELECT task_id FROM hub.session WHERE id = %s) FOR UPDATE", (other,)
+        )
+        if lost is None:
+            child, _answer = _registered(parent)
+        else:
+            child = lost
+            assert first_start.run(keys.hub) == 1
     _started_once(keys, published, child)
-    assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL", key) == [(0,)]
+    assert _ends(keys, key) == [None]
     assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
+    keys.hub.clock.advance(after)
+    drained(keys)
+    assert (open_count(keys), _ends(keys, key)) == (0, [keys.hub.clock()])
 
 
-def test_a_login_stored_after_the_time_of_a_child_ends_the_blocks_at_its_own_time(
-    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher
+@pytest.mark.parametrize("waits", [False, True], ids=["placed at once", "placed after a wait"])
+def test_a_login_stored_before_the_next_attempt_of_a_child_counts_for_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, waits: bool
 ) -> None:
-    """The login was committed before the child is decided, but at a later time than the registration's: no block ends
-    before the login that ends it was stored."""
-    session, _ops = parent
-    writer = keys.bill.scene.writer.id
-    key = limits.own_key(writer, "openai")
+    """#5159: the next attempt of a refused child is decided where it is placed, in the transaction of the refusal
+    (`child_retry.start`) or by the sweep (`child_retry.place`). Both see the login as the registration does."""
+
+    def stored(parent: str) -> None:
+        _renewed(keys, parent)
+
+    before = stored if not waits else lambda _parent: None
+    _task, session, child, other = _refused_review_child(keys, monkeypatch, runs=True, closed=waits, before=before)
+    [(attempt, device)] = _attempts_of(keys, child)
+    if waits:
+        assert device is None
+        stored(session)
+        _closed(keys, other, closed=False)
+        _desk(keys).online(other, ROOM)
+        scheduler_jobs.sweep(keys.hub.app.state.hub)
+    assert _attempts_of(keys, child) == [(attempt, other.id)]
+    assert _current(keys, attempt)[1:3] == ("subscription", "own")
+    assert _ends(keys, limits.own_key(keys.bill.scene.writer.id, "openai")) == [None]
+
+
+@each_kind()
+def test_a_block_is_over_for_every_reader_from_the_commit_of_the_login_on(keys: Keys, subscription_kind: str) -> None:
+    """#5159: the one read of the limits that hold (`limits.active`) leaves the blocks out that a stored own login of
+    the same kind ends, also before the worker wrote their end. A block made after the login holds, and neither the
+    login of another kind, nor a further subscription, nor the removal of the login ends any."""
+    writer, family = keys.bill.scene.writer.id, BY_KIND[subscription_kind].family
+    key = limits.own_key(writer, family if family in PROGRAM_FAMILIES else None)
+    session = _session(keys)
+
+    def held() -> int:
+        with keys.hub.pool.connection() as connection:
+            return len(limits.active(connection, [key], keys.hub.clock()).get(key, []))
+
     _mark(keys, key, "blocked", session)
-    stored = keys.hub.clock() + timedelta(seconds=2)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        pending.credential(connection, Effects(), UUID(writer), "openai_subscription", stored)
-    child, _answer = _registered(parent)
-    _started_once(keys, published, child)
-    assert keys.rows("SELECT ended_at FROM hub.access_limit WHERE access_key = %s", key) == [(stored,)]
-
-
-@pytest.mark.parametrize(
-    ("path", "lasting"), [("the registration", False), ("the net", False), ("the net", True)], ids=str
-)
-def test_a_stored_login_that_cannot_be_looked_at_is_tried_once_more_and_holds_no_start(
-    keys: Keys, parent: tuple[str, Any], monkeypatch: pytest.MonkeyPatch, path: str, lasting: bool
-) -> None:
-    """A passing failure does not decide the child by the block of the former login; a lasting one does not keep it from
-    its first decision. The row of the login stays open either way."""
-    session, _ops = parent
-    writer = keys.bill.scene.writer.id
-    lost = _lost(keys, parent, monkeypatch, queued=True) if path == "the net" else None
-    _mark(keys, limits.own_key(writer, "openai"), "blocked", session)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        pending.credential(connection, Effects(), UUID(writer), "openai_subscription", keys.hub.clock())
-    real, tries = occasions.end_blocks, list[str]()
-
-    def refused(connection: Any, owner: UUID, kind: str, *times: Any) -> None:
-        tries.append(kind)
-        if lasting or len(tries) == 1:
-            connection.execute("SELECT 1 / 0")  # the transaction of the caller outlives a failed statement
-        real(connection, owner, kind, *times)
-
-    monkeypatch.setattr(occasions, "end_blocks", refused)
-    if lost is None:
-        child, _answer = _registered(parent)
-    else:
-        child = lost
-        assert first_start.run(keys.hub) == 1
-    assert tries == ["openai_subscription"] * 2
-    assert len(_log(keys, child)) == 1
-    if not lasting:
-        assert _current(keys, child)[0:3] == (1, "subscription", "own")
-    assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
+    assert held() == 1
+    for other in SUBSCRIPTION_KINDS - {subscription_kind}:
+        _login(keys, other)
+    assert held() == 1
+    _login(keys, subscription_kind, record=UUID(uuid7()))
+    assert held() == 1
+    _login(keys, subscription_kind, removed=True)
+    assert held() == 1
+    _login(keys, subscription_kind)
+    assert (held(), _ends(keys, key)) == (0, [None])
+    keys.hub.clock.advance(5)
+    _mark(keys, key, "blocked", session)
+    assert held() == 1
+    drained(keys)
+    assert (held(), sorted(ended is None for ended in _ends(keys, key))) == (1, [False, True])
 
 
 def test_a_start_an_older_hub_left_is_named_to_its_person_and_its_parents_device(

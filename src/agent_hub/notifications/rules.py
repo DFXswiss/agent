@@ -98,8 +98,8 @@ branch. Rules:
   sent after its commit (also as a push notification).
 - `workgroup.merge_constraints` (`agent_hub.notifications.constraints`, ADR-1316 D-7): to every admin of the
   organization when the hub cannot merge for a workgroup because it keeps no current merge constraints of the newest
-  settings event; `ref` = `<cause>:<scope_seq>`, once per admin, workgroup and settings event, no task; written and
-  sent by the notification worker.
+  settings event; `ref` = `<cause>:<scope_seq>`, once per admin, workgroup, settings event and cause, no task; written
+  and sent by the notification worker.
 - `measuring.standstill` (`standstill_rule`, ADR-2852): to the assignee, else the owner, of the task the measuring
   runs of an organization belong to when one of its runs stands still, only while that person reads the task's
   workgroup; `ref` = the run. Once per standstill: the job that notices it (`agent_hub.measuring.standstill`) writes
@@ -195,7 +195,7 @@ class Notification:
             "org_id": None if self.org_id is None else str(self.org_id),
             "wg_id": None if self.wg_id is None else str(self.wg_id),
             "task_id": None if self.task_id is None else str(self.task_id),
-            "ref": self.ref,
+            "ref": view.reference(self.kind, self.ref),
             "detail": view.detail(self.kind, self.ref),
             "target": view.target(self.kind, self.org_id, self.wg_id, self.task_id, self.ref),
             "created_at": format_time(self.created_at),
@@ -411,7 +411,8 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     if task is None or not _wg_reader(connection, task[1], task[2]):
         return []
     # a failure with an open question is no decision the record notifies: the question was notified when it opened,
-    # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`)
+    # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`). A wait
+    # that ends by itself (`attention.derive.QUIET_WAITS`) holds `task.idle` back: the task is not done
     passed = {ASSIGNED[1]} if state == "idle" else {ASSIGNED[1], *ASKED_REASONS}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []
@@ -822,10 +823,12 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     frame (`Notification.frame`, the number the bell shows as it is) and the push payload carry that same number. An
     account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
     rows of the pushed kinds also go to the recipient's installed apps as push notifications (`agent_hub.push.sender`).
-    It reads the database: call it off the event loop (`publish_rows_async`). The rows are committed already, so a count
-    that cannot be read is logged and the frames and pushes are left out (a frame needs the count; the rows stay in the
-    list and the bell's next `GET /v1/me`): it never turns the committed request into an error. Whether the frames went
-    out, for a caller that sends them again."""
+    A row the hub marked read by itself (`agent_hub.models.refused_login.close`) goes the same way with its `read_at`:
+    an open page ends the notice it shows and takes the count, and no push follows. It reads the database: call it off
+    the event loop (`publish_rows_async`). The rows are committed already, so a count that cannot be read is logged and
+    the frames and pushes are left out (a frame needs the count; the rows stay in the list and the bell's next
+    `GET /v1/me`): it never turns the committed request into an error. Whether the frames went out, for a caller that
+    sends them again."""
     listed = list(rows)
     if not listed:
         return True
@@ -837,7 +840,7 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
         return False
     for notification in counted:
         publish(Audience("user", notification.recipient_id), FRAME, notification.frame())
-    sender.deliver(counted)
+    sender.deliver([notification for notification in counted if notification.read_at is None])
     return True
 
 

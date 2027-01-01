@@ -109,6 +109,8 @@ device can therefore neither cause nor avoid a charge.
   The hub deletes the receipt of an item after an hour, except the one at its position, and then answers `replayed` whatever the body.
   A push therefore ends at a divided item, and after `replayed` for the first tick the runner asks for the position: at the item, the hub has the first tick and the others follow; beyond it, the hub has the combined item and nothing follows.
   The runner keeps this in the item's row of the outbox, so neither a restart nor a long time without a connection changes anything.
+  Should a power cut take a commit of the store although it was confirmed, nothing is charged twice: a combined item in conflict is first divided again and asked for by its first tick.
+  Only ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
   The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
   The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.

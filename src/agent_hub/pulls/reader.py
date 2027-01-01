@@ -1121,12 +1121,14 @@ class Reader:
             store.lock_pulls(connection, repo, page.branches)
             late = moves.since(connection, repo.id, [branch.name for branch in page.branches], mark)
             for branch in page.branches:
-                wrote, moved, older, listed = store.write_branch(
+                wrote, moved, older, listed, waits = store.write_branch(
                     connection, repo, branch, now, written=context.clock(), late=branch.name in late
                 )
                 changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
-                if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
-                    refused.add(branch.name)
+                refused.update([branch.name] if older else [])
+                # it moved while GitHub was asked, or a run that began since then waits for its place
+                # (`sync.end_apart`): read the branch again (`store.BranchWritten`)
+                if older or waits:
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
                 if moved and self.beside and self.reconciles:  # the hub's reader comes here by an event alone
                     pushed = store.pushed_sha(connection, repo.id, branch.name)
@@ -1418,7 +1420,7 @@ class Reader:
             # none of the `TRIES`, which its repeats within moments would use up
             return written.changed, True
         self._answer(key, whole, written.ci, now)
-        self._retry_mergeable(key, written.pending)
+        self._read_again(key, written)
         if self.beside and written.pending:
             self.asked[key] = now
         return written.changed, False
@@ -1440,6 +1442,13 @@ class Reader:
             pull.number,
             age,
         )
+
+    def _read_again(self, key: Key, written: store.Written) -> None:
+        """Order the next read of a pull request whose answer left something open: the merge state, which GitHub still
+        computes, or a run that began since GitHub was asked and waits for its place (`sync.end_apart`)."""
+        self._retry_mergeable(key, written.pending)
+        if written.waits:
+            self.queue.enqueue(key, "check")
 
     def _retry_mergeable(self, key: Key, pending: bool) -> None:
         if not pending:
