@@ -6516,8 +6516,11 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - The save never waits for the global audit lock and never takes the lock of the reader's list (ADR-1191 V51): it takes the audit lock only with a try that answers at once, and holds it until its commit when the try got it.
   - It can wait for a row another transaction changed and has not committed: another save of the same organization, which holds the setting's row or inserts the first one; that wait is measured in V51 of `hub-call-inventory` (its addition `V51.PR4651`).
   - For a pass of the job `coordinator.next_steps` that holds the organization's row of `hub.core_pull_counted` and has not committed, or any other lock of that row, an organization's first save does not wait: it leaves that row out, and the job the save wakes settles the new setting.
-  - Every change wakes the job `coordinator.saved_settings` after the commit: it settles that organization by what the last pass of `coordinator.next_steps` that ended worked out and sends the frame `pulls` again, so `open-counts` answers the saved setting with its counts within one second, by the save and not by the next pass (CONTRIBUTING E-105).
-    A repository counts there only when that pass worked out every open pull request of it and none changed since; any other keeps the count it had until a pass worked it out, no time moves past that pass, and where another hub holds the organization's figures the job tries again after 0.1 s.
+  - Every change wakes the job `coordinator.saved_settings` after the commit: it settles that organization from the stored state and sends the frame `pulls` again, so `open-counts` answers the saved setting with its counts within one second, by the save and not by the next pass (CONTRIBUTING E-105).
+    Each repository with an open pull request keeps what the stored row of the organization says of it, as the passes of any hub left it, and its time does not move; no memory of one hub process takes part, so a hub that just started settles at once.
+    A core repository without a count there, as at the first save of a setting, is counted when a pass of any hub worked out all of it within the last 10 minutes and none of its open pull requests changed since (`hub.core_repo_worked`); one that changed waits for the next pass.
+    Where a pass of any hub holds the organization's figures, the job waits in the lock's queue at most 400 ms, longer than one page of a pass holds them (measured, `WORK coordinator.next_steps_page`), which the pass gives it between two of its pages; where it is still held, the job tries again after 0.1 s.
+    Organizations saved at the same time go in the order of their saves, and a held one never delays a free one.
   - Until that row exists, `open-counts`, `open-list` and `open-all` answer the stored setting with no repository counted, so the page reads the new setting right after the save's frame `pulls`.
     Its size, `repos_total` and `uncounted` there, is the figure the setting's row stores (`hub.core_pull_overview.size`, set in the statement that writes the names), never a count of the names at the request (KONZEPT E-101).
   - The answer reads `repos`, `set_at` and `list_pending` in one statement, so all three describe the same committed setting.
@@ -7609,6 +7612,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A device sends `refused` only for an order of `central_builds` that names `replace_refused: true`; for an older hub it reports `error` as before.
 - Field `ci_checks` of `GET /v1/device/state` **(ADR-1316 P11b)**: the checks of the hub's own queue placed on the device that have not ended, only to a runner that announced the feature `ci.hub_check` and absent while there is none.
   Each names its placement, the pull request, its head and base, the session and workgroup its VM belongs to, the size, the command of the definition on the base branch, the cancel the hub ordered and, once the hub has it, GitHub's short-lived download link of the head.
+  With that link comes `base?`, `{sha,url}`: the merge base of the head with its base branch and the short-lived download link of it, which the CI VM unpacks beside the head (16-ci-runners.md section 18.1c); null without the link, absent from a hub before it.
   The device claims it with `POST /v1/device/ci-placements/report` before it obtains the VM (`agent_runner.ci.hub_checks`).
 - Endpoint: `POST /v1/device/ci-placements/room` **(ML-20, ADR-2020)**
   - Right: device
@@ -7846,6 +7850,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `covers` lists the notes, `id` is the newest of them, `prompt_id` derived from it and the session.
     It takes the room all other kinds leave.
     The hub sends the hint `notice_now` when it orders a notice for a session of the device (a note about a pull request, the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep` or `supervision.todos`, an open restart prompt, a new dead-man message).
+    `openpulls.step` and `openpulls.sweep` send it again with each decision that finds a notice of `kind` `pull` on offer and not taken, so one that was kept back for a moment reaches the device when that moment ends (ADR-1517 section 10).
     The device also fetches with the conflict watch's tick (`events.TICK_S`); read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
     Such monitor work does not wait for the grace of a release (§4.6.5): the session moves at once.

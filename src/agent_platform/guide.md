@@ -2882,6 +2882,7 @@ agent-platform subscriptions check --request <request_id> --relay   # give the a
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
 agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>
 agent-platform vnc --session <session_id>   # the same for the open platform browser of one session
+agent-platform vnc --session <session_id> --trace vnc-trace.jsonl   # only when the viewer loses the screen: type, size and time of every message, never its content
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
