@@ -30,6 +30,7 @@ from agent_hub.consumption import outbox as consumption
 from agent_hub.costs import record
 from agent_hub.errors import HubError
 from agent_hub.http import timing
+from agent_hub.models import limits
 from agent_hub.outbox import process, routes
 from agent_hub.outbox.base import session_facts
 from agent_hub.outbox.bodies import RawItem
@@ -38,7 +39,7 @@ from agent_hub.usage import outbox as usage
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.outbox.support import DELTA, Outbox, item, new_vm
+from tests.platform.hub.outbox.support import DELTA, NOT_CONTRACT, Outbox, item, new_vm
 from tests.platform.hub.outbox.test_early_items import Runtime, held, metrics
 
 TABLES = ("usage_counter", "usage_model_counter", "cost_hour", "usage_daily", "token_usage", "reservation_counter")
@@ -372,6 +373,79 @@ def test_a_push_run_again_for_a_refused_value_waits_for_the_row_of_its_first_ite
     pushing.join(30)
     assert answers == [wanted]
     assert free == (True,), f"the push holds the audit lock while it waits for the row of {table}"
+
+
+@pytest.mark.parametrize("first", ["vm_state", "access_observation"])
+def test_a_push_run_again_with_the_audit_lock_first_takes_the_row_of_its_first_item_before_that_lock(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """A malformed item is refused, and behind it a `usage` item writes the limit of an access while another
+    transaction holds the audit lock (rule 2c): the run after that takes the first item alone, without the lock."""
+    good, _full_one = _full(outbox)
+    begun, (table, key) = _first(outbox, first, good)
+    at = begun[-1]["origin_seq"]
+    malformed = outbox.audit(at + 1, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
+    malformed["body"]["more"] = 1  # no body of its kind
+    used = outbox.usage(at + 2, good)
+    used["body"]["at"] = outbox.now()
+    monkeypatch.setattr(limits, "worked", lambda *_args, **_kwargs: new_id())  # it ended the block of an access
+    answers: list[Any] = []
+    pushing = threading.Thread(
+        target=lambda: answers.append(outbox.push(*begun, malformed, used, extensions=NOT_CONTRACT))
+    )
+    with outbox.hub.pool.connection() as auditor, outbox.hub.pool.connection() as writer:
+
+        def swap() -> None:
+            auditor.commit()
+            writer.execute(f"SELECT 1 FROM hub.{table} WHERE id = %s FOR UPDATE", (key,))
+
+        sent.runs.clear()
+        original = vars(routes)["process"]  # the one of `sent`
+
+        def run(*args: Any, **kwargs: Any) -> Any:
+            if len(sent.runs) == 1:
+                swap()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(routes, "process", run)
+        auditor.execute(HOLD_AUDIT, (AUDIT_LOCK,))
+        pushing.start()
+        until_waiting(outbox.hub.pool, what=f"the push (for the row of {table})")
+        free = auditor.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
+        auditor.commit()
+        runs_then = len(sent.runs)
+        writer.commit()
+    pushing.join(30)
+    assert answers[0].status_code == 200, answers[0].text
+    assert free == (True,), f"the push holds the audit lock while it waits for the row of {table}"
+    assert runs_then == 2  # the run that found the lock held, then the one that waits for the row
+    assert [result["status"] for result in answers[0].json()["results"]] == ["ok", "rejected", "ok"]
+    assert sent.runs == [WHOLE] * 3  # the first item, then the two behind it in a part of their own
+    assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [at + 1]
+
+
+def test_an_item_refused_behind_the_shared_row_it_wrote_runs_once(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its savepoint gave the row back: the push may wait for the audit lock and does not run again for it."""
+    good, _full_one = _full(outbox)
+    begun, _row = _first(outbox, "access_observation", good)
+
+    def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise HubError("not_found")
+
+    monkeypatch.setattr(limits, "observe", lambda *_args, **_kwargs: [limits.BLOCKED])
+    monkeypatch.setattr(limits, "sessions_on", refused)  # asked behind the limit
+    sent.runs.clear()
+    answers: list[Any] = []
+    pushing = threading.Thread(target=lambda: answers.append(outbox.statuses(*begun)))
+    with outbox.hub.pool.connection() as other, other.transaction():
+        other.execute(HOLD_AUDIT, (AUDIT_LOCK,))
+        pushing.start()
+        until_waiting(outbox.hub.pool, what="the push (for the audit lock)")
+    pushing.join(30)
+    assert answers == [[(3, "rejected", "not_found")]]
+    assert sent.runs == [WHOLE]
 
 
 @pytest.mark.parametrize("kind", ["usage", "run_usage"])
