@@ -79,7 +79,7 @@ def _pull_id(ops: Ops, number: int) -> str:
 
 
 def _supervised(ops: Ops, scene: Scene, event: str, heads: list[tuple[int, str]]) -> None:
-    """A row of the supervision naming the pull requests `heads` (number, head), as `store._append` writes it."""
+    """A row of the supervision naming the pull requests `heads` (number, head), as `store.append` writes it."""
     named = [{"id": _pull_id(ops, number), "head": head, "review1": None, "review2": None} for number, head in heads]
     ops.desk.execute(
         "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, reason, at)"

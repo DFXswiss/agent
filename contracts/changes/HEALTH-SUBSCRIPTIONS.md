@@ -22,6 +22,6 @@
 - The answer names no subscription, label, record ID, owner, member, device or organization.
   Which subscription waits is shown only on the protected page "My subscriptions" (`/subscriptions?waiting=1`), behind the hub's login and its unchanged rights, where every admin of the organization sees each case of the count.
   The monitor links there under the label "Meine Abos"; no view or right is added.
-- The job `health.subscription_state` computes the state every 60 seconds in one read transaction with the verified platform state and keeps it in the process; the request reads only that (ADR-1191 section 4).
+- The job `health.subscription_state` computes the state every 60 seconds, and since ADR-4753 at once after a stored change it depends on, in one read transaction with the verified platform state and keeps it in the process; the request reads only that (ADR-1191 section 4).
   No state younger than 300 seconds (the first run after the start not ended, a failed run, a clock that went back): `503 unavailable`.
 - Recovery: a subscription leaves the count with the next run after its need is cleared (the device's next reading, a new login); the state returns to `ok` by itself.

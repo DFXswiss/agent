@@ -21,7 +21,7 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import asked, heads, hubfacts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
@@ -455,6 +455,27 @@ def test_a_role_taken_between_the_first_look_and_the_claim_ends_the_ready(
     orgs, lifecycle = writers()
     assert ready.run_pass(hub_pool, clock(), orgs) == {"stale": 1}
     assert (_runs(owner), _claims(owner), lifecycle.written) == ({key: "stale"}, set(), [])
+
+
+def test_an_old_read_the_ready_finds_first_is_asked_for_after_its_commit(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4556 (ADR-1153; KONZEPT E-105): the repositories whose newest read the hub's Ready found too old
+    (`heads.expire`), at its first look and at its claim, are asked for once each transaction committed."""
+    repo = _seed(owner)
+    _created(owner, repo, "admin")
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    _origin(owner, key, "auto_merge")
+    monkeypatch.setattr(heads, "expire", lambda *_args: [repo])
+    told: list[tuple[list[UUID], bool]] = []
+
+    def repos(ids: list[UUID]) -> None:
+        told.append((list(ids), key in _claims(owner)))  # another connection: it sees what is committed alone
+
+    monkeypatch.setattr(asked, "repos", repos)
+    orgs, _lifecycle = writers()
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"done": 1}
+    assert told == [([repo], False), ([repo], True)]
 
 
 # --- the compensation back to draft (`readying.revert`, Review 1 of #1939) -----------------------------------------
@@ -1272,13 +1293,13 @@ def test_the_claim_of_an_intent_that_ran_waits_or_has_no_pull_request(
     orgs, _ = writers()
     Fixed.found = None
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, row, clock(), orgs) == (live.DEFERRED, None)
+        assert ready._claim(connection, row, clock(), orgs, []) == (live.DEFERRED, None)
     Fixed.found = dataclasses.replace(CLEAN, review1="missing")
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, row, clock(), orgs) == ("stale", None)
+        assert ready._claim(connection, row, clock(), orgs, []) == ("stale", None)
     gone = (row[0], UUID(int=1), *row[2:])
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, gone, clock(), orgs) == (None, None)  # its key ran: left
+        assert ready._claim(connection, gone, clock(), orgs, []) == (None, None)  # its key ran: left
     assert _runs(owner) == {key: "stale"}
 
 
@@ -1301,7 +1322,7 @@ def test_an_intent_without_its_pull_request_is_stale(
     gone = (row[0], UUID(int=1), *row[2:])
     orgs, _ = writers()
     with transaction(hub_pool) as connection:
-        assert ready._claim(connection, gone, clock(), orgs) == ("stale", None)
+        assert ready._claim(connection, gone, clock(), orgs, []) == ("stale", None)
     assert _runs(owner) == {key: "stale"}
 
 
@@ -1411,7 +1432,7 @@ def test_the_claim_of_a_compensation_the_reader_is_behind_waits(monkeypatch: pyt
     connection = _Answers([(True,)], [])
     orgs, _ = writers()
     row = _unit_row(kind="draft_hold")
-    assert ready._claim(connection, row, datetime(2026, 1, 1, tzinfo=UTC), orgs) == (live.DEFERRED, None)
+    assert ready._claim(connection, row, datetime(2026, 1, 1, tzinfo=UTC), orgs, []) == (live.DEFERRED, None)
     assert len(connection.executed) == 2  # the lock and the run probe, no run row
 
 

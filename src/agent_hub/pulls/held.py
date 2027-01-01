@@ -33,12 +33,16 @@ TIE: LiteralString = (
 involvement row with a task link (`{newest}`: `agent_hub.merging.requests.NEWEST_ROW` of `g`, filled in by the user),
 else the one its watch row names where `hub.core_pull_task` ties that to the link's task - the tie of
 `agent_hub.contexts.linkstates`."""
-TIED: LiteralString = (
-    "(SELECT bool_and((tr.org_id, tr.full_name, x.number) IS NOT DISTINCT FROM ({pull})) FROM "
+_TIES: LiteralString = (
+    " FROM "
     + MEMBERS
     + " CROSS JOIN LATERAL ("
     + TIE
     + ") x(repo_id, number) LEFT JOIN hub.core_repo tr ON tr.id = x.repo_id)"
 )
+"""The ties `(tr.org_id, tr.full_name, x.number)` of the links of a group, the end of a sub-select."""
+TIED: LiteralString = "(SELECT bool_and((tr.org_id, tr.full_name, x.number) IS NOT DISTINCT FROM ({pull}))" + _TIES
 """Whether every tie of a link of the group says the pull request `{pull}` (organization, repository, number); null
 where none of its links is tied."""
+TIED_APART: LiteralString = "(SELECT count(DISTINCT (tr.org_id, tr.full_name, x.number)) > 1" + _TIES
+"""Whether the ties of the links of the group name more than one pull request."""

@@ -30,7 +30,16 @@ import {
   runState,
   selectCiEntries,
 } from '../../../core/ci/checks';
-import { keepCiEvents, type ListedRun, listedRun, readCiRun, readCiRuns, RUNS_COUNTED } from '../../../core/ci/runs';
+import {
+  keepCiEvents,
+  type LaterRun,
+  type ListedRun,
+  listedRun,
+  readCiRun,
+  readCiRuns,
+  readLaterRuns,
+  RUNS_COUNTED,
+} from '../../../core/ci/runs';
 import { parseTime } from '../../../core/encoding/time';
 import { requestErrorCode } from '../../../core/requests/client';
 import type { EventEntry } from '../../../core/store/slices/events';
@@ -344,17 +353,42 @@ function useLiveChecks(taskId: string) {
   return { app, wg, live: useStore(select, app.store) };
 }
 
-/** The newest of the runs `rows` and of those read behind their pages, in whatever order the hub listed them; '' for
- *  none. */
-const newestOf = (rows: readonly ListedRun[]): string =>
-  rows
-    .flatMap(({ run, later }) => [run, ...later.map((found) => found.run)])
-    .reduce((newest, run) => (run > newest ? run : newest), '');
+/** The newest of `runs`, in whatever order the hub listed them; '' for none. */
+const newestOf = (runs: readonly LaterRun[]): string =>
+  runs.reduce((newest, { run }) => (run > newest ? run : newest), '');
+
+const NONE: readonly LaterRun[] = [];
+
+/** The runs behind the last loaded page of `rows`, which ends at `behind` (null: nothing is read), as
+ *  `read` finds them, and whether their read for these rows has ended. The ones found before stay until then, and after
+ *  a failed read: it leaves the rows without a word on what replaced them, never without themselves. */
+function useLaterRuns(
+  rows: readonly ListedRun[] | null,
+  behind: string | null,
+  read: (behind: string) => Promise<readonly LaterRun[]>,
+): { readonly later: readonly LaterRun[]; readonly settled: boolean } {
+  const [found, setFound] = useState({ read, rows, runs: NONE });
+  useEffect(() => {
+    if (behind === null) return undefined;
+    let current = true;
+    read(behind).then(
+      (runs) => current && setFound({ read, rows, runs }),
+      () => current && setFound((was) => ({ read, rows, runs: was.read === read ? was.runs : NONE })),
+    );
+    return () => {
+      current = false;
+    };
+  }, [read, rows, behind]);
+  return {
+    later: behind !== null && found.read === read ? found.runs : NONE,
+    settled: behind === null || (found.read === read && found.rows === rows),
+  };
+}
 
 /** The runs of a task as the hub lists them, newest first or in the order the page `asked` for, ten a page, with the
  *  number of them all. The live channel adds new states to the runs shown; a run that begins meanwhile has the pages
- *  read so far read again. With the oldest first the runs behind a page (`later`) are not shown: they only name what
- *  replaced a run of it. */
+ *  read so far read again. With the oldest first the runs behind the last page (`useLaterRuns`) are not shown: they only
+ *  name what replaced a run of the pages. */
 export function useCiRuns(orgId: string, taskId: string, asked?: AskedView) {
   const { app, wg, live } = useLiveChecks(taskId);
   // the newest run the live channel named that the pages did not hold
@@ -370,12 +404,19 @@ export function useCiRuns(orgId: string, taskId: string, asked?: AskedView) {
   );
   const list = usePagedList(read, listedRun, begun, wg !== undefined);
   const { rows, code } = list;
+  const readBehind = useCallback(
+    // only a page asked for with a view names what stands behind it
+    (behind: string) => readLaterRuns(app.tasks, orgId, wg!, taskId, behind, view!),
+    [app, orgId, wg, taskId, view],
+  );
+  const { later, settled } = useLaterRuns(rows, list.meta, readBehind);
   const known = useMemo(() => {
-    const held = rows?.flatMap((row) => [...row.entries, ...row.later.flatMap((found) => found.entries)]) ?? [];
+    const held = [...(rows ?? []), ...later].flatMap((row) => row.entries);
     return ciRuns(held, live, wg ?? '', taskId);
-  }, [rows, live, wg, taskId]);
+  }, [rows, later, live, wg, taskId]);
   const newest = known[0]?.run ?? '';
-  if (rows !== null && newest > newestOf(rows) && newest !== begun) setBegun(newest);
+  // a run behind the pages is no news, so nothing is judged before their read ended
+  if (rows !== null && settled && newest > newestOf([...rows, ...later]) && newest !== begun) setBegun(newest);
   const runs = useMemo(() => {
     const byId = new Map(known.map((run) => [run.run, run]));
     return (rows ?? []).flatMap(({ run: id, whole }) => {

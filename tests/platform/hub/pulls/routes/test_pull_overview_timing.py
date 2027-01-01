@@ -79,21 +79,29 @@ SEEDED = ("hub.core_repo", "hub.core_pull", "hub.audit_read_wait", "hub.task", "
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
 
-FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_person_figure", "hub.core_pull_counted")
 """The tables `counted` fills."""
 BATCH = 1000
 
 
-def settled(pool: Any, org: UUID, now: datetime, worked: list[UUID]) -> float:
+def settled(pool: Any, org: UUID, now: datetime, worked: list[UUID], whole: list[float] | None = None) -> float:
     """The end of a pass of the job `coordinator.next_steps` for the organization, as the job runs it: the settlement
-    with every figure counted again. The longest of its statements in seconds, each measured at the hub
-    (`agent_hub.http.timing`)."""
+    with every figure counted again; with `whole` the one of the job `coordinator.saved_settings` after a save
+    (`nextstore.settle_saved`, `after_save`), by the pass that worked out `worked` and ended at `now`. The longest of
+    its statements in seconds, each measured at the hub (`agent_hub.http.timing`); `whole` gets the seconds of the
+    whole transaction."""
     figures = timing.Timings()
-    end = timing.owned("job", nextstore.JOB.name, shown.settle)
+    saving = whole is not None
+    end = timing.owned("job", nextstore.SAVED_JOB if saving else nextstore.JOB.name, shown.settle)
     context: Any = SimpleNamespace(pool=pool)
+    started = time.perf_counter()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(timing, "TIMINGS", figures)
-        nextstore._written(context, [org], lambda connection: end(connection, org, now, worked=worked))
+        nextstore._written(
+            context, [org], lambda connection: end(connection, org, now, worked=worked, after_save=saving)
+        )
+    if whole is not None:
+        whole.append(time.perf_counter() - started)
     found = figures.snapshot()
     assert found.failures == 0
     kept = sorted(found.statements, key=lambda one: one.largest, reverse=True)
@@ -178,7 +186,10 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
 ) -> None:
     """The settlement of the job `coordinator.next_steps` at the volume, every figure counted again: with nothing
     changed, at the first count, which counts each row, and after the setting lost its last repository and got it
-    back."""
+    back. Then the settlement of the job `coordinator.saved_settings` after a save of a new order and after a save that
+    added the last repository back, by the pass and the stored rows (`shown.PRESENT`): each statement below 100 ms,
+    and the whole settlement below one second, so the page reads the saved setting with its counts within one second
+    of the save (CONTRIBUTING E-105)."""
     now, org = desk.hub.clock(), desk.scene.org
     seeded(desk, owner, migrated_db)
     saved = desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING})
@@ -200,12 +211,31 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
             owner.execute(statement)
         quiet(migrated_db, *FACTS)
         took[change] = settled(pool, ident, now, pulls)
+    whole: list[float] = []
+    for change, statement in {
+        "after a save of a new order": "UPDATE hub.core_pull_overview SET repos = repos[2:] || repos[1:1]",
+        "after a save of a repository more": "UPDATE hub.core_pull_overview SET repos = repos[1:49]",
+    }.items():
+        owner.execute(statement)
+        if change.endswith("more"):
+            settled(pool, ident, now, pulls)  # the pass settled the setting without it
+            owner.execute("UPDATE hub.core_pull_overview SET repos = repos || 'example-org/repo-50'::text")
+        quiet(migrated_db, *FACTS)
+        took[change] = settled(pool, ident, now, pulls, whole)
     [(rows,)] = owner.execute("SELECT count(*) FROM hub.core_pull_shown WHERE counted").fetchall()
     assert rows == len(pulls)
+    [(uncounted, at)] = owner.execute(
+        "SELECT uncounted, counted_at FROM hub.core_pull_counted WHERE org_id = %s", (org,)
+    ).fetchall()
+    assert (uncounted, at) == (0, now)  # every repository counted by the save's settlement
     maxima = {name: round(seconds * 1000, 1) for name, seconds in took.items()}
     print("the longest statement of a settlement in ms:", maxima)
+    wholes = [round(seconds * 1000, 1) for seconds in whole]
+    print("the whole settlement after a save in ms:", wholes)
     job_summary(f"`routes/test_pull_overview_timing.py` (end of a pass), the longest statement in ms: {maxima}")
+    job_summary(f"`routes/test_pull_overview_timing.py` (settlement after a save), the whole in ms: {wholes}")
     assert max(took.values()) < LIMIT_SECONDS, took
+    assert max(whole) < 1.0, whole  # CONTRIBUTING E-105: within one second of the save
 
 
 @pytest.mark.timing

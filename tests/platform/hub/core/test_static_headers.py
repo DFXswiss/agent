@@ -365,12 +365,12 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # released task that its conversation in the support area leads to (ADR-096); and the full list of the platform's
     # GitHub identities with their free share (06-web.md section 4.0); and the nights without a measuring run
     # (ADR-2852); and everything behind the red branches of a repository (ADR-4679); and the platform's alert rules
-    # (ADR-4754), its operations sources (ADR-4755) and the full list of the checks of a task that wait for a device
-    # (06-web.md section 5.6a)
-    assert len(SPA_ROUTES) == 223
+    # (ADR-4754); and the operations page with its list page (ADR-4753)
+    assert len(SPA_ROUTES) == 225
     assert {
-        "/o/{org}/t/{task}/ci/waiting",
         "/platform/alerts",
+        "/platform/operations",
+        "/platform/operations/all",
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",
         "/o/{org}/repos/measuring/nights/all",

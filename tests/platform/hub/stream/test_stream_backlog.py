@@ -248,11 +248,16 @@ def _measured(scene: Moves, sent: list[datetime]) -> list[tuple[Any, ...]]:
 def test_a_socket_that_ends_waits_for_none_of_its_heartbeats_and_keeps_their_measurements(
     hub: HubHarness, live: LiveHub, scene: Moves, relay: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The first heartbeat stands before the end of the connection in the device lane, the second one behind it. Each
-    makes the score of the device fresh again, which is announced also after the end; and neither counts as a sign of
-    the device once more when it is recorded."""
+    """The first heartbeat stands before the end of the connection in the device lane, the second one behind it. The
+    second makes the score of the device fresh again, which is announced also after the end; the first is stale itself
+    when it is recorded. Neither counts as a sign of the device once more then. Neither changes the capacity either,
+    which would be announced as well, but only by a heartbeat recorded before the end, and the two race."""
     placement = _running(scene)
     source, device = _device(live, scene, scene.short), uuid.UUID(scene.short.id)
+    source.send(_beat())
+    assert wait_for(
+        lambda: scene.desk.rows("SELECT capacity FROM hub.device WHERE id = %s", scene.short.id) == [(CAPACITY,)]
+    )
     _settled(live, source, placement)
     announced: list[uuid.UUID] = []
     signs: list[datetime] = []
@@ -278,7 +283,7 @@ def test_a_socket_that_ends_waits_for_none_of_its_heartbeats_and_keeps_their_mea
     )
     assert ended
     assert wait_for(lambda: live.service._beats == set())
-    assert announced == [device, device]
+    assert announced == [device]
     assert len(signs) == 4
 
 
@@ -324,6 +329,45 @@ def test_a_late_measurement_tells_once_that_the_score_is_fresh_again(
         presence.Heartbeat(current=False, capacity_changed=True),
         presence.Heartbeat(current=False, capacity_changed=False),
     ]
+
+
+@pytest.mark.parametrize("current", [True, False], ids=["connected", "ended"])
+@pytest.mark.parametrize(
+    ("waited", "told"),
+    [
+        (5, False),  # the score of before is still fresh
+        (15, True),  # it expired while the heartbeat waited
+        (LOAD_FRESH_SECONDS + 1, False),  # the waiting measurement is stale as well
+    ],
+)
+def test_a_score_that_expires_while_the_next_heartbeat_waits_is_told_as_fresh_again(
+    live: LiveHub, scene: Moves, waited: int, told: bool, current: bool
+) -> None:
+    hub = scene.desk.hub
+    device = uuid.UUID(scene.short.id)
+    _device(live, scene, scene.short)
+    connected_at = live.service.devices[device].connected_at
+    capacity = CAPACITY | {"cpu_use_pct": 11, "memory_use_pct": 11}
+
+    def beat(connected: datetime, arrived: datetime) -> presence.Heartbeat:
+        with hub.pool.connection() as connection, connection.transaction():
+            return presence.heartbeat(
+                connection,
+                device,
+                instance=live.service.instance,
+                connected_at=connected,
+                now=arrived,
+                capacity=capacity,
+                clock=hub.clock,
+            )
+
+    hub.clock.advance(LOAD_FRESH_SECONDS + 10)
+    assert beat(connected_at, hub.clock()).capacity_changed
+    hub.clock.advance(20)
+    arrived = hub.clock()
+    hub.clock.advance(waited)
+    found = beat(connected_at if current else datetime(2020, 1, 1, tzinfo=UTC), arrived)
+    assert found == presence.Heartbeat(current=current, capacity_changed=told)
 
 
 def test_a_heartbeat_that_finds_its_device_removed_after_its_socket_ended_ends_the_relayed_streams(

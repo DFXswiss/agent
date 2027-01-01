@@ -536,6 +536,9 @@ def test_only_the_automatic_merge_of_the_two_parents_is_the_hub_s_own(app: App) 
     assert automatic(app)
     take_in(app, OTHER, HEAD)  # a list and a Markdown file in conflict, which a review survives
     assert judge(app).proof == "lists"
+    both = (CODE, OWN, CODE.replace("two", "two base"), OWN.replace("two own", "two of both"))
+    for ref, rows_there in zip((OLD_BASE, OTHER, MAIN, HEAD), both, strict=True):
+        app.content(LIST, ref, rows_there)  # this rule reads the list as well
     assert not automatic(app)
     listed_file = file(LIST, "@@ -1 +1 @@\n-a\n+a10")
     app.compared(OTHER, OLD_BASE, file(), listed_file)

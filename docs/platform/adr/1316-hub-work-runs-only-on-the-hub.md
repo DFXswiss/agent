@@ -215,7 +215,7 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
   Ready comes with the open pull request #1939 (WP-29b); until it is merged, the session asks for Ready as before.
   The review comments, the label `ci` and the closing comment are written by the hub's coordination executor `agent_hub.coordinator.writes`.
   It writes through the shared provider's role `coordinator` and its operation `pull.comment` (pull requests write, metadata read; no contents, so no ref moves).
-  It never writes through the merge executor, which sends only the merge ([E-93](../KONZEPT.md#e-93) point 7).
+  It never writes through the merge executor, which sends only the merge and, before it, the merge of the base into the checked head ([E-93](../KONZEPT.md#e-93) point 7, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4).
   Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
   P6, P10 and P11a need it; P10 waits for the owner's decision on its permissions, and no code, App or key is built for it until then.
   Decided for P11a and P11b by the owner's order of 2026-12-30 to take the CI roles off the pool device: the hub writes commit statuses and release pull requests and starts workflows with the one App of DFX Agent and the role `coordinator`.

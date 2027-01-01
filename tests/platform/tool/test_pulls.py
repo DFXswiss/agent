@@ -310,7 +310,10 @@ def test_list_and_show_read_the_state_from_the_hub(tool: Tool, hub: HubFake, acc
     assert [(link["task_id"], link["repo"], link["title"]) for link in shown["links"]] == [
         (task, "Octo/Repo", "Fix the login bug")
     ]
-    assert core_paths(hub)[-1] == f"/v1/orgs/{org}/pulls/Octo/Repo/5"
+    # its row, and whether it merges after Review 1 (ADR-1153), which this hub does not know
+    one = f"/v1/orgs/{org}/pulls"
+    assert core_paths(hub)[-2:] == [f"{one}/Octo/Repo/5", f"{one}/octo/repo/5/merge-release"]
+    assert (shown["merge_release"], shown["merge_release_error"]) == (None, None)
     assert tool.run("pr", "show", "Octo/Repo#5", "--fresh")[1]["fresh"] == pullstate.FRESH_NOTE
     assert "pull" not in tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
     # a pull request nobody linked: the hub's row in the organizations of the user
@@ -1129,7 +1132,9 @@ def test_a_link_the_hub_knows_as_ended_is_not_read(tool: Tool, hub: HubFake, acc
     assert shown["links"][0]["outcome"] == "merged"
     refused = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
     assert (refused["error"], refused["reason"]) == ("pr_no_conflict", "merged")
-    assert len(core_paths(hub)) == before
+    # only the release, which stands after the merge too (ADR-1153)
+    core = f"/v1/orgs/{org}/pulls"
+    assert core_paths(hub)[before:] == [f"{core}/summary", f"{core}/octo/repo/5/merge-release"]
     # a link of an older hub without the fields counts as one without an outcome
     dropped = ("wg", "outcome", "outcome_at")
     older_rows = [{k: v for k, v in row.items() if k not in dropped} for row in reversed(index(hub).rows)]
