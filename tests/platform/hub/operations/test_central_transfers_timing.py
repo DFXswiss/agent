@@ -1,7 +1,7 @@
 """E-87 / ADR-1191 for the six routes of the operation protocol (ADR-538 section 4b; `agent_hub.central.transfers`) and
 the registration of a hand-over (`POST /v1/device/operations` with `handover`, which reads the operation's newest route
-and the executors that may take it, `agent_hub.central.store.route_operation`): every single request holds the bound
-of 100 ms at a volume like production's.
+and the executors that may take it, `agent_hub.central.store.route_operation`): every single request holds the maximum
+at a volume like production's.
 
 The scene is the real one of `test_central_transfers.Scene`: certified platform devices, a root-signed central
 certificate and a live executor, so the route and the registration run `store.candidates` and `store.route_operation`
@@ -48,6 +48,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import channel, device_state, store, transfers
 from agent_hub.central.transfer import KEEP
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
@@ -76,7 +77,7 @@ EXECUTORS = 3
 MEMBERSHIP_ENTRIES = 100_000
 ORGS = 1_000
 RUNS = 100
-BOUND_S = 0.100
+BOUND_S = maximum.DEFAULT_SECONDS
 REGISTER = "/v1/device/operations"
 STATE = "/v1/device/state"
 OUTBOX = "/v1/device/outbox"

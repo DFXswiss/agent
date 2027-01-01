@@ -4,7 +4,7 @@
 
 One session carries every running work VM of the estate (`RUNNING_VMS`), beside the stopped ones and the kept ones of
 others. Measured are the first page of 10 work VMs, the first page of 200 and the 200 after the first page of 10, the
-first request of each included. The statement budget of the test run fails the test on any statement over 100 ms as
+first request of each included. The statement budget of the test run fails the test on any statement over the maximum as
 well."""
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ _CARRIED = (
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_a_page_of_the_work_vms_of_a_session_answers_every_request_within_100_ms(
+def test_a_page_of_the_work_vms_of_a_session_answers_every_request_within_the_maximum(
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

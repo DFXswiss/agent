@@ -1,6 +1,6 @@
 """The time of one pass of `health.memory_release` (`agent_hub.health.memory`, task 01a28f8b), marked `timing`: each
-single pass gives the freed memory of many threads back to the system within the hub's budget of 100 ms
-(`agent_hub.http.timing.BUDGET_SECONDS`, ADR-1191), so a request thread that allocates from the arena being trimmed
+single pass gives the freed memory of many threads back to the system within the hub's budget
+(`agent_hub.http.maximum.DEFAULT_SECONDS`, ADR-1191), so a request thread that allocates from the arena being trimmed
 never waits that long. It runs only in a measuring run, with its call untraced
 (CONTRIBUTING, "Tests marked `timing`"), and measures in a fresh process, so no other test's allocations count. That
 process may be traced by coverage's subprocess patch; the timed part is the one C call `malloc_trim`, which the tracer
@@ -16,7 +16,7 @@ import textwrap
 
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum
 from tests.platform.hub.core.test_health_memory import glibc_process
 
 ROUNDS = 10
@@ -64,7 +64,7 @@ PASSES = textwrap.dedent(
 def test_every_single_pass_stays_within_the_budget() -> None:
     """Ten bursts of eight threads that each build and free about 90 MiB with survivors in between; after each burst
     one pass. Every single pass gives memory back (the scenario retains it, see `test_health_memory.py`) and takes
-    less than `timing.BUDGET_SECONDS`; the slowest pass is named on a failure."""
+    less than `maximum.DEFAULT_SECONDS`; the slowest pass is named on a failure."""
     done = subprocess.run(
         [sys.executable, "-c", PASSES, str(ROUNDS)],
         capture_output=True,
@@ -77,4 +77,4 @@ def test_every_single_pass_stays_within_the_budget() -> None:
     assert len(passes) == ROUNDS
     assert all(item["released"] is not None and item["released"] > 0 for item in passes), passes
     slowest = max(item["seconds"] + item["figures"] for item in passes)
-    assert slowest < timing.BUDGET_SECONDS, f"slowest pass {slowest * 1000:.1f} ms of {passes}"
+    assert slowest < maximum.DEFAULT_SECONDS, f"slowest pass {slowest * 1000:.1f} ms of {passes}"

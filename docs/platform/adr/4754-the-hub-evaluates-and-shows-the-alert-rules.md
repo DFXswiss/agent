@@ -20,14 +20,15 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 1. **The hub evaluates and shows; it sends nothing.**
    The delivery stays with Grafana, so the recipients stay as they are and `deploy/monitoring/` does not change.
 2. **The catalogue is code, and a test holds it to the files.**
-   `agent_hub.alerts.rules.RULES` names all 69 rules with severity, threshold and `for`.
+   `agent_hub.alerts.rules.RULES` names all 68 rules with severity, threshold and `for`.
+   (One fewer than without [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md), which removed the rule of the open calls; the two rules of the requests and statements compare each duration with the maximum the hub writes beside it.)
    A test compares it with the two files, and another runs every case of the operator's rule tests for the evaluated rules through the hub's evaluation.
 3. **The hub's rules read the text the hub already measures.**
    The job `storage.textfile` keeps its last text in the process, before it writes the file, so a full disk is still seen.
    The longest durations start again with each measurement: a second reader would take them from the first, so the text is measured once for both.
    Three counters have a second part, which the mirror process (ADR-4716) writes into a file beside the hub's; the hub reads it, and while that process runs the jobs and its file is missing or old, a rule about them has no data.
 4. **A rule is evaluated by an equal input or not at all.**
-   35 rules have one; 34 are `no_data` with their reason (`08-monitoring.md` §6.5).
+   34 rules have one (one fewer by ADR-4525); 34 are `no_data` with their reason (`08-monitoring.md` §6.5).
    Two rules the hub could have judged by something close are among the 34: the capacity in a heartbeat counts the warm VMs of the pool as free, and the audit of a wipe names its first failure and never its end.
 5. **No data is never in order.**
    An input that is missing, too old or without its past gives `no_data`.

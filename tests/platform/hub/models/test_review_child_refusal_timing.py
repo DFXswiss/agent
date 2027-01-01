@@ -1,6 +1,6 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the device's report that it refused a child for lack of
-capacity and the reschedule sweep answer within 100 ms each at the volume of `test_review_child_timing` (its fixture
-`estate`, an estimate of production's: no production row was read). Split from that file so each file fits a
+capacity and the reschedule sweep answer within the maximum each at the volume of `test_review_child_timing` (its
+fixture `estate`, an estimate of production's: no production row was read). Split from that file so each file fits a
 run of its own."""
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ pytestmark = pytest.mark.timing
 
 
 @pytest.mark.usefixtures("estate")
-def test_the_refusal_of_a_child_and_the_sweep_answer_within_100_ms_at_production_volume(
+def test_the_refusal_of_a_child_and_the_sweep_answer_within_the_maximum_at_production_volume(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #1882 (ADR-1191 section 6): the device's report that it refused a child for lack of capacity

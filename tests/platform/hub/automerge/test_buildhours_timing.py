@@ -1,4 +1,4 @@
-"""ADR-2939, ADR-1191: every pass of the job `automerge.build_hours` stays within 100 ms, as a whole and in its one
+"""ADR-2939, ADR-1191: every pass of the job `automerge.build_hours` stays within the maximum, as a whole and in its one
 statement, on a real PostgreSQL with years of hours of the builds of merge facts.
 
 `HOURS` hours of `LABELS` combinations each are seeded, more than the four years an hour table is planned for, and

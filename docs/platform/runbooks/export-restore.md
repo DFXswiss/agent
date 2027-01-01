@@ -269,7 +269,7 @@ Progress: `agent_hub_github_mirror_rebuild` names the state (`requested`, `clear
 `agent_hub_github_mirror_lag_seconds` (and the route's `lag_seconds`) jumps at the same moment to the age of the oldest stored delivery and falls with the replay, back to 0 at its end; `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
 The alert rule `agent-hub-mirror-projector-late` reads the lag; it is held while `agent_hub_github_mirror_rebuild` names a state other than `none`, so a rebuild raises no alarm.
 Duration, measured on a work VM with 1 core and PostgreSQL 16 with fsync on (#2110, three runs): a replayed delivery of the sizes GitHub sends (pull requests 25 KB, comments 12 KB) 0.58 to 0.67 ms on average as one step with its commit, slowest 3.3 ms; the clearing of the timing volume (about 400,000 rows) 204 steps, slowest 4.2 ms, about 400 ms in all, while another transaction holds a snapshot.
-For 160,000 stored deliveries that is about 107 s of steps; the job takes at most 500 steps a pass and one pass a second, so the rebuild ends after about six minutes, and every step stays within 100 ms.
+For 160,000 stored deliveries that is about 107 s of steps; the job takes at most 500 steps a pass and one pass a second, so the rebuild ends after about six minutes, and every step stays within the default maximum of a statement.
 
 ## 5. Runner store wipe
 

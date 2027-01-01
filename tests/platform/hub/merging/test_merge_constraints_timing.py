@@ -1,6 +1,6 @@
 """U-HUB-merging (timing, ADR-1316 D-7, ADR-1660 amendment of 2026-12-19, ADR-1191): every route of the merge
-constraints answers each call within 100 ms in the hub's process, on a real PostgreSQL, and every statement of the
-executor's check (`constraints.KeptCriteria`) stays below 100 ms.
+constraints answers each call within the maximum in the hub's process, on a real PostgreSQL, and every statement of the
+executor's check (`constraints.KeptCriteria`) stays below the maximum.
 
 Volume: 300,000 events of the measured workgroup's scope (`prompt`), all after its settings events, so a read of the
 newest settings event that walks the scope's primary key backwards passes all of them (the index `event_wg_settings`
@@ -9,11 +9,11 @@ answers it with one probe); 20,000 settings events of 20,000 other workgroup sco
 its kept facts and 60 check runs of its head among 20,000 check runs of other heads.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
-median are printed only as an aid for reports. A new publication is measured on a fresh settings event each call,
-written through the owner's connection outside the timer; the refusal `settings_stale` and the unchanged repetition are
-measured as well, and the refusals of the binding to the settings' author: a person who did not write the event
-(`not_settings_author`), that person's other constraints that dispute the author's (the dispute committed, then
+stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below the maximum (section 1); the 99th percentile
+and the median are printed only as an aid for reports. A new publication is measured on a fresh settings event each
+call, written through the owner's connection outside the timer; the refusal `settings_stale` and the unchanged
+repetition are measured as well, and the refusals of the binding to the settings' author: a person who did not write the
+event (`not_settings_author`), that person's other constraints that dispute the author's (the dispute committed, then
 `constraints_mismatch`) and a publication for a disputed event. No device publishes them (KONZEPT E-88). The
 statements of the check are executed `JOB_CALLS` times each, and auto-merge's read of the workgroups it may hand
 over (`constraints.JUDGED`) for `REPORT_WORKGROUPS` workgroups at once, about half of them judged.
@@ -253,7 +253,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
 
 
 @pytest.mark.timing
-def test_every_route_and_statement_of_the_merge_constraints_stays_below_100_ms(
+def test_every_route_and_statement_of_the_merge_constraints_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench = prepare(checkpoints, owner, monkeypatch)
