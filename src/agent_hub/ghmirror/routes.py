@@ -42,6 +42,11 @@ The read of a device's CI controller (ADR-4550, `agent_hub.ghmirror.cireports`),
 `GET /v1/device/github-mirror/{owner}/{name}/ci-reports?head_sha=<sha>` answers what the App reported on the commit, in
 two statements: the device's view and `cireports.READ`. It names no session, since the controller works for none, and
 it carries no text of GitHub. A controller without an answer waits; it never reads GitHub instead.
+`POST` of the same path takes the controller's creations without an answer and a report GitHub refused as a check run as
+well and decides on each of them (`cireports.judged`): the device's view, then in one transaction at most five
+statements: whether the hub decides for the device on this repository (`cireports.SERVED`; else that is the only one,
+and every report is a commit status), three by the primary key of `hub.ci_creation` and `cireports.READ`. Its audit is
+the write log's row (`agent_hub.audit.readwait.CI_REPORTS_ROUTE`).
 """
 
 from __future__ import annotations
@@ -49,11 +54,11 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
-from typing import Annotated, Any, Final, NamedTuple, cast
+from typing import Annotated, Any, Final, Literal, NamedTuple, cast
 from uuid import UUID
 
 from fastapi import Path
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from agent_hub.db.pool import transaction
 from agent_hub.device.access import device_view_read
@@ -88,6 +93,46 @@ class ConfirmRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     request_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+
+
+AGE_MAX = 2**31 - 1
+"""Seconds; the controller's clock may have jumped, and no older creation makes a difference (`cireports.LATE`)."""
+RUN_MAX = 2**53 - 1
+CheckName = Annotated[StrictStr, Field(pattern=r"^agent/[a-z0-9][a-z0-9_-]{0,39}$")]
+Report = Literal["queued", "in_progress", "success", "failure", "cancelled", "neutral"]
+"""What a check run of a controller says (`cireports.REPORTS`)."""
+
+
+class CiCreation(BaseModel):
+    """One creation of a check run without an answer (`cireports.Asked`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    name: CheckName
+    age: Annotated[StrictInt, Field(ge=0, le=AGE_MAX)]
+    attempts: Annotated[StrictInt, Field(ge=1, le=1_000_000)]
+    known: Annotated[StrictInt, Field(ge=0, le=RUN_MAX)]
+    given_up: StrictBool
+    sent: Report | None
+    report: Report
+
+
+class CiRefused(BaseModel):
+    """The report GitHub refused as a check run (`cireports.Refused`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: CheckName
+    report: Report
+
+
+class CiReportsRequest(BaseModel):
+    """Body of `POST /v1/device/github-mirror/{owner}/{name}/ci-reports`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    head_sha: Annotated[StrictStr, Field(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")]
+    age: Annotated[StrictInt, Field(ge=0, le=AGE_MAX)]
+    creations: Annotated[list[CiCreation], Field(max_length=cireports.CREATIONS_MAX)]
+    refused: CiRefused | None
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -381,8 +426,41 @@ async def get_mirror_ci_reports(
     sha = head_sha
 
     def work(connection: Any, asking: sessionread.Asking) -> dict[str, Any]:
-        orgs = sorted({org for org, _wg in asking.view.assigned()})
-        return cireports.answer(connection, repo, sha, orgs, asking.now, enabled=enabled)
+        return cireports.answer(connection, repo, sha, _orgs(asking), asking.now, enabled=enabled)
+
+    return await _behind_the_gate(context, principal, work)
+
+
+def _orgs(asking: sessionread.Asking) -> list[str]:
+    return sorted({org for org, _wg in asking.view.assigned()})
+
+
+@router.post(MIRROR + "/ci-reports", auth="device", right="device:wg")
+async def post_mirror_ci_reports(
+    body: CiReportsRequest, context: Context, principal: ActiveDevice, owner: str, name: str
+) -> dict[str, Any]:
+    repo, enabled = _repo(owner, name), ci.enabled_in(context.config.features)
+    creations = [
+        cireports.Asked(UUID(one.id), one.name, one.age, one.attempts, one.known, one.given_up, one.sent, one.report)
+        for one in body.creations
+    ]
+    if len({one.id for one in creations}) != len(creations):
+        raise HubError("request_invalid", detail={"pointers": ["/creations"]})
+    refused = None if body.refused is None else cireports.Refused(body.refused.name, body.refused.report)
+
+    def work(connection: Any, asking: sessionread.Asking) -> dict[str, Any]:
+        with connection.transaction():
+            return cireports.judged(
+                connection,
+                asking.device,
+                (repo, body.head_sha),
+                _orgs(asking),
+                asking.now,
+                age=body.age,
+                creations=creations,
+                enabled=enabled,
+                refused=refused,
+            )
 
     return await _behind_the_gate(context, principal, work)
 

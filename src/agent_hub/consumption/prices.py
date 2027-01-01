@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -40,6 +40,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.billing.ticks import Tick
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -341,3 +342,22 @@ def shares(total: int, periods: list[tuple[int, datetime, datetime]]) -> list[tu
     for index in sorted(range(len(periods)), key=lambda index: (-(exact[index] % whole), index))[:rest]:
         found[index] += 1
     return [(periods[index][0], found[index]) for index in range(len(periods))]
+
+
+def spread(ticks: Sequence[Tick], periods: list[tuple[int, datetime, datetime]]) -> list[list[Tick]]:
+    """Per period of `in_force` what falls into it of the `ticks` of the same interval: a tick a period holds as it is,
+    one that several periods share divided by `shares`, as if it were an interval of its own; no part without a
+    millisecond."""
+    if len(periods) == 1:
+        return [list(ticks)]
+    found: list[list[Tick]] = [[] for _ in periods]
+    for tick in ticks:
+        held = [
+            (index, max(begin, tick.begin), min(until, tick.end))
+            for index, (_id, begin, until) in enumerate(periods)
+            if begin < tick.end and until > tick.begin
+        ]
+        for (index, share), (_index, begin, until) in zip(shares(tick.runtime_ms, held), held, strict=True):
+            if share > 0:
+                found[index].append(Tick(begin, until, share))
+    return found

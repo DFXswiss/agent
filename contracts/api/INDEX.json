@@ -8610,6 +8610,26 @@
       "owner": "ADR-4550"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/github-mirror/{owner}/{name}/ci-reports",
+      "name": "device-github-mirror-ci-reports-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "body",
+      "request": "api/device-github-mirror-ci-reports-post.request.json",
+      "response": "api/device-github-mirror-ci-reports-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-4550"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/github-mirror/{owner}/{name}/actions/runs",
       "name": "device-github-mirror-runs",

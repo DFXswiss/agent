@@ -67,6 +67,16 @@ export interface OfferedModel {
   readonly access: readonly ModelAccess[];
   /** The provider family the hub names for the model (`provider_family`, ADR-1027); absent from an older hub. */
   readonly family?: string;
+  /** The hub's result for a task without a pinned combination (`unpinned`, ADR-1027 amendment of 2026-12-31): named
+   *  only for a model of DFX access alone, whose `state` says what a new task gets. */
+  readonly unpinned?: UnpinnedResult;
+}
+
+export interface UnpinnedResult {
+  readonly state: ModelStateKind;
+  /** For `quota_used_up` the earliest release (Unix ms), else null. */
+  readonly until: number | null;
+  readonly selectable: boolean;
 }
 
 export interface WithheldModel {
@@ -103,6 +113,14 @@ function modelAccess(value: unknown): ModelAccess | null {
   return { kind: value.kind, available: value.available, reason, until };
 }
 
+/** The `unpinned` of a model: undefined for none, null when it is malformed. */
+function unpinnedResult(value: unknown): UnpinnedResult | null | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || !isOneOf(MODEL_STATES, value.state) || typeof value.selectable !== 'boolean') return null;
+  const until = moment(value.until);
+  return until === undefined ? null : { state: value.state, until, selectable: value.selectable };
+}
+
 /** One model of the list, or null when it or one of its accesses is malformed. */
 export function offeredModel(value: unknown): OfferedModel | null {
   if (!isRecord(value) || !isText(value.model_id) || !isText(value.label)) return null;
@@ -114,6 +132,8 @@ export function offeredModel(value: unknown): OfferedModel | null {
   if (until === undefined) return null;
   const access = value.access.map(modelAccess);
   if (!access.every((item) => item !== null)) return null;
+  const unpinned = unpinnedResult(value.unpinned);
+  if (unpinned === null) return null;
   const { model_id: modelId, label, available, state, selectable } = value;
   return {
     modelId,
@@ -125,6 +145,7 @@ export function offeredModel(value: unknown): OfferedModel | null {
     selectable,
     access,
     ...(isText(value.provider_family) && { family: value.provider_family }),
+    ...(unpinned !== undefined && { unpinned }),
   };
 }
 
