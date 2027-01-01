@@ -30,16 +30,20 @@ from tests.platform.hub.models.test_access import (
     LATER,
     T0,
     _candidates,
+    _child,
     _current,
     _decide,
     _further,
     _limit,
+    _log,
     _read,
+    _session,
     _settings,
 )
 from tests.platform.hub.models.test_deferral import _placed
 from tests.platform.hub.models.test_limits import _effects, _held, _now, _observe, _wait
 from tests.platform.hub.usage.support import window
+from tests.platform.kind_cases import each_kind
 
 HOURS = 4 * 3600
 """The wait a provider names for a used-up five-hour window."""
@@ -281,13 +285,15 @@ def test_a_429_of_a_used_up_subscription_is_no_act_of_its_session(keys: Keys) ->
     assert _on(keys, one, two) == [third, third]
 
 
+@each_kind()
 def test_the_refusals_of_a_session_that_resumes_on_its_only_subscription_make_a_streak(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
 ) -> None:
     """A session without another subscription waits for its own one after each `429` and resumes there, each time by a
     new order. None of these orders puts it on another access, so none starts a new grace: its refusals right after
     each resumption count, and the third within the window marks the subscription used up for everybody. Red before:
     every refusal after the first was within the grace of the order that ended the wait, so no mark was ever made."""
+    keys.kind = subscription_kind
     monkeypatch.setattr(access, "SPREAD", timedelta(0))  # the session resumes at the end of its wait, not later
     only = _further(keys, keys.bill.scene.writer.id, 20)
     session = _placed(keys)[0]
@@ -305,6 +311,109 @@ def test_the_refusals_of_a_session_that_resumes_on_its_only_subscription_make_a_
     assert _effects(keys, session) == ["deferred", "counted", "counted"]
     assert [row[0] for row in _held(keys, only)] == ["deferred", "exhausted"]
     assert _held(keys, only)[1][1] == _now(keys) + limits.PROBE
+
+
+def _running_child(keys: Keys) -> str:
+    """A subagent that runs on a subscription (its runner reported the access), with its first order decided now."""
+    child = _child(keys, _session(keys), model_access="subscription")
+    _decide(keys, child, _now(keys), applied=True)
+    return child
+
+
+def _stored(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(kind, key, applied)` of every order of the session, in order."""
+    return [(row[2], row[4], row[7]) for row in _log(keys, session)]
+
+
+def _put(keys: Keys, session: str, seq: int) -> tuple[Any, ...]:
+    """`(key, number of the order the grace begins with, before)` of the order `seq` (`limits.ordered_before`)."""
+    with keys.hub.pool.connection() as connection:
+        found = limits.ordered_before(connection, UUID(session), seq)
+    assert found is not None
+    begun = "SELECT seq FROM hub.access_decision WHERE session_id = %s AND decided_at = %s"
+    return found[0], [row[0] for row in keys.rows(begun, session, found[1])], found[2]
+
+
+@each_kind()
+def test_the_refusals_of_a_subagent_that_resumes_on_its_only_subscription_make_a_streak(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """A subagent waits with an order that names no access and is stored as not applied. It provisions nothing, so the
+    order back onto the same subscription starts no new grace and no other access came before. Red before: that order was
+    taken for another access, so every refusal after the first was graced and no mark was ever made."""
+    keys.kind = subscription_kind
+    monkeypatch.setattr(access, "SPREAD", timedelta(0))  # the session resumes at the end of its wait, not later
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    child = _running_child(keys)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    for resumed in range(3):
+        if resumed:
+            _wait(keys, limits.SHORTEST_WAIT.total_seconds())
+            occasions.review(keys.hub)
+        seq = _current(keys, child)[0]
+        assert seq == 1 + 2 * resumed
+        assert _on(keys, child) == [only]
+        assert _observe(keys, child, "429", seq=seq, retry_after=30) == ("ok", None)
+        assert _current(keys, child)[1:4] == (None, None, None)
+        assert _current(keys, child)[4] is not None
+    assert _stored(keys, child) == [("subscription", only, True), (None, None, False)] * 3
+    assert _effects(keys, child) == ["deferred", "counted", "counted"]
+    assert [_put(keys, child, seq) for seq in (1, 3, 5)] == [(only, [1], False)] * 3
+    # a waiting order itself names no access
+    assert _put(keys, child, 2)[0] is None
+    assert [row[0] for row in _held(keys, only)] == ["deferred", "exhausted"]
+    assert _held(keys, only)[1][1] == _now(keys) + limits.PROBE
+
+
+@each_kind()
+@pytest.mark.parametrize("status", ["401", "403", "429"])
+def test_a_move_after_a_wait_without_an_access_has_the_grace_of_its_own_order(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, status: str, subscription_kind: str
+) -> None:
+    """A subagent ran on a first subscription, waited 600 s with an order without an access and was put on a second
+    one: a refusal some seconds after that move may still answer a request on the first. The grace is that of the order
+    on the second, not of the wait before it."""
+    keys.kind = subscription_kind
+    monkeypatch.setattr(access, "SPREAD", timedelta(0))
+    writer = keys.bill.scene.writer.id
+    first = _further(keys, writer, 20)
+    child = _running_child(keys)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    assert _observe(keys, child, "429", retry_after=600) == ("ok", None)
+    assert _on(keys, child) == [None]
+    _wait(keys, 300)  # the second one is stored long before its refusal: no race with a renewal
+    second = _further(keys, writer, 5)
+    _wait(keys, 300)
+    occasions.review(keys.hub)
+    assert _stored(keys, child) == [("subscription", first, True), (None, None, False), ("subscription", second, True)]
+    _wait(keys, 5)
+    assert _observe(keys, child, status, seq=3) == ("ok", None)
+    assert _put(keys, child, 3) == (second, [3], True)
+    assert _effects(keys, child) == ["deferred", "grace"]
+    assert _held(keys, second) == []
+
+
+@each_kind()
+@pytest.mark.parametrize("status", ["401", "403"])
+def test_a_first_placement_after_an_order_without_an_access_blocks_a_dead_token(
+    keys: Keys, status: str, subscription_kind: str
+) -> None:
+    """A session whose first order named no access, because its only subscription was blocked, ran on nothing before its
+    first real placement: a refusal some seconds after that one is a fact about this subscription and blocks it. Red
+    before: the order without an access counted as another one, so the refusal was graced."""
+    keys.kind = subscription_kind
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    _limit(keys, only, "blocked", _session(keys), at=_now(keys), until=_now(keys) + timedelta(seconds=300))
+    session, order = _placed(keys)
+    assert order.kind is None
+    _wait(keys, 600)
+    occasions.review(keys.hub)
+    assert _stored(keys, session) == [(None, None, False), ("subscription", only, True)]
+    _wait(keys, 5)
+    assert _observe(keys, session, status, seq=2) == ("ok", None)
+    assert _put(keys, session, 2) == (only, [2], False)
+    assert _effects(keys, session) == ["blocked"]
+    assert ("blocked", None, None) in _held(keys, only)
 
 
 # --- the reading that ends a provider's wait ---

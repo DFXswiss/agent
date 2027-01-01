@@ -20,10 +20,11 @@ of it as `effect`):
 - an order that was never carried out, or an access without a key: nothing (`none`);
 - within `GRACE` after the order that put the session on the access was made: nothing (`grace`) - the request may still
   have carried the access before. A later order that only begins, moves or ends a wait on the same access starts no new
-  `GRACE` (`_ORDERED`): since every `429` is decided at once, each refusal of a session that waits for its only
+  `GRACE` (`_ORDERED`), also when the waiting order names no access, as a subagent's: since every `429` is decided at
+  once, each refusal of a session that waits for its only
   subscription and resumes there would else fall within the grace of its own newest order, and no streak would ever
   come together. The exception is a `401`/`403` of a session that ran on no other access before (`Observed.before`:
-  every earlier order of it named this access and was carried out - a first placement above all).
+  every earlier order of it that named an access named this one and was carried out - a first placement above all).
   Such a refusal is judged at once: a token
   that dies before a measuring device reports it and before a session older than `GRACE` is refused is hit only by
   new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
@@ -728,32 +729,34 @@ class Observed:
     """The version of the subscription record the session's gateway was provisioned from (a refusal of a further
     subscription, reported by a runner that knows it), else None."""
     before: bool = True
-    """The session may have run on another access before the order (`ordered`): an earlier order of it named another
-    access, or no runner carried an earlier one out. False for a session whose orders all named this access - its
-    first placement above all: no request of it can have carried an access before, so a `401`/`403` within `GRACE`
-    is a fact about this access (`_judge`)."""
+    """The session may have run on another access before the order (`ordered_before`): an earlier order of it named
+    another access, or named one and no runner carried it out. False for a session whose earlier orders all named this
+    access or none (an order without a kind: a wait, no access) - its first placement above all: no request of it can
+    have carried an access before, so a `401`/`403` within `GRACE` is a fact about this access (`_judge`)."""
 
 
 _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
     + " END, (SELECT min(r.decided_at) FROM hub.access_decision r WHERE r.session_id = o.session_id"
-    " AND r.seq <= o.seq AND r.seq > COALESCE(e.seq, 0)), e.seq IS NOT NULL"
+    " AND r.seq <= o.seq AND r.seq > COALESCE(e.seq, 0) AND (r.kind IS NOT NULL OR r.seq = o.seq)), e.seq IS NOT NULL"
     " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
     " JOIN hub.device d ON d.id = s.device_id"
     + PROGRAM_JOIN
     + " CROSS JOIN LATERAL (SELECT max(p.seq) AS seq FROM hub.access_decision p WHERE p.session_id = o.session_id"
-    " AND p.seq < o.seq AND (NOT p.applied OR (p.kind IS NOT NULL AND "
+    " AND p.seq < o.seq AND p.kind IS NOT NULL AND (NOT p.applied OR "
     + ACCESS_KEY.format(key="p.chosen", order="p")
     + " IS DISTINCT FROM "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + "))) e WHERE o.session_id = %s AND o.seq = %s"
+    + ")) e WHERE o.session_id = %s AND o.seq = %s"
 )
 """The order `seq` of a session: its access key, the time the session was put on that access and whether an earlier
-order of the session may have provisioned another access (`Observed.before`) - one that named another access with a
-kind (an order without a kind provisions nothing), or one no runner carried out (that runner chose its access itself).
-The time is that of the first order after the newest such earlier one (`e`): an order that only begins, moves or ends a
-wait on the same access provisions no other one, as `placed_at` of `agent_hub.models.access.RECORD`."""
+order of the session may have provisioned another access (`Observed.before`) - one with a kind that named another
+access, or one with a kind that no runner carried out (that runner chose its access itself). An order without a kind
+provisions nothing and is always stored as not applied (`agent_hub.models.access.applies`), so it is none of them.
+The time is that of the first order with a kind after the newest such earlier one (`e`): an order that only begins,
+moves or ends a wait on the same access starts none, also when the waiting order named no access (a subagent's), and
+neither does a wait without an access before a move to another one: that access has the time of its own order."""
 
 
 def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
