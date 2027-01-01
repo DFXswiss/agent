@@ -1294,7 +1294,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: person-acts
   - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726, ADR-3819)
-  - Command: `pr merge --own-account --method`, `pr ready --own-account` (the person confirms the act with their passkey and their browser signs it; without the option for a repository the hub does not keep, as `merge target` and `merge request`), `workflow-run rerun --own-account`; approving, closing, reopening and starts: `api POST /v1/orgs/{org}/person-acts`, confirmed alike
+  - Command: `pr merge --own-account --method`, `pr ready --own-account` (without the option for a repository the hub does not keep, as `merge target` and `merge request`), `pr approve`, `pr close`, `pr reopen`, `workflow-run rerun --own-account`, `workflow-run start --own-account` (an agent with full access signs the act itself; any other one leaves it to the person's passkey, ADR-4749 C1)
   - State: done
 - Action: pr-rules-release
   - Screen: none yet (an admin of the repository on GitHub releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the admin's own merge there is the release by that act)

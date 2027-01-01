@@ -539,6 +539,25 @@ def without_feature(account: Account, feature: str) -> list[str]:
 # --- requests ---
 
 
+def sealed(
+    account: Account, target: tuple[str, Keys], kind: str, body: dict[str, Any], follows: str = ""
+) -> tuple[str, dict[str, Any]]:
+    """The ID and the envelope of a request to the device `(id, keys)`, sealed to it and signed by the actor. Nothing is
+    sent: `submit` posts it, and a route that takes a request with its own body carries it (`personacts`)."""
+    device, keys = target
+    header = {
+        "v": 1,
+        "id": uuid7(),
+        "user": account.actor,
+        "device": device,
+        "kind": kind,
+        "follows": follows,
+        "ts": now_text(),
+        "enc_alg": ENC_ALG,
+    }
+    return str(header["id"]), seal_request(header, keys[0], body_json(body), account.signer.sig)
+
+
 def submit(
     account: Account,
     target: tuple[str, Keys],
@@ -554,17 +573,7 @@ def submit(
     subscriptions run side by side, ADR-100 section 2); the prepared request `{id, kind, device, keys}`. A failure
     after which the request may exist all the same (`hub.may_have_taken_effect`) names it as `request_id`."""
     device, keys = target
-    header = {
-        "v": 1,
-        "id": uuid7(),
-        "user": account.actor,
-        "device": device,
-        "kind": kind,
-        "follows": follows,
-        "ts": now_text(),
-        "enc_alg": ENC_ALG,
-    }
-    envelope = seal_request(header, keys[0], body_json(body), account.signer.sig)
+    ident, envelope = sealed(account, target, kind, body, follows)
     plain: dict[str, Any] = {} if org is None else {"org_id": org}
     if slot is not None:
         plain["slot"] = slot
@@ -572,13 +581,13 @@ def submit(
         answer = account.call("POST", "/v1/device-requests", {"envelope": envelope, **plain})
     except PlatformError as error:
         if may_have_taken_effect(error):
-            error.fields["request_id"] = header["id"]  # the request may exist: the failure names it
+            error.fields["request_id"] = ident  # the request may exist: the failure names it
         raise
-    if answer.get("request_id") != header["id"] or not isinstance(answer.get("state"), str):
+    if answer.get("request_id") != ident or not isinstance(answer.get("state"), str):
         failed = unverified("response_invalid")
-        failed.fields["request_id"] = header["id"]  # the hub answered, so the request may exist
+        failed.fields["request_id"] = ident  # the hub answered, so the request may exist
         raise failed
-    return {"id": header["id"], "kind": kind, "device": device, "keys": keys}
+    return {"id": ident, "kind": kind, "device": device, "keys": keys}
 
 
 def _open(account: Account, prepared: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
