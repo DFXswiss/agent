@@ -124,22 +124,22 @@ def test_a_late_start_reaches_the_textfile_and_leaves_it_with_its_end(ops: Ops, 
 
 
 @pytest.mark.parametrize(
-    ("read", "key", "tied"),
+    ("read", "key"),
     [
-        ("_facts_of", store.key_of(REPO, NUMBER), True),
-        ("start_reason_of", failing.NEWEST, False),
-        ("newest_main", failing.SHARED, True),
+        ("_facts_of", store.key_of(REPO, NUMBER)),
+        ("start_reason_of", failing.NEWEST),
+        ("newest_main", failing.SHARED),
     ],
     ids=["a pull request", "the newest one without a name", "the whole task"],
 )
 def test_a_decision_that_keeps_failing_reaches_the_textfile_and_leaves_it_with_its_recovery(
-    ops: Ops, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: str, key: str, tied: bool
+    ops: Ops, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: str, key: str
 ) -> None:
     """The whole way: a healthy decision counts nothing, one that failed `failing.LIMIT` times in a row is in the next
     file, and the first that works takes it out again. Red before: the old state stayed as it was and no cause
     counted."""
     task, session = _on(ops)
-    if tied:
+    if key != failing.NEWEST:  # the newest one without a name has no pull request yet
         _pull(ops, task)
     _session(ops, session, "idle")
     now, minute = _now(ops), timedelta(minutes=1)
