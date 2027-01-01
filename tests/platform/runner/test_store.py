@@ -1008,7 +1008,9 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
                 " rest_reported) VALUES (%s, %s, %s, %s, %s, 'git', 'git')",
                 (*ids, ended),
             )
-    migrate(runner_dsn)
+    name = "20270101120500_terminal_attaches.sql"  # alone: 20270101213000_rest_modes_proof ends the answers `git`
+    (early / name).write_bytes((MIGRATIONS_DIR / name).read_bytes())
+    migrate(runner_dsn, early)
     with psycopg.connect(runner_dsn) as conn:
         rows = conn.execute(
             "SELECT session_id, terminal_open, rest_reported, workspace_state, terminal_attaches"
@@ -1018,6 +1020,55 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
         resting: (True, None, "git", 0),
         gone: (False, None, "git", 0),
         working: (False, "git", "git", 0),
+    }
+
+
+def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270101213000_rest_modes_proof` (ADR-4681 section 8): no answer `git` outlasts the update. A session at rest
+    whose VM exists is asked again like one whose request was dropped; `git_unsaved` and the checkpoint's own state
+    stay."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270101213000_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    resting, suspended, gone, unsaved = uid(), uid(), uid(), uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        for vm, state in (("vm-00000001", "running"), ("vm-00000002", "deleted")):
+            conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                " VALUES (%s, %s, 'g1', %s, 'x', 2, 4096)",
+                (vm, f"lima-{vm}", state),
+            )
+        for session, vm, state, answer in (
+            (resting, "vm-00000001", "idle", "git"),
+            (suspended, "vm-00000001", "suspended", "git"),
+            (gone, "vm-00000002", "idle", "git"),
+            (unsaved, "vm-00000001", "idle", "git_unsaved"),
+        ):
+            ids = (session, uid(), uid(), uid())
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state) VALUES (%s, %s, %s, %s, %s, %s)",
+                (*ids, vm, state),
+            )
+            conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
+                " rest_reported, checkpoint_state, archive_state, due_seq)"
+                " VALUES (%s, %s, %s, %s, true, %s, %s, %s, %s, 7)",
+                (*ids, answer, answer, answer, answer),
+            )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT session_id, workspace_state, rest_reported, checkpoint_state, archive_state, due_seq,"
+            " last_at < now() - interval '54 minutes' FROM runner.context_session"
+        ).fetchall()
+    assert {str(row[0]): row[1:] for row in rows} == {
+        resting: (None, None, "dropped", "git", 8, True),
+        suspended: (None, None, "dropped", "git", 8, True),
+        gone: (None, None, "git", "git", 7, None),
+        unsaved: ("git_unsaved", "git_unsaved", "git_unsaved", "git_unsaved", 7, None),
     }
 
 

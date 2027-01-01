@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/guest/session-context-export.request.json",
   "title": "guest POST /v1/sessions/{id}/context/export request",
-  "description": "Request of POST /v1/sessions/{id}/context/export (03-api.md section 7.1, ADR-072 section 2 and addendum 2026-12-12): the runner's limits for the workspace (no longer used: the export carries no workspace, the hub stores no copies of code) and the transcript (over it 413 size_exceeded); trees (change CONTEXT-NO-WORKSPACE): the session's repository directories with the blob of every path of their newest commit and, where the runner knows them, its executable files (change CONTEXT-TREE-MODES), against which the guest counts what of the workspace git does not hold (context.json unsaved); exclude (change CHECKPOINT-EXCLUDE), the hub's rule of what the checkpoint leaves out - every picture of the conversation becomes its image_placeholder (the hub stores no pictures, ADR-072 addendum 2026-12-12). exclude is optional in the schema so that the guest can name a missing one: an order without it is 400 request_invalid with cause decision_missing (the guest keeps no rule of its own).",
+  "description": "Request of POST /v1/sessions/{id}/context/export (03-api.md section 7.1, ADR-072 section 2 and addendum 2026-12-12): the runner's limits for the workspace (no longer used: the export carries no workspace, the hub stores no copies of code) and the transcript (over it 413 size_exceeded); trees (change CONTEXT-NO-WORKSPACE): the session's repository directories with the blob of every path of their newest commit and, where the runner knows them, its executable files (by name with change CONTEXT-TREE-MODES, as one bit per path with CONTEXT-MODE-BITS), against which the guest counts what of the workspace git does not hold (context.json unsaved); exclude (change CHECKPOINT-EXCLUDE), the hub's rule of what the checkpoint leaves out - every picture of the conversation becomes its image_placeholder (the hub stores no pictures, ADR-072 addendum 2026-12-12). exclude is optional in the schema so that the guest can name a missing one: an order without it is 400 request_invalid with cause decision_missing (the guest keeps no rule of its own).",
   "type": "object",
   "properties": {
     "workspace_max_bytes": {
@@ -47,6 +47,11 @@
               "$ref": "objects.json#/$defs/rel_path"
             },
             "maxItems": 100000
+          },
+          "executable_bits": {
+            "$ref": "../common.json#/$defs/b64u",
+            "description": "the same as executable in one bit per path (change CONTEXT-MODE-BITS): bit n % 8 of byte n / 8 is set when the path at place n of files in code point order is executable; exactly as many bytes as the paths need and no bit behind the last path, never together with executable (400 request_invalid)",
+            "maxLength": 16667
           }
         },
         "required": [

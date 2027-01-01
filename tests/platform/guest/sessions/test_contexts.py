@@ -392,6 +392,21 @@ def test_a_changed_execute_bit_or_file_type_is_unsaved_where_the_trees_name_the_
     (repo / "target").symlink_to("README.md")  # git would hold the same blob for it, as another type
     assert changed(known) == ["README.md", "run.sh", "target"]
     assert changed(tree) == []
+    # the same modes as one bit per path (``CONTEXT-MODE-BITS``): the second of the three is executable
+    assert changed({**tree, "executable_bits": "Ag"}) == ["README.md", "run.sh", "target"]
+    (repo / "README.md").chmod(0o600)
+    (repo / "run.sh").chmod(0o700)
+    assert changed({**tree, "executable_bits": "Ag"}) == ["target"]
+
+
+def test_the_mode_bits_count_every_path_of_the_request() -> None:
+    """A protected name is left out of the tree only after the bits were read; text that is no base64url is refused
+    also without the contract before it."""
+    paths = {"AGENTS.md": "1" * 40, "run.sh": "2" * 40}
+    [tree] = contexts.trees_of([{"dir": "d", "files": paths, "executable_bits": "Ag"}])
+    assert (set(tree.files), tree.executable) == ({"run.sh"}, {"run.sh"})
+    with pytest.raises(FilesError):
+        contexts.executable_of("A", ["a"])
 
 
 def test_two_exports_of_an_unchanged_session_have_the_same_content_hash(
@@ -461,6 +476,11 @@ def test_the_export_request_refuses_malformed_trees(
         [{"dir": "d", "files": {}, "format": "md5"}],
         [{"dir": "d", "files": {}, "extra": 1}],
         [{"dir": "d", "files": {}, "executable": {"a": "100755"}}],
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable_bits": ""}],  # no byte for the path
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable_bits": "AQA"}],  # one byte too many
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable_bits": "Ag"}],  # a bit behind the last path
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable_bits": "AQ=="}],
+        [{"dir": "d", "files": {"a": "1" * 40}, "executable": ["a"], "executable_bits": "AQ"}],
     ):
         reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees})
         assert (reply.status, reply.json()["error"]) == (400, "request_invalid")

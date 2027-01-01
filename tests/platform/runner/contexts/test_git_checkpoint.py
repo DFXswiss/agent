@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_guest import contexts as guest_contexts
 from agent_runner.contexts import checkpoint, gitpart, gittree, store
 from agent_runner.contexts.checkpoint import Checkpointer, current_key
 from agent_runner.contexts.gittree import Base
@@ -346,6 +347,54 @@ def test_trees_with_long_paths_over_the_request_size_are_not_sent(rig: Rig, monk
         assert "unsaved" not in json.loads(entries(uploaded(ck, object_id))["context.json"] or b"")
         assert await checkpoint_state(ck, sid) == "git_unsaved"
         assert any(f"checkpoint_uncounted session_id={sid} repos=1 reason=size" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("gate", "chmod", "answer"),
+    [
+        (guest_features.MODE_BITS, False, "git"),
+        (guest_features.MODE_BITS, True, "git_unsaved"),
+        (guest_features.TREE_MODES, False, None),
+    ],
+)
+def test_the_modes_of_many_long_executable_paths_fit_into_the_request(
+    rig: Rig, *, gate: guest_features.Change, chmod: bool, answer: str | None
+) -> None:
+    """Review 2 of #5176: 30 000 executable files with paths of 900 bytes take about 28 MB as a tree, and their paths
+    once more took the request over `TREE_REQUEST_BYTES`, so a clean checkout was never counted. One bit per path
+    fits: the guest finds the clean tree clean and a changed execute bit. A guest that knows only the paths by name
+    gets the tree without them: counted, so nothing holds its VM, and never a proof of the modes."""
+    large = {f"{('d' * 180 + '/') * 4}{n:05}".ljust(900, "f"): f"{n:040x}" for n in range(30_000)}
+    by_name = len(json.dumps(list(large), separators=(",", ":")))
+    touched = next(iter(large)) if chmod else None
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await guest_changes(ck, guest_features.NO_WORKSPACE.name, gate.name)
+        found = {"changed": int(chmod), "deleted": 0, "outside": 0, "unread": 0, "paths": ["a"] * chmod}
+        head_json = json.dumps(context_json(workspace="none", workspace_files=len(large), unsaved=found)).encode()
+        ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, replace(base(), files=large, executable=frozenset(large)))
+        await checkpoint_object(ck, sid)
+        sent = ck.guest.bodies[sid]
+        assert sent is not None
+        assert len(sent) <= checkpoint.TREE_REQUEST_BYTES < len(sent) + by_name
+        [tree] = ck.guest.trees[sid] or []
+        assert "executable" not in tree
+        assert ("executable_bits" in tree) is (gate is guest_features.MODE_BITS)
+        unsent = any(f"checkpoint_modes_unsent session_id={sid} repos=1" in line for line in ck.lines)
+        assert unsent is (gate is guest_features.TREE_MODES)
+        # the guest's own count of that request over the workspace
+        count = guest_contexts.Unsaved(guest_contexts.trees_of([tree]))
+        for path, blob in large.items():
+            count.file(f"{REPO_DIR}/{path}", blob, executable=path != touched)
+        assert (count.result()["changed"], count.result()["deleted"]) == (int(chmod), 0)
+        assert await checkpoint_state(ck, sid) == ("git_unsaved" if chmod else "git")
+        assert await workspace_state(ck, sid) == answer
 
     run(rig, body)
 

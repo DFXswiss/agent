@@ -6,15 +6,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import pytest
 
-from agent_runner.contexts import rest, store
+from agent_runner.contexts import gittree, rest, store
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.store.migrate import MIGRATIONS_DIR
 from agent_runner.subagents import guest_features
 from agent_runner.sync.outbox import open_item
 from agent_runner.terminal import attached
@@ -22,7 +24,7 @@ from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
-from .kit import CKit
+from .kit import CONVERSATION, TURN, CKit, context_json, tar_bytes
 from .test_checkpoint import AT, due_rows, guest_changes, idle_for, observe, prepared, turn_start
 
 
@@ -165,6 +167,45 @@ def test_a_dropped_request_without_an_answer_is_made_again(rig: Rig) -> None:
         assert await rest.round(ck.contexts) == 0
         assert await due_rows(ck) == []
         assert await reports(ck) == [("unknown", False), ("git", False)]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("modes_known", [True, False])
+def test_a_proof_from_contents_alone_ends_with_the_restart_of_the_update(rig: Rig, *, modes_known: bool) -> None:
+    """Somebody changed only an execute bit, and the runner before called the workspace `git`. That report may still
+    wait in the outbox. The updated runner takes it back at once, before it can look again. Then it finds the changed
+    bit, or stays `unknown` where nobody knows the modes of the commit."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        api(ck, rest.BOUND_API)
+        await guest_changes(ck, guest_features.NO_WORKSPACE.name, guest_features.MODE_BITS.name)
+        files, executable = {"run.sh": "1" * 40}, frozenset({"run.sh"}) if modes_known else None
+        async with env.pool.connection() as conn:
+            base = gittree.Base("repos/o/r", "o/r", "1" * 40, "main", files, executable=executable)
+            await gittree.record_checkout(conn, sid, base)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        assert await rest.round(ck.contexts) == 1
+        async with env.pool.connection() as conn:  # the restart with the update
+            await conn.execute((MIGRATIONS_DIR / "20270101213000_rest_modes_proof.sql").read_bytes())
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("git", False), ("unknown", False)]
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET last_at = %s", (ck.contexts.now() - rest.AGAIN,))
+        assert await rest.round(ck.contexts) == 0
+        assert [row.session_id for row in await due_rows(ck)] == [sid]
+        # what the guest finds: the changed bit where the request names the modes, else equal contents
+        paths = ["repos/o/r/run.sh"] if modes_known else []
+        unsaved = {"changed": len(paths), "deleted": 0, "outside": 0, "unread": 0, "paths": paths}
+        head = json.dumps(context_json(workspace="none", workspace_files=1, unsaved=unsaved)).encode()
+        ck.guest.archives[sid] = tar_bytes([("context.json", head), ("transcript", None), (CONVERSATION, TURN)])
+        assert await Checkpointer(ck.contexts).round() == 1
+        assert ("executable_bits" in (ck.guest.trees[sid] or [{}])[0]) is modes_known
+        assert await stored(ck, sid) == (("git_unsaved", "git_unsaved") if modes_known else ("git", None))
+        assert await rest.round(ck.contexts) == (1 if modes_known else 0)
+        assert (await reports(ck))[-1] == ("git_unsaved" if modes_known else "unknown", False)
 
     run(rig, body)
 

@@ -1514,7 +1514,7 @@ ends when a later checkpoint is complete (the session commits and pushes) or the
 could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
 and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
 (`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
-`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded also without the file modes, an export the guest refused as too
 large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
 learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it;
 as the one exception, this cause also ends before the session's end: the next `github.commit` on the commit whose
@@ -2125,11 +2125,13 @@ file, a file of another owner, an unreadable file or directory) is `unread` with
 A tree also names its `executable` files (change `CONTEXT-TREE-MODES`, ADR-4681 section 8) where the runner knows that
 the directory held git's modes (`runner.git_tree.executable`): a tracked file with another execute bit, or a link in its
 place, then counts as changed.
+A guest with the change `CONTEXT-MODE-BITS` gets them as `executable_bits`, one bit per path of the tree in code point order, because the paths by name can double the request.
 Without them only contents are compared, and the runner takes a clean workspace as no answer for the session's rest.
+When the request body is within `TREE_REQUEST_BYTES` only without the modes, the runner sends it without them (log line `checkpoint_modes_unsent`): the workspace is counted, and the rest stays unknown.
 A runner that
 sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
 `CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
-`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, when the tree of a
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES` even without the modes, when the tree of a
 repository's commit is unknown to it (`gittree.record_unknown`), and when it asks again
 without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
 causes is `workspace_incomplete` in §3.6.
