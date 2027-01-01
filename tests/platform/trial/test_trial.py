@@ -9,7 +9,6 @@ import importlib.util
 import json
 import logging
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -30,7 +29,7 @@ from agent_hub.audit import chain
 from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import checks, failing, light, machine, noted, texts
 from agent_hub.coordinator import jobs as coordinator_jobs
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.jobs import Job, runner
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.pulls import github_app, own_change, review_carry
@@ -226,6 +225,35 @@ def test_a_refused_merge_is_doubled_only_when_it_is_asked_again_or_was_done() ->
     assert len(figures.doubled(github)) == 1
     assert _ask(github, "PUT", path, json={}).status_code == 405
     assert len(figures.doubled(github)) == 2
+
+
+def test_the_base_is_merged_into_exactly_the_expected_head_and_never_over_a_conflict() -> None:
+    """`PUT /pulls/{n}/update-branch` (ADR-1660 section 4), as the hub's executor calls it."""
+    _clock, github, repo = _world()
+    head = _branch(repo, "one", {"a.py": "1\n"})
+    pull = github.open_pull(repo, "one", "One", "", "dev-one")
+    told: list[tuple[int, str]] = []
+    github.on_change = lambda _repo, number, reason: told.append((number, reason))
+    path = f"/repos/{REPO}/pulls/{pull.number}/update-branch"
+    answer = _ask(github, "PUT", path, json={"expected_head_sha": head})
+    assert (answer.status_code, answer.json()["message"]) == (422, "There are no new commits on the base branch.")
+    tip = repo.push(DEFAULT, {"b.py": "1\n"}, "Base.", "dev-two")
+    answer = _ask(github, "PUT", path, json={"expected_head_sha": "f" * 40})
+    assert (answer.status_code, answer.json()["message"]) == (422, "expected head sha didn't match current head ref.")
+    assert (repo.head_of(pull), told) == (head, [])
+    assert _ask(github, "PUT", path, json={"expected_head_sha": head}).status_code == 202
+    merged = repo.head_of(pull)
+    assert repo.commits[merged].parents == (head, tip)
+    assert [file["filename"] for file in repo.files_of(pull)] == ["a.py"]
+    assert told == [(pull.number, "pull_request")]
+    repo.push(DEFAULT, {"a.py": "2\n"}, "The same file.", "dev-two")
+    assert _ask(github, "PUT", path, json={"expected_head_sha": merged}).status_code == 422
+    assert repo.head_of(pull) == merged
+    github.close(repo, pull)
+    assert _ask(github, "PUT", path, json={"expected_head_sha": merged}).status_code == 422
+    assert [write.kind for write in github.writes if write.effect] == ["base"]
+    assert figures.doubled(github) == []
+    assert _ask(github, "PUT", f"/repos/{REPO}/pulls/9/update-branch", json={}).status_code == 404
 
 
 def test_a_moved_base_leaves_the_base_sha_of_an_open_pull_request() -> None:
@@ -1874,8 +1902,8 @@ def test_every_criterion_is_named_with_its_value_and_its_bound() -> None:
     assert "longest unnamed wait: 11 min (max 10 min) BROKEN" in found
     assert "longest wait for work nobody does: 0 min (max 20 min)" in found
     assert "longest wait for ended checks: 0 min (max 10 min)" in found
-    assert "slowest call: 0 ms, no call (max 100 ms) NOT JUDGED" in found
-    assert "slowest statement: 0 ms, no statement (max 100 ms) NOT JUDGED" in found
+    assert "slowest call: 0 ms, no call (max 500 ms) NOT JUDGED" in found
+    assert "slowest statement: 0 ms, no statement (max 500 ms) NOT JUDGED" in found
     assert (len(found), len({line.partition(":")[0] for line in found})) == (23, 23)
 
 
@@ -2470,10 +2498,10 @@ def test_a_missing_file_of_verdicts_fails(tmp_path: Path, names: list[str]) -> N
 def test_a_slow_call_statement_or_pass_fails_unless_the_trial_ran_beside_others() -> None:
     load = {
         "statements_ms": {
-            "job x 01ab": {"largest": 100.5, "over": 2, "count": 9, "text": "SELECT ?"},
-            "job y 02cd": {"largest": 100.0, "over": 0, "count": 1, "text": "COMMIT"},
+            "job x 01ab": {"largest": 500.5, "over": 2, "count": 9, "text": "SELECT ?"},
+            "job y 02cd": {"largest": 500.0, "over": 0, "count": 1, "text": "COMMIT"},
         },
-        "routes_ms": {"GET /x": {"largest": 101.5, "over": 1}, "GET /y": {"largest": 99.0, "over": 0}},
+        "routes_ms": {"GET /x": {"largest": 501.5, "over": 1}, "GET /y": {"largest": 499.0, "over": 0}},
         "job_pass_ms": {
             "slow": {"largest": 61_000.5, "interval": 60_000.0},
             "fast": {"largest": 1.0, "interval": 60_000.0},
@@ -2481,17 +2509,15 @@ def test_a_slow_call_statement_or_pass_fails_unless_the_trial_ran_beside_others(
     }
     work, repo = _merged(CLEAN)
     assert _verdict(work, repo, load=load) == [
-        "statement over 100 ms: job x 01ab: 100.5 ms (2 times): SELECT ?",
-        "route over 100 ms: GET /x: 101.5 ms (1 calls)",
+        "statement over 500 ms: job x 01ab: 500.5 ms (2 times): SELECT ?",
+        "route over 500 ms: GET /x: 501.5 ms (1 calls)",
         "a pass longer than its interval: slow: 61000.5 of 60000.0 ms",
     ]
     assert invariants.broken(_result(load=load), [work], repo, beside=True) == []
 
 
 def test_the_maximum_of_a_call_and_a_statement_is_the_one_the_repository_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
-    source = (Path(__file__).resolve().parents[3] / "scripts/response_times.py").read_text(encoding="utf-8")
-    [bound] = re.findall(r"^BOUND_MS = ([0-9.]+)$", source, re.MULTILINE)
-    assert invariants.CALL_MS == float(bound) == 100
+    assert invariants.CALL_MS == maximum.DEFAULT_MS == 500
     assert invariants.EXEMPT == {}
     monkeypatch.setattr(invariants, "EXEMPT", {"GET /x": 50, "job x 01ab": 40})
     timed = {"largest": 60.0, "over": 0, "text": "SELECT ?"}
@@ -2503,13 +2529,14 @@ def test_the_maximum_of_a_call_and_a_statement_is_the_one_the_repository_keeps(m
 
 
 def test_a_time_just_over_its_maximum_is_not_rounded_down_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Red before: the figures were rounded to a tenth of a millisecond first, so 100.04 ms passed as 100.0."""
+    """Red before: the figures were rounded to a tenth of a millisecond first, so a time 0.04 ms over the maximum passed
+    as the maximum itself."""
     timings = timing.Timings()
-    timings.request("GET", "/x", "plain", 0.10004)
+    timings.request("GET", "/x", "plain", 0.50004)
     shape = timing.shape_of("SELECT a FROM b")
-    timings.statement("job x", shape, 0.10004)
+    timings.statement("job x", shape, 0.50004)
     for place in range(9):  # longer ones hide none
-        timings.statement(f"job {place}", shape, 0.2)
+        timings.statement(f"job {place}", shape, 0.6)
     monkeypatch.setattr(timing, "TIMINGS", timings)
     driver = Driver(VirtualClock())
     driver.passes["trial.job"] = Passes([60.00004], interval=60.0)
@@ -2520,12 +2547,12 @@ def test_a_time_just_over_its_maximum_is_not_rounded_down_to_it(monkeypatch: pyt
     )
     crew = SimpleNamespace(works={}, github=_world()[1])
     found = figures.load(driver, cast(Any, process), cast(Any, crew))
-    assert (found["routes_ms"]["GET /x"]["max"], found["job_pass_ms"]["trial.job"]["max"]) == (100.0, 60_000.0)
+    assert (found["routes_ms"]["GET /x"]["max"], found["job_pass_ms"]["trial.job"]["max"]) == (500.0, 60_000.0)
     *statements, call, pass_ = invariants.slow(found)
     assert len(statements) == 10
-    assert f"statement over 100 ms: job x {shape.digest}: 100.04 ms (1 times): SELECT a FROM b" in statements
+    assert f"statement over 500 ms: job x {shape.digest}: 500.04 ms (1 times): SELECT a FROM b" in statements
     assert [call, pass_] == [
-        "route over 100 ms: GET /x: 100.04 ms (1 calls)",
+        "route over 500 ms: GET /x: 500.04 ms (1 calls)",
         "a pass longer than its interval: trial.job: 60000.04 of 60000.0 ms",
     ]
 

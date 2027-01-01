@@ -439,9 +439,9 @@ _MEM_STATE = 1 + FLEET_COLUMNS.index("mem_state")
 
 SAMPLES_BATCH = 50
 """The devices or VMs whose rows one statement of `_devices`, `newest_samples`, `agent_details` and `work_details`
-reads, so that every statement of a build stays within 100 ms (ADR-1191 section 1): each row reads its sample and the
-one before it by key, often each on a page of its own, and the database writes the sample's JSON (`fragment_sql`). In
-one statement the 302 devices took 120 to 160 ms, the 1,500 work VMs in parts of 500 102.6 to 152.1 ms in the fleet's
+reads, so that every statement of a build stays within its maximum (ADR-1191 section 1): each row reads its sample and
+the one before it by key, often each on a page of its own, and the database writes the sample's JSON (`fragment_sql`).
+In one statement the 302 devices took 120 to 160 ms, the 1,500 work VMs in parts of 500 102.6 to 152.1 ms in the fleet's
 timing estate (task 01a2a672). In parts of 100 the database ran a part of the samples in 1.7 ms warm and 28.7 ms with
 its pages read from disk, the 304 devices' read in 3.4 ms, yet the hub measured them at 101 to 106 and 100.5 ms in a
 heavy run (`tr-a1c83ecad25a`): the hub's figure grows with the rows a statement returns while other threads of its

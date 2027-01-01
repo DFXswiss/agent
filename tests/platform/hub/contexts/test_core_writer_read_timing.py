@@ -1,6 +1,6 @@
-"""ADR-1191: `GET /v1/device/core-writer/{owner}/{name}` answers every single call within 100 ms in the hub's process,
-and every database statement of it stays within 100 ms, on a real PostgreSQL (`agent_hub.pulls.device_writer`). No
-volume is seeded (owner's decision of 2026-12-23): every lookup of the statement finds one row.
+"""ADR-1191: `GET /v1/device/core-writer/{owner}/{name}` answers every single call within the maximum in the hub's
+process, and every database statement of it stays within it, on a real PostgreSQL (`agent_hub.pulls.device_writer`).
+No volume is seeded (owner's decision of 2026-12-23): every lookup of the statement finds one row.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`); every statement of the route is taken from the hub's own figures (`agent_hub.http.timing.TIMINGS`, a

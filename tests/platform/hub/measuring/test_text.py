@@ -33,7 +33,7 @@ def test_the_title_names_the_measured_commit_and_the_night() -> None:
 
 
 def test_an_empty_and_a_full_text_follow_the_pull_request_rules() -> None:
-    many = [Row(f"GET /v1/{number}", "120.0 ms") for number in range(3000)]
+    many = [Row(f"GET /v1/{number}", "620.0 ms") for number in range(3000)]
     full = Facts(HEAD, START, END, 5, many, 6, many, many, many, many, 9)
     for facts, newer in ((EMPTY, []), (full, [row.entry for row in many])):
         body = text.body(facts, newer)
@@ -42,7 +42,7 @@ def test_an_empty_and_a_full_text_follow_the_pull_request_rules() -> None:
 
 
 def test_the_longest_names_fit_what_github_takes() -> None:
-    wide = [Row("ü|`" * 340, "120.0 ms")] * 1000
+    wide = [Row("ü|`" * 340, "620.0 ms")] * 1000
     body = text.body(Facts(HEAD, START, END, 5, wide, 6, wide, wide, wide, wide, 9), [row.entry for row in wide])
     assert broken(body) == []
     assert len(body) < 65_536
@@ -54,10 +54,10 @@ def test_every_kind_of_row_is_counted_and_named_under_its_heading() -> None:
         green=3,
         red=[Row("hub/tasks")],
         fast=4,
-        slow=[Row("GET /slow", "130.0 ms")],
-        worse=[Row("hub/tasks"), Row("GET /slow", "130.0 ms")],
+        slow=[Row("GET /slow", "630.0 ms")],
+        worse=[Row("hub/tasks"), Row("GET /slow", "630.0 ms")],
         unfinished=[Row("hub/pulls"), Row("hub/wide", text.WHY[rules.NO_DEVICE])],
-        kept=[Row("GET /device", "kept 164.0 ms, test VM 12.0 ms")],
+        kept=[Row("GET /device", "kept 664.0 ms, test VM 12.0 ms")],
         earlier=2,
     )
     body = text.body(facts, ["GET /newer"])
@@ -65,7 +65,7 @@ def test_every_kind_of_row_is_counted_and_named_under_its_heading() -> None:
     assert headings == [
         "From good to bad: 2",
         "Red test runs: 1",
-        "Over 100 ms: 1",
+        "Over the maximum: 1",
         "Slow value kept: 1",
         "Not finished: 2",
         "Newer on develop: 1",
@@ -74,13 +74,13 @@ def test_every_kind_of_row_is_counted_and_named_under_its_heading() -> None:
         f"- Measured commit: {HEAD}",
         "- Start: 2026-12-27 01:00 UTC, end: 2026-12-27 05:30 UTC",
         "- Test runs: 3 green, 1 red",
-        "- Endpoints and pages: 4 within 100 ms, 1 over 100 ms",
+        "- Endpoints and pages: 4 within their maximum, 1 over it",
         "- Not finished: 2",
         "| Row | Why |",
         "| `hub/pulls` |  |",
         "| `hub/wide` | no device had room within 12 hours |",
-        "| `GET /device` | kept 164.0 ms, test VM 12.0 ms |",
-        "| `GET /slow` | 130.0 ms |",
+        "| `GET /device` | kept 664.0 ms, test VM 12.0 ms |",
+        "| `GET /slow` | 630.0 ms |",
         "| `GET /newer` |",
     ):
         assert line in body.split("\n")

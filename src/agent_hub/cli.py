@@ -10,8 +10,8 @@ or SIGINT the hub shuts down in order and exits with 0: it first closes its live
 streams forever), then uvicorn finishes the open requests and runs the lifespan shutdown (jobs stopped, read log
 written, pool closed). Unlike plain uvicorn, `HubServer` does not re-raise the signal after the orderly shutdown, so
 supervisors see a clean exit instead of -15. While it serves, its event loop's default executor counts the waits for a
-worker thread (`agent_hub.http.timing.TimedExecutor`) and a watch thread writes the stall of the loop and the load
-(`agent_hub.http.loadwatch`).
+worker thread (`agent_hub.http.timing.TimedExecutor`), a watch thread writes the stall of the loop and the load
+(`agent_hub.http.loadwatch`), and another keeps which work holds a lock others wait for (`agent_hub.db.lockwatch`).
 
 Idle connections (KOR-18): the server keeps an idle HTTP connection for `KEEP_ALIVE_S` (uvicorn's default is 5 s).
 The side that closes an idle connection first must be the client, otherwise a request sent at that moment is lost.
@@ -34,6 +34,7 @@ import threading
 from collections.abc import Callable, Generator, Sequence
 from typing import Any
 
+import psycopg
 import uvicorn
 from fastapi import FastAPI
 from uvicorn.config import LOGGING_CONFIG
@@ -41,6 +42,7 @@ from uvicorn.config import LOGGING_CONFIG
 from agent_hub import __version__, github_access
 from agent_hub.app import Pool, create_app
 from agent_hub.config import ConfigError, HubConfig, load_config
+from agent_hub.db.lockwatch import LockWatch
 from agent_hub.device.rehearsal import LOGGER as CONNECTIONS_LOGGER
 from agent_hub.health.memory import LOGGER as MEMORY_LOGGER
 from agent_hub.health.restarts import LOGGER as RESTART_LOGGER
@@ -74,7 +76,8 @@ class HubServer(uvicorn.Server):
     async def serve(self, sockets: list[socket.socket] | None = None) -> None:
         """Serve with the hub's default executor (`agent_hub.http.timing.TimedExecutor`, Python's number of worker
         threads for the general lane, as many each for the device lane and the report lane and half as many for the
-        start lane) and the watch of the load (`agent_hub.http.loadwatch`) from before the start to after the stop."""
+        start lane) and the watch of the load (`agent_hub.http.loadwatch`) and of the waits in the database
+        (`agent_hub.db.lockwatch`) from before the start to after the stop."""
         loop = asyncio.get_running_loop()
         executor = timing.TimedExecutor(timing.default_workers())
         loop.set_default_executor(executor)
@@ -86,16 +89,27 @@ class HubServer(uvicorn.Server):
             pool=self.hub_pool,
             connections=self.http_connections,
         )
+        waits = LockWatch(self.watch_connection)
         watch.start()
+        waits.start()
         try:
             await super().serve(sockets)
         finally:
+            waits.stop()
             watch.stop()
 
     def hub_pool(self) -> Pool | None:
         """The pool of the running hub; None before its lifespan opened it."""
         context = getattr(self.hub_app.state, "hub", None)
         return getattr(context, "pool", None)
+
+    def watch_connection(self) -> psycopg.Connection[Any] | None:
+        """A connection of its own for the watch of the waits (`agent_hub.db.lockwatch`), outside both pools; None
+        while the hub has not opened its pool."""
+        if self.hub_pool() is None:
+            return None
+        database = self.hub_app.state.hub.config.database
+        return psycopg.connect(**database.connect_kwargs(), autocommit=True, cursor_factory=timing.TimedCursor)
 
     def http_connections(self) -> int:
         """The HTTP and WebSocket connections the server holds open now."""

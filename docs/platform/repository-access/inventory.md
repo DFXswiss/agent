@@ -809,6 +809,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
+- `hub.core_pull_merge_after` (ADR-1153): by which level Review 2 follows the merge of a pull request, worked out by the hub; the filter of Part 3 comes before it.
 - `hub.core_pull_wait` (#4684): what the next step of an own open pull request waits for and since when, worked out by the hub for its guard; no route shows it.
 - `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
   Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
@@ -955,7 +956,7 @@ The reader is the person, or for a session the workgroup of its task, also when 
 
 The filter of rows is applied inside the statement that reads, never on the finished page; it uses the prepared reach while that is current, and the live assignments otherwise (section 3.3 of the specification).
 Otherwise the length of a page or its cursor tells how much was left out.
-Each filtered statement stays within 100 ms ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+Each filtered statement stays within its maximum ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 
 ### Read routes with `org:member`, open to the whole organization today
 

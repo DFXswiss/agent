@@ -9,8 +9,8 @@ presentation: a client turns `2h` into 7200 before it sends a tree.
 - `time_spent` (alias `timespent`) - the time spent on the task, the sum of its live work logs (0 without any; never
   empty), `task.spent_seconds`, which the triggers `work_log_spent` and `work_log_spent_void` keep equal to that sum
   (migration `20261222131500_task_spent_seconds`): a column of the task scan, not a lookup in `hub.work_log` per task,
-  so a tree over it stays within 100 ms on a large workgroup (ADR-1191). The list is not ordered by it. The rows carry
-  it (`time.spent`, the same column).
+  so a tree over it stays within its maximum on a large workgroup (ADR-1191). The list is not ordered by it. The rows
+  carry it (`time.spent`, the same column).
 """
 
 from __future__ import annotations

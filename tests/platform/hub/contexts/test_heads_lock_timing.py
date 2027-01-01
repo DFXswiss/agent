@@ -29,8 +29,9 @@ fourth amendment, point 5.
 A test of the software fails for no time (ADR-3753): this one judges what is stored, prints each figure with whether it
 is within the maximum, and hands the slowest route of each round to the row `WORK core_heads.routes_beside_holders` of
 the response times (`tests/platform/hub/measured.py`), which alone judges it. Only in a measuring run it also fails over
-`BOUND_MS`; such a run fails every hub statement over the 100 ms of `timing.BUDGET_SECONDS` besides
-(`tests.platform.hub.statement_budget`), and a wait for a lock is one. No statement is taken out of that count."""
+`BOUND_MS`; such a run fails every hub statement over its maximum besides, the default or the higher one of its
+request (`tests.platform.hub.statement_budget`), and a wait for a lock is one. No statement is taken out of that
+count."""
 
 from __future__ import annotations
 

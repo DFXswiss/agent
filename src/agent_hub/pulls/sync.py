@@ -49,6 +49,7 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from agent_hub.automerge import asked
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -67,12 +68,14 @@ Pair = tuple[str | None, str | None]
 
 @dataclass(frozen=True)
 class SyncResult:
-    """What one pass changed: the keys of the entries (`CoreRepo.key`) and of the unlisted rows."""
+    """What one pass changed: the keys of the entries (`CoreRepo.key`) and of the unlisted rows, and of the kept rows
+    whose `coordinated` turned."""
 
     listed: tuple[str, ...] = ()
     relisted: tuple[str, ...] = ()
     unlisted: tuple[str, ...] = ()
     unmapped: tuple[str, ...] = ()
+    turned: tuple[str, ...] = ()
 
 
 def new_id(now: datetime) -> str:
@@ -299,14 +302,14 @@ def overview_entries(names: Sequence[str], wanted: Sequence[tuple[CoreRepo, Pair
 def _list_repo(
     connection: Any, org_id: str, pair: Pair, listed: Mapping[Pair, str], now: datetime, *, coordinated: bool
 ) -> tuple[str, str]:
-    """The listed row of `pair` (`id`, how it came): `kept`, `relisted` or `listed` (module docstring, step 3), with
-    `coordinated` as given."""
+    """The listed row of `pair` (`id`, how it came): `kept`, or `turned` where its `coordinated` was another,
+    `relisted` or `listed` (module docstring, step 3), with `coordinated` as given."""
     if pair in listed:
-        connection.execute(
+        turned = connection.execute(
             "UPDATE hub.core_repo SET coordinated = %s WHERE id = %s AND coordinated <> %s",
             (coordinated, listed[pair], coordinated),
-        )
-        return listed[pair], "kept"
+        ).rowcount
+        return listed[pair], "turned" if turned else "kept"
     alias, full_name = pair
     again = connection.execute(
         "SELECT id FROM hub.core_repo WHERE org_id = %s AND alias IS NOT DISTINCT FROM %s"
@@ -431,17 +434,15 @@ def write_list(
                 "UPDATE hub.core_branch SET unlisted_at = %s WHERE repo_id = %s AND unlisted_at IS NULL", (now, row_id)
             )
             unlisted.append(_row_key(pair))
-    added: list[str] = []
-    relisted: list[str] = []
+    came: dict[str, list[str]] = {"listed": [], "relisted": [], "turned": [], "kept": []}
     for entry, pair in wanted:
         row_id, how = _list_repo(connection, org_id, pair, listed, now, coordinated=coordinated[pair])
-        if how == "listed":
-            added.append(entry.key)
-        elif how == "relisted":
-            relisted.append(entry.key)
+        came[how].append(entry.key)
         _list_branches(connection, org_id, row_id, entry.branches, now)
     unmapped = tuple(entry.key for entry, (_, full_name) in wanted if full_name is None)
-    return SyncResult(tuple(added), tuple(relisted), tuple(unlisted), unmapped)
+    return SyncResult(
+        tuple(came["listed"]), tuple(came["relisted"]), tuple(unlisted), unmapped, turned=tuple(came["turned"])
+    )
 
 
 def sync_repos(context: Any) -> SyncResult | None:
@@ -459,7 +460,7 @@ def sync_repos(context: Any) -> SyncResult | None:
             context.clock(),
             overview_names=_locked_setting(connection, org_id),
         )
-    _log(result)
+    _written(org_id, result)
     return result
 
 
@@ -519,7 +520,7 @@ def sync_overview(context: Any) -> SyncResult | None:
             context.clock(),
             overview_names=names,
         )
-    _log(result)
+    _written(org_id, result)
     return result
 
 
@@ -562,7 +563,11 @@ def answer(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
     }
 
 
-def _log(result: SyncResult) -> None:
+def _written(org_id: UUID | str, result: SyncResult) -> None:
+    """After the commit of a pass: the log, and where a repository came to the core repositories or left them, what the
+    pages show of its pull requests is stored anew (`agent_hub.automerge.asked`)."""
+    if result.listed or result.relisted or result.unlisted or result.turned:
+        asked.org(org_id)
     if result.listed or result.relisted or result.unlisted:
         LOG.info(
             "pulls.sync listed=%d relisted=%d unlisted=%d",

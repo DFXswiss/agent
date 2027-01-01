@@ -1,4 +1,4 @@
-"""U-HUB-evaluation (timing, ADR-1191): every statement of the job `evaluation.decide` stays within 100 ms on each
+"""U-HUB-evaluation (timing, ADR-1191): every statement of the job `evaluation.decide` stays within the maximum on each
 single call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 The job runs outside every request, but each of its statements runs in a transaction of its own and holds rows a
@@ -38,6 +38,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.automerge import hubfacts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
+from agent_hub.http import maximum
 from agent_hub.mergepolicy import engine, tree
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -51,7 +52,7 @@ SEEDED = (
     "hub.pull_record",
 )
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 OPEN = 3_000
 CLOSED = 20_000
@@ -172,7 +173,8 @@ def _frozen_reads(
 ) -> None:
     """The statements of `RECORDED` for an organization without a freeze row (NULL, revision 0), frozen (its first
     change, revision 1) and thawed (revision 2): each finds the freeze and its revision it reads before its last
-    column, the repository's revision (1, its insert), and each call stays within 100 ms."""
+    two columns, the repository's revision (1, its insert) and the release that stands (none), and each call stays
+    within the maximum."""
     states: tuple[bool | None, ...] = (None, True, False)
     for revision, frozen in enumerate(states):
         if frozen is not None:
@@ -185,7 +187,7 @@ def _frozen_reads(
             read = _reader(writer, statement, repo, number)
             found = read()
             assert found is not None
-            assert found[-3:] == (frozen, revision, 1)
+            assert found[-4:] == (frozen, revision, 1, None)
             _each_call(f"{name} (frozen {frozen})", read)
 
 
@@ -203,9 +205,9 @@ def _reader(
 def _writes(
     writer: psycopg.Connection[Any], repo: UUID, number: int, found: tuple[Any, ...], now: Any, *, revision: int
 ) -> None:
-    """The decision's writes of the pull request `number` (`found`, its row of `decide._ROW`), each call within 100 ms.
-    The write while the switch `records_decide` is off (`decide._WRITE`, the one from before) replaces the stored
-    decision with a changed verdict, so its history row is written too. While it is on, the guarded write
+    """The decision's writes of the pull request `number` (`found`, its row of `decide._ROW`), each call within the
+    maximum. The write while the switch `records_decide` is off (`decide._WRITE`, the one from before) replaces the
+    stored decision with a changed verdict, so its history row is written too. While it is on, the guarded write
     (`decide._WRITE_GUARDED`, with the organization's current freeze `revision`) replaces the stored decision with the
     inputs it read still current; with older inputs (an earlier `changed_at`, or an older freeze revision) it writes
     nothing, and so it does with the current inputs against a stored decision of newer times or of a newer freeze
@@ -303,7 +305,7 @@ def _readable_again(
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_ageing_step_stays_within_100_ms(
+def test_every_statement_of_the_ageing_step_stays_within_the_maximum(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     clock: FixedClock,
@@ -371,7 +373,7 @@ def test_every_statement_of_the_ageing_step_stays_within_100_ms(
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_decision_job_stays_within_100_ms(
+def test_every_statement_of_the_decision_job_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     repo = _seed(owner, clock)

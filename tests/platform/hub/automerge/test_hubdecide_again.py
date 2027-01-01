@@ -1523,7 +1523,7 @@ def sweeps_until(monkeypatch: pytest.MonkeyPatch, reads: _Reads, before: Any) ->
 
     monkeypatch.setattr("agent_hub.db.pool.transaction", transaction)
     monkeypatch.setattr(policy, "hands_over", lambda: True)  # the module `hubdecide` imports as `merging_policy`
-    monkeypatch.setattr(heads, "expire", lambda *_args: None)  # the pass's own sign of age reads no `_Reads`
+    monkeypatch.setattr(heads, "expire", lambda *_args: [])  # the pass's own sign of age reads no `_Reads`
     monkeypatch.setattr(hubdecide, "_scan", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(hubdecide, "_asked_live", lambda *_args: None)
     monkeypatch.setattr(hubdecide, "_unlinked", lambda *_args: ([], []))

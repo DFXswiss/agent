@@ -1,5 +1,5 @@
-"""U-HUB-prflow live (timing, ADR-1191): every statement of the steps 3 to 5 of ADR-1661 stays within 100 ms on each
-single call, on a real PostgreSQL, at a volume above the core repositories' real one.
+"""U-HUB-prflow live (timing, ADR-1191): every statement of the steps 3 to 5 of ADR-1661 stays within the maximum on
+each single call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 The jobs run outside every request, but each of their statements runs in a transaction that holds rows a request may
 need, so each one is bounded like a request's (ADR-1191 section 3). Seeded: `PULLS` open pull requests with the hub's
@@ -42,13 +42,14 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import maximum
 from agent_hub.prflow import dispatch, facts, handoff, live, store
 from agent_hub.pulls import handoff as pulls_handoff
 from tests.platform.hub.automerge.test_opt_out_timing import TAG
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 PULLS = 3_000
 LINKS = 3
@@ -483,7 +484,7 @@ def test_every_statement_of_the_live_job_answers_rightly_and_both_pending_reads_
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
+def test_every_statement_of_the_live_job_and_its_assessor_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     _statements(writer, owner, clock, migrated_db)

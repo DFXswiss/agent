@@ -2706,6 +2706,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "ops.log_access": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["ok", "failed", "not_measured"]}],
+            "from_state": [{"type": "string", "enum": ["ok", "failed", "not_measured"]}, {"type": "null"}],
+        },
+        "required": ["state", "from_state"],
+    },
     "ops_source.create": {
         "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
         "required": ["kind"],
@@ -3495,6 +3502,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["number", "reason", "merged_by"],
     },
+    "pr.merge_release": {
+        "properties": {
+            "repository": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"}],
+            "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "base": [{"type": "string", "minLength": 1, "maxLength": 255}],
+            "before_merge_after": [{"type": "string", "enum": ["review1", "inherit"]}],
+            "merge_after": [{"type": "string", "enum": ["review1", "inherit"]}],
+        },
+        "required": ["repository", "number", "base", "before_merge_after", "merge_after"],
+    },
     "pr.merge_request": {
         "properties": {
             "event": [
@@ -3957,6 +3974,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
+    "read.org.pull_merge_release": {"properties": {}, "required": []},
     "read.org.pull_notes": {"properties": {}, "required": []},
     "read.org.pull_open_all": {"properties": {}, "required": []},
     "read.org.pull_open_counts": {"properties": {}, "required": []},
@@ -4028,6 +4046,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
+    "read.platform.operations": {"properties": {}, "required": []},
     "read.platform.ops_sources": {"properties": {}, "required": []},
     "read.platform.ui_health": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},
@@ -4281,6 +4300,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.links": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},
+    "read.task.merge_release": {"properties": {}, "required": []},
     "read.task.monitor": {"properties": {}, "required": []},
     "read.task.offers": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
@@ -4711,6 +4731,37 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
+    },
+    "session.model_wake": {
+        "properties": {
+            "wake_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "step": [{"type": "string", "enum": ["planned", "delivered", "exhausted"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "model_rate_limit",
+                        "model_overloaded",
+                        "model_server_error",
+                        "model_authentication_failed",
+                    ],
+                }
+            ],
+            "attempt": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+            "due_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["wake_id", "step", "reason", "attempt", "due_at"],
     },
     "session.moved_target": {
         "properties": {
@@ -5451,6 +5502,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["event_id", "user_id"],
+    },
+    "task.merge_release": {
+        "properties": {
+            "before_merge_after": [{"type": "string", "enum": ["review1", "inherit"]}],
+            "merge_after": [{"type": "string", "enum": ["review1", "inherit"]}],
+        },
+        "required": ["before_merge_after", "merge_after"],
     },
     "task.mode_driver": {
         "properties": {

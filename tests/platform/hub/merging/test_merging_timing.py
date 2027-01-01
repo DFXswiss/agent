@@ -1,5 +1,5 @@
 """U-HUB-merging (timing, ADR-1660, ADR-1191): every route of merge grants, merge requests and the merge freeze answers
-each call within 100 ms in the hub's process, on a real PostgreSQL, over the core pull requests' own timing volume
+each call within the maximum in the hub's process, on a real PostgreSQL, over the core pull requests' own timing volume
 (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50 repositories with 1,000 pull requests each, about
 303,000 task links) plus 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 rows of
 `hub.merge_request` (98,000 ended ones of other workgroups, 1,901 ended ones - refused, each with the 20 blockers a
@@ -8,10 +8,10 @@ request keeps at most, ADR-1822 - and 500 live ones of the measured workgroup) a
 the grants of the two measured persons bring them to one below `grants.MAX_OPEN`); 500 live requests are the list's cap.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
-median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared through the
-owner's connection outside the timer: a new request of an admin, who needs no grant, and one of a member under a grant
-(the measured pull request's live request cancelled before), its
+stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below the maximum (section 1); the 99th percentile
+and the median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared
+through the owner's connection outside the timer: a new request of an admin, who needs no grant, and one of a member
+under a grant (the measured pull request's live request cancelled before), its
 repetition with the same key (unchanged), a cancel of a fresh queued request, the cancel of a fresh request that waits
 in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), the same open grant again, a new
 grant (the timed grant revoked before), the revoke of a revoked grant (unchanged) and of a fresh one, a freeze
@@ -22,20 +22,22 @@ from __future__ import annotations
 
 import itertools
 import time
+from collections import Counter
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.automerge import basestate
 from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.http import limits
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import executor, requests
+from agent_hub.merging import basetake, executor, requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, SEEDED_PULLS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -293,7 +295,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
 
 
 @pytest.mark.timing
-def test_every_route_of_merge_requests_stays_below_100_ms(
+def test_every_route_of_merge_requests_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench = prepare(checkpoints, owner, monkeypatch)
@@ -362,7 +364,51 @@ SELECT {V7}, %(org)s, %(wg)s, 'example-org/other', n, repeat('b', 40),
   (SELECT task_id FROM hub.core_pull_task WHERE org_id = %(org)s LIMIT 1), %(now)s, %(now)s, %(now)s,
   CASE WHEN n %% 2 = 0 THEN 'merged' ELSE 'open' END, %(now)s
   FROM generate_series(1, 1000) n;
+INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, read_at)
+SELECT {V7}, %(org)s, r.id, 'develop', %(now)s, repeat('d', 40), %(now)s FROM hub.core_repo r
+  WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+UPDATE hub.core_pull_facts k SET source_read_at = %(now)s::timestamptz - interval '1 hour',
+  facts = k.facts || jsonb_build_object('base_state', CASE WHEN k.number %% 5 = 1 THEN '{{"unread": true}}'::jsonb
+  ELSE jsonb_build_object('tip', repeat(CASE WHEN k.number %% 5 = 2 THEN 'e' ELSE 'd' END, 40),
+  'merge_base', repeat('e', 40), 'common', jsonb_build_array('src/a.py'), 'total', 1,
+  'paths', jsonb_build_array('src/a.py'), 'parents', jsonb_build_array(repeat('e', 40)), 'verified', true) END)
+  FROM hub.core_repo r WHERE r.id = k.repo_id AND r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip, merge_base, common,
+  own, round, state, taken_at, held_until, sent_at)
+SELECT {V7}, %(org)s, p.id, {V7}, 'dfxswiss/agent', p.number, 'develop', p.head_sha, repeat('d', 40), repeat('e', 40),
+  ARRAY['src/a.py'], ARRAY['src/a.py'], 1, 'sent', %(now)s::timestamptz - interval '1 hour',
+  %(now)s::timestamptz - interval '30 minutes', %(now)s::timestamptz - interval '1 hour'
+  FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.org_id = %(org)s
+  AND r.full_name = 'dfxswiss/agent' AND p.number <= 400 AND p.number %% 5 = 4;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
+  idempotency_key, state, reason, created_at, updated_at, looked_at, base_since, waits_for)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/agent', n, 'develop', repeat('b', 40), 'hub', 'auto_merge', 'v1',
+  'base-wait-' || n, 'queued', (ARRAY['base_session', 'base_unread', 'facts_pending', 'writer_unavailable',
+  'base_taking'])[n %% 5 + 1], %(now)s::timestamptz - interval '1 hour', %(now)s, %(now)s,
+  CASE WHEN n %% 5 < 4 THEN %(now)s::timestamptz - interval '1 hour' END,
+  (SELECT t.id FROM hub.base_take t WHERE t.org_id = %(org)s AND t.number = n)
+  FROM generate_series(1, 400) n;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
+  idempotency_key, state, reason, attempts, created_at, updated_at, looked_at)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/agent', n, 'develop', repeat('b', 40), 'hub', 'auto_merge', 'v1',
+  'unclear-' || n, 'queued', 'unclear', 1, %(now)s, %(now)s::timestamptz - interval '2 hours', %(now)s
+  FROM generate_series(401, 450) n;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
+  idempotency_key, state, merge_sha, created_at, updated_at, ended_at)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/agent', n, 'develop', repeat('a', 40), 'hub', 'auto_merge', 'v1',
+  'merged-key-' || n, 'merged', repeat('c', 40), %(now)s, %(now)s,
+  %(now)s::timestamptz - interval '2 hours' - n * interval '1 minute' FROM generate_series(2001, 4000) n;
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)
+SELECT {V7}, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, k.owner_id, 'github.push',
+  CASE WHEN n = 1 THEN 'executing' ELSE 'succeeded' END, %(now)s
+  FROM hub.task k JOIN LATERAL (SELECT * FROM hub.session x WHERE x.task_id = k.id ORDER BY x.id LIMIT 1) s ON true,
+  generate_series(1, 2000) n
+  WHERE k.id = (SELECT c.task_id FROM hub.core_pull_task c JOIN hub.core_repo r ON r.id = c.repo_id
+  WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent' AND c.number = 500);
 ANALYZE hub.merge_request;
+ANALYZE hub.core_branch;
+ANALYZE hub.base_take;
+ANALYZE hub.operation;
 ANALYZE hub.core_pull_facts;
 ANALYZE hub.core_check;
 ANALYZE hub.pull_record;
@@ -378,7 +424,13 @@ strict `<` leaves alone, so the measured update changed no row), the hub's facts
 pull requests at its head and at an older head, which the statements of the switch `finding_classes` count at the head
 (#2383); the mirror's rows of GitHub's deliveries of those 1,000 pull requests, merged, and 1,000 pull requests outside
 the core repositories the hub reads (`hub.pull_record_pull`), half of them merged, which a refusal that may hide a merge
-reads (`executor._MERGED_KNOWN`, `executor._OUTSIDE_MERGED_KNOWN`)."""
+reads (`executor._MERGED_KNOWN`, `executor._OUTSIDE_MERGED_KNOWN`). For the waits for the base 400 requests of
+`dfxswiss/agent` whose wait ran out, 80 of each kind `basetake.OVERDUE` ends - a session that works on the head, a state
+that does not read, one older than the base, a call not sent and one whose answer was lost -, 50 that may hide a merge
+and 2,000 merged ones of the same base, and 2,000 operations of the task that works on the pull requests, one of them
+still writing."""
+WAITS_SEEDED = {basetake.OCCUPIED: 80, basetake.UNKNOWN: 160, basetake.NOT_SENT: 80, basetake.LOST: 80}
+"""The waits for the base of `JOB_VOLUME` by the reason they end with."""
 MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
 RUNNING_REQUEST = "01a28f29-0000-7000-8000-0000000005ab"
 """A running request (its claim ID is its own ID): the executor's refusal with every blocker is measured on it
@@ -416,7 +468,8 @@ def _decided_reads(pool: Any, owner: psycopg.Connection[Any], org: UUID, admin: 
             with pool.connection() as connection:
                 pulled = connection.execute(statement, key).fetchone()
                 assert pulled is not None
-                assert pulled[-3] is frozen  # the freeze, then its revision and the repository's revision (#2383)
+                # the freeze, then its revision, the repository's revision (#2383) and the release (ADR-1153)
+                assert pulled[-4] is frozen
                 for _ in range(JOB_CALLS):
                     started = time.perf_counter()
                     connection.execute(statement, key).fetchone()
@@ -427,8 +480,19 @@ def _decided_reads(pool: Any, owner: psycopg.Connection[Any], org: UUID, admin: 
     return measured
 
 
+def _base_waits_found(connection: psycopg.Connection[Any], ran_out: datetime, keys: Any) -> None:
+    """The measured waits for the base are there, each kind, and the state of the base found what it looks for."""
+    assert connection.execute(basetake.ANY_WAIT).fetchone() == (True,)
+    waits = connection.execute(basetake.OVERDUE, {"orgs": [], "since": ran_out, "limit": 1000}).fetchall()
+    assert Counter(row[6] for row in waits) == WAITS_SEEDED
+    state = connection.execute(basetake._STATE, keys).fetchone()
+    assert state is not None
+    assert basestate.known(state[4]) is not None, state  # the kept state
+    assert state[7] is not None, state  # the newest merge into the base
+
+
 @pytest.mark.timing
-def test_every_statement_of_the_executors_job_stays_below_100_ms(
+def test_every_statement_of_the_executors_job_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 section 6 for the job `merging.execute` (outside every request, held to the same bound): the expired
@@ -438,8 +502,8 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     statements, the freeze and the live
     requests on the report's pull requests, both once per report and organization (`Link.handed` is read with
     the link's state, the repository and base of the link's pull request with its kept facts, no statement of their
-    own), each of `JOB_CALLS` calls below 100 ms on the volume of `VOLUME` and `JOB_VOLUME`; and the assessor's read of
-    the stored decision with the freeze (`_decided_reads`, ADR-2363)."""
+    own), each of `JOB_CALLS` calls below the maximum on the volume of `VOLUME` and `JOB_VOLUME`; and the assessor's
+    read of the stored decision with the freeze (`_decided_reads`, ADR-2363)."""
     prepare(checkpoints, owner, monkeypatch)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
@@ -449,8 +513,10 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     values["waiting"] = WAITING_REQUEST
     for statement in JOB_VOLUME.split(";"):
         owner.execute(statement, values if "%(" in statement else None)
-    quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.core_check", "hub.gh_pull", "hub.pull_record_pull")
+    filled = ("hub.core_pull_facts", "hub.core_check", "hub.gh_pull", "hub.pull_record_pull")
+    quiet(migrated_db, *SEEDED, *filled, "hub.core_branch", "hub.base_take", "hub.operation")
     now = hub.clock()
+    ran_out = now - timedelta(seconds=basetake.HELD_SECONDS)
     recheck = now - timedelta(seconds=executor.RECHECK_SECONDS)
     org = UUID(str(scene_.org))
     stop = {"wg": scene_.wg, "key": "auto-" + str(uuid7()), "now": now}
@@ -483,6 +549,23 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             executor._OLDEST_WAITING,
             {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck},
         ),
+        # the waits for the base (`executor._settle_overdue`): whether one is there and those that ran out, asked while
+        # one waits; the state of the base, asked before a write and before a base merge
+        "basetake.ANY_WAIT": (basetake.ANY_WAIT, None),
+        "basetake.OVERDUE": (
+            basetake.OVERDUE,
+            {"orgs": [], "since": ran_out, "limit": executor.BASES_PER_PASS},
+        ),
+        "basetake._STATE": (
+            basetake._STATE,
+            {
+                "request": MEASURED_REQUEST,
+                "org": org,
+                "repo": "dfxswiss/agent",
+                "number": 500,
+                "app": list(basestate.APP),
+            },
+        ),
         # the merge of a person's own account in place of a request a cancel stopped while it waits for the hub's facts
         # (`requests._end_stopped`), the end of the person's request GitHub refused that waits for those facts before
         # the person's next own merge (`requests._end_refused`, `requests.gives_way`) and the mark of the new request
@@ -506,6 +589,10 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             executor._BLOCKERS_AT_HEAD,
             {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40},
         ),
+        # whether the request was assessed to merge before its Review 2, and whether a release or the setting still says
+        # so, read right before every send of such a write (ADR-1153, `executor._follow_gone`)
+        "executor._FOLLOWS": (executor._FOLLOWS, (MEASURED_REQUEST,)),
+        "executor._FOLLOW_NOW": (executor._FOLLOW_NOW, {"org": org, "repo": "dfxswiss/agent", "number": 500}),
         # the kept fact whether the pinned head changes a workflow file against the pinned base, read right before each
         # write, never before a dequeue (`executor.scoped`, ADR-1759 section 3), of a pull request of the core and of
         # one outside it
@@ -609,6 +696,7 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         assert changed.get(EXPIRED_REQUEST) == ("lease_expired", 1), changed
         assert changed.get(WAITING_REQUEST) == (executor.MERGE_UNCONFIRMED, 0), changed
         assert RUNNING_REQUEST not in changed  # its lease is the hub's now: not run out
+        _base_waits_found(connection, ran_out, statements["basetake._STATE"][1])
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()

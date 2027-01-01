@@ -8,8 +8,8 @@ deliveries; the test below, marked `timing`, asserts them again at the volume it
 of `issue_comment` at `STORED` stored deliveries, once with the switch `github_write_echo` off and once on with
 `github_echo.MAX_OPEN` writes open (the echo's bound: every further write is dropped), each delivery the echo of one of
 them. Asserted: the same statements per relayed delivery either way (the echo reads and writes nothing), every
-statement of the relay within 100 ms, and every call of the echo within 100 ms at that size - each hand-over of a
-delivery (`arrived`), each end of a pass (`judge`, which walks the open writes), each write of a client of an exit
+statement of the relay within the maximum, and every call of the echo within the maximum at that size - each hand-over
+of a delivery (`arrived`), each end of a pass (`judge`, which walks the open writes), each write of a client of an exit
 (`sent`, `agent_hub.github_calls.counted`) and the textfile's lines (`lines`). The figures are printed for
 `docs/platform/hub-call-inventory/F-PR2177.md`.
 

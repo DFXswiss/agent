@@ -1,0 +1,7 @@
+{
+  "wake_id": "01a2a23f-5d02-7713-bcb5-86bf044d989f",
+  "step": "delivered",
+  "reason": "model_authentication_failed",
+  "attempt": null,
+  "due_at": null
+}
