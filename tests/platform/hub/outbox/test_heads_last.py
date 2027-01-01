@@ -341,6 +341,26 @@ def test_a_part_that_has_the_audit_lock_from_an_earlier_item_runs_once(
     assert runs.last == [True]
 
 
+@pytest.mark.parametrize("apart", [True, False])
+def test_a_rerun_with_the_audit_lock_first_that_holds_only_events_takes_no_audit_lock_behind_the_heads(
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch, apart: bool
+) -> None:
+    """Another push of the device stored the items between the two runs, so the rerun (rule 2c) finds only the events
+    behind them: these have no audit row, and a part that holds a head never waits for the audit lock."""
+    session = outbox.session()[1]
+    original = routes.process
+
+    def again(*args: Any, **kwargs: Any) -> Any:
+        return original(*args, **{**kwargs, "apart": apart, "audited": True})
+
+    monkeypatch.setattr(routes, "process", again)
+    outbox.ok(*(outbox.event(seq, event) for seq, event in enumerate(_events(outbox, session, 2), start=1)))
+    assert any("hub.scope_head" in text for text in runs.all)
+    assert not any("pg_advisory_xact_lock" in text for text in runs.all)
+    outbox.ok(outbox.usage(3, session))  # with an item the lock comes before it
+    assert any("pg_advisory_xact_lock" in text for text in runs.all)
+
+
 def test_an_item_with_locks_of_its_own_begins_a_part_and_a_report_takes_the_audit_lock_before_the_heads(
     outbox: Outbox, runs: Runs
 ) -> None:
