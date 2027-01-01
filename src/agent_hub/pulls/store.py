@@ -707,10 +707,10 @@ def write_branch(
     of #5195), and one that is unlisted at this write (`unlisted_at`, follow-up of #5265). Beside a
     hub of the version before the count, which neither counts nor compares it, a push that leaves the head and the
     chain as they were is missed until a read of the branch that began after that hub's last write (ADR-695; follow-up
-    of #5025). No time decides this: `hub.core_branch.read_at` also moves with every check of the stored head, and after a push whose
-    delivery was lost such checks would have refused each answer that names the new head. An answer that names the
-    stored head writes its checks under their own order (`_write_checks`), and the row's time never goes back. Without
-    `known` nothing is compared."""
+    of #5025). No time decides this: `hub.core_branch.read_at` also moves with every check of the stored head, and after
+    a push whose delivery was lost such checks would have refused each answer that names the new head. An answer that
+    names the stored head writes its checks under their own order (`_write_checks`), and the row's time never goes back.
+    Without `known` nothing is compared."""
     outdated: frozenset[int] = frozenset()
     row = connection.execute(
         "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, delivered_pushes, listed_at, lists_sha,"
