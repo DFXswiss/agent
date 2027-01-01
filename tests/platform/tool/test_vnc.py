@@ -17,6 +17,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import time
 from collections.abc import AsyncIterator, Mapping
 from functools import partial
@@ -924,16 +925,34 @@ def test_a_handshake_the_devices_end_cuts_off_is_named(
     assert capsys.readouterr().err.count("its handshake failed (step password, ended)\n") == 1
 
 
+class Unwritable:
+    """A stderr that takes nothing any more."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def write(self, text: str) -> int:
+        raise self.error
+
+    def flush(self) -> None:
+        raise self.error
+
+
+@pytest.mark.parametrize("gone", [None, BrokenPipeError("its reader is gone"), ValueError("it is closed")], ids=repr)
 @pytest.mark.parametrize(
     ("button", "messages"),
     [(False, -1), (False, 0), (False, 2), (True, 4)],
     ids=["bridge-at-the-upgrade", "bridge-before-the-device-joined", "bridge", "hand_over"],
 )
 def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(
-    button: bool, messages: int, capsys: pytest.CaptureFixture[str]
+    button: bool,
+    messages: int,
+    gone: Exception | None,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The viewer already waits for its person's password when the network fails, at the upgrade (-1) or after the
-    device's first `messages`: the command keeps that error."""
+    device's first `messages`: the command keeps that error, also when stderr is `gone` by then."""
     at_the_password = asyncio.Event()
 
     async def fails() -> None:
@@ -963,6 +982,8 @@ def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(
             reader, writer = await asyncio.open_connection(vnc.HOST, port)
             writer.write(b"RFB 003.889\n\x02")
             await reader.readexactly(12 + 2 + vnc.CHALLENGE_BYTES)
+            if gone is not None:
+                monkeypatch.setattr(sys, "stderr", Unwritable(gone))
             at_the_password.set()
             await _until_closed(reader)
             writer.close()
@@ -972,7 +993,34 @@ def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(
 
     with pytest.raises(OSError, match="the network is down"):
         _both_ends(connect, opener, button, accept_seconds=60)
-    assert capsys.readouterr().err.count("its handshake failed (step password, ended)\n") == 1
+    named = capsys.readouterr().err.count("its handshake failed (step password, ended)\n")
+    assert named == (1 if gone is None else 0)
+
+
+def test_the_listening_ends_even_when_an_open_handshake_cannot_be_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def main() -> None:
+        at_the_handshake = asyncio.Event()
+
+        async def answer(viewer: vnc.Viewer) -> None:
+            at_the_handshake.set()
+            await _until_closed(viewer.reader)
+            raise vnc.Failed("version", "closed")
+
+        def fails(failure: vnc.Failed) -> None:
+            raise RuntimeError("not named")
+
+        viewers = vnc.Viewers(answer)
+        reader, writer = await asyncio.open_connection(vnc.HOST, await viewers.listen())
+        await at_the_handshake.wait()
+        monkeypatch.setattr(viewers, "note", fails)
+        with pytest.raises(RuntimeError, match="not named"):
+            await viewers.close()
+        assert not viewers.server.is_serving()
+        assert viewers.chosen.cancelled()
+        assert await asyncio.wait_for(_until_closed(reader), 10) == b""
+        writer.close()
+
+    asyncio.run(main())
 
 
 @pytest.mark.parametrize("joined", [False, True])

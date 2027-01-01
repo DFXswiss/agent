@@ -44,6 +44,7 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import os
 import re
@@ -310,16 +311,18 @@ class Viewers:
         await close_writer(writer)  # a failed handshake, or one viewer per connection
 
     def note(self, failure: Failed) -> None:
-        """Say a failed handshake on stderr and keep it for the result."""
+        """Keep a failed handshake for the result and say it on stderr; a stderr that is gone or closed changes nothing
+        else."""
         if self.failure is None or self.failure.slight or not failure.slight:
             self.failure = failure
         received = "" if failure.received is None else f", received {failure.received}"
-        print(
-            f"agent-platform: a viewer connected, but its handshake failed (step {failure.step}, "
-            f"{failure.reason}{received})",
-            file=sys.stderr,
-            flush=True,
-        )
+        with contextlib.suppress(OSError, ValueError):  # its reader is gone, or it is closed
+            print(
+                f"agent-platform: a viewer connected, but its handshake failed (step {failure.step}, "
+                f"{failure.reason}{received})",
+                file=sys.stderr,
+                flush=True,
+            )
 
     def unfinished(self, reason: str) -> None:
         """Say every handshake that is still open when the wait ends without a `chosen` connection."""
@@ -370,8 +373,10 @@ class Viewers:
     async def close(self) -> None:
         """End everything, also when the tunnel's connection failed before `join`: a handshake still open then is
         named (`unfinished`); the failure itself goes on to the caller."""
-        self.unfinished("ended")
-        self.stop()
+        try:
+            self.unfinished("ended")
+        finally:
+            self.stop()
         if not self.chosen.cancelled():
             await close_writer(self.chosen.result().writer)
 
