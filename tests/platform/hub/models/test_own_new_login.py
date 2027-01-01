@@ -222,7 +222,8 @@ def test_the_counted_429_of_the_former_login_make_no_streak_of_the_new_one(keys:
     session = _placed(keys)
     _wait(keys, 120)
     _limit(keys, OWN(writer), "exhausted", session, at=_now(keys), until=_now(keys) + timedelta(days=2))
-    assert [_observe(keys, session, "429"), _observe(keys, session, "429")] == ["counted", "counted"]
+    # both under the first order: the hub decides again after each refusal, and that order is too young to count
+    assert [_observe(keys, session, "429", seq=1) for _ in range(2)] == ["counted", "counted"]
     _new_version(keys, writer)
     _stored(keys, writer)
     settings.bind(keys.hub.config)

@@ -561,6 +561,28 @@ def test_an_undecided_turn_keeps_its_count_and_no_run_continues_it_undecided(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("observed", [4, None])
+def test_an_undecided_turn_keeps_the_providers_time_until_a_newer_order(store_dsn: str, observed: int | None) -> None:
+    """The provider's `Retry-After` outlasts the first device state: it holds the continuation the hub's schedule gives
+    until an order newer than the refusal's, or than the first one seen after an unknown one, releases it."""
+
+    async def body(found: FKit) -> None:
+        child = await child_of(found)
+        env = found.kit.session_env
+        env.desired = None
+        retry.note(env, child, 7200, observed)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        orders_login(found)
+        await retry.run_once(found.deliverer)
+        assert (await row(found, child) or ())[2] == at(T0 + 7200)
+        for seq, due in ((4, 7200), (5, LOGIN_WAITS[0])):
+            async with found.env.pool.connection() as conn:
+                await retry.align(env, conn, child, None, seq)
+            assert (await row(found, child) or ())[2] == at(T0 + due)
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("person", [False, True])
 def test_an_undecided_turn_whose_session_moved_on_is_dropped(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, person: bool

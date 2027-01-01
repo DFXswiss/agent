@@ -1553,7 +1553,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decided otherwise); readers load one ticket's placements, the live and stopped ones of one target or"
             " probe a session's on one device (indexes work_placement_live, work_placement_target,"
             " work_placement_session); a source's list, once a minute per device, reads its running and stopped ones"
-            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target)",
+            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target); the"
+            " start failures read the ones of a target that started and were given up in the last 30 minutes"
+            " (scheduler.health.PLACED_SQL, by work_placement_given_up)",
         ),
         "vm_image_build": (
             "record",
