@@ -272,7 +272,8 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     maxima = {name: round(seconds * 1000, 1) for name, seconds in took.items()}
     print("the longest statement of a settlement in ms:", maxima)
     saving = max(seconds for name, seconds in took.items() if name.startswith("after"))
-    measured(nextstore.SAVED_JOB, saving, "the longest statement of its runs after saves")
+    assert nextstore.SAVED_JOB == "coordinator.saved_settings"
+    measured("coordinator.saved_settings", saving, "the longest statement of its runs after saves")
     wholes = [round(seconds * 1000, 1) for seconds in whole]
     print("the whole settlement after a save in ms:", wholes)
     job_summary(f"`routes/test_pull_overview_timing.py` (end of a pass), the longest statement in ms: {maxima}")
