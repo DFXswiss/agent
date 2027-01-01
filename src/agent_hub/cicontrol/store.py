@@ -634,11 +634,14 @@ def without_link(connection: Connection, before: datetime) -> list[Unlinked]:
 
 def keep_link(connection: Connection, wanted: Unlinked, links: Links, now: datetime) -> bool:
     """Keep the links on the check while its head still has the merge base they were fetched for: a new start may have
-    emptied or renewed it meanwhile (`_renew_base`), and the check then gets its links in a later pass."""
+    emptied or renewed it meanwhile (`_renew_base`), and the check then gets its links in a later pass. So it does while
+    another transaction changes either row: it may be that start, before its commit."""
     done = connection.execute(
-        "UPDATE hub.ci_check c SET url = %s, url_at = %s, base_url = %s FROM hub.ci_head h"
-        " WHERE c.id = %s AND c.state = 'queued' AND h.id = c.head_id AND h.base_sha = %s",
-        (links.url, now, links.base_url, wanted.check, wanted.base),
+        "WITH held AS MATERIALIZED (SELECT c.id FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id"
+        " WHERE c.id = %s AND c.state = 'queued' AND h.base_sha = %s"
+        " FOR NO KEY UPDATE OF c SKIP LOCKED FOR SHARE OF h SKIP LOCKED)"
+        " UPDATE hub.ci_check c SET url = %s, url_at = %s, base_url = %s FROM held WHERE c.id = held.id",
+        (wanted.check, wanted.base, links.url, now, links.base_url),
     )
     return done.rowcount > 0
 

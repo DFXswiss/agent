@@ -1298,6 +1298,23 @@ def test_links_fetched_for_a_former_merge_base_are_not_kept(scene: Scene, monkey
     assert [order["base"] for order in scene.orders()] == [{"sha": "c" * 40, "url": BASE_LINK}] * 2
 
 
+def test_links_are_not_kept_beside_a_start_that_gives_up_the_merge_base(scene: Scene) -> None:
+    """Before the start commits, the links are for the base it gives up; they neither wait for it nor are kept."""
+    scene.review()
+    jobs.plan(scene.context)
+    assert rounds.run(scene.context) == 2
+    assert scene.bases() == 1
+    [(head,)] = scene.desk.rows("SELECT id FROM hub.ci_head")
+    with scene.hub.pool.connection() as start:
+        store._renew_base(start, head)
+        assert jobs.links(scene.context) == 0
+    assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
+    scene.github.merge_base = "c" * 40
+    assert scene.bases() == 1
+    assert jobs.links(scene.context) == 2
+    assert [order["base"] for order in scene.orders()] == [{"sha": "c" * 40, "url": BASE_LINK}] * 2
+
+
 def test_queued_checks_begin_the_read_of_their_merge_base_and_that_the_links(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
