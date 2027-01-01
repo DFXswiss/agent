@@ -266,6 +266,8 @@ class Work:
     """Each accepted record: its time, run, head and result."""
     pushed: list[tuple[float, str, str]] = field(default_factory=list)
     """Each new head after the first: its time, why, and the head."""
+    first: str = ""
+    """The head it was published with."""
     ended: float | None = None
     outcome: str | None = None
     orders: Counter[str] = field(default_factory=Counter)
@@ -764,6 +766,7 @@ class Crew:
         title = f"{task.id[:8]} - Invented change {work.name}"
         pull = self.github.open_pull(self.repo, branch, title, body_of(work.name), self.author)
         work.number, work.published = pull.number, self.driver.clock.elapsed()
+        work.first = self.repo.head_of(pull)
         self.works[pull.number] = work
         self.note(work, f"published #{pull.number}")
         self.created(session, REPO, pull.number)
@@ -1027,20 +1030,20 @@ class Crew:
     def _outdated(self, work: Work, order: machine.Order) -> str | None:
         """Why the hub should not have ordered the job: its pull request had ended, or its head was replaced, and the
         hub had `KNOWN` seconds to read that in which GitHub did not refuse it; None for a right one. A session takes
-        such a job without doing anything, so nothing else tells of it. A hand-back is about no head."""
+        such a job without doing anything, so nothing else tells of it. A hand-back is about no head. Of both the
+        earlier one counts: an end of just now hides no head that was replaced long before."""
         if order.kind == machine.HAND_BACK:
             return None
-        if work.ended is not None:
-            at, what = work.ended, "its end"
-        elif work.pushed and order.head != self.repo.head_of(self.repo.pulls[work.number]):
-            heads = [sha for _at, _why, sha in work.pushed]
-            if order.head == heads[-1]:  # the hub itself took the base into it, which no push tells of
-                return None
+        gone = [] if work.ended is None else [(work.ended, "its end")]
+        heads = [work.first, *(sha for _at, _why, sha in work.pushed)]
+        # the newest one may be replaced all the same: the hub itself took the base into it, which no push tells of
+        if order.head not in (heads[-1], self.repo.head_of(self.repo.pulls[work.number])) and work.pushed:
             # a head no push names may be one the hub made between two of them: then the last push counts
-            place = heads.index(order.head) + 1 if order.head in heads else -1
-            at, what = work.pushed[place][0], "its head was replaced"
-        else:
+            place = heads.index(order.head) if order.head in heads else -1
+            gone.append((work.pushed[place][0], "its head was replaced"))
+        if not gone:
             return None
+        at, what = min(gone)
         ordered = (order.at - START).total_seconds()
         blind = sum(max(0.0, min(last + READ_AGAIN, ordered) - max(first, at)) for first, last in self.hub_refused)
         return f"{(ordered - at) / 60:.0f} minutes after {what}" if ordered - at - blind > KNOWN else None

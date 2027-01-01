@@ -980,7 +980,7 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     present = _with_created(present, own)
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
     kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
-    # never back: a save settles by the time of the last pass (`after_save`), and another pass may have ended since
+    # never back: two hubs of a deployment settle in turn, and their clocks differ
     settled = max([now, *(datetime.fromisoformat(repo[SETTLED]) for repo in kept.values() if SETTLED in repo)])
     read = [(one.repo, one.source) for one in present if one.repo is not None and one.current and not one.only_created]
     done = frozenset(worked)

@@ -207,6 +207,7 @@ def test_after_a_turn_the_loop_follows_the_session_and_the_process(
 def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_protocol_failure(
     manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A failure without an error class - a broken protocol, and every one of the third program - ends the session."""
     created(manager)
     session = context.state.session(SESSION)
     assert session is not None
@@ -422,7 +423,7 @@ def test_a_piped_session_without_a_recorded_start_fails_after_a_restart(
     assert state_of(context) == "failed"
 
 
-def test_the_control_routes_drive_the_worker_and_refuse_a_suspend(
+def test_the_control_routes_drive_the_worker(
     manager: sessions.SessionManager,
     context: ControlContext,
     control_client: ControlClient,
@@ -436,9 +437,16 @@ def test_the_control_routes_drive_the_worker_and_refuse_a_suspend(
     monkeypatch.setattr(manager, "interrupt_codex", interrupted.append)
     control_routes.interrupt(context, SESSION)
     assert interrupted == [SESSION]
-    context.state.save_session(replace(session, state="idle"))
+    suspended: list[str] = []
+    monkeypatch.setattr(manager, "suspend_piped", suspended.append)
     with pytest.raises(StateError):
-        control_routes.suspend(context, SESSION)
+        control_routes.suspend(context, SESSION)  # working
+    context.state.save_session(replace(session, state="idle"))
+    control_routes.suspend(context, SESSION)
+    context.state.save_session(replace(session, state="suspended"))
+    control_routes.suspend(context, SESSION)  # answered again, nothing is asked
+    assert suspended == [SESSION]
+    context.state.save_session(replace(session, state="idle"))
     queued: list[Any] = []
 
     def submit(*args: Any) -> bool:
