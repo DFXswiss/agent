@@ -21,8 +21,8 @@ every workgroup epoch it holds and names them all in one request instead of one 
   whose first signed author that is a person or an agent account opened the task (the client decides it from the
   verified events and the organization's log).
 
-The work is one statement for the rights of every named workgroup (`rights.readable_wgs`: the caller's own access;
-`rights.can` only for a known workgroup it does not open, the support release), one read of every named place
+The work is one statement for the rights of every named workgroup (`rights.readable_wgs`: the caller's own access and
+the support release, whose first accesses a second one records), one read of every named place
 (`involvement.read_places`: one statement each for the links, the rows, the tasks and their sessions, the link facts
 once for all links) and one for the answer's tasks - never a statement per workgroup, place or task (E-87, owner order
 of 2026-12-16); no GitHub call.

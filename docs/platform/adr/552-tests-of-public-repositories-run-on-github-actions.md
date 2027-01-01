@@ -6,6 +6,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Until then this decision holds as written.
 Extended by [ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): this repository's suites can be delegated to the platform CI (CI VMs of the CI controller, not work VMs); built switched off, switching on is the owner's decision.
 Amended by [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a push to `develop` no longer runs the platform shards, the guest tests or the legacy suite, and the Playwright suite of the web client no longer runs every night; the heavy suites run only on request (the label `CI` or a manual run).
+Amended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): no workflow runs a heavy suite any more, so the shards, their jobs and the limits of these jobs in the section Consequences describe the state before it.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
 - Deviates from DESIGN.md: no
@@ -173,6 +174,7 @@ removed it until the pin moved); its pull requests need no author report, and th
   Every test
   job has at most 9 minutes (the legacy shards and `timing` at most 7), the
   `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes.
+  Changed by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md): these jobs are removed, and their limits with them.
   Waiting for a runner is not bounded
   by a time limit: a full run of one head starts about 15 jobs besides the platform shards (2 `review 1` jobs, 2 scope
   jobs, `plan`, guest, combine, 4 legacy shards, timing, pytest, static, web), and GitHub runs at most as
