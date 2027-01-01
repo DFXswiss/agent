@@ -327,6 +327,9 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
     idle_lines = tuple(line for line in own if line.startswith("nobody does "))
     unseen = result["unobserved_seconds"]  # as measured: rounded to minutes, two seconds were none
     unseen_lines = (f"not observed: {unseen:.6g} seconds after the last pull request ended",) if unseen > 0 else ()
+    pending = result["unobserved_events"]
+    if pending > 0 and not unseen_lines:  # a cut in the very last moment leaves no second, but what was due in it
+        unseen_lines = (f"not observed: {pending} events of the last moment after the last pull request ended",)
     missing = unproven(result["expected"], result["effects"])
     failures = [f"failed: {name} ({count} times)" for name, count in result["failures"].items()]
     return [
@@ -345,7 +348,7 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
         _none("failed jobs and actors", failures),
         Criterion("disturbances without effect", f"{len(missing)} of {len(result['expected'])}", "0", tuple(missing)),
         _none("unexplained errors", result["unexplained"]),
-        Criterion("not observed after the last end", f"{unseen:.6g} s", "0 s", unseen_lines),
+        Criterion("not observed after the last end", f"{unseen:.6g} s, {pending} events", "0", unseen_lines),
         *_times(result["load"], judged=not beside),
     ]
 
