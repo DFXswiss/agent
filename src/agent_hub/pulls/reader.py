@@ -111,7 +111,7 @@ from functools import partial
 from typing import Any
 from uuid import UUID
 
-from agent_hub import github_access
+from agent_hub import github_access, repo_names
 from agent_hub.automerge import asked
 from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
@@ -753,7 +753,7 @@ class Reader:
         guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
-        records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
+        records = repo_names.entry(self.entries, repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
         stored, ask, tips = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
         bases = () if self.compare_rest else ask.asked
         files = lists.specs(repo.full_name, repo.branches)
@@ -1440,7 +1440,7 @@ class Reader:
             wanted = {"comments": page.comments_cursor is not None, "contexts": page.checks_cursor is not None}
         assert pull is not None
         whole = replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
-        entry = self.entries.get(repo.key)
+        entry = repo_names.entry(self.entries, repo.key)
         context_of = store.Context(
             classes_on(context),
             # the record decides only in a coordinated repository (an entry of `core_repos.json`, `coordinated`): a

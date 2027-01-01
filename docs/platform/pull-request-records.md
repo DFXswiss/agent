@@ -523,7 +523,7 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
 - What people write there by hand; the hub keeps reading it, and no rule of the platform depends on a comment, except the three below.
 - The release gates of DFXswiss/agent, DFXswiss/app and DFXswiss/wallet-api read the release records people write there by hand.
   Such a record counts only when a listed recorder with write access wrote it as a person; a record of a bot never counts.
-  The gates of DFXswiss/front-api and of one private repository read the statuses the hub writes instead (section "How a release gate learns the result").
+  The gates of DFXswiss/api and of one private repository read the statuses the hub writes instead (section "How a release gate learns the result").
   A replacement of those gates is the decision of the repository's admins and no precondition of ending the platform's comments.
 - The review rule of the guard holds a pull request while a review thread is unresolved, unless the newest decision marker of a thread a person opened allows it.
   A review thread is what people write by hand, so the rule keeps reading it; no record replaces it.

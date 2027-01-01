@@ -89,7 +89,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, StringConstraints, field_validator
 
-from agent_hub import github_access
+from agent_hub import github_access, repo_names
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import draft_hold, policy
@@ -294,7 +294,7 @@ class ReadyFacts(Strict):
         """The repository in lower case, as `hub.core_repo.full_name` keeps it (its CHECK): the runner names it as
         GitHub writes it (`DFXswiss/agent`), and `OWN` and `COORDINATED` compare it with the column as it is, so the
         index `core_repo_listed_name` serves them (ADR-1191)."""
-        return None if repo is None else repo.lower()
+        return None if repo is None else repo_names.present(repo)
 
     def complete(self) -> bool:
         """`wanted` names every field of the target; `wanted` false names none."""
@@ -792,7 +792,7 @@ def outside_decision(
 
 def _same(pull: pull_store.Pull, org: UUID, repo: str, number: int) -> bool:
     """The reader's row is exactly the plaintext pull request of the runner, in the task's organization."""
-    return pull.org_id == org and pull.full_name.lower() == repo.lower() and pull.view.number == number
+    return pull.org_id == org and pull.full_name.lower() == repo_names.present(repo) and pull.view.number == number
 
 
 def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str, own: int | None) -> str | None:

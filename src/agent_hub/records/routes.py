@@ -122,6 +122,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from agent_hub import repo_names
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -261,11 +262,11 @@ async def get_pull_todos(
     if int(number) > NUMBER_MAX:
         raise HubError("not_found")
     cursor = None if before is None else _cursor(before)
-    switches = context.config.features
+    switches, full_name = context.config.features, repo_names.present(f"{owner}/{name}")
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
-        repo, beyond = todos.pull_rows(connection, org_id, f"{owner}/{name}", int(number), switches=switches)
+        repo, beyond = todos.pull_rows(connection, org_id, full_name, int(number), switches=switches)
         page = store.todos_of_pull(connection, org_id, repo, int(number), cursor, outside=beyond)
         return {
             "todos": todos.shown(connection, page.rows),
@@ -407,7 +408,7 @@ def _pull_key(owner: str, name: str, number: str) -> tuple[str, int]:
     valid = OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name) and NUMBER_RE.fullmatch(number)
     if not valid or int(number) > NUMBER_MAX:
         raise HubError("not_found")
-    return f"{owner}/{name}".lower(), int(number)
+    return repo_names.present(f"{owner}/{name}"), int(number)
 
 
 @router.get(
@@ -549,7 +550,7 @@ async def get_repairs(
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         readable = overview.readable(connection, org_id, user)
-        return repairs.page(connection, org_id, f"{owner}/{name}", cursor, readable)
+        return repairs.page(connection, org_id, repo_names.present(f"{owner}/{name}"), cursor, readable)
 
     return await pull_routes.read_route(context, principal, org, "repairs", work)
 

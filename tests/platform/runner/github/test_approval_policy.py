@@ -205,7 +205,7 @@ def test_every_form_error_fails_closed(path: list[Any], value: Any, message: str
 def test_the_a38_switch_over_goes_repository_by_repository_and_never_leaves_one_unjudged() -> None:
     # shipped: this repository and those whose guard workflows are retired are in phase 3 (ADR-871 section 7): the
     # gate judges A38 alone, no guard status required; any other repository keeps its guard
-    retired = ("app", "backend", "front-api", "wallet-api", "packages", "docs", "wdk-protocol-fiat-dfx", "agent-core")
+    retired = ("app", "backend", "api", "wallet-api", "packages", "docs", "wdk-protocol-fiat-dfx", "agent-core")
     for repo in ("agent", *retired):
         assert policy.load().a38_for(f"DFXswiss/{repo}") == (True, True)
     assert policy.load().a38_for("DFXswiss/other") == (False, False)
@@ -216,7 +216,7 @@ def test_the_a38_switch_over_goes_repository_by_repository_and_never_leaves_one_
     found = policy.parse(data)
     assert found.a38_for("dfxswiss/APP") == (True, True)
     assert found.a38_for("DFXswiss/agent") == (True, False)
-    assert found.a38_for("DFXswiss/front-api") == (False, False)
+    assert found.a38_for("DFXswiss/api") == (False, False)
     assert found.a38_accounts == frozenset(accounts)
     assert policy.load().a38_accounts == frozenset({"github-actions[bot]", "dfxswiss-pr-guard[bot]"})
 

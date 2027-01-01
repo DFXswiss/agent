@@ -18,6 +18,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orchestration.holder import Holder
@@ -38,7 +39,7 @@ class Target:
 
     @classmethod
     def pull(cls, repo: str, number: int) -> Target:
-        return cls(repo=repo.lower(), number=number)
+        return cls(repo=repo_names.present(repo), number=number)
 
     @property
     def key(self) -> str:

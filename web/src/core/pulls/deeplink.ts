@@ -31,8 +31,9 @@ import { orgEntry } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
 import { parsePullAddress, type PullRef, pullKey } from './address';
-import { placeKey } from './involvement';
+import { placeHolds, placeKey } from './involvement';
 import { findLinks, heldEpochs, isLinkRow, openLink } from './links';
+import { repoSpans } from './repoNames';
 import { readPull, type Responsible, responsibleOf } from './responsible';
 import type { PullLink } from './state';
 
@@ -149,8 +150,10 @@ async function findInOrg(context: TasksContext, org: string, ref: PullRef): Prom
   const wgs = readableWgs(context, org);
   const locked = wgs.filter((wg) => heldEpochs(context.store, org, wg).length === 0).length;
   const hits: DeepLinkHit[] = [];
-  const keep = (link: PullLink): boolean => {
-    if (link.code !== null || link.pull === null || pullKey(link.pull) !== pullKey(ref)) return false;
+  // the body of a link names the repository as it was called when the link was made
+  const keep = (link: PullLink, names: readonly string[]): boolean => {
+    const opened = link.code === null ? link.pull : null;
+    if (opened === null || !names.some((repo) => pullKey({ ...ref, repo }) === pullKey(opened))) return false;
     hits.push({ org, link, writer: writes(context, org, link.wg) });
     return true;
   };
@@ -158,13 +161,18 @@ async function findInOrg(context: TasksContext, org: string, ref: PullRef): Prom
   if (read === null) {
     // a hub without the one read: the links workgroup by workgroup, no responsible part
     let unverified = 0;
-    for (const wg of wgs) for (const link of await findLinks(context, org, wg, ref)) if (!keep(link)) unverified += 1;
+    const names = repoSpans(context.store, org, ref.repo).map(({ repo }) => repo);
+    for (const wg of wgs) {
+      for (const link of await findLinks(context, org, wg, ref)) if (!keep(link, names)) unverified += 1;
+    }
     return { hits, responsible: null, unverified, locked };
   }
   for (const place of read.places) {
     const link = read.page.answers.get(placeKey(place.wg, place.epoch, place.tag))?.link;
     // a link that does not verify is counted by `responsibleOf`, which reads the same answers
-    if (isLinkRow(link)) keep(await openLink(context.store, org, place.wg, place.epoch, place.tag, link));
+    if (!isLinkRow(link)) continue;
+    const opened = await openLink(context.store, org, place.wg, place.epoch, place.tag, link);
+    if (placeHolds(place, opened.createdAt)) keep(opened, [place.span?.repo ?? ref.repo]);
   }
   const responsible = await responsibleOf(context, org, ref, read);
   return { hits, responsible, unverified: responsible.unverified, locked };

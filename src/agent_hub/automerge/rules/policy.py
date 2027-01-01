@@ -42,6 +42,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from agent_hub import repo_names
 from agent_hub.automerge.rules.checks import github_id
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.pulls.github_app import GitHubAppError
@@ -110,7 +111,7 @@ GUARD_REMOVED = (
     "DFXswiss/agent",
     "DFXswiss/app",
     "DFXswiss/backend",
-    "DFXswiss/front-api",
+    "DFXswiss/api",
     "DFXswiss/wallet-api",
     "DFXswiss/packages",
     "DFXswiss/docs",
@@ -261,6 +262,13 @@ class Rule:
         return self.bases.get(name)
 
 
+def _names(repo: str, patterns: tuple[str, ...]) -> bool:
+    """Whether `patterns` (`owner/name` or `owner/*`, in any case) name `repo`; a pattern of before GitHub renamed a
+    repository means that repository (`agent_hub.repo_names.listed`)."""
+    beside = {pattern.lower() for pattern in patterns}
+    return any(fnmatch.fnmatchcase(repo.lower(), repo_names.listed(pattern, beside)) for pattern in beside)
+
+
 @dataclass(frozen=True)
 class Policy:
     check_name: str
@@ -277,7 +285,7 @@ class Policy:
         """`(inline, guard_removed)` of `owner/name`."""
 
         def named(patterns: tuple[str, ...]) -> bool:
-            return any(fnmatch.fnmatchcase(repo.lower(), pattern.lower()) for pattern in patterns)
+            return _names(repo, patterns)
 
         return named(self.a38_inline), named(self.a38_guard_removed)
 
@@ -287,8 +295,7 @@ class Policy:
 
     def serves(self, repo: str) -> bool:
         """Whether the gate serves `owner/name` (an exact name or `owner/*`, compared in lower case)."""
-        name = repo.lower()
-        return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in self.repositories)
+        return _names(repo, self.repositories)
 
     def release_rule_bases(self) -> frozenset[str]:
         """The bases of the release rule: the bases that take only named heads (`automerge.release_rule_bases`)."""

@@ -111,7 +111,7 @@ def test_a_session_re_runs_no_heavy_run(repo: str, file: str) -> None:
     ("repo", "file"),
     [
         *sorted(pairs(catalog.LIGHT, catalog.ARTEFACT)),
-        ("dfxswiss/front-api", "test.yml"),  # the name of a heavy workflow of this repository
+        ("dfxswiss/api", "test.yml"),  # the name of a heavy workflow of this repository
         ("dfxswiss/wallet-api", "wallet-api-ci.yml"),
         ("dfxswiss/backend", "api-pr.yaml"),
         ("octo-org/hello", "visual.yml"),

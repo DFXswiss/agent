@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_hub import repo_names
+
 ADOPTERS: Mapping[str, tuple[str, ...]] = {
     "dfxswiss/app": ("e2e/screenshots/baseline",),
 }
@@ -102,7 +104,7 @@ def roots_valid(adopters: Mapping[str, tuple[str, ...]]) -> bool:
 def roots_of(repo: str) -> tuple[str, ...]:
     """The approved baseline directories of `repo` (`owner/name`, any case); empty for a repository that is no
     adopter."""
-    return ADOPTERS.get(repo.lower(), ()) if isinstance(repo, str) else ()
+    return (repo_names.entry(ADOPTERS, repo) or ()) if isinstance(repo, str) else ()
 
 
 def baseline_root(roots: Sequence[str], path: object) -> str | None:

@@ -13,7 +13,7 @@
       "branches": ["develop", "staging", "main"]
     },
     {
-      "repo": "DFXswiss/front-api",
+      "repo": "DFXswiss/api",
       "branches": ["develop", "staging", "main"]
     },
     {

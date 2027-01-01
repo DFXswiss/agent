@@ -39,6 +39,7 @@ import {
   involvementOf,
   openEntry,
   type Place,
+  placeHolds,
   placeKey,
   placesOf,
   readEveryPart,
@@ -249,8 +250,10 @@ async function openRead(
       const opened = isLinkRow(link)
         ? await openLink(context.store, org, place.wg, place.epoch, place.tag, link)
         : null;
-      if (opened === null || opened.pull === null || pullKey(opened.pull) !== pullKey(ref)) failed.add(link);
-      else {
+      // the body of a link names the repository as it was called when the link was made
+      const named = { repo: place.span?.repo ?? ref.repo, number: ref.number };
+      if (opened === null || opened.pull === null || pullKey(opened.pull) !== pullKey(named)) failed.add(link);
+      else if (placeHolds(place, opened.createdAt)) {
         wgs.set(opened.taskId, place.wg);
         const rank = opened.sessionId !== null ? 1 : 2;
         candidates.push({ task: opened.taskId, wg: place.wg, rank, at: opened.createdAt });
@@ -263,6 +266,7 @@ async function openRead(
         failed.add(row.id ?? row);
         continue;
       }
+      if (!placeHolds(place, entry.at)) continue;
       wgs.set(entry.taskId, place.wg);
       if ((entry.role === 'created' || entry.role === 'adopted') && entry.sessionId !== null) {
         candidates.push({ task: entry.taskId, wg: place.wg, rank: 0, at: entry.at });

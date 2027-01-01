@@ -394,10 +394,11 @@ def _age(row: tuple[Any, ...]) -> tuple[datetime, int, bytes]:
 
 @dataclass(frozen=True)
 class Actor:
-    """Who named the tags: a device for a session (`kind` `device`, with the session's IDs) or a member (`user`)."""
+    """Who named the tags: a device for a session (`kind` `device`, with the session's IDs), a member (`user`) or the
+    hub itself, without an ID, after GitHub renamed the repository (`hub`, `agent_hub.pulls.renames.mark`)."""
 
     kind: str
-    id: UUID
+    id: UUID | None
     org_id: UUID
     session_id: UUID | None = None
     device_id: UUID | None = None

@@ -10,7 +10,7 @@
       "endpoints_per_vm": 40,
       "seconds_per_endpoint": 30,
       "least_cores_of": { "e2e/": 8, "visual/": 8 },
-      "beside": ["alias:api", "DFXswiss/wallet-api", "DFXswiss/front-api"]
+      "beside": ["alias:api", "DFXswiss/wallet-api", "DFXswiss/api"]
     },
     {
       "repo": "DFXswiss/wallet-api",
@@ -18,7 +18,8 @@
       "seconds_per_endpoint": 10
     },
     {
-      "repo": "DFXswiss/front-api",
+      "repo": "DFXswiss/api",
+      "folder": "front-api",
       "endpoints_per_vm": 60,
       "seconds_per_endpoint": 10
     },

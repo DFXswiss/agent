@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub import signals, vm_size
+from agent_hub import repo_names, signals, vm_size
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import repositories as config
 from agent_hub.measuring import rules, settings, store
@@ -107,19 +107,24 @@ class Outcome:
         }
 
 
+def _keys(keys: Sequence[str]) -> list[str]:
+    """The keys of the file with the name a renamed repository has now."""
+    return [repo_names.listed(key, keys) for key in keys]
+
+
 def repositories(connection: store.Connection, org_id: UUID, name: str | None = None) -> list[Listed]:
     """The measured repositories the organization lists; with `name` (`owner/name` in any case, or the alias) that one
     alone."""
-    keys = [repo.key for repo in config.measured()]
+    keys = _keys([repo.key for repo in config.measured()])
     rows = connection.execute(_REPOSITORIES, (list(LISTS), org_id, keys, keys)).fetchall()
     found = [Listed(*row) for row in rows]
-    return found if name is None else [repo for repo in found if name.lower() in (repo.full_name, repo.alias)]
+    return found if name is None else [repo for repo in found if repo_names.present(name) in (repo.full_name, repo.alias)]
 
 
 def measured(connection: store.Connection) -> list[tuple[UUID, UUID]]:
     """Every measured repository `(organization, repository)` of all organizations that list one, also of those without
     a setting."""
-    keys = [repo.key for repo in config.measured()]
+    keys = _keys([repo.key for repo in config.measured()])
     rows = connection.execute(
         "SELECT r.org_id, r.id FROM hub.core_repo r WHERE r.unlisted_at IS NULL AND r.coordinated"
         " AND (r.full_name = ANY(%s) OR 'alias:' || r.alias = ANY(%s)) ORDER BY r.org_id, r.listed_at, r.id",
@@ -129,15 +134,16 @@ def measured(connection: store.Connection) -> list[tuple[UUID, UUID]]:
 
 
 def _configured(full_name: str | None, alias: str | None) -> config.Repository | None:
-    keys = (full_name, f"alias:{alias}")
-    return next((repo for repo in config.measured() if repo.key in keys), None)
+    known = {repo.key: repo for repo in config.measured()}
+    found = None if full_name is None else repo_names.entry(known, full_name)
+    return known.get(f"alias:{alias}") if found is None else found
 
 
 def _beside(connection: store.Connection, org_id: UUID, repo: Listed) -> list[tuple[UUID, str]] | None:
     """The repositories the measured one needs beside it (`config.Repository.beside`) with the head of their develop;
     None while the hub does not know one of them."""
     named = _configured(repo.full_name, repo.alias)
-    keys = [] if named is None else list(named.beside)
+    keys = [] if named is None else _keys(named.beside)
     if not keys:
         return []
     rows = connection.execute(_BESIDE, (org_id, keys, keys)).fetchall()

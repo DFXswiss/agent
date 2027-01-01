@@ -29,6 +29,7 @@ from uuid import UUID
 
 from fastapi import Query
 
+from agent_hub import repo_names
 from agent_hub.auth.keys import Principal
 from agent_hub.db import snapshot
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -57,6 +58,7 @@ Conditions = Annotated[int | None, Query(ge=1, le=CONDITIONS_MAX)]
 
 
 def _list(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
+    repo = repo_names.present(repo)
     with context.pool.connection() as connection:
         found = approvals.list_requests(connection, user, wg, repo=repo, number=number, now=context.clock())
         org = cast(UUID, rights.wg_org(connection, wg))  # before the click: could the caller's canary run at all
@@ -113,11 +115,12 @@ async def get_release_overview(
     conditions: Conditions = None,
 ) -> dict[str, Any]:
     ask, user = parts.asked(part, before, limit), cast(UUID, principal.principal_id)
+    repo = repo_names.present(repo)
     return await asyncio.to_thread(_overview, context, user, path_id(wg), repo, number, ask=ask, conditions=conditions)
 
 
 def _reviews(context: HubContext, user: UUID, org: UUID, repo: str, number: int) -> dict[str, Any]:
-    switches = context.config.features
+    switches, repo = context.config.features, repo_names.present(repo)
     with context.pool.connection() as connection:
         return review_page.view(connection, org, user, repo=repo, number=number, now=context.clock(), switches=switches)
 

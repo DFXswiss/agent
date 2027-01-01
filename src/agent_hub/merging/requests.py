@@ -62,6 +62,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from agent_hub import repo_names
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import release_hold
@@ -448,7 +449,7 @@ def audit(
 
 def only_pull(repo: str, number: int) -> tuple[str, dict[str, Any]]:
     """The condition of `pages.Asked.only` for the requests of one pull request, and its parameters."""
-    return _ONLY_PULL, {"repo": repo.lower(), "number": number}
+    return _ONLY_PULL, {"repo": repo_names.present(repo), "number": number}
 
 
 def list_requests(connection: Connection, user: UUID, wg: UUID, page: pages.Asked | None = None) -> dict[str, Any]:
@@ -1352,7 +1353,7 @@ def for_task(
             wg,
             task,
             owner,
-            target.repo.lower(),
+            repo_names.present(target.repo),
             target.number,
             target.head_sha,
             target.epoch,
@@ -1372,7 +1373,7 @@ def pinned(connection: Connection, operation: UUID, task: UUID, target: Target) 
     if row is None:
         return None
     first = (row[0], row[2], row[3], row[4], row[5], row[6])
-    again = (task, target.repo.lower(), target.number, target.head_sha, target.epoch, target.tag)
+    again = (task, repo_names.present(target.repo), target.number, target.head_sha, target.epoch, target.tag)
     if first != again:
         raise HubError("id_conflict")
     return cast(dict[str, Any], row[7])
@@ -1389,7 +1390,7 @@ def _for_task(
     now: datetime,
     ended: list[UUID] | None,
 ) -> dict[str, Any]:
-    name = target.repo.lower()
+    name = repo_names.present(target.repo)
     if not REPO_NAME.fullmatch(name):
         return {"error": "params_invalid", "reason": "repo"}
     org = rights.wg_org(connection, wg)
@@ -1430,7 +1431,7 @@ def _scope_refusal(connection: Connection, wg: UUID, target: Target, base: str, 
         return "release_pull"
     params = {
         "org": org,
-        "repo": target.repo.lower(),
+        "repo": repo_names.present(target.repo),
         "number": target.number,
         "task": task,
         "wg": wg,
@@ -1472,7 +1473,7 @@ def _request(
     """A person's request of `create` and `for_task` (module docstring), after the caller checked the person's write
     rights. `granted`: only a grant covers it, also for an admin (a session's request). `ended`: as in `create`."""
     org = cast(UUID, rights.wg_org(connection, wg))
-    name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
+    name = repo_names.present(repo)  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
     release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
     _lock(connection, org, name, number)
     again = connection.execute(
@@ -1531,7 +1532,7 @@ def enqueue_automatic(
     again answer the first request."""
     if origin not in AUTOMATIC:
         raise ValueError("origin")
-    name = repo.lower()
+    name = repo_names.present(repo)
     if not REPO_NAME.fullmatch(name):
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     if is_release(base):

@@ -11,7 +11,9 @@ repository joins by its entry there and by nothing else.
   more memory per core, so they alone may give a VM that cannot run the test;
 - `beside` (optional): the repositories a VM needs next to the measured one, by their name or `alias:<alias>`. Each VM
   gets them at the head of develop the run was started with, in `/<alias>`, or in `/<name>` without the owner
-  (`agent_hub.measuring.sources`).
+  (`agent_hub.measuring.sources`);
+- `folder` (optional): the directory a VM gets this repository in beside another one, in place of its name: the tests
+  of the measured repository look for it there, also after GitHub renamed it.
 """
 
 from __future__ import annotations
@@ -28,7 +30,9 @@ from agent_hub.pulls import core_repos
 
 PATH = Path(__file__).with_name("repositories.json")
 _NUMBERS = ("endpoints_per_vm", "seconds_per_endpoint")
-_OPTIONAL = {"beside", "least_cores", "least_cores_of"}
+_OPTIONAL = {"beside", "folder", "least_cores", "least_cores_of"}
+_FOLDER = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
+"""The form the device takes (`agent_runner.ci.measuring.FOLDER`)."""
 
 
 class RepositoriesInvalid(ValueError):
@@ -45,6 +49,7 @@ class Repository:
     beside: tuple[str, ...] = ()
     least_cores: int = 1
     least_cores_of: tuple[tuple[str, int], ...] = ()
+    folder: str | None = None
 
     def fewest_cores(self, test: str) -> int:
         """The fewest cores of the VM of this test run."""
@@ -61,8 +66,6 @@ def _beside(value: object, where: str, own: str, known: frozenset[str]) -> tuple
     keys = tuple(key.lower() for key in value)
     if own in keys or not set(keys) <= known:
         raise RepositoriesInvalid(f"{where}: beside names other core repositories with the branch develop")
-    if len({re.split("[/:]", key)[1] for key in keys}) != len(keys):
-        raise RepositoriesInvalid(f"{where}: two repositories of beside share a directory")
     return keys
 
 
@@ -91,7 +94,10 @@ def _entry(value: object, index: int, known: frozenset[str]) -> Repository:
         raise RepositoriesInvalid(f"{where}: least_cores_of gives the beginning of a test run's name one of {sizes}")
     beside = _beside(value.get("beside", []), where, key, known)
     numbers = (value["endpoints_per_vm"], value["seconds_per_endpoint"])
-    return Repository(key, *numbers, beside, cores, tuple(some.items()))
+    folder = value.get("folder")
+    if "folder" in value and (not isinstance(folder, str) or _FOLDER.fullmatch(folder) is None):
+        raise RepositoriesInvalid(f"{where}: folder is the name of a directory")
+    return Repository(key, *numbers, beside, cores, tuple(some.items()), folder)
 
 
 def parse(document: object) -> tuple[Repository, ...]:
@@ -103,6 +109,10 @@ def parse(document: object) -> tuple[Repository, ...]:
     found = tuple(_entry(value, index, known) for index, value in enumerate(entries))
     if len({repo.key for repo in found}) != len(found):
         raise RepositoriesInvalid("a repository is named twice")
+    folders = {repo.key: repo.folder for repo in found if repo.folder is not None}
+    for repo in found:
+        if len({folders.get(key, re.split("[/:]", key)[1]) for key in repo.beside}) != len(repo.beside):
+            raise RepositoriesInvalid(f"{repo.key}: two repositories of beside share a directory")
     return found
 
 

@@ -262,6 +262,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub import repo_names
 from agent_hub.automerge import (
     admins,
     basestate,
@@ -2989,7 +2990,7 @@ async def _gate_holds(
     rule gets the workflow of the control check the hub judges (`database_notice.CHECK`) only where the merge rule
     selects it for the repository (`judged`, `mergerules.noticing`), so a rule of another form (a test's) is asked as
     before."""
-    login = MERGE_GATE.get(repo.lower())
+    login = repo_names.entry(MERGE_GATE, repo)
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
         passes = await rules["gate"].gate_passes(read, repo, number, head)
@@ -2998,7 +2999,7 @@ async def _gate_holds(
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
     # the light-check rule holds the merge as `github.merge` would
     path: dict[str, str] = {"judged": database_notice.CHECK.path} if judged else {}
-    light = await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT, **path)
+    light = await rules["gate"].light_passes(read, repo, number, head, named=repo_names.named(NAMED_LIGHT, repo), **path)
     alone = facts.get(checks.LIGHT_ALONE)
     if not (passes and light):
         facts["checks"] = "failure"

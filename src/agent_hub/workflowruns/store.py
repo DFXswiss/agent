@@ -40,6 +40,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.audit.chain import ACTING_AGENT, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
@@ -279,7 +280,7 @@ def judge(
 
 
 def _same(row: tuple[Any, ...], body: RunRequest) -> bool:
-    asked = (row[2], row[3]) == (body.repo.lower(), body.action)
+    asked = (row[2], row[3]) == (repo_names.present(body.repo), body.action)
     if body.action == catalog.START:
         return asked and (row[4], row[5]) == (body.workflow, body.branch)
     return asked and (row[9], row[11]) == (body.run_id, not body.all)
@@ -313,7 +314,7 @@ def create(
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
         unchanged()
         return view(connection, again)
-    name, rerun = body.repo.lower(), body.action == catalog.RERUN
+    name, rerun = repo_names.present(body.repo), body.action == catalog.RERUN
     found = target.kept(connection, org, name)
     if found is None:
         return _outside(connection, user, org, name, body, now=now)
@@ -434,8 +435,9 @@ def overview(
     webhook the hub expects (`hooks`) a moment ago or knows of a missing delivery of its runs (`outside.whole`): since
     the oldest shown run when older ones were left out, else ever, because any missing one would be shown then."""
     member(connection, user, org)
-    kept = target.kept(connection, org, repo.lower())
-    found: target.Mirrored = outside.repository(connection, user, org, repo.lower()) if kept is None else kept
+    name = repo_names.present(repo)
+    kept = target.kept(connection, org, name)
+    found: target.Mirrored = outside.repository(connection, user, org, name) if kept is None else kept
     listed = () if kept is None else catalog.of_repo(found.name)
     values = {"github": found.github_id, "owner": found.owner, "branch": branch, "limit": SHOWN + 1}
     rows = connection.execute(NEWEST if branch is None else NEWEST_OF_BRANCH, values).fetchall()

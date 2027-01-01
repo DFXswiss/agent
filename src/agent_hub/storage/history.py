@@ -1014,6 +1014,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the covered repositories and their pull requests (ADR-4518, 20261230120622_covered_pulls): a read, its lane
         # and its next time alone keep nothing, nor does the responsible task, which is worked out from other tables
         "covered_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at", "interval_seconds", "due_at")),),
+        "repo_former_name": (Kept(ORG, ("org_id", "full_name", "github_id")),),
         "covered_pull": (
             Kept(ORG, ("id",), bumped=("responsible_task", "changed_at", "read_at", "asked_at", "due_at")),
         ),

@@ -55,6 +55,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from agent_hub import repo_names
 from agent_hub.automerge import check_details
 from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules.migrations import contents
@@ -119,7 +120,7 @@ ASSIGNED = "SELECT entry, task_id, number FROM hub.entry_repair WHERE repo_id = 
 
 def folder(repo: str) -> str:
     """The folder of the entries of the list of test runs of `repo`."""
-    return lists.PATHS.get(repo.lower(), lists.DEFAULT)[lists.TESTS].removesuffix(".csv")
+    return (repo_names.entry(lists.PATHS, repo) or lists.DEFAULT)[lists.TESTS].removesuffix(".csv")
 
 
 def _text(at: datetime | None) -> str:

@@ -27,6 +27,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
+from agent_hub import repo_names
+
 START, RERUN = "start", "rerun"
 ARTEFACT, LIGHT = "artefact", "light"
 PULL = "pull"
@@ -110,14 +112,14 @@ HEAVY: Mapping[str, frozenset[str]] = MappingProxyType(
                 "pr-review-bot.yml",
             }
         ),
-        "dfxswiss/front-api": frozenset({"db-routes-pg.yml"}),
+        "dfxswiss/api": frozenset({"db-routes-pg.yml"}),
         "dfxswiss/wallet-api": frozenset({"wallet-api-heavy.yml"}),
     }
 )
 """The workflow files of each repository (lower case) that ran heavy work in the CI. Every repository removed them, and
 their old runs stay at GitHub, where a re-run would start the heavy work again: a session's `github.rerun` of one is
 refused, on every branch (`agent_hub.operations.rerun`, ADR-3800, amendment of 2026-12-31). The files are named per
-repository, because the same name is a light check elsewhere (`test.yml` of `DFXswiss/front-api`)."""
+repository, because the same name is a light check elsewhere (`test.yml` of `DFXswiss/api`)."""
 
 
 def denied(name: str) -> bool:
@@ -128,14 +130,14 @@ def denied(name: str) -> bool:
 
 def heavy(repo: str, name: str | None) -> bool:
     """Whether the workflow file `name` of `repo` (its name in any case) ran heavy work in the CI (`HEAVY`)."""
-    return name in HEAVY.get(repo.lower(), frozenset())
+    return name in (repo_names.entry(HEAVY, repo) or frozenset())
 
 
 def of_repo(repo: str, listed: Mapping[str, tuple[Workflow, ...]] | None = None) -> tuple[Workflow, ...]:
     """The permitted workflows of `repo` (its name in any case) in `listed`, `WORKFLOWS` without one: the entries
     the hard deny does not hold."""
     entries = WORKFLOWS if listed is None else listed
-    return tuple(entry for entry in entries.get(repo.lower(), ()) if not denied(entry.file))
+    return tuple(entry for entry in repo_names.entry(entries, repo) or () if not denied(entry.file))
 
 
 def find(repo: str, file: str | None, listed: Mapping[str, tuple[Workflow, ...]] | None = None) -> Workflow | None:

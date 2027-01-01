@@ -52,6 +52,8 @@ from typing import Any
 
 import psycopg
 
+from agent_hub import repo_names
+
 Connection = psycopg.Connection[Any]
 BRANCH, TAG = "branch", "tag"
 PUSH = "push"
@@ -180,7 +182,7 @@ def kind(connection: Connection, *, repo: str, run_id: int, event: str, branch: 
         return BRANCH
     if event != PUSH and event not in ON_DEFAULT:
         return None
-    name = repo.lower()
+    name = repo_names.present(repo)
     values: dict[str, Any] = {"repo": name, "owner": name.partition("/")[0]}
     found = connection.execute(REPOSITORY, values).fetchone()
     if found is None:

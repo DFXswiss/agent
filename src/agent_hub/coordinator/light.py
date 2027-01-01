@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from agent_hub import repo_names
 from agent_hub.dfx_app import identity
 
 LIGHT: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -85,17 +86,17 @@ def controller() -> str | None:
 
 def platform_runs(repo: str) -> bool:
     """Whether the platform runs the light checks of `repo` itself (`PLATFORM`), its name in any case."""
-    return repo.lower() in PLATFORM
+    return repo_names.named(PLATFORM, repo)
 
 
 def workflows_of(repo: str) -> tuple[str, ...]:
     """The light workflows of `repo` (module docstring)."""
-    return LIGHT.get(repo.lower(), ())
+    return repo_names.entry(LIGHT, repo) or ()
 
 
 def runs_of(repo: str) -> tuple[str, ...]:
     """The workflow names of the light checks' runs of `repo` (`RUNS`), its name in any case."""
-    return RUNS.get(repo.lower(), ())
+    return repo_names.entry(RUNS, repo) or ()
 
 
 def takes_base(repo: str, workflow: str) -> bool:

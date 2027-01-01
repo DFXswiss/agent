@@ -37,6 +37,7 @@ from uuid import UUID
 
 from fastapi import Query, Request
 
+from agent_hub import repo_names
 from agent_hub.audit.chain import append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
@@ -104,7 +105,7 @@ async def get_person_acts(
     conditions: Conditions = None,
 ) -> dict[str, Any]:
     scope = _scope(context, cast(UUID, principal.principal_id), path_id(org))
-    return await asyncio.to_thread(_page, context, scope, repo.lower(), number, conditions)
+    return await asyncio.to_thread(_page, context, scope, repo_names.present(repo), number, conditions)
 
 
 def _act(context: HubContext, user: UUID, org: UUID, act: UUID) -> dict[str, Any]:
@@ -135,7 +136,7 @@ def _create(
     context: HubContext, principal: Principal, org: UUID, body: PersonActBody, used: UUID | None
 ) -> dict[str, Any]:
     fields = body.model_dump(exclude=(set(COMMON) | {"node_id"}) - {"act"})
-    wanted = store.Asked(**{**fields, "repo": body.repo.lower()})
+    wanted = store.Asked(**{**fields, "repo": repo_names.present(body.repo)})
     with context.pool.connection() as connection, connection.transaction():
         org_rights.require(connection, cast(UUID, principal.principal_id), org_rights.ORG_MEMBER, org_id=org)
         envelope = _sealed(connection, principal, body, used)
@@ -168,8 +169,8 @@ def _ask_read(context: HubContext, principal: Principal, org: UUID, body: PullBo
         org_rights.require(connection, user, org_rights.ORG_MEMBER, org_id=org)
         if session_agent(connection, principal):
             raise HubError("mode_needs_instruction")
-        outside.name(connection, user, org, body.repo.lower(), body.number, now=scope.now)
-        return store.of_page(connection, scope, body.repo.lower(), body.number, body.conditions)
+        outside.name(connection, user, org, repo_names.present(body.repo), body.number, now=scope.now)
+        return store.of_page(connection, scope, repo_names.present(body.repo), body.number, body.conditions)
 
 
 @router.post(PULLS, auth="browser", right="org:member")
@@ -217,7 +218,7 @@ async def post_rules_release(
         raise HubError("not_found")
     if not NUMBER_RE.fullmatch(number) or int(number) > NUMBER_MAX:
         raise HubError("not_found")
-    ref = (f"{owner}/{name}".lower(), int(number))
+    ref = (repo_names.present(f"{owner}/{name}"), int(number))
     return await asyncio.to_thread(_release_rules, context, principal, path_id(org), ref, body.head_sha)
 
 

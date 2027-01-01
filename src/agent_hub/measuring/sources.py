@@ -27,9 +27,10 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub import repo_names
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
-from agent_hub.measuring import rules, store
+from agent_hub.measuring import repositories, rules, store
 from agent_hub.measuring.writer import Access, NotWritten
 
 LOG = logging.getLogger("agent_hub.measuring")
@@ -64,8 +65,12 @@ class Commit:
 
     @property
     def folder(self) -> str:
-        """The directory of a repository beside the measured one: its alias, else its name without the owner."""
-        return self.alias or (self.name or "").rpartition("/")[2]
+        """The directory of a repository beside the measured one: its alias, else the one its entry gives it, else its
+        name without the owner."""
+        if self.alias is not None or self.name is None:
+            return self.alias or ""
+        entry = repo_names.entry({repo.key: repo for repo in repositories.measured()}, self.name)
+        return self.name.rpartition("/")[2] if entry is None or entry.folder is None else entry.folder
 
 
 @dataclass(frozen=True)

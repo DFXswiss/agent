@@ -59,6 +59,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from agent_hub import repo_names
 from agent_hub.coordinator import noted
 from agent_hub.db.pool import transaction
 from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHESTRATION, RECORDS_DECIDE
@@ -111,7 +112,7 @@ def chains(entries: Any = None) -> Mapping[str, routes.Chain]:
 
 
 def _chain(known: Mapping[str, routes.Chain], pull: store.Pull) -> routes.Chain | None:
-    by_name = known.get(pull.full_name.lower())
+    by_name = repo_names.entry(known, pull.full_name)
     if by_name is not None:
         return by_name
     return None if pull.alias is None else known.get(f"alias:{pull.alias}")

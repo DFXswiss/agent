@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import refusals
+from agent_platform import refusals, reponames
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient, segment
 from agent_platform.state import Home
@@ -200,6 +200,8 @@ class Account:
     """The answers of `GET` requests within `cached_reads` (None: every request goes to the hub)."""
     _unique_names: dict[str, str] | None = None
     """Organization -> unique name for its addresses (`unique_name`; None: the profile was not read yet)."""
+    _former_repos: dict[str, tuple[reponames.Former, ...]] = field(default_factory=dict)
+    """Organization -> the former names of its repositories (`former_repos`), as the last `me()` named them."""
     before_write: bool = False
     """Within `fresh_reads`: the reads are the re-read right before a write, so a hub that refuses to read a kind of
     ADR-455 (`request_invalid`) is `hub_outdated`, never "no data" a write would build on."""
@@ -420,7 +422,21 @@ class Account:
         if me.get("user_id") != self.user_id or identity != expected:
             raise unverified("identity_mismatch")
         self._learn_unique_names(me.get("orgs"))
+        self._former_repos = {
+            str(item.get("org_id")): reponames.parsed(item.get("former_repos"))
+            for item in me.get("orgs") or []
+            if isinstance(item, dict)
+        }
         return me
+
+    def former_repos(self, org: str) -> tuple[reponames.Former, ...]:
+        """The former names of the repositories of `org` as the last `me()` named them; none before the first."""
+        return self._former_repos.get(org, ())
+
+    def present_repo(self, repo: str) -> str:
+        """The name GitHub gives `repo` now in the first organization that knows it by a former one."""
+        found = (reponames.present(former, repo) for former in self._former_repos.values())
+        return next((name for name in found if name != repo), repo)
 
     # --- the unique names of the organizations (ADR-2813) ---
 

@@ -38,7 +38,7 @@ from tests.platform.hub.records.test_decide import FLOW, decide, kept_facts
 from tests.platform.hub.records.test_store import HEAD, NUMBER, OTHER, Scene, make_scene, review
 
 AGENT, APP = "dfxswiss/agent", "dfxswiss/app"
-WALLET, FRONT = "dfxswiss/wallet-api", "dfxswiss/front-api"
+WALLET, FRONT = "dfxswiss/wallet-api", "dfxswiss/api"
 CASES = {
     "agent#2531": AGENT,  # last intent 11:48:46, record 12:00:22
     "app#2377": APP,  # 11:57:08, 11:57:54

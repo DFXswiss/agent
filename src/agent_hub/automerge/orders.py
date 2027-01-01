@@ -30,6 +30,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
@@ -167,7 +168,7 @@ def create(
         raise HubError("request_invalid", detail={"pointers": ["/base"]})
     if not _member(connection, org, person):
         raise HubError("request_invalid", detail={"pointers": ["/person_id"]})
-    name = repo.lower()
+    name = repo_names.present(repo)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1433))", (str(wg),))
     same = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.auto_merge_order WHERE wg_id = %s AND person_id = %s AND repo = %s AND base = %s"

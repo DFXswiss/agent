@@ -41,6 +41,7 @@ import functools
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub import repo_names
 from agent_hub.auth.keys import Principal
 from agent_hub.automerge import asked, hubdecide, mergereleases, mergerules, orders, owners, store
 from agent_hub.automerge.conditions import Conditions
@@ -228,7 +229,7 @@ def _put_rule(
 ) -> tuple[dict[str, Any], bool]:
     user = cast(UUID, principal.principal_id)
     rule = mergerules.Rule(
-        body.repo.lower(),
+        repo_names.present(body.repo),
         body.base,
         body.merge_after,
         body.pulls,
@@ -306,7 +307,7 @@ def _pull_ref(owner: str, name: str, number: str) -> tuple[str, int]:
         raise HubError("not_found")
     if int(number) > NUMBER_MAX:
         raise HubError("not_found")
-    return f"{owner}/{name}".lower(), int(number)
+    return repo_names.present(f"{owner}/{name}"), int(number)
 
 
 def _released() -> None:

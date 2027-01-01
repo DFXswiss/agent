@@ -42,7 +42,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import refusals, tasks
+from agent_platform import refusals, reponames, tasks
 from agent_platform.account import Account, KeyRing
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, open_item, pull, rows_of
@@ -236,6 +236,10 @@ class _Found:
         self.skipped = 0
         self.truncated = False
 
+    def named(self, repo: object, span: reponames.Span) -> str:
+        """The name a link is shown with: the one in its body, which is the former one after a rename."""
+        return self.pull[0] if not isinstance(repo, str) or repo.lower() == span.repo.lower() else repo
+
     def add(
         self,
         account: Account,
@@ -244,24 +248,29 @@ class _Found:
         answer: dict[str, Any],
         *,
         commits: bool = True,
+        span: reponames.Span | None = None,
     ) -> None:
         """The verified link, rows and tasks of one answer of `place = (org, wg)` for the tag `at = (epoch, tag)`;
-        `commits`: read the commits of each push (one more read per push)."""
+        `commits`: read the commits of each push (one more read per push); `span`: a row outside its time is of
+        another repository that had the name then."""
         org, wg = place
         epoch, tag = at
         ring = account.keys(org)
+        span = span or reponames.Span(self.pull[0])
         link = answer.get("link")
-        if isinstance(link, dict):
+        if isinstance(link, dict) and span.holds(link.get("created_at")):
             opened = self.open_link(org, wg, epoch, tag, link, ring=ring)
             if opened is None:
                 self.skipped += 1
             else:
-                self.links.append({**opened, "repo": opened["repo"] or self.pull[0], "number": self.pull[1]})
+                self.links.append({**opened, "repo": self.named(opened["repo"], span), "number": self.pull[1]})
                 self.order.append(str(opened["task_id"]))
         for row in rows_of(answer, "involved"):
             entry = open_entry(place, epoch, tag, row, ring=ring)
             if entry is None:
                 self.skipped += 1
+                continue
+            if not span.holds(entry["at"]):
                 continue
             if commits and entry["role"] in COMMIT_ROLES:
                 entry["commits"] = _commits(account, place, entry)
@@ -274,13 +283,23 @@ class _Found:
 
 
 def slots(account: Account, places: list[tuple[str, str]], pull_request: tuple[str, int]) -> list[Slot]:
-    """The pull request's tag under every epoch the user holds of every workgroup of `places`."""
+    """The pull request's tag under every epoch the user holds of every workgroup of `places` (`named_slots`)."""
+    return list(named_slots(account, places, pull_request))
+
+
+def named_slots(
+    account: Account, places: list[tuple[str, str]], pull_request: tuple[str, int]
+) -> dict[Slot, reponames.Span]:
+    """Every tag of the pull request, also under the former names of its repository (`reponames.spans`), with the time
+    its rows must be of."""
     repo, number = pull_request
-    found: list[Slot] = []
+    found: dict[Slot, reponames.Span] = {}
     for org, wg in places:
         ring = account.keys(org)
-        for epoch in sorted(slot[2] for slot in ring if slot[:2] == (WG, wg)):
-            found.append((org, wg, epoch, crypto.pr_link_tag(crypto.pr_link_key(ring[(WG, wg, epoch)]), repo, number)))
+        for span in reponames.spans(account.former_repos(org), repo):
+            for epoch in sorted(slot[2] for slot in ring if slot[:2] == (WG, wg)):
+                tag = crypto.pr_link_tag(crypto.pr_link_key(ring[(WG, wg, epoch)]), span.repo, number)
+                found[(org, wg, epoch, tag)] = span
     return found
 
 
@@ -345,11 +364,12 @@ def read(
     (`responsible` reads them); `names`: the verified member names by organization the caller reads afterwards too
     (`responsible`), filled here, so one command reads an organization's names once."""
     found = _Found(open_link, pull_request)
-    answers, rows, unread = answered(account, slots(account, places, pull_request))
+    named = named_slots(account, places, pull_request)
+    answers, rows, unread = answered(account, list(named))
     if rows_out is not None:
         rows_out.update(rows)
     for (org, wg, epoch, tag), answer in answers:
-        found.add(account, (org, wg), (epoch, tag), answer, commits=commits)
+        found.add(account, (org, wg), (epoch, tag), answer, commits=commits, span=named.get((org, wg, epoch, tag)))
     links, entries = found.links, found.entries
     for link in links:
         made = _link_entry(link, entries)

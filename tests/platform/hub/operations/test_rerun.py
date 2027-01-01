@@ -264,7 +264,7 @@ def test_a_heavy_run_is_refused_also_of_the_task_s_own_pull_request(ops: Ops, na
 
 def test_a_light_run_of_the_task_s_own_pull_request_is_accepted(ops: Ops) -> None:
     """The light check of the app, and one that has the name of another repository's heavy workflow."""
-    for repo, workflow in (("DFXswiss/app", "pr.yml"), ("DFXswiss/front-api", "test.yml")):
+    for repo, workflow in (("DFXswiss/app", "pr.yml"), ("DFXswiss/api", "test.yml")):
         _body, answer = decide(ops, facts(repo=repo, own=True, workflow=workflow))
         assert answer == {"state": "accepted"}, repo
 

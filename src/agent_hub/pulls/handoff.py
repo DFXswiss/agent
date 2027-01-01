@@ -404,6 +404,13 @@ def check_of(event: str, payload: Mapping[str, Any]) -> Check | None:
 # --- the tables ----------------------------------------------------------------------------------------------------
 
 
+OTHER = (
+    "SELECT id FROM hub.core_repo WHERE full_name = %s AND unlisted_at IS NULL AND github_id IS NOT NULL"
+    " AND github_id <> %s"
+)
+"""The listed core repositories of a name whose GitHub ID is another one than a delivery's."""
+
+
 def listed_repos(connection: Any, full_name: str) -> list[Repo]:
     """The listed core repositories in effect named `full_name` (one per organization that lists it;
     `agent_hub.github_access.IN_EFFECT`: a delivery of a repository a save of the overview setting removed is no
@@ -1166,7 +1173,11 @@ def hand_off(
     reads: list[Read] = []
     alone: list[told.Key] = [] if unread is None else unread
     moved: list[UUID] = [] if branches is None else branches
+    github_id = _int(_obj(payload.get("repository")).get("id"), GITHUB_ID_MAX)
+    others = {row[0] for row in connection.execute(OTHER, (full_name, github_id)).fetchall()} if github_id else set()
     for repo in listed_repos(connection, full_name):
+        if repo.id in others:  # another repository took the name: nothing of it goes into the rows of the one before
+            continue
         reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved, effects)))
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for

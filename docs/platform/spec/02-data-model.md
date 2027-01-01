@@ -3241,6 +3241,14 @@ The backup exports none of them: a restored hub projects its audit again.
     Never deleted: a repository that became core, was deleted or renamed, or lost its webhook is `retired`, the last one unless it holds an open pull request the platform created.
     Every change is kept in `row_history` (trigger `covered_repo_history`, E-66), except one of `read_at`, `reconciled_at`, `interval_seconds` or `due_at` alone.
     Exported with its organization.
+- Table: `repo_former_name` **(new, [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md))**
+  - Columns: `org_id`, `full_name` (a former `owner/name` in lower case), `github_id`, `present_name` (the name the repository has now), `renamed_at`, `taken_at` NULL, `source` (`event`, `comparison` or `list`).
+    The writer has the grants SELECT, INSERT, UPDATE.
+  - Keys: PK (`org_id`, `full_name`, `github_id`)
+  - Notes: one row per former name of a repository GitHub renamed, by GitHub's ID (hub migration `20270101220502_repo_former_name`), written by `agent_hub.pulls.renames` in the transaction that moves the stored names of the organization to the present one.
+    `taken_at` is when the hub learned that another repository has the former name; from then on the name means that one alone.
+    Never deleted; every change is kept in `row_history` (trigger `repo_former_name_history`, E-66).
+    Exported with its organization.
 - Table: `covered_pull` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
   - Columns: `id` PK, `org_id`, `repo_id` → `covered_repo`, `number`, `title` (at most 300 characters), `author`, `draft`, `labels` text[], `state` (`open`, `merged`, `closed`), `base`, `head`, `head_sha`, `created_at`, `updated_at`, `merged_at` NULL, `closed_at` NULL,
     `mergeable` NULL (`clean`, `conflict`), `mergeable_current`, `ci` (`success`, `failure`, `pending`, `none`), `rollup` NULL, `comments`, `review1_result` NULL (`no_defect`, `defects`, `invalid`), `review1_head_sha` NULL, `review1_on_head`, the same three for `review2`,

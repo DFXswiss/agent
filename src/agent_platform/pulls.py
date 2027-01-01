@@ -90,7 +90,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import autofix, involvement, mergeafter, refusals, tasks, tickets, weblinks
+from agent_platform import autofix, involvement, mergeafter, refusals, reponames, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -734,14 +734,14 @@ def readable_places(account: Account) -> list[tuple[str, str]]:
 
 
 def lookup(account: Account, pull: Pull, wg: str | None = None) -> list[dict[str, Any]]:
-    """Every link of the pull request under every epoch the user holds (of `wg`, else of every readable workgroup)."""
-    repo, number = pull
+    """Every link of the pull request under every epoch the user holds (of `wg`, else of every readable workgroup),
+    also under the former names of its repository (`reponames`)."""
     found: list[dict[str, Any]] = []
     for org, place in _places(account, wg):
+        repo, number = reponames.present(account.former_repos(org), pull[0]), pull[1]
         ring = account.keys(org)
         here: list[dict[str, Any]] = []
-        for epoch in sorted(slot[2] for slot in ring if slot[:2] == (WG, place)):
-            tag = crypto.pr_link_tag(crypto.pr_link_key(ring[(WG, place, epoch)]), repo, number)
+        for (_org, _wg, epoch, tag), span in involvement.named_slots(account, [(org, place)], pull).items():
             try:
                 row = account.call("GET", f"/v1/workgroups/{segment(place)}/pr-links/{epoch}/{tag}")
             except PlatformError as error:
@@ -749,8 +749,9 @@ def lookup(account: Account, pull: Pull, wg: str | None = None) -> list[dict[str
                     continue
                 raise
             opened = open_row(org, place, epoch, tag, row, ring=ring)
-            if opened is not None:
-                here.append({**opened, "repo": opened["repo"] or repo, "number": number})
+            if opened is not None and span.holds(opened["created_at"]):
+                named = str(opened["repo"] or repo)
+                here.append({**opened, "repo": repo if named.lower() == span.repo.lower() else named, "number": number})
         _titled(account, org, place, here)
         found.extend(here)
     return found
@@ -991,6 +992,7 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: 
     (module docstring)."""
     repo, number = parse_ref(ref)
     found = involvement.read(account, _places(account, wg), (repo, number), ref, open_row)
+    repo = account.present_repo(repo)  # as the places' read named it
     links = _with_urls(account, found["links"])
     involved = {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated", "unread")}
     result: dict[str, Any] = {
@@ -1041,6 +1043,7 @@ def pr_link(account: Account, ref: str, task: str) -> dict[str, Any]:
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     existing = lookup(account, (repo, number), wg)
+    repo = reponames.present(account.former_repos(org), repo)
     if existing:
         return {"created": False, "link": _with_urls(account, existing[:1])[0]}
     epoch = seal_epoch(account.org_log(org).state, WG, wg)

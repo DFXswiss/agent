@@ -37,6 +37,7 @@ import { orgEntry } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import type { PullRef } from './address';
 import { currentKey, heldEpochs, isLinkRow, openLink } from './links';
+import { presentRepo, repoSpans, spanHolds, type RepoSpan } from './repoNames';
 import type { PullLink } from './state';
 
 /** The tasks of one page: what the preview shows, and what the list page reads on with. */
@@ -143,7 +144,12 @@ export interface Place {
   readonly epoch: number;
   readonly tag: string;
   readonly key: Secret;
+  /** The name of the repository the tag was computed from and the time its rows are of (`repoSpans`). */
+  readonly span?: RepoSpan;
 }
+
+/** Whether a row of the place is of the pull request asked for, by its time. */
+export const placeHolds = ({ span }: Place, at: string): boolean => span === undefined || spanHolds(span, at);
 
 /** The key of a place among those a request names (`readTookPart`). */
 export const placeKey = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
@@ -351,7 +357,8 @@ export async function readFirstPart(context: TasksContext, held: readonly Place[
   return joined(pages, from < held.length);
 }
 
-/** The tags to read: every held epoch of the pull request, the newest first, or the link's own tag when its body did
+/** The tags to read: every held epoch of the pull request, the newest first, also under the former names of its
+ *  repository (`repoSpans`), or the link's own tag when its body did
  *  not open or only its place is known. */
 export async function placesOf(context: TasksContext, org: string, wg: string, target: Target): Promise<Place[]> {
   const keys = orgEntry(context.store.getState().orgs, org).keys;
@@ -362,9 +369,12 @@ export async function placesOf(context: TasksContext, org: string, wg: string, t
     return key === undefined ? [] : [{ wg, epoch, tag, key }];
   }
   const found: Place[] = [];
+  const spans = repoSpans(context.store, org, ref.repo);
   for (const epoch of heldEpochs(context.store, org, wg)) {
     const key = keys.get(epochKey(WG, wg, epoch))!;
-    found.push({ wg, epoch, key, tag: await prLinkTag(await prLinkKey(key), ref.repo, ref.number) });
+    for (const span of spans) {
+      found.push({ wg, epoch, key, span, tag: await prLinkTag(await prLinkKey(key), span.repo, ref.number) });
+    }
   }
   return found;
 }
@@ -474,12 +484,13 @@ export async function involvementOf(
       // a link whose body does not open is left out and counted, as the tool does; one an older runner registered
       // without a body (`legacy`) stands as it is
       const link = await openLink(context.store, org, place.wg, place.epoch, place.tag, answer.link);
-      if (link.code === null || link.code === 'legacy') links.push(link);
-      else unverified += 1;
+      if (link.code !== null && link.code !== 'legacy') unverified += 1;
+      else if (placeHolds(place, link.createdAt)) links.push(link);
     }
     for (const row of listOf(answer.involved).filter(isRecord)) {
       const entry = await openEntry(place, row);
       if (entry === null) unverified += 1;
+      else if (!placeHolds(place, entry.at)) continue;
       else if (entry.role !== 'pushed') entries.push(entry);
       else entries.push({ ...entry, afterReview: firstReview !== null && entry.at > firstReview });
     }
@@ -532,14 +543,15 @@ export async function recordAsk(
   id: string = uuid7(),
 ): Promise<void> {
   const [epoch, key] = await currentKey(context, org, wg);
-  const tag = await prLinkTag(await prLinkKey(key), ref.repo, ref.number);
+  const repo = presentRepo(context.store, org, ref.repo);
+  const tag = await prLinkTag(await prLinkKey(key), repo, ref.number);
   const sealed = await sealPrLink(await prLinkBodyKey(key), {
     wgId: wg,
     epoch,
     tag,
     taskId: task,
     origin: `user:${context.store.getState().me.userId}`,
-    repo: ref.repo,
+    repo,
     number: ref.number,
   });
   await context.client.request('POST', `/v1/workgroups/${encodeURIComponent(wg)}/pr-involvement`, {

@@ -6,7 +6,7 @@ the assessment in short, the legacy decision of the same facts and their compari
 case and compares it with its file, and fails on any `unexplained` comparison.
 
 The trusted configurations (`configs/`) are the `.github/pr-guard.json` of the default branches as read on
-2026-12-18, those of DFXswiss/app, DFXswiss/front-api and DFXswiss/wallet-api on 2026-12-31, without
+2026-12-18, those of DFXswiss/app, DFXswiss/api and DFXswiss/wallet-api on 2026-12-31, without
 `one_review_authors`: its logins name people, and the assessment does not read it (a merge never takes its waiver,
 ADR-1153). The two private
 repositories of the mandate are stand-ins named `example/...` (CONTRIBUTING.md names no private repository):
@@ -65,7 +65,7 @@ class Repo:
 REPOS = (
     Repo("DFXswiss/agent", "develop", "DFXswiss__agent.json", None),
     Repo("DFXswiss/app", "develop", "DFXswiss__app.json", "4893350b5f6317a3f04a7a2607b44e03187acc10"),
-    Repo("DFXswiss/front-api", "develop", "DFXswiss__front-api.json", "3528240c62d72e8f50f8ec5ddda0c4d213f0f04a"),
+    Repo("DFXswiss/api", "develop", "DFXswiss__api.json", "3528240c62d72e8f50f8ec5ddda0c4d213f0f04a"),
     Repo("DFXswiss/wallet-api", "develop", "DFXswiss__wallet-api.json", "4893350b5f6317a3f04a7a2607b44e03187acc10"),
     Repo("DFXswiss/packages", "develop", "DFXswiss__packages.json", "4893350b5f6317a3f04a7a2607b44e03187acc10"),
     Repo("DFXswiss/docs", "develop", "DFXswiss__docs.json", "0cfe11589ef4de25efc5acbd70884ab6360f64b1"),

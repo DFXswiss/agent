@@ -46,6 +46,7 @@ import psycopg
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.errors import HubError
 from agent_hub.records import outside, store
+from agent_hub.repo_names import present
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
 
 Connection = psycopg.Connection[Any]
@@ -167,7 +168,7 @@ def done_pull(
         return None, _outside_pull(connection, task, todo_id, repo=repo, number=number, head=head)
     row = connection.execute(PULL, (repo_id, number)).fetchone()
     if row is None or not (
-        row[1] == task.id or (row[2] == MERGED and _same_repo(connection, task, todo_id, repo.lower()))
+        row[1] == task.id or (row[2] == MERGED and _same_repo(connection, task, todo_id, present(repo)))
     ):
         raise HubError("not_found", detail={"reason": "pull"})
     if row[0] != head:
@@ -194,7 +195,7 @@ def _outside_pull(connection: Connection, task: TaskRow, todo_id: UUID, *, repo:
     row's task - the task that created or last pushed to it - is the to-do's task, or the pull request is merged and of
     the repository of the to-do's pull request of origin (`_same_repo`), else `not_found` with the reason `pull`, also
     without a row; the named head is the row's head, else `conflict` with the reason `head`."""
-    row = connection.execute(OUTSIDE_PULL, (task.org_id, repo.lower(), number)).fetchone()
+    row = connection.execute(OUTSIDE_PULL, (task.org_id, present(repo), number)).fetchone()
     if row is None or not (row[2] == task.id or (row[4] and _same_repo(connection, task, todo_id, row[3]))):
         raise HubError("not_found", detail={"reason": "pull"})
     if row[1] != head:

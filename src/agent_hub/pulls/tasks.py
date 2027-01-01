@@ -63,6 +63,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import repo_names
 from agent_hub.contexts.watch import WORKING_ROLES
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -164,7 +165,7 @@ def link_operation(
     repo, number = pull
     found = connection.execute(
         "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated",
-        (org_id, repo.lower()),
+        (org_id, repo_names.present(repo)),
     ).fetchone()
     if found is None:
         return False

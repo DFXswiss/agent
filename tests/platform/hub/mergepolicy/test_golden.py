@@ -55,7 +55,7 @@ def test_the_corpus_has_zero_unexplained_differences() -> None:
 
 def test_the_corpus_names_every_repository_of_the_mandate() -> None:
     names = [repo.name for repo in corpus.REPOS]
-    public = ["DFXswiss/agent", "DFXswiss/app", "DFXswiss/front-api", "DFXswiss/wallet-api", "DFXswiss/packages"]
+    public = ["DFXswiss/agent", "DFXswiss/app", "DFXswiss/api", "DFXswiss/wallet-api", "DFXswiss/packages"]
     assert names == [*public, "DFXswiss/docs", "example/private-api", "example/private-notes"]
     assert sorted(path.name for path in corpus.GOLDEN.glob("*.json")) == sorted(
         f"{name.replace('/', '__')}.json" for name in names

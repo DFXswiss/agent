@@ -29,6 +29,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field
 
+from agent_hub import repo_names
 from agent_hub.agents.hosted import is_hosted_session
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
@@ -103,7 +104,7 @@ def order(
 ) -> tuple[dict[str, Any], dict[str, UUID] | None]:
     """Store the release of an accepted `github.release_rules`: its answer, and what the signal `RELEASED` names after
     the commit, None for a refused one (module docstring)."""
-    repo = request.repo.lower()
+    repo = repo_names.present(request.repo)
     orgs = [row[0] for row in connection.execute(_ORGS, (repo, person)).fetchall()]
     if len(orgs) != 1:
         return _refused("several_orgs" if orgs else "pull_unknown"), None
@@ -135,7 +136,7 @@ def again(
         return {}
     owner = connection.execute(_OWNER, (session,)).fetchone()
     person = None if owner is None else owner[0]
-    row = connection.execute(_KEPT, (request.repo.lower(), request.number, request.head_sha, person)).fetchone()
+    row = connection.execute(_KEPT, (repo_names.present(request.repo), request.number, request.head_sha, person)).fetchone()
     if row is None:
         return {ANSWER: _refused("first_refused")}
     return {ANSWER: rules.answer(request.number, request.head_sha, row[0])["release"]}

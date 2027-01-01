@@ -55,6 +55,7 @@ from fastapi import Query
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, ValidationError
 
+from agent_hub import repo_names
 from agent_hub.agents import combinations, pinning
 from agent_hub.agents.identity import actor
 from agent_hub.agents.store import acting_user
@@ -137,7 +138,7 @@ class ReleaseReview(BaseModel):
 
     def asked(self) -> review_page.Asked:
         return review_page.Asked(
-            repo=self.repo.lower(),
+            repo=repo_names.present(self.repo),
             number=self.number,
             type=self.type,
             head_sha=self.head_sha,
@@ -1132,7 +1133,7 @@ async def post_pr_outcomes(context: Context, principal: ActiveDevice, body: Outc
             _outcome_time(item.at, index),
             None if item.reviews is None else obligations.Facts(item.reviews.review1, item.reviews.review2),
             None if item.instructed is None else body_id(item.instructed, f"/items/{index}/instructed"),
-            None if item.pull is None else (item.pull.repo, item.pull.number),
+            None if item.pull is None else (repo_names.present(item.pull.repo), item.pull.number),
         )
         for index, item in enumerate(body.items)
     ]

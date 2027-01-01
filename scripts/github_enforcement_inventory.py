@@ -38,7 +38,7 @@ from typing import Any
 
 API = "https://api.github.com"
 ORG = "DFXswiss"
-PUBLIC_REPOS = ("agent", "app", "front-api", "wallet-api", "packages", "docs")
+PUBLIC_REPOS = ("agent", "app", "api", "wallet-api", "packages", "docs")
 """The public repositories of the owner's mandate. Its private repositories are named on the command line with `--repo`
 only, since nothing in this public repository names a private one (CONTRIBUTING.md)."""
 REPO_NAME = re.compile(r"^[A-Za-z0-9._-]{1,100}$")

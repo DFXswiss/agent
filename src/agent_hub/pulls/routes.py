@@ -68,7 +68,7 @@ from uuid import UUID
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from agent_hub import features
+from agent_hub import features, repo_names
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import parse_time
@@ -150,7 +150,7 @@ def _id(name: str, value: str | None) -> UUID | None:
 
 def _repo(value: str | None) -> str | None:
     """The query `repo`: an `owner/name` in any case, or an alias."""
-    return None if value is None else cast(str, _match("repo", value, REPO_RE, ALIAS_RE)).lower()
+    return None if value is None else repo_names.present(cast(str, _match("repo", value, REPO_RE, ALIAS_RE)))
 
 
 def _limit(value: str | None, maximum: int, name: str = "limit") -> int | None:
@@ -353,7 +353,7 @@ async def post_ignore(body: IgnoreRequest, context: Context, principal: CurrentP
     now = context.clock()
 
     def work(connection: Any, org_id: UUID, user: UUID) -> ignores.Ignored:
-        row = ignores.add(connection, org_id, user, body.repo.lower(), body.number, now=now)
+        row = ignores.add(connection, org_id, user, repo_names.present(body.repo), body.number, now=now)
         if row.changed:
             _audit(connection, user=user, action="pull_ignore.add", org=org_id, row=row, now=now)
         return row
@@ -494,7 +494,7 @@ async def get_open_list(
         raise _invalid("repo")
     if after is not None and (NUMBER_RE.fullmatch(after) is None or int(after) > NUMBER_MAX):
         raise _invalid("after")
-    name, page_after = repo.lower(), None if after is None else int(after)
+    name, page_after = repo_names.present(repo), None if after is None else int(after)
     group, older = _id("wg", wg), _age(age)
     who = _who(person, form, group)
     wanted = None if who is not None else _id("person", person)
@@ -547,7 +547,7 @@ async def get_open_all(
         raise _invalid("person")
     found = every.Filter(
         kind=_choice("kind", kind, every.KINDS) or "feature",
-        repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE)).lower(),
+        repo=None if repo is None else repo_names.present(cast(str, _match("repo", repo, REPO_RE))),
         state=_choice("state", state, every.STATES),
         actor=_choice("next", actor, shown.NEXT),
         no_task=no_task,
@@ -702,7 +702,7 @@ async def get_github_entries(
 ) -> dict[str, Any]:
     wanted = owner_page.Filter(
         list=_choice("list", list_name, lists.LISTS),
-        repo=None if repo is None else cast(str, _match("repo", repo, NAME_RE)).lower(),
+        repo=None if repo is None else repo_names.present(cast(str, _match("repo", repo, NAME_RE))),
         branch=_choice("branch", branch, lists.BRANCHES) or "develop",
         state=_choice("state", state, (*owner_page.FILTERS, owner_page.SKIPPED)),
         after=int(_match("after", after, POSITION_RE) or 0),
@@ -740,7 +740,7 @@ async def get_pull(
         raise HubError("not_found")
     if int(number) > NUMBER_MAX:
         raise HubError("not_found")
-    full_name, wanted = f"{owner}/{name}".lower(), int(number)
+    full_name, wanted = repo_names.present(f"{owner}/{name}"), int(number)
     first = _limit(blockers, read.BLOCKERS_MAX, "blockers")
     switches = context.config.features
     decision = switches.enabled(features.PULL_DECISION_READ) and switches.enabled(features.E93_AGENT_DB_AUTHORITY)

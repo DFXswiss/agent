@@ -50,7 +50,7 @@ from uuid import UUID
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub import features, github_access
+from agent_hub import features, github_access, repo_names
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
@@ -1066,7 +1066,7 @@ async def _release(context: HubContext, principal: Any, body: InvolvementRequest
     head = None if body.pull is None else body.pull.head_sha
     if body.pull is None or head is None or body.role != "created" or not outside.on(context.config.features):
         raise HubError("request_invalid", detail={"pointers": ["/release"]})
-    pull, scope = (body.pull.repo, body.pull.number), github_access.process_scope()
+    pull, scope = (repo_names.present(body.pull.repo), body.pull.number), github_access.process_scope()
     replayed = await _device_work(
         context,
         principal,
@@ -1093,7 +1093,7 @@ async def _release(context: HubContext, principal: Any, body: InvolvementRequest
 async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
     now, effects, core_org = context.clock(), Effects(), context.config.core_repos_org
     aliases = _tags(body.aliases, "/aliases", epoch=body.epoch)
-    pull = None if body.pull is None else (body.pull.repo, body.pull.number)
+    pull = None if body.pull is None else (repo_names.present(body.pull.repo), body.pull.number)
     head = None if body.pull is None else body.pull.head_sha
     pull_id = None if body.pull is None else body.pull.id
     if head is not None and body.role not in outside.NOTED:
@@ -1174,7 +1174,7 @@ async def get_core_local_ci(
     if head is None or device_local_ci.SHA_RE.fullmatch(head) is None:
         raise HubError("request_invalid", detail={"pointers": ["/head"]})
     core_org, switches = context.config.core_repos_org, context.config.features
-    asked = (f"{owner}/{name}", int(number), head)
+    asked = (repo_names.present(f"{owner}/{name}"), int(number), head)
     return await _device_work(
         context,
         principal,
@@ -1216,7 +1216,7 @@ async def get_core_pull(
     if operation is not None and UUID7_RE.fullmatch(operation) is None:
         raise HubError("request_invalid", detail={"pointers": ["/operation"]})
     core_org, now = context.config.core_repos_org, context.clock()
-    pull = (f"{owner}/{name}", int(number), UUID(session))
+    pull = (repo_names.present(f"{owner}/{name}"), int(number), UUID(session))
     asking = None if operation is None else UUID(operation)
     return await _device_read(
         context,
@@ -1293,7 +1293,7 @@ async def get_core_writer(
         context,
         principal,
         lambda connection, view, device: device_writer.device_writer(
-            connection, view, device, f"{owner}/{name}", asked=asked
+            connection, view, device, repo_names.present(f"{owner}/{name}"), asked=asked
         ),
     )
 
@@ -1336,12 +1336,13 @@ async def get_core_reviews(
     if base is not None and not 1 <= len(base) <= device_reviews.BASE_MAX:
         raise HubError("request_invalid", detail={"pointers": ["/base"]})
     after = None if follows is None else device_reviews.Follows(base)
+    pull = (repo_names.present(f"{owner}/{name}"), head, asked)
     core_org, switches = context.config.core_repos_org, context.config.features
     return await _device_read(
         context,
         principal,
         lambda connection, view, _device: device_reviews.device_reviews(
-            connection, view, core_org, (f"{owner}/{name}", head, asked), switches=switches, follows=after
+            connection, view, core_org, pull, switches=switches, follows=after
         ),
     )
 

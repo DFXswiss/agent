@@ -60,6 +60,7 @@ from uuid import UUID
 from fastapi import Path
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
+from agent_hub import repo_names
 from agent_hub.db.pool import transaction
 from agent_hub.device.access import device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -220,7 +221,7 @@ def _number(number: str) -> int | None:
 def _repo(owner: str, name: str) -> str:
     if not (OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name)):
         raise HubError("not_found")
-    return f"{owner}/{name}".lower()
+    return repo_names.present(f"{owner}/{name}")
 
 
 PROOF_AGE: Final = ("right_age",)

@@ -55,7 +55,7 @@ from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
-from agent_hub import personwaits
+from agent_hub import personwaits, repo_names
 from agent_hub.automerge import holds
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.records import outside, outside_read
@@ -193,7 +193,7 @@ def kept(connection: Any, org: UUID, repo: str, number: int, switches: Any, *, s
         return None
     if outside.listed(connection, org, repo) is not None:
         return None
-    found = connection.execute(READY, (org, repo.lower(), number)).fetchone()
+    found = connection.execute(READY, (org, repo_names.present(repo), number)).fetchone()
     return None if found is None else kept_of(found)
 
 

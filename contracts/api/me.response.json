@@ -66,6 +66,47 @@
             },
             "maxItems": 20,
             "uniqueItems": true
+          },
+          "former_repos": {
+            "description": "The former names of the organization's repositories that GitHub renamed, the newest rename first: a link of a pull request made under one of them is found by it. A repository the hub does not read is named to an admin only. Sent by every hub since that change.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "description": "The former name, in lower case.",
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+                },
+                "present": {
+                  "description": "The name the repository has now, in lower case.",
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+                },
+                "renamed_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "taken_at": {
+                  "description": "Since when another repository has the former name, null while none has: from then on the name means that one.",
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "repo",
+                "present",
+                "renamed_at",
+                "taken_at"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200
           }
         },
         "required": [
