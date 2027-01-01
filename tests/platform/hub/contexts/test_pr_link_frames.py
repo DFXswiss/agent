@@ -590,27 +590,33 @@ def test_a_merge_order_begins_the_pass_when_it_is_given_and_when_it_ends(
 def test_an_end_the_hub_reads_begins_the_pass(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str]
 ) -> None:
-    """The delivery of GitHub that closed the pull request begins the pass after its commit, and so does nothing that
-    opens or ends none."""
+    """The delivery of GitHub that closed the pull request begins the pass after its commit, and so does one that gave it
+    a title with a task's prefix, which may tie a link of that task to it (to-do of #5191). Nothing that opens or ends
+    none and names no task anew does."""
+    titled = {"changes": {"title": {"from": "An invented change"}}}
     task, _session = checkpoints.outbox.session()
     link = made(checkpoints, task, 1)
     tied(checkpoints, link)
     link_pass(checkpoints)
     told(published)
-    for event, action, begun in (
-        ("pull_request", "closed", True),
-        ("pull_request", "reopened", True),
-        ("pull_request", "opened", True),
-        ("pull_request", "edited", False),
-        ("pull_request_review", "submitted", False),
+    for event, action, more, begun in (
+        ("pull_request", "closed", {}, True),
+        ("pull_request", "reopened", {}, True),
+        ("pull_request", "opened", {}, True),
+        ("pull_request", "edited", {}, False),
+        ("pull_request", "edited", {**titled, "pull_request": {"title": "01a273cf - An invented change"}}, True),
+        ("pull_request", "edited", {**titled, "pull_request": {"title": "Another invented change"}}, False),
+        # the text was edited, and the title that names a task is the one it had
+        ("pull_request", "edited", {"changes": {"body": {}}, "pull_request": {"title": "01a273cf - A change"}}, False),
+        ("pull_request_review", "submitted", {}, False),
     ):
         with checkpoints.outbox.hub.pool.connection() as connection:
             now = checkpoints.outbox.hub.clock()
-            payload = {"action": action, "repository": {"full_name": "example-org/of-no-list"}}
+            payload = {"action": action, "repository": {"full_name": "example-org/of-no-list"}, **more}
             reads = handoff.hand_off_safely(connection, event, payload, 1, now)
         assert woken == []  # never before the commit
         handoff.enqueue(reads)
-        assert woken == ([linkstates.JOB] if begun else []), (event, action)
+        assert woken == ([linkstates.JOB] if begun else []), (event, action, more)
         woken.clear()
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET state = 'merged'")
     link_pass(checkpoints)

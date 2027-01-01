@@ -1397,7 +1397,7 @@ class Reader:
             found = self.found.get(Key.pull(repo.id, number))
             if found is not None and found.unsaid:
                 self._recovered(repo, whole, now)
-        if written.moved:  # an opening or an end no delivery said: the stored states of its links follow at once
+        if written.moved:  # an opening, an end or a task's title no delivery said: its links' states follow at once
             from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
 
             linkstates.wake()

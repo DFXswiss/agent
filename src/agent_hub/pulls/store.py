@@ -1063,7 +1063,7 @@ def runs(
 @dataclass(frozen=True)
 class Written:
     """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, whether the
-    pull request is new, ended or open again (`moved`), and the CI it stored (None when it wrote nothing); and whether a
+    pull request is new, ended or open again or has a new title that names a task (`moved`), and the CI it stored (None when it wrote nothing); and whether a
     delivery wrote the row after the read began, so the read wrote nothing and must be read again (`refused`), or a
     check waits for the next read (`waits`, `_write_checks`)."""
 
@@ -1471,7 +1471,9 @@ def write_pull(
     # an answer the base moved under is asked again like one GitHub still computes
     unanswered = mergeable_unanswered(pull) or (moved and pull.state == "open")
     another_state = before is None or before["state"] != pull.state
-    return Written(answered or checks or reviews, unanswered, moved=another_state, ci=ci, waits=waits)
+    # a title that names a task may tie a link of it to the pull request (`held.TIE`)
+    moved_links = another_state or linked is not None
+    return Written(answered or checks or reviews, unanswered, moved=moved_links, ci=ci, waits=waits)
 
 
 _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})
