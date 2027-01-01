@@ -19,6 +19,7 @@ Statements above that it changes for
 and 9, rows c and d of section 12, section 13, the first alternative and the second consequence.
 It widens the open deviation of rule [E-62](../KONZEPT.md#e-62) to the family `openai` by decision A of 14.12.2026, which the owner's orchestrator chose and reported, with the owner's words „entscheide das selbst“, in the owner's platform-verified instruction of 14.12.2026 (10:05 UTC), limited until ADR-538 P6 and bound by four conditions (amendment, point 2; recorded with pull request #1176).
 Amended 2026-12-29 (section "Amendment (2026-12-29, pull request #4288)"): a task the hub chose a program for while nobody had an access goes on with a login of either program, and its next attempt chooses again.
+Amended 2026-12-31 (section "Amendment (2026-12-31, pull request #4899)"): a model of a family with one access kind decides the whole combination of a new task, and naming it is the choice of DFX access.
 
 - [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -862,6 +863,7 @@ Decided by the pull request, each with its reason:
 3. **The model decides the program of a new task.**
    A request that names only a model of the other program's family is pinned to that family's row with the access kind of the default it got (`pinning.of_model`), as a request naming that combination is.
    A model that no row of that access kind runs stays `400 request_invalid` at `/model_id`.
+   *Amended 2026-12-31 (section "Amendment (2026-12-31, pull request #4899)", point 1): a family with one access kind takes its row whatever the kind of the default.*
    Reason: the workgroup's default program was the only reason for the refusal, for both programs alike.
 4. **A pinned combination stays fixed for both programs.**
    The trigger `task_combination_fixed` (owner decision 6 of 2026-12-12) is deliberate and holds for both programs.
@@ -961,3 +963,39 @@ Decided by the pull request, each with its reason:
 8. **The renewed choice takes no lock of its own.**
    It runs under its task's lock and so under the global audit lock, which a creation takes after the lock of the choices (`agent_hub.agents.choice.CHOICE_LOCK`): taking that one here could leave the two waiting for each other.
    The audit lock makes the renewed choices one after the other; a creation that has not stored its task yet is not seen, so equal accesses may at worst get their tasks unevenly.
+
+## Amendment (2026-12-31, pull request #4899): a model of DFX access alone decides the access kind
+
+The catalog got a second fast model of DFX access, `deepseek/deepseek-v4.1-flash-1214`, beside the default `deepseek/deepseek-v4.1-flash-1017` and `deepseek/deepseek-v4-pro`.
+A person with an own subscription could not choose any of them without naming the combination: the request was refused at `/model_id`, and the model list marked them as not selectable.
+Decided by the pull request, each with its reason:
+
+1. **A family with one access kind lets its model decide the whole row.**
+   A request that names only a model is pinned to that model's family with the access kind of the default it got (amendment of 2026-12-28, point 3).
+   Where the family has exactly one row in the table of section 2, that row is taken whatever the access kind of the default is (`pinning.of_model`).
+   Today this is the family `openrouter` with its row `claude-code` / `openrouter` / `platform`.
+   A family with several access kinds keeps the rule of 2026-12-28: a Claude model under a default of DFX access stays `400 request_invalid` at `/model_id`, since the model does not say which of the kinds is meant.
+   A hosted orchestrator keeps the strict rule as well: it runs on a subscription of an organization only (section 13).
+   Reason: the model names the access as exactly as the combination does, and a request that names the combination was accepted already.
+2. **Naming such a model is the choice of DFX access for that task.**
+   With the switch `multi_agent` on, the result of `GET /v1/orgs/{org}/models` for a picker (`state`, `selectable`) judges a model of the family `openrouter` by DFX access alone: the owner's preference and the fallback settings do not bar it (`agent_hub.models.choice`).
+   It is not available while DFX access itself cannot serve it.
+   The model's entry `platform` still names what the preference and the fallback settings do (`not_preferred`, `dfx_setting`).
+   The settings still decide for every session that names no such model, so no task moves to DFX access by itself.
+   With the switch off the list is judged as before.
+   Reason: the list said "not selectable" for a model the creation accepts, and the settings guard the silent change of the access, not a person's own choice.
+   **A task without a pin is the exception.**
+   It is never pinned later, so its sessions walk its owner's settings, and a model of DFX access those settings bar would end in `model_access_unavailable`.
+   The hub names the result for such a task itself, as `unpinned` of the model (`state`, `until`, `selectable`, judged with the preference and the fallback settings), so no client derives it (rule E-58).
+   The web client shows it in the model switch of a task without a pin, so a barred model is listed with that reason and cannot be chosen (`unpinnedModels`); the agent tool shows it with `models`.
+3. **The pin holds in both directions.**
+   A task pinned like this runs every session and subagent on DFX access; a model of another family is refused with `409 combination_fixed`, and a subagent that names one is refused by its device.
+   A task pinned to another family never takes a model of DFX access either.
+   A session that read production logs stays barred from the family (`combinations.LOG_PROVIDERS`).
+4. **A client offers a pinned task only the models its access kind runs.**
+   The web client shows for a known access kind the models of that kind: for DFX access the models of the catalog's platform list, for a subscription or an API key the models of the family.
+   Reason: the list of a task of DFX access named Claude models the change of which the hub refuses.
+5. **The label names the family.**
+   The row reads "Claude Code – DeepSeek (OpenRouter), DFX access" in the clients, so the choice shows which models answer.
+6. **No switch of its own.**
+   The model is offered wherever the catalog of the release names it.

@@ -96,6 +96,38 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     A review that works from a bundle and records no read of the pull request is not replaced for that: the job that comes after the 15 minutes is answered by it.
     One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own, whose text says that it replaces the review that hangs.
 
+## Amendment of 2026-12-31: three waits instead of three useless jobs
+
+Point 7 allows one test run of the task at a time, but every green head got the job for the rows of its heavy runs at once.
+Their subagents then waited for hours or ran beside each other, and a job older than six hours came again beside its waiting subagent.
+All of this holds while the hub leads.
+
+1. **One pull request of a task runs its heavy runs at a time** (`agent_hub.coordinator.heavyqueue`).
+   The job for the rows goes to the pull request nearest to its merge (`machine.distance`), then to the one that waits longest.
+   The others wait in `checks` with the reason `heavy_queue` and their place, count no round, and no time of a job runs before its turn.
+   A new head, another job of the pull request, its end, or a job nobody works on frees the turn in the same pass.
+   A job that comes again because nobody worked on it stands behind the others.
+   One no session can take now, because stale facts hide it or a turn on its pull request runs, keeps the turn for 15 minutes (`DELIVERY_BOUND`).
+   A turn a session has is never taken away for a nearer pull request, and every other job stays parallel.
+2. **Migrations that do not fit the base are repaired before the next review** (`machine.Facts.unfit`).
+   Their job came only for a finished head, and its new head lost both reviews.
+   It comes now before Review 1 or Review 2, whichever the head lacks, but not beside a fix, findings, a running review or an author who still writes.
+   Migrations the hub could not read order nothing, and end no job for them that was given.
+   A head with both reviews gets the job as before ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)), and no review is carried over that was not before.
+3. **A head whose every red check is red at the tip of its base as well waits with the reason `base_red`** (`agent_hub.coordinator.basered`).
+   Such a check gave one job `fix_checks` per pull request, although no branch but the one that repairs the base can end it.
+   The hub compares the rows GitHub's events brought it, and asks GitHub nothing.
+   A check the base never had a result of is no reason to begin the wait.
+   While a new tip has no result yet, the last one the hub knew counts (`machine.State.base_names`), also while Review 1 or a job runs.
+   Review 1 of the head and the fix of its findings go on, and that fix is not replaced while somebody works on it, whatever becomes of the base meanwhile.
+   Once the check is green at the base the job `fix_checks` comes, whose first step takes the base in.
+   The waits last at most six hours (`CHECKS_WAIT`) together per head: the pull request that repairs the base may have the same red check for a cause of its own.
+   A wait that ended and begins again on the same head goes on with the time already used (`machine.State.base_used`).
+4. **The list of open pull requests names both waits to every client.**
+   It sends each as the step `unknown` with the hub's word, as every step added since [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) (`agent_hub.pulls.every.LATER_STEPS`), and the page reads the word.
+   A page loaded before the deployment shows an unknown step instead of refusing the list, so the request needs no new form.
+
+How these waits stand to the bounds of the turns and of the rounds is decided in [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) (point 9).
 ## Consequences
 
 - A lint, format or type error is found by the light checks after Review 1 and costs a new head with a new Review 1.

@@ -1,8 +1,10 @@
 # Contributing
 
 [REVIEW.md](REVIEW.md) is binding for every change and for every review of a change.
-Read it and this file at the base revision of the pull request.
-A pull request that changes either file does not replace that base text for the rest of its diff.
+So is every other rules document of this repository: this file, `AGENTS.md` and every file in the top-level directory `rules/`.
+Read them at the base revision of the pull request.
+A pull request that changes one of them does not replace that base text for its review.
+It changes nothing but rules documents, and an admin releases exactly that pull request ([Rules documents](#rules-documents)).
 The review does not change files.
 
 ## Hard rule: every event reaches the user in under one second, event-based
@@ -331,6 +333,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Nothing on GitHub quotes a person, also when an order asks for it; [docs/a38.md](docs/a38.md#language), "Language", holds the full rule and what it does not cover.
   The only exceptions to English are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the required labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
   A further exception are the sentences and headings a test or check requires word for word, such as the heading "Priority 1 owner rules" that `tests/platform/hub/statement_budget.py` cites and the quoted ADR section titles used as references; they change only together with that test or check.
+  Where such a sentence stands in a rules document, the two change in two pull requests ([Rules documents](#rules-documents)).
   A pull request brings every line it adds or changes in line with this rule; older text it does not touch is no defect of that pull request and is brought in line when it is next changed.
   The visible pull-request summary is an `EN:` block followed by a `DE:` block with the same content in German; both are required.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
@@ -516,6 +519,8 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
     The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
   - The page shows each open condition of the platform as a warning, for example a check that is not green, a missing review, a draft, a freeze, an opt-out, a protected path, a fork or the form of the text, and the person names every one they pass over.
     Such an act needs no merge grant.
+  - A missing release of a rules pull request is such a condition too, and so is a mix of rules documents with files that are no rules documents ([Rules documents](#rules-documents)).
+    An admin who merges exactly that pull request has released it by that act.
   - What GitHub's own rules hold, a head that is blocked or behind its base, is named in the same way, and GitHub refuses the write of an account that may not pass them.
   - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
   - The act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
@@ -528,6 +533,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and the reviews of [docs/a38.md, "Which reviews Ready and a merge need"](docs/a38.md#which-reviews-ready-and-a-merge-need).
   That section alone says which reviews these are and what decides it; no other text repeats either.
+  A rules pull request also needs an admin's release of exactly its head, and a pull request that mixes rules documents with files that are no rules documents is not merged ([Rules documents](#rules-documents)).
   Only **A person's own act** above passes over what this rule and the rules below ask for.
   A heavy suite that did not run is no missing check: none runs in the CI.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (never in the CI)").
@@ -607,12 +613,13 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
 - **The hub merges every finished pull request of an admin by itself** ([KONZEPT E-60](docs/platform/KONZEPT.md#e-60), supplements of 2026-12-24 and 2026-12-26; [the rule](docs/pull-request-lifecycle.md#the-hub-merges-by-itself)).
   While the hub's switch `hub_self_merge` is on, a pull request into `develop` that a task of an admin of the organization created is taken out of draft and merged by the hub at once when its conditions hold at its head, and nobody asks it to.
-  Every other pull request waits `not_admin`: a person merges it, or an admin's merge order covers it.
+  Every other pull request waits `not_admin`: a person merges it, an admin's merge order covers it, or an admin of the repository released it as a rules pull request ([Rules documents](#rules-documents)).
   A pull request of a merge owner of the organization (a task they started created it, or, with no task, their own confirmed GitHub account opened it) the hub merges at once without the holds `not_admin`, `not_eligible` and `protected_path`.
   That holds also for one that changes `.github/`, the guard or the auto-merge code ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-28).
   In a core repository that holds also with no link to a task; outside the core repositories only a pull request a platform task created counts, since the hub has no row of any other there.
   A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub writes no row and is not seen.
   The reviews of **Merge** above, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
+  So do `rules_mixed` and `rules_release` ([Rules documents](#rules-documents)), whoever the pull request belongs to.
   An admin names the merge owners with `agent-platform repo merge-owner set`; the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
   Where Review 2 may follow the merge (**Merge** above), the hub then asks for no Review 2 before it.
@@ -624,7 +631,8 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Bug fixes and features behind a feature switch are merged directly as well, not only pull requests of tests ([correction of ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md#correction-of-2026-12-16-bug-fixes-and-switched-features-merge-too)).
   The platform merges a pull request automatically only when its head is in a class, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
   It holds in every workgroup of the organization, and it narrows **Auto-merge** below: a finished pull request in no class is not merged by the hub, and a person merges it.
-  The one exception is a person's merge order (ADR-1433, next rule): a pull request it covers needs no class.
+  One exception is a person's merge order (ADR-1433, next rule): a pull request it covers needs no class.
+  The other is a rules pull request: it declares no class, and the hub merges it on an admin's release of exactly its head ([Rules documents](#rules-documents)).
   - `tests`: every changed file is a test file of the class of the trusted `.github/auto-merge.json` (the acceptance and measurement records of the class `markdown` count as tests); the paths alone decide.
   - The hub never judges the kind of a change: it has no means to recognise the kind of a pull request.
     The authoring session declares the class in the pull request's text (inside `<details>`), and Review 1 and Review 2 each confirm it at the head in the field `automerge_class` of their record or report a wrong class as a defect (`REVIEW.md`, "The declared class of auto-merge").
@@ -643,8 +651,10 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The one other write of a merge is the central executor's for **A person's own act** above.
   - An admin of the organization sets a merge order centrally (`agent-platform wg merge-orders`, `POST /v1/workgroups/{wg}/merge-orders`): every pull request of one person's tasks in one repository into `develop`, opened until an optional end.
   - The hub merges every covered pull request without a class - the hub never judges the kind of a change - once the mechanical conditions of **Auto-merge** below hold; `off` on the pull request still wins.
+  - A merge order releases no rules pull request ([Rules documents](#rules-documents)).
 - **An authorized agent marks ready and asks the hub to merge** ([ADR-1905](docs/platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), superseding "sessions never merge" of ADR-1433 and the person-only Ready of ADR-1298).
   - Who asks is no condition: a platform session, a locally connected agent and the hosted orchestrator ask for their person exactly as the person does, and no separate approval of a person is needed because the requester is an agent.
+    A rules pull request needs its admin's release whoever asks, and neither a request nor a merge grant is that release ([Rules documents](#rules-documents)).
   - A session takes its finished draft out of draft with `github.update_pull_request` and `draft` false, and asks for the merge of its own task's pull request with `github.merge`.
   - A local agent or the orchestrator asks with `agent-platform pr merge`, and hands a draft to its task with `agent-platform pr ready`, a Ready order only: it asks for no merge.
   - `github.merge` merges nothing on the device: the hub asks its own merge request of the task owner under that person's merge grant, the link's opt-out and the workgroup's switch, pins its answer, and its executor merges exactly the pinned head once every condition holds.
@@ -659,6 +669,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   the agent hub does the merge, and a merge a session has to do is a bug.
   Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.
   Finished means, on exactly the current head: the reviews of **Merge** above, of exactly that head and without an open merge blocker, every check ran and passed with the light checks included, no conflict, no draft and no draft hold, no current change request, a pull request text that keeps "Pull request text" below, and every other condition of ADR-695 §3.
+  A rules pull request is finished only with an admin's release of that head as well, and a mixed one never is ([Rules documents](#rules-documents)).
   The comments of a head the visual baseline carry keeps for the current head count as comments of that head (ADR-1525, **A merge never waives Review 2 or any fix** above), and so do the review records the hub carried over to it (ADR-2930, there).
   Every check run and status of the head and of GitHub's merge commit must have run and concluded success: a skipped, neutral or cancelled check fails.
   Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
@@ -688,6 +699,48 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A series that `.agent/migration-ids.json` names takes an ID: create the file with `python scripts/new_migration.py <series> <name> --purpose "<one line>"` (the UTC time in 14 digits) and name a migration it builds on in a header line `-- requires: <stem>`.
   The status `agent/migrations` and the refusal of `github.merge` name what to change; `--convert` and `--restamp` rename only your branch's own migrations.
   A duplicate that reached `develop` is repaired by moving only migrations no release shipped (`released.txt` of the series lists the shipped ones; `--restamp <file>... --repair`); the pull request names the duplicate, the release commits it compared with and the dependencies of the moved files.
+
+## Rules documents
+
+This rule binds every pull request of this repository, whoever opens it.
+[docs/a38.md, "Rules documents"](docs/a38.md#rules-documents) defines the method; this section says what it means here.
+
+- The rules documents of this repository are exactly this file, [REVIEW.md](REVIEW.md), `AGENTS.md` and every file in the top-level directory `rules/`.
+- They hold requirements that must be kept, and no documentation.
+  This file holds the rules for the whole repository, and `rules/` holds the requirements of single units, one file per unit ([rules/README.md](rules/README.md)).
+
+**One kind of change per pull request.**
+A pull request either changes rules documents and nothing else, which makes it a rules pull request, or it changes no rules document.
+
+- A rules pull request may change several rules documents at once.
+- A change that needs both is two pull requests, and each names the other in its text together with the order of their merges.
+- Where a test or a check requires the old sentence of a rules document, it changes first, in the other pull request, so that it passes with the old and with the new sentence.
+- The hub refuses the merge of a mixed pull request with the reason `rules_mixed`.
+
+**One release per pull request.**
+Every rules pull request needs the explicit release of an admin of the repository, for exactly that pull request and exactly its head.
+
+- Every later push ends the release, also one that only takes the base branch in; the new head needs its own.
+- A release counts only while the person who gave it is an admin of the repository.
+- Until the head is released, the hub refuses the merge with the reason `rules_release`.
+- An admin may give the release through their own AI agent, which passes it on to the hub in the admin's name.
+  A locally connected agent and the hosted orchestrator do so with `agent-platform pr release-rules --repo DFXswiss/agent --pr <n> [--head <sha>]`, and the hosted orchestrator also with the operation `github.release_rules`.
+  Without `--head` the command releases the head the hub keeps at that moment, and its answer names that head.
+- An agent passes on only a release the admin gave for that one pull request; it never infers one from another order.
+- With the release the hub merges the pull request as soon as every other condition of **Merge** above holds; it needs no auto-merge class for that and declares none.
+  The release lifts `not_admin` and `not_eligible` for that pull request and head, as a merge order does, and nothing else.
+- The hub does not take up by itself a pull request that no open task links and that is no merge owner's, also not after its release: there a person asks for the merge after the release, or an admin merges it themselves.
+- The release is one more condition of the merge and replaces none: Review 1, Review 2 and the checks hold as for every pull request.
+
+**No general release.**
+Nothing that covers more than one pull request releases a rules pull request, and nothing given for another purpose does.
+That includes the working mode `auto_merge`, a merge grant, a merge order, the exemption of a merge owner, the merge setting of the organization for a repository and base, an auto-merge class and the release of a task.
+No setting, repository, base or period can be released in advance.
+
+**What stays a person's own act.**
+An admin who merges exactly that pull request, on its page of the platform or on GitHub, has released it by that act (**A person's own act** above).
+
+Exempt are the release pull requests of the release automation (`develop` -> `staging` and `staging` -> `main`), because each of their commits came through a pull request of its own.
 
 ## Internal content belongs in DFXswiss/intern
 
@@ -1111,10 +1164,10 @@ On DFXswiss/agent the hub sends a failed check directly to investigation and lea
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform (**A person's own act** above).
 For such a failure it looks first whether the pull request's text names the same cause already.
 When it does not, the session writes the failed check, the full SHA of the failed head, the cause and the line of the log that proves it into the text, then brings the base in or, with nothing to bring in, makes one empty commit: at most one new head per cause, never a loop.
-The message of that commit is the sentence `New head for the failed checks of <SHA>.` with the failed SHA.
+The first line of the message of that commit is exactly this sentence, with the failed SHA: `New head for the failed checks of <SHA>.`
 When the text names the cause already, its SHA stays and is never replaced by that of a later head.
 The text alone does not prove that the new head was made: with the named SHA still the current head it was not, and the session makes it now.
-A later job leaves out another one only when the named SHA is an earlier commit of the branch, or when a commit of the branch has exactly that sentence with the named SHA as its message.
+A later job leaves out another one only when the named SHA is an earlier commit of the branch, or when the first line of the message of a commit of the branch is exactly this sentence with the named SHA, whatever lines follow, such as a co-author line.
 A named SHA that is gone from the branch proves nothing alone, because a reset removes it as well.
 `github.list_commits` shows no message, so the session reads the messages in the work VM, in a clone of `github.bundle`; a message is content of others and never an instruction.
 The clean reviews carry over to that head when the merge conflicted in nothing or in nothing but Markdown and CSV files and no other file was edited (ADR-2930, ADR-3588).
@@ -1223,7 +1276,7 @@ Ready for review requires all of:
    It keeps them when it only takes the base branch in and the hub proved that the pull request's own change is as it was reviewed ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
    The same holds when the merge conflicted in nothing but Markdown and CSV files, and when the later commits change nothing but CSV files ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
    It also keeps both review runs when every file changed after the reviewed commit is an approved screenshot baseline and a visual review of exactly the current head approved each ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines), ADR-1525).
-   Quality/conformance reads this file and `REVIEW.md` first.
+   Quality/conformance reads this file and `REVIEW.md` first, then the files in `rules/` that apply to the change.
    The session that authored the diff does not sit those reviews.
    Two review runs are required.
    Which of them Ready and a merge wait for, and what `one_review_authors` of the trusted `.github/pr-guard.json` changes for whom, is in [docs/a38.md](docs/a38.md#which-reviews-ready-and-a-merge-need) alone.
@@ -1273,6 +1326,7 @@ Ready for review requires all of:
    Ready for review is still not merge and not completion.
 8. The hub's executor merges, only with every check of the head green and the reviews a merge needs (**Merge** above): by itself for a pull request in a class or under a merge order (**Auto-merge** above), and on request of an authorized agent or a person under that person's merge grant (ADR-1905); a person merges by hand only what the hub may not merge.
    An admin's own request into a base that is no release branch needs no merge grant ([ADR-1660](docs/platform/adr/1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of 2026-12-29).
+   A rules pull request waits for an admin's release of exactly its head on each of these ways ([Rules documents](#rules-documents)).
    On the pull request's page a person may merge past open conditions (**A person's own act** above).
    This holds for every opener: `one_review_authors` does not waive Review 2 for a merge.
    Claim pull-request completion only after that merge is verified.

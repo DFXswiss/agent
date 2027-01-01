@@ -27,9 +27,11 @@
   class is charged like before the classes; the price per package and hour
   is the price of class M6, and a dedicated Mac is charged as before -
   under a list with `mac_minimum_hours` at least those hours per assignment (`mac_minimum`).
-  An item covers up to an hour, about 120 s as a rule: when a price list comes into force within it, each part is
-  charged by the list in force while it ran, and what ran before the first list is free (`prices.priced`). The parts
-  are the charge parts 0, 2, 4 and so on; the odd ones are the minimum charge of a Mac.
+  An item combines the measurements of up to an hour, about 120 s as a rule, and is charged tick by tick
+  (`agent_hub.billing.ticks`), so it costs exactly what an item per tick costs: when a price list comes into force
+  within it, each part is charged by the list in force while it ran, and what ran before the first list is free
+  (`prices.priced`); the amounts of a part's ticks are rounded one by one and added up. The parts are the charge parts
+  0, 2, 4 and so on; the odd ones are the minimum charge of a Mac.
   An item whose bearer is no session (`bearer_kind` workgroup, device or mac: a VM no session held) is checked - the
   workgroup belongs to an org the device serves, the device is the pushing one - and books no charge: only a session
   bearer is charged; its consumption is computed all the same.
@@ -60,13 +62,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any, cast
+from functools import partial
+from typing import Any
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.agents.store import acting_user
-from agent_hub.billing import charges, credit, fx, prices
+from agent_hub.billing import charges, credit, fx, prices, ticks
 from agent_hub.billing import mac as booked_mac
 from agent_hub.central import runs
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER
@@ -281,34 +284,59 @@ def served_bearer(item: ItemContext, body: RuntimeBody) -> tuple[UUID, UUID, UUI
     return None
 
 
-def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
-    """The runtime charge of one `runtime` item (module docstring)."""
-    ids = served_bearer(item, body)
+def _measured_ticks(item: ItemContext, body: RuntimeBody) -> list[ticks.Tick]:
+    """The ticks of a `runtime` item, refused when its interval or its ticks cannot be."""
     start, end = moment(body.from_), moment(body.to)  # the handlers behind this one read them as checked
     too_long = end - start > MAX_INTERVAL
     if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or too_long or end > item.now + SKEW:
         raise HubError("request_invalid")
+    found = ticks.of(start, end, body.runtime_ms, body.ticks)
+    if found is None:
+        raise HubError("request_invalid")
+    return found
+
+
+def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
+    """The runtime charge of one `runtime` item (module docstring)."""
+    ids = served_bearer(item, body)
+    measured = _measured_ticks(item, body)
     if ids is None:
         # a VM no session held (a workgroup's idle VM, the warm pool, a Mac between tasks): no charge applies, its
         # consumption is computed all the same by the extension `agent_hub.consumption.outbox`
         return
-    if booked_mac.charged_as_booking(item, ids, body):
-        return  # a Mac of a workgroup's booking (ADR-1106): `agent_hub.billing.mac`
     if not platform_device(item):
-        # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
+        # the normal case of every org device since billing api 2: no log line
         return
-    if body.vm_kind != prices.MAC and not runtime.sells_vms(item.push):
+    used, minimum_part = 0, 1
+    if body.vm_kind == prices.MAC:
+        # a Mac of a workgroup's booking (ADR-1106); the minimum of a booking the item starts is its part 1
+        others, used = booked_mac.charged_as_booking(item, ids, body, measured)
+        if body.booking_id is not None or len(others) < len(measured):
+            minimum_part = 3
+        if not others:
+            return
+        measured = others
+    elif not runtime.sells_vms(item.push):
         # a Lima VM of a device whose stored class is not sold (M5) is never charged (owner decision of 2026-12-14);
         # its reserved capacity is still recorded by the extension `agent_hub.consumption.outbox`
         return
     # an item that runs no statement finds the prices read with those of the push's other items (`charges.read`)
     known = item.push.charging if item.origin_seq in item.push.quiet else None
     if known is None:
-        parts = prices.priced_alone(item.connection, start, end, item.now, body.runtime_ms)
+        parts = prices.priced_alone(item.connection, measured, item.now)
     else:
-        parts = prices.priced(known.versions, start, end, item.now, body.runtime_ms)
-    for number, priced in enumerate(parts):
-        _book_priced(item, ids, body, priced, part=2 * number, known=known)
+        parts = prices.priced(known.versions, measured, item.now)
+    if body.vm_kind == prices.MAC:
+        charged = mac_minimum(item, ids, body, parts, part=minimum_part)
+    else:
+        charged = [[tick.runtime_ms for tick in priced.ticks] for priced in parts]
+    for number, (priced, runtimes) in enumerate(zip(parts, charged, strict=True), used):
+        if runtimes:
+            _book_priced(item, ids, body, priced, runtimes, part=2 * number, known=known)
+
+
+def _held(body: RuntimeBody) -> prices.Held:
+    return prices.Held(vm_kind=body.vm_kind, size=body.size, cpus=body.cpus, memory_mib=body.memory_mib)
 
 
 def _book_priced(
@@ -316,20 +344,17 @@ def _book_priced(
     ids: tuple[UUID, UUID, UUID, UUID],
     body: RuntimeBody,
     priced: prices.Priced,
+    runtimes: Sequence[int],
     *,
     part: int,
     known: charges.Known | None,
 ) -> None:
-    """The charge of one `priced` part of a `runtime` item as the item's charge part `part`; the minimum of a Mac it
-    books is the part after it. With `known` it is left for the end of the push (`charges.write`)."""
-    version, at = priced.version, min(priced.end, item.now)
-    held = prices.Held(vm_kind=body.vm_kind, size=body.size, cpus=body.cpus, memory_mib=body.memory_mib)
-    charged_ms = priced.runtime_ms
-    if body.vm_kind == prices.MAC and version.prices.mac_minimum_hours > 0:
-        charged_ms -= mac_minimum(item, ids, body, held=held, priced=priced, part=part + 1)
-        if charged_ms <= 0:
-            return  # within the hours the Mac's minimum paid already
-    amount = prices.runtime_charge(version.prices, held, charged_ms)
+    """The charge of one `priced` part of a `runtime` item as the item's charge part `part`: the milliseconds
+    `runtimes` of its ticks, each priced and rounded by itself. With `known` it is left for the end of the push
+    (`charges.write`)."""
+    version, at, held = priced.version, min(priced.end, item.now), _held(body)
+    charged_ms = sum(runtimes)
+    amount = prices.ticks_charge(partial(prices.runtime_charge, version.prices, held), runtimes)
     quantity = _runtime_quantity(version, held, body.vm_id, charged_ms)
     if known is None:
         book(
@@ -366,53 +391,94 @@ MAC_REQUEST = (
     "SELECT id, finished_at FROM hub.operation WHERE task_id = %s AND type = 'mac.request' AND state = 'succeeded'"
     " AND finished_at IS NOT NULL AND finished_at <= %s ORDER BY finished_at DESC, id DESC LIMIT 1"
 )
-"""The task's dedicated Mac assignment an item falls into: its latest succeeded `mac.request` up to the item's end."""
+"""The task's dedicated Mac assignment a tick falls into: its latest succeeded `mac.request` up to the tick's end."""
 MINIMUM_BOOKED = (
-    "SELECT 1 FROM hub.charge WHERE task_id = %s AND kind = 'runtime' AND quantity->>'mac_request' = %s LIMIT 1"
+    "SELECT (quantity->>'runtime_ms')::bigint FROM hub.charge"
+    " WHERE task_id = %s AND kind = 'runtime' AND quantity->>'mac_request' = %s LIMIT 1"
 )
+"""The milliseconds the minimum charge of an assignment paid, whatever the price list in force says now."""
+
+
+def _assignments(item: ItemContext, task: UUID, measured: Sequence[ticks.Tick]) -> list[tuple[str, datetime] | None]:
+    """Per tick the assignment it falls into (`MAC_REQUEST`) and its time; read again only where one lies within the
+    item."""
+    found: list[tuple[str, datetime] | None] = []
+    for tick in reversed(measured):
+        if not found or ((last := found[-1]) is not None and last[1] > tick.end):
+            row = item.connection.execute(MAC_REQUEST, (task, tick.end)).fetchone()
+            found.append(None if row is None else (str(row[0]), row[1]))
+        else:
+            found.append(found[-1])
+    return found[::-1]
 
 
 def mac_minimum(
     item: ItemContext,
     ids: tuple[UUID, UUID, UUID, UUID],
     body: RuntimeBody,
+    parts: Sequence[prices.Priced],
     *,
-    held: prices.Held,
-    priced: prices.Priced,
     part: int,
-) -> int:
-    """The milliseconds of a priced part of a Mac item the minimum of its assignment covers (12-billing.md section 2):
-    the first item of a succeeded `mac.request` of the task books `mac_minimum_hours` of the Mac once (as charge part
-    `part`, `mac_request` its operation), and the share of every item inside those hours after the assignment is
-    covered; only the time beyond them is charged. A Mac without a succeeded request (an older hub's assignment) has no
-    minimum."""
-    start, end, version = priced.begin, priced.end, priced.version
-    row = item.connection.execute(MAC_REQUEST, (ids[2], end)).fetchone()
-    if row is None:
-        return 0
-    request, assigned = str(row[0]), cast(datetime, row[1])
+) -> list[list[int]]:
+    """Per part of a Mac's item the milliseconds of its ticks the minimum of the Mac's assignment does not cover
+    (12-billing.md section 2), without the ticks it covers wholly. The first tick of a succeeded `mac.request` of the
+    task under a list with `mac_minimum_hours` books these hours of the Mac once (`mac_request` its operation; as charge
+    part `part`, a further one of the item two parts later). What a minimum booked for the assignment paid covers the
+    time after the assignment, whatever a later price list says of the minimum; only the time beyond it is charged. A
+    Mac without a succeeded request (an older hub's assignment) has no minimum."""
+    assigned = iter(_assignments(item, ids[2], [tick for priced in parts for tick in priced.ticks]))
+    paid: dict[str, int] = {}
+    found = []
+    for priced in parts:
+        charged = []
+        for tick in priced.ticks:
+            left, assignment = tick.runtime_ms, next(assigned)
+            if assignment is not None:
+                request, since = assignment
+                if request not in paid:
+                    row = item.connection.execute(MINIMUM_BOOKED, (ids[2], request)).fetchone()
+                    paid[request] = 0 if row is None else int(row[0])
+                if not paid[request] and (hours := priced.version.prices.mac_minimum_hours):
+                    paid[request] = hours * 3_600_000
+                    _book_minimum(item, ids, body, priced.version, request, at=min(tick.end, item.now), part=part)
+                    part += 2
+                until = since + paid[request] * ticks.MILLISECOND
+                covered = min(tick.end, until) - max(tick.begin, since)
+                if covered > timedelta(0):
+                    left -= round(tick.runtime_ms * (covered / (tick.end - tick.begin)))
+            if left > 0:
+                charged.append(left)
+        found.append(charged)
+    return found
+
+
+def _book_minimum(
+    item: ItemContext,
+    ids: tuple[UUID, UUID, UUID, UUID],
+    body: RuntimeBody,
+    version: prices.Version,
+    request: str,
+    *,
+    at: datetime,
+    part: int,
+) -> None:
+    """The minimum charge of the assignment `request` under `version`."""
     hours = version.prices.mac_minimum_hours
-    if item.connection.execute(MINIMUM_BOOKED, (ids[2], request)).fetchone() is None:
-        minimum_ms = hours * 3_600_000
-        quantity = {"runtime_ms": minimum_ms, "vm_kind": prices.MAC, "vm_id": body.vm_id}
-        quantity |= {"mac_minimum_hours": hours, "mac_request": request}
-        book(
-            item,
-            ids,
-            kind="runtime",
-            at=min(end, item.now),
-            amount=prices.runtime_charge(version.prices, held, minimum_ms),
-            version=version.version,
-            quantity=quantity,
-            count=minimum_ms,
-            part=part,
-            triggered_by=body.triggered_by,
-        )
-    covered = min(end, assigned + timedelta(hours=hours)) - max(start, assigned)
-    if covered <= timedelta(0):
-        return 0
-    # the covered share of the interval: an item has the same number of sessions all along, so its time is spread evenly
-    return round(priced.runtime_ms * (covered / (end - start)))
+    minimum_ms = hours * 3_600_000
+    quantity = {"runtime_ms": minimum_ms, "vm_kind": prices.MAC, "vm_id": body.vm_id}
+    quantity |= {"mac_minimum_hours": hours, "mac_request": request}
+    book(
+        item,
+        ids,
+        kind="runtime",
+        at=at,
+        amount=prices.runtime_charge(version.prices, _held(body), minimum_ms),
+        version=version.version,
+        quantity=quantity,
+        count=minimum_ms,
+        part=part,
+        triggered_by=body.triggered_by,
+    )
 
 
 HANDLERS: Mapping[str, Handler] = {"usage": book_tokens, "run_usage": book_run_tokens, "runtime": book_runtime}
