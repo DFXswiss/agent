@@ -354,7 +354,9 @@ def test_that_nothing_fires_is_said_only_while_the_hub_evaluates(
     evaluated = format_time(watch.now())
     watch.hub.clock.advance(STALE_SECONDS - 20)
     jobs.store_alerts(context)
-    assert woken == [(ALERTS_JOB, pytest.approx(20 + jobs.EXPIRY_MARGIN_SECONDS))]
+    ((name, seconds),) = woken
+    assert name == ALERTS_JOB
+    assert seconds == pytest.approx(20 + jobs.EXPIRY_MARGIN_SECONDS)
     watch.hub.clock.advance(20)
     assert alerts(watch) == [("alerts", None, "ok", GREY)]  # also before any pass
     operator = UUID(admin(watch).id)
