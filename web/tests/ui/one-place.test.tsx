@@ -194,6 +194,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
   // ADR-3800 (amendment of 2026-12-29): the release branches of the organization, on the landing page of that page only
   ReleaseBranchesCard: 'src/ui/screens/merge-rules/MergeRulesScreen.tsx',
+  // ADR-1153 (amendment of 2026-12-30): whether an admin released one pull request, or one task with its pull requests,
+  // to merge after Review 1: each on its own page only, the pull request's page and the tab "Details" of the task
+  PullMergeAfter: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  TaskMergeAfter: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',

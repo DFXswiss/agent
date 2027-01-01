@@ -610,6 +610,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_branch_rule", "org_id IS NULL OR org_id = %(org)s", seeded=True),
     # whose finished pull requests the hub merges at once (ADR-695, addendum of 2026-12-28)
     TableRule("org_merge_owner", "org_id = %(org)s"),
+    TableRule("core_pull_merge_release", "org_id = %(org)s"),
+    TableRule("task_merge_release", "org_id = %(org)s"),
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
@@ -985,6 +987,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
     ),
+    "core_pull_merge_after": (
+        "by which level Review 2 follows the merge of each core pull request as its page shows it (migration"
+        " 20261231233800_merge_after_stored), derived: the restored hub's job coordinator.next_steps works it out again"
+        " within seconds"
+    ),
     "core_pull_wait": (
         "what the next step of an open pull request waits for and since when the guard sees it (migration"
         " 20261231071500_core_pull_order_limit), derived: the first pass of the restored hub's job openpulls.sweep"
@@ -1127,6 +1134,10 @@ EXCLUDED: Mapping[str, str] = {
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
+    ),
+    "hub_wait": (
+        "what the hub's own work waited for in the database (agent_hub.db.lockwatch), a ring of 2,000 rows, no org's"
+        " data: a restored hub starts its own ring anew"
     ),
     # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, each row bound to a
     # GitHub owner, none to an organization (S3b, 20261223224127_github_mirror_owner; O-2 decided yes on

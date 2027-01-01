@@ -892,6 +892,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
   A state without a readable repository or number passes on neither its reviews nor its scope nor its writes.
   It may still be of this pull request, so a review of its head counts as one that may be running, and none is ordered twice.
   A head it calls closed then still gets no second closing job, unless the hub's closing record alone counts, which no comment can repeat.
+  A job `write_back` no session got comes again as well: its write counts as not given back yet.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
   A hand-back is given once more, because nothing else continues that pull request; while it waits for another job it stays given up and its failures stay counted.
   Known limit: a session may get a job to fix the head or its conflict a second time.

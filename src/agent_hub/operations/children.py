@@ -14,15 +14,12 @@ child in `sessions`) and the task derivation (`refresh_task` as the device: the 
 frame). The child's
 `github_identity` is the one the registration names, else the parent session's (ADR-078 section 3); its `triggered_by`
 is the operation's (ADR-083 section 2); its `agent_profile` the resolved snapshot of the profile the request named
-(ADR-094 section 1; NULL: the child works with its parent's rights). The hub decides the model access of a child on its
-parent's device in the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order,
-the decision log and the log line `access.chosen`), because the parent's runner starts it from the registration
-answer. A child placed on another device is started from that device's state, so its decision, its `session` frame, the
-task derivation and the hint `session.start` follow right after the answer (ADR-1191 section 4, "accept and return"):
-the registration keeps one open row of `hub.access_pending` with the trigger `child` (`agent_hub.models.pending`), the
-notification worker carries it out (`agent_hub.sessions.child_retry.begin`), and the state of the child's device lists
-the child only once that is done (`agent_hub.device.state.LIVE_SQL`). Either way the access is decided
-on the device the child is placed on, for the model its request asked for when the
+(ADR-094 section 1; NULL: the child works with its parent's rights). The hub decides the model access of a child it
+places in the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order, the
+decision log and the log line `access.chosen`), on its parent's device as on another one: once the registration is
+committed the child is placed, decided and announced, and its start waits behind no other work of the hub (#4724). So no
+device's state ever lists it without an order. `agent_hub.sessions.first_start` finds a child of which that does not
+hold. The access is decided on the device the child is placed on, for the model its request asked for when the
 registration names one (`child_model`, kept as `session.requested_model`: a required model), else for the model of
 the task owner's setting for subagents (`settings.subagent_model_id`, ADR-1032 section 2: read once here and kept as
 `session.subagent_setting_model`, a required model before the task's; a later change of the setting changes no
@@ -75,7 +72,7 @@ from agent_hub.agents import review_child
 from agent_hub.agents.combinations import Combination
 from agent_hub.audit.agents import agent_kind
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import access, pending
+from agent_hub.models import access
 from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
@@ -274,13 +271,9 @@ def create_child(
         # ADR-631 section 7: the request is the child's first instruction there; the parent's device learns of it
         remote.record_start(connection, child, operation_id, now)
         effects.hint(parent.device_id, remote.RECONCILE_HINT, {})
-    if elsewhere and target is not None:
-        # its device starts the child from its device state, never from this answer: the access decision, the frames and
-        # the hint `session.start` follow right after the answer (module docstring, `child_retry.begin`)
-        pending.sessions(connection, effects, [child], access.CHILD, now)
-        return child
     if target is not None:
-        # the hub decides the model access of the child it places (ADR-818 section 1); a waiting one when it is placed
+        # the hub decides the model access of the child it places (ADR-818 section 1), on whichever device, so its start
+        # waits behind no other work (module docstring); a waiting one when it is placed
         access.decide_placed(connection, child, now, trigger=access.CHILD, effects=effects)
         effects.hint(target, START_HINT, {"session_id": str(child)})
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, child))
