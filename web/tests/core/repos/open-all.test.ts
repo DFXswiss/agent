@@ -163,7 +163,7 @@ describe('the answer of the hub', () => {
 
   it('reads a step the hub sends as unknown by its word, and keeps a word it does not know', async () => {
     const t = await taskWorld();
-    const words = ['parked', 'no_device', 'rounds_pause', 'a_newer_step', null];
+    const words = ['parked', 'no_device', 'rounds_pause', 'review_refused', 'a_newer_step', null];
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
       total: null,
       uncounted: 0,
@@ -176,6 +176,7 @@ describe('the answer of the hub', () => {
       ['parked', null],
       ['no_device', null],
       ['rounds_pause', null],
+      ['review_refused', null],
       ['unknown', 'a_newer_step'],
       ['unknown', null],
     ]);

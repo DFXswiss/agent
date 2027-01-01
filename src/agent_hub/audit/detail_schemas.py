@@ -5593,6 +5593,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "light_late",
                         "session_asked",
                         "review_waits_device",
+                        "review_refused",
                         "parked",
                         "turn_hung",
                         "session_busy",
