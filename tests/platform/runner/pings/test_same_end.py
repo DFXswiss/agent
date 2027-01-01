@@ -280,6 +280,49 @@ def test_an_earlier_end_listed_late_hides_no_later_one(rig: Rig) -> None:
     run(rig, body)
 
 
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-process", "restarted"])
+@pytest.mark.parametrize("ended", [False, True], ids=["second-runs", "second-ended"])
+def test_an_adopted_end_listed_again_after_another_instruction_stays_with_its_ping(
+    rig: Rig, ended: bool, restarted: bool
+) -> None:
+    """The hub lists the end of the first turn until it is told the delivery, also after the subagent got its next
+    instruction: no second ping comes of it, and the end of the second turn does not take its ID."""
+
+    async def body(p: PKit) -> None:
+        parent = await p.session(1)
+        first = await instructed(p, parent, FIRST)
+        await lists(p, parent, 1)
+        second = await instructed(p, parent, SECOND, ended=False)
+        async with p.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.subagent_instruction SET created_at = created_at + interval '1 second'"
+                " WHERE operation_id = %s",
+                (SECOND,),
+            )
+        if ended:
+            await over(p, SECOND)
+        if restarted:
+            p.pinger = install(p.env.context, Pinger(p.kit.session_env))
+        await lists(p, parent, 1)
+        await lists(p, parent, 1)
+        assert sent(p) == [first]
+        if not ended:
+            await over(p, SECOND)
+        await tells(p, parent, second)
+        await lists(p, parent, 1)
+        assert sent(p) == [first, second]
+        assert await p.env.rows("SELECT id::text, hub_id::text FROM runner.ping ORDER BY hub_id NULLS LAST") == [
+            (first, ping_id(1)),
+            (second, None),
+        ]
+        await sees(p, parent, second)
+        assert await acknowledged(p) == [(second, "hook")]
+        await sees(p, parent, first)
+        assert await acknowledged(p) == [(second, "hook"), (first, "hook"), (ping_id(1), "hook")]
+
+    run(rig, body)
+
+
 def test_two_listed_ends_of_one_subagent_stay_two_pings(rig: Rig) -> None:
     """The ping of this device stands for one ID of the hub; the other one is delivered and acknowledged as its own."""
 

@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.ciplace import store
 from agent_runner.ci import hub_checks, keep, placed
+from agent_runner.ci.area import Base
 from agent_runner.ci.reconcile import STEPS
 from agent_runner.credentials import cache
 from agent_runner.reconcile.engine import Run
@@ -63,6 +64,7 @@ class Area:
         self.lines: list[str] = []
         self.events: list[dict[str, Any]] = []
         self.asked: list[tuple[Any, ...]] = []
+        self.bases: list[Base | None] = []
         self.cancelled: list[dict[str, Any]] = []
         self.forgotten: list[str] = []
         self.end = {"state": "passed", "reason": None, "exit_code": 0, "workvm_id": "wvm-01234567", **end}
@@ -80,8 +82,11 @@ class Area:
     async def forget(self, found: Any) -> None:
         self.forgotten.append(found.check_id)
 
-    def placed_check(self, owner: Any, key: str, spec: Any, url: str, head: Any, *, order: str) -> Any:
+    def placed_check(
+        self, owner: Any, key: str, spec: Any, url: str, head: Any, *, order: str, base: Base | None = None
+    ) -> Any:
         assert order.startswith(keep.QUEUED)
+        self.bases.append(base)
         self.asked.append((owner.session_id, key, spec.command, url, head["base_ref"]))
         found = SimpleNamespace(
             check_id="ck-0123456789ab", job_id=None, duration_ms=5, summary={"passed": 2, "text": "no"}, started=None,
@@ -146,6 +151,27 @@ def test_an_order_without_its_link_waits_and_one_with_a_foreign_link_ends() -> N
     assert (hub.reports, kept.tasks) == ([], {})
     area = Area()
     hub, _kept = _one(area, order(url="https://example.org/x"))
+    assert area.asked == []
+    assert [(report["state"], report["result"]["reason"]) for report in hub.reports] == [("ended", "transfer_failed")]
+
+
+@pytest.mark.parametrize(
+    ("named", "base"),
+    [({}, None), ({"base": None}, None), ({"base": {"sha": "d" * 40, "url": LINK}}, Base("d" * 40, LINK))],
+)
+def test_the_merge_base_goes_to_the_area_and_an_older_hub_names_none(named: dict[str, Any], base: Base | None) -> None:
+    area = Area()
+    hub, _kept = _one(area, order(**named))
+    assert area.bases == [base]
+    assert [report["state"] for report in hub.reports] == ["running", "ended"]
+
+
+@pytest.mark.parametrize(
+    "base", ["x", {"sha": "develop", "url": LINK}, {"sha": "d" * 40}, {"sha": "d" * 40, "url": "https://example.org/x"}]
+)
+def test_a_merge_base_out_of_form_ends_the_order_before_its_claim(base: object) -> None:
+    area = Area()
+    hub, _kept = _one(area, order(base=base))
     assert area.asked == []
     assert [(report["state"], report["result"]["reason"]) for report in hub.reports] == [("ended", "transfer_failed")]
 

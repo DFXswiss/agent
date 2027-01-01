@@ -510,7 +510,8 @@ _ENDED_ATTEMPT = (
 """The link's attempt was handed to the hub's merge executor and its request ended (`store._executed`, by the unique key
 of the hub's requests `merge_request_key_hub`, one probe per link): its outcome is the executor's, so the hub takes it
 without waiting for a device's report and orders again at once where the outcome lets it - a refusal of a head that was
-pushed over meanwhile (`stale_head`) and a new finished head. A refusal of the same facts orders nothing again
+pushed over meanwhile (`stale_head`; no refusal where the hub itself merged the base into it, `store._BASE_TAKEN`) and
+a new finished head. A refusal of the same facts orders nothing again
 (`store._facts`), and `MAX_REFUSALS` of one head stop the link (`store._against_head`), a refusal for `workflows`
 aside (`store.Outcome.workflows`)."""
 _LINKS_OF = (

@@ -1,15 +1,18 @@
 // U-WEB-lists-window (ADR-086 section 1): the sliding window of every list – follow and anchored modes, the `maxRows`
 // cap, moves by a page, a missing anchor, both display orders, the focused row kept – and the closed set of list ids.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isListId, LIST_IDS } from '../../../src/core/lists/ids';
 import {
+  holdWindow,
   initialWindow,
   keepRow,
+  keptPlace,
   sameWindow,
   settleWindow,
   showNewer,
   showNewest,
   showOlder,
+  showRow,
   type WindowConfig,
   windowConfig,
   type WindowState,
@@ -174,6 +177,118 @@ describe('sameWindow', () => {
     expect(sameWindow(base, { ...base, anchor: 'b' })).toBe(false);
     expect(sameWindow(base, { ...base, at: 2 })).toBe(false);
     expect(sameWindow(base, { ...base, size: 5 })).toBe(false);
+  });
+});
+
+describe('keptPlace', () => {
+  it('is the longest run of rows in their order: a row that moved alone is none of it, nor one that came or went', () => {
+    expect(keptPlace(['a', 'b', 'c', 'd'], ['d', 'a', 'x', 'b', 'c'])).toEqual(['a', 'b', 'c']);
+    expect(keptPlace(['a', 'b', 'c', 'd'], ['b', 'd', 'a'])).toEqual(['b', 'd']);
+    expect(keptPlace(['a', 'b', 'c'], ['c', 'b', 'a'])).toHaveLength(1);
+    expect(keptPlace([], ['a'])).toEqual([]);
+    expect(keptPlace(['a'], [])).toEqual([]);
+  });
+});
+
+describe('holdWindow', () => {
+  const list = keys(0, 20);
+  /** k10 … k15, of which the reader sees k13. */
+  const state: WindowState = { mode: 'anchored', anchor: 'k10', at: 10, size: 6 };
+  /** `order`: the rows as they come into question to keep their place, the topmost one in view first. */
+  const reading = (order: string[], near: string[], atNewest = false) =>
+    vi.fn(() => ({ near, atNewest, anchor: (stays: ReadonlySet<string>) => order.find((row) => stays.has(row)) }));
+  const around13 = reading(['k13', 'k14', 'k15', 'k12', 'k11', 'k10'], ['k12', 'k13', 'k14']);
+  const after = (row: string, count: number) => {
+    const at = list.indexOf(row) + 1;
+    return [...list.slice(0, at), ...Array.from({ length: count }, (_, index) => `x${index}`), ...list.slice(at)];
+  };
+  const held = (next: readonly string[], from = state, config = ASC, read = around13, before = list) =>
+    shown(next, holdWindow(before, next, from, config, null, read), config);
+
+  it('keeps the older rows of the topmost row in view, whatever comes in above it', () => {
+    expect(held(['x', ...list])).toEqual(keys(10, 6));
+    expect(held([...list, 'x'])).toEqual(keys(10, 6));
+    expect(held(after('k11', 1))).toEqual(['k11', 'x0', ...keys(12, 4)]);
+  });
+
+  it('keeps the rows near the reader, and the row in view before all others', () => {
+    expect(held(after('k13', 3))).toEqual(['k12', 'k13', 'x0', 'x1', 'x2', 'k14']);
+    expect(held(after('k12', 8))).toEqual(keys(13, 6));
+  });
+
+  it('goes on with the nearest row when that one is gone, and holds nothing without one', () => {
+    const without = (from: number, count: number) => list.filter((row) => !keys(from, count).includes(row));
+    // k14 has as many older rows above it as before
+    expect(held(without(13, 1))).toEqual(['k9', 'k10', 'k11', 'k12', 'k14', 'k15']);
+    expect(held(without(10, 10))).toEqual(keys(4, 6));
+    expect(held(keys(30, 5))).toEqual(keys(30, 5));
+    // only a row that is none of the lines is in view (the header of a session)
+    expect(held(after('k11', 1), state, ASC, reading([], ['k12']))).toEqual(keys(10, 2).concat('x0', keys(12, 3)));
+    // a row beside the window holds nothing in an ascending list
+    expect(held(['x', ...list], state, ASC, reading(['k2'], ['k2']))).toEqual(keys(10, 6));
+    expect(held(['x', ...list], state, ASC, reading(['k2'], ['k2', 'k12']))).toEqual(keys(10, 6));
+  });
+
+  it('keeps the rows near a row beside the window that a person works in, in a newest-first list', () => {
+    const down = [...list].reverse();
+    const from: WindowState = { mode: 'anchored', anchor: 'k4', at: 4, size: 6 };
+    const read = reading(['k15', 'k9', 'k8'], ['k15', 'k9', 'k8']);
+    const live = ['x', ...down];
+    expect(held(live, from, DESC, read, down)).toEqual(keys(4, 6).reverse());
+    // every row of the window near the reader goes
+    expect(
+      held(
+        live.filter((row) => row !== 'k9' && row !== 'k8'),
+        from,
+        DESC,
+        read,
+        down,
+      ),
+    ).toHaveLength(6);
+  });
+
+  it('follows again once the window holds every row', () => {
+    expect(holdWindow(list, keys(11, 4), state, ASC, null, around13).mode).toBe('follow');
+  });
+
+  it('holds the row also when the oldest row shown moved to the newest end', () => {
+    const down = [...list].reverse();
+    const from: WindowState = { mode: 'anchored', anchor: 'k4', at: 4, size: 6 };
+    const moved = ['k4', ...down.filter((row) => row !== 'k4')];
+    expect(held(moved, from, DESC, reading(['k8'], ['k9', 'k8', 'k7']), down)).toEqual([
+      ...['k9', 'k8', 'k7', 'k6', 'k5', 'k3'],
+    ]);
+  });
+
+  it('follows the newest end while no row near the reader goes, and measures nothing when none goes at all', () => {
+    const follow: WindowState = { mode: 'follow', anchor: 'k14', at: 14, size: 6 };
+    const grown = [...list, 'x', 'y'];
+    const small: WindowState = { mode: 'follow', anchor: 'k16', at: 16, size: 4 };
+    const unread = reading([], []);
+    expect(held(grown, small, ASC, unread)).toEqual([...keys(16, 4), 'x', 'y']);
+    expect(unread).not.toHaveBeenCalled();
+    expect(held(grown, follow, ASC, reading(['k17'], ['k16', 'k17']))).toEqual([...keys(16, 4), 'x', 'y']);
+    expect(held(grown, follow, ASC, reading(['k15'], ['k15']))).toEqual(keys(14, 6));
+    expect(held(grown, follow, ASC, reading(['k15'], ['k15'], true))).toEqual([...keys(16, 4), 'x', 'y']);
+  });
+});
+
+describe('showRow', () => {
+  const list = keys(0, 20);
+  const state: WindowState = { mode: 'anchored', anchor: 'k10', at: 10, size: 6 };
+  it('moves the window by as little as shows the row and a page from it on', () => {
+    expect(showRow(list, state, ASC, 'k12')).toEqual(state);
+    const older = showRow(list, state, ASC, 'k5');
+    expect(shown(list, older, ASC)).toEqual(keys(4, 6));
+    expect(older.mode).toBe('anchored');
+    expect(shown(list, showRow(list, state, ASC, 'k17'), ASC)).toEqual(keys(13, 6));
+    const newest = showRow(list, state, ASC, 'k18');
+    expect(shown(list, newest, ASC)).toEqual(keys(14, 6));
+    expect(newest.mode).toBe('follow');
+    // a window that follows goes on with it only while it holds the newest row
+    expect(showRow(list, newest, ASC, 'k13').mode).toBe('anchored');
+    const small: WindowState = { mode: 'follow', anchor: 'k16', at: 16, size: 4 };
+    expect(showRow(list, small, ASC, 'k15').mode).toBe('follow');
   });
 });
 

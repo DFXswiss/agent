@@ -297,6 +297,7 @@ UNKNOWN = GuestRefused("prompts", 404, "not_found")
         ([("lost", (KEY, LATE)), (INACTIVE, (KEY,))], [KEY]),
         # refused at the first try: the prompt holds nothing
         ([(UNKNOWN, (KEY, LATE))], []),
+        ([(INACTIVE, (KEY, LATE))], []),
     ],
 )
 def test_the_guest_s_answer_tells_which_jobs_its_prompt_holds(
@@ -551,6 +552,46 @@ def test_the_loop_fetches_at_the_end_of_the_wait(
         await delivery.run(ctx)
         assert slept == expected
         assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
+
+    _run(store_dsn, body)
+
+
+def test_the_loop_fetches_again_at_once_when_the_wait_ended_during_the_fetch(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second of the wait is left when the fetch looks at it, and the hand-over of another notice then takes 30: the
+    job is handed with one more fetch at once, not after a tick, and the ended wait makes the loop spin no further."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        clock = [1000.0]
+        monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+        late = _jobs(LATE, prompt=LATE)
+        slow = {**JOB, "id": NEWEST, "kind": "pull", "prompt_id": NEWEST, "covers": [NEWEST]}
+        hub([_jobs(KEY, LATE), [*late, slow], late, []], [HubRefusal(503, "unavailable"), TAKEN, TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        reach = env.client
+
+        async def slowly(row: Any) -> Any:
+            clock[0] += 30
+            return await reach(row)
+
+        monkeypatch.setattr(env, "client", slowly)
+        slept: list[float] = []
+        ctx = SimpleNamespace(log=io.StringIO(), stopping=asyncio.Event())
+
+        async def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            if len(slept) == 3:
+                ctx.stopping.set()
+
+        ctx.host = SimpleNamespace(sleep=sleep)
+        delivery.memory(ctx).waits[PROMPT] = delivery.Wait(MAIN, since=clock[0] - (delivery.PENDING_S - 1))
+        await delivery.run(ctx)
+        assert slept == [1, 0, events.TICK_S]
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, NEWEST, LATE]
 
     _run(store_dsn, body)
 
@@ -853,6 +894,63 @@ def _named(monkeypatch: pytest.MonkeyPatch, named: bool) -> None:
 
 
 @pytest.mark.parametrize("named", [True, False], ids=["names the attempt", "older guest"])
+def test_a_new_job_beside_a_refused_list_is_not_handed_twice(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """The runner read the refusal of the first registration. The second one brings a new job, and its answer is lost:
+    the guest may hold that job, so it waits under its own ID and is reported with the acceptance."""
+    _named(monkeypatch, named)
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        late = _jobs(LATE, prompt=LATE)
+        found = hub([_jobs(KEY), _jobs(KEY, LATE), late, late], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _refusal(pool, ctx, env.attempts[0])
+        env.held.clear()  # the guest dropped what it refused
+        assert await delivery.run_once(ctx) == 1
+        env.answers = True
+        assert await delivery.run_once(ctx) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, PROMPT]
+        await _ended(pool)
+        assert await delivery.run_once(ctx) == 1
+        assert _reported(found)[-1] == ("delivered", [LATE])
+        assert len(env.prompts) == 2
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("answer", [UNKNOWN, INACTIVE], ids=["not_found", "state_conflict"])
+def test_a_job_of_a_refused_list_waits_for_nothing_when_the_guest_refuses_the_next_registration(
+    store_dsn: str, rig: Any, hub: Any, answer: Exception
+) -> None:
+    """The runner read the refusal of the first registration, and the guest refuses the second one itself: it holds
+    neither, so the job the hub lists under another ID by now is handed at once."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        both = _jobs(KEY, LATE)
+        hub([both, both, _jobs(LATE, prompt=LATE)], [HubRefusal(503, "unavailable"), {"state": "open"}, TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        ctx = _context()
+        await _refusal(pool, ctx, None)
+        env.held.clear()
+        env.failure = answer
+        assert await delivery.run_once(ctx) == 1
+        env.failure = None
+        assert await delivery.run_once(ctx) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
+        assert delivery.memory(ctx).waits == {}
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["names the attempt", "older guest"])
 @pytest.mark.parametrize("storing", [False, True], ids=["stored", "being stored"])
 def test_a_refusal_read_while_the_retry_is_answered_releases_the_jobs(
     store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, *, named: bool, storing: bool
@@ -945,6 +1043,39 @@ def test_a_refusal_read_before_the_retry_stays_when_the_guest_does_not_take_it(
         assert await hand(KEY, LATE) == ([KEY], first, True)  # `id_conflict`
         env.failure = UNSENT
         assert await hand(KEY, LATE) == ([KEY, LATE], env.attempts[-1], False)  # nothing tells whether it has it
+
+    _run(store_dsn, body)
+
+
+def test_a_job_the_guest_took_with_a_retry_is_not_handed_again_when_storing_that_failed(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first registration never reached the guest, and the guest takes the second one, which has one job more. Red
+    before: storing that failed, the prompt kept the jobs of both lists alone, and the further job, listed under an ID
+    of its own by then, was handed a second time. While the store still fails, nothing is handed."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        late = _jobs(LATE, prompt=LATE)
+        found = hub([_jobs(KEY), _jobs(KEY, LATE), late, late, late], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        env.failure = UNSENT
+        assert await delivery.run_once(ctx) == 1
+        env.failure = None
+        kept = delivery._KEEP
+        monkeypatch.setattr(delivery, "_KEEP", kept.replace("WHERE", "WHERE 1 / 0 = 1 AND"))
+        for _fetch in range(2):
+            assert await delivery.run_once(ctx) == 1
+        monkeypatch.setattr(delivery, "_KEEP", kept)
+        assert await delivery.run_once(ctx) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT]
+        assert delivery.memory(ctx).unstored == {}
+        await _ended(pool)
+        assert await delivery.run_once(ctx) == 1
+        assert _reported(found)[-1] == ("delivered", [LATE])
+        assert len(env.prompts) == 1
 
     _run(store_dsn, body)
 
