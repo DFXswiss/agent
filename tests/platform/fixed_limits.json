@@ -3719,6 +3719,9 @@
   "src/agent_hub/pulls/page_link.py": {
    "_CODE.sub('_', code.lower())[:40]": "size"
   },
+  "src/agent_hub/pulls/redbranch/notices.py": {
+   "self.name[:255]": "size"
+  },
   "src/agent_hub/records/outside_light.py": {
    "f'refused:{refused.code}'[:64]": "size"
   },

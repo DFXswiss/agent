@@ -423,6 +423,7 @@ def test_a_green_notice_waits_until_the_red_one_is_sent_or_given_up(
     context: Any,
     frames: MemoryPublisher,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     failures: int,
     state: str,
     attempts: int,

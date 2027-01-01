@@ -1,10 +1,10 @@
 """The structured detail and the target of a notification row (03-api.md section 4.9, rule E-58 of KONZEPT: a business
 figure, state or rule is computed once, by the hub).
 
-A row keeps its reference `ref` (for clients of before E-58), which holds IDs and fixed words and nothing a person wrote;
-only that of `branch.red` and `branch.green` also holds the names of a repository and a branch (ADR-4979). The hub
-splits it once into `detail`, an object of checked IDs and words per kind, and names `target`, where opening the row
-leads. Clients show the hub's values and split nothing themselves.
+A row keeps its reference `ref` (for clients of before E-58), which is made of IDs and fixed words; only that of
+`branch.red` and `branch.green` also holds the names of a repository and a branch (ADR-4979). The hub splits it once into
+`detail`, an object of checked IDs and words per kind, and names `target`, where opening the row leads. Clients show the
+hub's values and split nothing themselves.
 
 | kind | `ref` | `detail` |
 |---|---|---|
