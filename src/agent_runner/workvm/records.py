@@ -650,9 +650,13 @@ async def placement_end_remove(db: Any, placement: str) -> None:
 async def unheard_read(db: Any, *, since: datetime, until: datetime) -> dict[tuple[str, str], tuple[str, datetime]]:
     """The failures no session got (migration `20261231221100_workvm_unheard`, `manager.UnheardStore`) per VM and kind:
     the message and when it failed. Those from outside the time are deleted; one from after `until` was written under
-    another clock, so its age is not known."""
+    another clock, so its age is not known. So are those of a deleted VM, whose row stays and takes none along."""
     async with db.connection() as conn:
-        await conn.execute("DELETE FROM runner.workvm_unheard WHERE failed_at < %s OR failed_at > %s", (since, until))
+        await conn.execute(
+            "DELETE FROM runner.workvm_unheard WHERE failed_at < %s OR failed_at > %s"
+            " OR workvm_id IN (SELECT id FROM runner.workvm WHERE state = 'deleted')",
+            (since, until),
+        )
         cursor = await conn.execute("SELECT workvm_id, kind, message, failed_at FROM runner.workvm_unheard")
         return {(row[0], row[1]): (row[2], row[3]) for row in await cursor.fetchall()}
 
