@@ -85,7 +85,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import personwaits
-from agent_hub.attention.derive import IDLE, MERGE, PULL_LACKS, PULL_LATE, PULL_REPEATS
+from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE, PULL_REPEATS, RESTS
 from agent_hub.mergepolicy.contract import BY_A_PERSON, OPEN_CODES, OPEN_TO_A_PERSON
 
 Connection = psycopg.Connection[Any]
@@ -599,7 +599,7 @@ def lacks_sent(
             if page >= PAGES and not every:
                 for task in more:
                     last = (known or {}).get(task) or stored[task]
-                    if last == IDLE and task not in found:
+                    if last in RESTS and task not in found:
                         continue  # every one of them ended
                     last = last if last in ORDER else UNREAD
                     found[task] = min(found.get(task, last), last, key=ORDER.__getitem__)

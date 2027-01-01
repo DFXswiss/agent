@@ -756,6 +756,9 @@ The details this concept left open, decided in its sense when the list was built
 ### After the merge
 
 - The task stays open with its to-dos, and its session goes on with them: it opens the next pull request of the same task.
+- A session that rests while to-dos are open and no pull request of the task is gets woken by the job `supervision.todos`, once for each state of the list, with a prompt that names them ([ADR-4681](adr/4681-the-hub-closes-delivered-tasks.md) section 3).
+  After two wakes under one input of a person, or a wake that changed nothing or never arrived, the task shows `blocked/pulls_unfinished` to people.
+- A to-do that is no longer valid is marked done with the merged pull request that settled it, so it keeps no task open for ever; the hub itself never drops one.
 - The page of the merged pull request shows the to-dos it left, with their state.
 - A to-do with a switch: the switch is turned on by its own pull request only when the to-dos that name it are done.
 

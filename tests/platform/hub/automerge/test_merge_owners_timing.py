@@ -77,6 +77,7 @@ INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at)
 SELECT person_id, 7000 + row_number() OVER (ORDER BY person_id), %(now)s, %(now)s FROM hub.org_merge_owner
 WHERE org_id = %(org)s;
 UPDATE hub.core_repo SET github_id = 900000 + split_part(full_name, '-', 2)::int WHERE org_id = %(org)s;
+UPDATE hub.core_pull SET author = 'owner-' || number %% {owners.OWNERS_MAX} WHERE org_id = %(org)s AND number %% 4 = 0;
 INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login, head_ref,
   head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches, text_seq, text_digest,
   fact_digest, seq, as_of, written_at, source)
@@ -94,7 +95,8 @@ FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id CROSS JOIN generat
 WHERE p.org_id = %(org)s AND p.number %% 4 = 0 AND p.number <= 80
 """
 """The merge owners, their accounts, the mirror's rows and the ended requests of the hub's own pass (module
-docstring)."""
+docstring); the reader's author of each such pull request names the mirror's login, which the account way compares
+(follow-up of #4731 and #4777)."""
 UNIQUE = """
 UPDATE hub.core_pull SET head_sha = md5(id::text) || repeat('0', 8),
   mergeable_head_sha = md5(id::text) || repeat('0', 8)
@@ -930,10 +932,13 @@ def test_the_walk_of_heads_with_four_boundaries_is_measured(
         owner.execute(statement, values)
     quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.core_head_write")
     with hub.pool.connection() as connection:
+        # the first call is measured too, before anything else warms the path (follow-up of #4731 and #4777)
+        started = time.perf_counter()
         ask = heads.wanted(connection, UUID(str(repo)))
+        first = time.perf_counter() - started
         assert len(ask.found) <= heads.FOUND_MAX
         walk = "heads.wanted, 5 open pull requests with ways back of 200 heads of four boundaries each"
-        report({walk: every_call(lambda: heads.wanted(connection, UUID(str(repo))))})
+        report({walk: [first, *every_call(lambda: heads.wanted(connection, UUID(str(repo))))]})
     print("bases the walk of four boundaries named", len(ask.found))
 
 
