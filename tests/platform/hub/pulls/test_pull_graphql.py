@@ -564,10 +564,10 @@ def stale(scene: list[Listed], model: Model, twin: Model, found: reader.Reader) 
 
 def test_the_stored_ci_becomes_the_one_github_s_runs_give_with_one_read_more_than_develop_s_rule() -> None:
     """Reviews of #4709: once GitHub's answer stops changing, the stored CI becomes the one it gives, in every scene,
-    with and without the memory of the read before, also after a stale answer that followed the delivery. Of the reads of
-    eight reconciliations at most one is none that develop's rule orders from the same rows, and at most three after a
-    new run that is delivered and that GitHub never lists. Where a read leaves no row that gives the CI, develop's rule
-    itself goes on reading (`Stored.miscounted`): that is no read of this rule."""
+    with and without the memory of the read before, also after a stale answer that followed the delivery. Of the reads
+    of eight reconciliations at most one is none that develop's rule orders from the same rows, and at most three after
+    a new run that is delivered and that GitHub never lists. Where a read leaves no row that gives the CI, the rule of
+    develop itself goes on reading (`Stored.miscounted`): that is no read of this rule."""
     found = reader.Reader(None)
     played = more = beyond = 0
     wrong: list[str] = []
