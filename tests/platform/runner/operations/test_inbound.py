@@ -13,6 +13,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_runner.contexts import gittree
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors
 from agent_runner.operations import journal, records, results, settings
@@ -856,6 +857,71 @@ def test_a_commit_is_named_by_no_operation_only_when_the_whole_history_was_read(
 def push_result(branch: str, where: str, **extra: Any) -> dict[str, Any]:
     """A `github.push` result of the contract's shape (`result_github_push`) of `branch` in the repository `where`."""
     return {"branch": branch, "sha": "a" * 40, "url": f"https://github.example/{where}/tree/{branch}", **extra}
+
+
+async def unpushed_rest(env: Any, sid: str, commit: str) -> None:
+    """The session made `commit` here with `github.commit`, never pushed it, and ended with that answer."""
+    async with env.pool.connection() as conn:
+        await gittree.record_checkout(conn, sid, gittree.Base("repos/r", REPO, "0" * 40, "main", {}))
+        assert await gittree.record_commit(
+            conn, sid, directory="repos/r", repo=REPO, branch="work", parent="0" * 40, commit=commit, entries=[]
+        )
+        await conn.execute(
+            "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
+            " last_at) SELECT id, task_id, org_id, wg_id, true, 'git_unsaved', now() FROM runner.session WHERE id = %s",
+            (sid,),
+        )
+        await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
+
+
+@pytest.mark.parametrize(
+    ("task", "vm_state", "after"),
+    [
+        (TASK, "running", (True, True, "git_unsaved")),  # asked again; the answer stays until the new one
+        (TASK, "stopped", (True, False, None)),  # unknown until the VM runs, and no request keeps the VM
+        (OTHER_TASK, "running", (False, False, "git_unsaved")),
+    ],
+)
+def test_a_push_on_another_device_saves_the_commits_made_here(
+    rig: Rig, task: str, vm_state: str, after: tuple[bool, bool, str | None]
+) -> None:
+    """ADR-4681 section 8: the task moved to another device, which went on from the commit made here and pushed. Red
+    before: nobody told this device, so the earlier session held its task until its VM was deleted."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        await unpushed_rest(env, sid, "c" * 40)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = %s", (vm_state,))
+        checked = {"verified": True, "reason": "valid"}
+        commits = [{"sha": sha * 40, "verification": checked} for sha in "ac"]
+        remote_result(kit_, 1, succeeded(push_result("work", REPO, commits=commits)), task=task)
+        await pull(env)
+        rows = await env.rows(
+            "SELECT t.pushed, c.due_at IS NOT NULL, c.workspace_state FROM runner.context_session c"
+            " JOIN runner.git_tree t ON t.session_id = c.session_id AND t.commit_sha = %s",
+            "c" * 40,
+        )
+        assert rows == [after]
+
+    run(rig, body)
+
+
+def test_only_the_result_of_a_push_names_pushed_commits() -> None:
+    made = push_result("work", REPO, commits=[{"sha": "c" * 40}, "x", {"sha": 7}])
+    ref: dict[str, object] = {"ref": OTHER_TASK, "task": TASK}
+
+    def found(header: dict[str, object], outcome: dict[str, Any]) -> results.Pushed | None:
+        return results.pushed(header, {"operation_id": OTHER_TASK, **outcome})
+
+    assert found(ref, succeeded(made)) == results.Pushed(TASK, "work", frozenset({"a" * 40, "c" * 40}))
+    assert found(ref, succeeded(push_result("work", REPO))) == results.Pushed(TASK, "work", frozenset({"a" * 40}))
+    assert found({"ref": OTHER_TASK}, succeeded(made)) is None  # no task
+    assert found({**ref, "task": ""}, succeeded(made)) is None
+    assert found(ref, succeeded(commit_result("a" * 40))) is None
+    assert found(ref, succeeded({**made, "branch": 7})) is None
+    assert found(ref, {"status": "failed", "error": {"code": "timeout"}}) is None
 
 
 def ended(at: int) -> str:

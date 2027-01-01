@@ -17,6 +17,11 @@ UPDATE runner.context_session c SET workspace_state = 'git_unsaved'
   WHERE c.turn_ended AND COALESCE(c.workspace_state, c.checkpoint_state) = 'git'
     AND EXISTS (SELECT 1 FROM (SELECT DISTINCT ON (t.dir) t.pushed FROM runner.git_tree t
       WHERE t.session_id = c.session_id ORDER BY t.dir, t.updated_at DESC, t.pushed) n WHERE NOT n.pushed);
+-- It marked no rest of a main session it ended itself in the middle of a turn, when no record of the guest followed:
+-- the session rests, and nothing is known of its workspace (`agent_runner.contexts.store.turn_cut`).
+UPDATE runner.context_session c SET turn_ended = true, workspace_state = NULL, checkpoint_state = 'dropped'
+  FROM runner.session s
+  WHERE s.id = c.session_id AND s.depth = 0 AND s.state IN ('stopped', 'failed') AND NOT c.turn_ended;
 -- Each resting session whose VM still has files is checked again before its next report, as after a terminal
 -- (`20270101120500_terminal_attaches`), and each of the others is reported again.
 UPDATE runner.context_session SET rest_reported = NULL WHERE turn_ended;

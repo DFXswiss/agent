@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.sessions import moving, records
+from agent_runner.sessions import events, moving, records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.vm import records as vm_records
 
@@ -54,11 +54,14 @@ async def _stopped(env: SessionEnv, session_id: str) -> None:
     """`stopped`, without a reason - except a main session released or cut here for a move (`moving.move_end`, the
     only source of the end's fields): it ends with `device_short` and, after a cut, `cut` and `prompt_event_id`,
     whoever stops it (the releaser, the sessions reconcile, a daemon after a restart). Its turn goes from the moves'
-    memory (`Moves.turns`): the guest may never report the end."""
+    memory (`Moves.turns`): the guest may never report the end. For the same reason its rest begins here
+    (`events.turn_cut`)."""
     async with env.transaction() as conn:
         moved = await moving.move_end(conn, env.context, session_id)
         reason = None if moved is None else moving.MOVED_END
-        await records.advance(conn, env.outbox, session_id, "stopped", at=env.at(), reason=reason, extra=moved)
+        ended = await records.advance(conn, env.outbox, session_id, "stopped", at=env.at(), reason=reason, extra=moved)
+        if ended is not None:
+            await events.turn_cut(conn, ended, at=env.at())
     moving.moves_of(env.context).turns.pop(session_id, None)
 
 

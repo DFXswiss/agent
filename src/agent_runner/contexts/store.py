@@ -2,11 +2,12 @@
 
 - `context_session`: one row per main session of this device that was ever due for a checkpoint (`mark_due`, `due`,
   `current`, `taken`, `postpone`, `postponed`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `turn_ended`,
-  `working_since`: the periodic interval counts from the start of a turn, `checkpoint_holds`: whether the newest
-  checkpoint is complete, `saved_since`: whether it is complete and newer than a time,
-  `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started with (`set_restored`,
-  `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`, `restore_failures`,
-  `restore_refused`), and whether a checkpoint's session crossed provider families (`crossed`, ADR-791).
+  `turn_cut`, `ask_again`, `working_since`: the periodic interval counts from the start of a turn,
+  `checkpoint_holds`: whether the newest checkpoint is complete, `saved_since`: whether it is complete and newer than
+  a time, `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started with
+  (`set_restored`, `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`,
+  `restore_failures`, `restore_refused`), and whether a checkpoint's session crossed provider families (`crossed`,
+  ADR-791).
 - `context_object`: the encrypted checkpoints of the local cache (`insert_object`, `get_object`, `objects_of_task`,
   `uploads`, `uploaded`, `finish_object`, `retry_upload`, `delete_object`, `cache_rows`), and the
   logs of test runs and work VM jobs an older runner sealed (`kind` `log`, KOR-43; since the ADR-080 addendum of
@@ -231,16 +232,55 @@ async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int 
     return None if row is None else int(row[0])
 
 
+async def turn_cut(
+    conn: AsyncConnection[Any], *, session_id: str, task_id: str, org_id: str, wg_id: str, at: datetime
+) -> None:
+    """The runner itself ended the main session in the middle of its turn (`sessions.events.turn_cut`), so maybe no
+    record of its guest ever says so: it rests from now on, and nothing is known of its workspace. It counts as one
+    whose request was dropped without an answer, so it is reported at once and asked while its VM runs
+    (`mark_unanswered`); no new request is due, which would keep a VM that does not come back from being replaced. An
+    export under way began during the turn: its request gets the next number, so it is no answer for this rest, and is
+    made again. A session that rested already stays as it is."""
+    await conn.execute(
+        "INSERT INTO runner.context_session AS c"
+        " (session_id, task_id, org_id, wg_id, last_at, checkpoint_state, turn_ended)"
+        " SELECT %s::uuid, %s::uuid, %s::uuid, %s::uuid, %s::timestamptz, 'dropped', true"
+        f" WHERE {_NOT_ORCHESTRATOR.format(column='%s::uuid')}"
+        " ON CONFLICT (session_id) DO UPDATE SET turn_ended = true, rest_reported = NULL, workspace_state = NULL,"
+        f" checkpoint_state = 'dropped', last_at = EXCLUDED.last_at, {_NEXT_REQUEST.format(row='c')}"
+        " WHERE NOT c.turn_ended",
+        (session_id, task_id, org_id, wg_id, at, session_id),
+    )
+
+
+_NOT_ASKED = (
+    "EXISTS (SELECT 1 FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id WHERE s.id = c.session_id"
+    " AND s.state IN ('stopped', 'failed') AND v.state NOT IN ('running', 'deleted'))"
+)
+"""The session `c` ended and its VM does not run: nothing starts a VM for it, and a due request of it would keep the VM
+from being replaced (`vm_retire.pending`)."""
+
+
 async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: datetime) -> None:
-    """Resting sessions whose workspace held something unsaved become due again: a commit of theirs was pushed
-    meanwhile (`gittree.record_push_of_others`). The answer stays until the new one."""
-    if session_ids:
-        await conn.execute(
-            f"UPDATE runner.context_session c SET due_at = LEAST(c.due_at, %s), {_NEXT_REQUEST.format(row='c')},"
-            " attempts = 0, next_at = NULL WHERE c.session_id = ANY(%s::uuid[]) AND c.turn_ended"
-            f" AND c.workspace_state = '{UNSAVED}' AND {_NOT_ORCHESTRATOR.format(column='c.session_id')}",
-            (at, session_ids),
-        )
+    """A commit of these sessions was pushed (`gittree.record_push_of_task`). Of those at rest become due again the ones
+    whose workspace held something unsaved - the answer stays until the new one - and the ones whose request is open:
+    an export under way may have read the commits before the push, so its request gets the next number and its answer
+    counts no more (`_ANSWER`). An ended one whose VM does not run is not asked now (`_NOT_ASKED`): its answer is
+    unknown until the VM runs (`mark_unanswered`) or is deleted."""
+    if not session_ids:
+        return
+    resting = f"c.session_id = ANY(%s::uuid[]) AND c.turn_ended AND {_NOT_ORCHESTRATOR.format(column='c.session_id')}"
+    await conn.execute(
+        "UPDATE runner.context_session c SET workspace_state = NULL, checkpoint_state = 'dropped', last_at = %s"
+        f" WHERE {resting} AND c.due_at IS NULL AND c.workspace_state = '{UNSAVED}' AND {_NOT_ASKED}",
+        (at, session_ids),
+    )
+    await conn.execute(
+        f"UPDATE runner.context_session c SET due_at = LEAST(c.due_at, %s), {_NEXT_REQUEST.format(row='c')},"
+        f" attempts = 0, next_at = NULL WHERE {resting}"
+        f" AND (c.workspace_state = '{UNSAVED}' OR c.due_at IS NOT NULL)",
+        (at, session_ids),
+    )
 
 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:

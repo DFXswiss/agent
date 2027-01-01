@@ -379,13 +379,16 @@ REASONS |= {
         " you no longer need it."
     ),
     "files_unsaved": (
-        "Unknown whether the work is finished: the task's session holds files git does not, and closing the task would"
-        " lose them. Write to the task to commit and push them, or close the task if they are not needed."
+        "Unknown whether the work is finished: the task's session, or an earlier session of the task, holds files git"
+        " does not, and closing the task would lose them. Write to the task to commit and push the files of its present"
+        " session. A prompt cannot save those of an earlier session that ended: look at what it left, and close the"
+        " task if that is not needed."
     ),
     "files_unknown": (
-        "Unknown whether git holds every file of the task's session: its computer has not said so, or a subagent is"
-        " still open. Check that the computer is on and online (`agent-platform device list`); a prompt starts the next"
-        " turn, after which it reports again."
+        "Unknown whether git holds every file of the task's session, or of an earlier session of the task: its computer"
+        " has not said so, or a subagent is still open. Check that the computer is on and online (`agent-platform"
+        " device list`). The present session reports again after its next turn, which a prompt starts. No prompt makes"
+        " an earlier session that ended report: look at what it left, or close the task."
     ),
 }
 UNPROVEN = frozenset(

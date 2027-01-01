@@ -1675,6 +1675,16 @@ def test_diagnose_names_why_the_hub_cannot_prove_the_end_of_a_task(
     assert document["healthy"] is False
 
 
+@pytest.mark.parametrize("reason", ["files_unsaved", "files_unknown"])
+def test_the_words_for_files_say_what_helps_for_an_earlier_session(reason: str) -> None:
+    """ADR-4681 section 8: an earlier main session holds the task as well. Red before: the only advice was a prompt,
+    which neither saves the files of a session that ended nor makes it report."""
+    for words in (diagnose.REASONS[reason], window.RECORDS["blocked", reason]):
+        assert "earlier session" in words
+        assert "look at what it left" in words
+        assert "close the task" in words
+
+
 def test_diagnose_knows_every_reason_the_window_says_for_an_unproven_end() -> None:
     """Both read the same attention record, so a reason one of them names and the other does not is a gap."""
     assert {("blocked", reason) for reason in diagnose.UNPROVEN} <= set(window.RECORDS)

@@ -16,7 +16,8 @@ commit the files came from and which blob each path had there:
   and a checkpoint naming it counts nothing (`Tip.known`) - never every file of the directory as changed.
 - `record_push`: the pushed commit becomes the directory's base, with its branch. A head `github.rebase` moved the
   branch to is none: the directory still holds the files from before it, until a `github.checkout` of that head.
-  `record_push_of_others` marks the same commit for the other sessions of the task on this device.
+  `record_push_of_task` marks the commit and the ones before it that the push brought as pushed for every session of the
+  task on this device, whichever session or device pushed them.
 - `stands_on`: the commits the directory's workspace state stands on, which a commit's branch head must be
   (`agent_runner.github.commit`).
 - `bases`: the newest base (`_BASE`) of every directory of a session; `tips` adds the newest unpushed commit after it:
@@ -42,10 +43,12 @@ import gzip
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.contexts import store
 from agent_runner.github import tarsafe
 from agent_runner.sessions import records
 
@@ -210,19 +213,26 @@ async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, 
     return cur.rowcount
 
 
-async def record_push_of_others(conn: AsyncConnection[Any], session_id: str, branch: str, commit: str) -> list[str]:
-    """The commit `session_id` pushed is pushed for the other sessions of its task on this device too, whichever made
-    it: an earlier session must not hold the task for a commit its successor saved. Their directories did not change, so
-    the row keeps its place among theirs: just after the base it was made on, which a checkpoint may have given the same
-    time (`touch`), and before any later commit. Returns those sessions."""
+async def record_push_of_task(
+    conn: AsyncConnection[Any], task_id: str, branch: str, commits: Iterable[str], *, wg_id: str, at: datetime
+) -> list[str]:
+    """`commits` are on `branch` at GitHub since a push of the task: its commit, and the ones before it that the push
+    brought. They are pushed for every session of the task on this device, whichever made them and wherever the push
+    ran: an earlier session must not hold the task for a commit its successor saved, also as the base of an own one.
+    The directories did not change, so each row keeps its place among those of its session: just after the base it was
+    made on, which a checkpoint may have given the same time (`touch`), and before any later commit. A commit nobody
+    names here stays unsaved, and a push of another workgroup (`wg_id`) saves nothing, whatever task it names. The
+    sessions whose commits were marked are asked again (`store.ask_again`), and returned."""
     cur = await conn.execute(
         "UPDATE runner.git_tree t SET pushed = true, branch = COALESCE(t.branch, %s),"
         " updated_at = t.updated_at + interval '1 microsecond' FROM runner.session s"
-        " JOIN runner.session o ON o.task_id = s.task_id AND o.id <> s.id"
-        " WHERE s.id = %s AND t.session_id = o.id AND t.commit_sha = %s AND NOT t.pushed RETURNING t.session_id::text",
-        (branch, session_id, commit),
+        " WHERE s.task_id = %s AND s.wg_id = %s AND t.session_id = s.id AND t.commit_sha = ANY(%s::text[])"
+        " AND NOT t.pushed RETURNING t.session_id::text",
+        (branch, task_id, wg_id, sorted(set(commits))),
     )
-    return sorted({str(row[0]) for row in await cur.fetchall()})
+    found = sorted({str(row[0]) for row in await cur.fetchall()})
+    await store.ask_again(conn, found, at=at)
+    return found
 
 
 async def stands_on(conn: AsyncConnection[Any], session_id: str, directory: str) -> list[str]:

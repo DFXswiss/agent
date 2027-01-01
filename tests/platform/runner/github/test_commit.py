@@ -132,11 +132,36 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
     run10(store_dsn, github, tmp_path, body)
 
 
+async def rests_unsaved(r: R10, sid: str) -> None:
+    """The session stands on a commit it never pushed, and its turn ended with that answer."""
+    async with r.ok.env.pool.connection() as conn:
+        [tip] = await gittree.tips(conn, sid)
+        assert tip.unpushed
+        await conn.execute(
+            "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state)"
+            " SELECT id, task_id, org_id, wg_id, true, 'git_unsaved' FROM runner.session WHERE id = %s"
+            " ON CONFLICT (session_id) DO UPDATE SET turn_ended = true, workspace_state = 'git_unsaved',"
+            " due_at = NULL",
+            (sid,),
+        )
+
+
+async def asked_again(r: R10, sid: str, commit_sha: str) -> None:
+    """The session's commit is saved, and its rest is due for a new answer."""
+    async with r.ok.env.pool.connection() as conn:
+        [tip] = await gittree.tips(conn, sid)
+    assert (tip.base.commit, tip.unpushed) == (commit_sha, False)
+    due = "SELECT due_at IS NOT NULL FROM runner.context_session WHERE session_id = %s"
+    assert await r.ok.env.rows(due, sid) == [(True,)]
+
+
+@pytest.mark.parametrize("itself", [False, True])
 def test_a_push_by_the_next_session_asks_the_one_that_made_the_commit_again(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, *, itself: bool
 ) -> None:
     """ADR-4681 section 8: the earlier session rests on the commit and holds the task as unsaved. Red before: nobody
-    told its row of the push, so the task stayed open although a branch names the commit."""
+    told its row of the push, so the task stayed open although a branch names the commit. The same for a push of the
+    session `itself` that ends only after the session was answered for."""
     github = start_github(world=world())
 
     async def body(r: R10) -> None:
@@ -145,25 +170,37 @@ def test_a_push_by_the_next_session_asks_the_one_that_made_the_commit_again(
         (root / README).write_text("changed\n")
         made = await r.run(first, "github.commit", {"repo": REPO, "branch": "work", "message": "Change a file."})
         assert made.result is not None, made.answer
+        pusher = first if itself else await r.session(2)
+        await rests_unsaved(r, first)
+        await pushed(r, pusher, "work", made.result["commit_sha"])
+        await asked_again(r, first, made.result["commit_sha"])
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_push_of_a_commit_made_on_an_unpushed_one_saves_both(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-4681 section 8: the next session goes on from the commit the earlier one never pushed, and pushes its own.
+    Red before: only the pushed commit counted as saved, so the earlier session held the task although the branch
+    names its commit as well."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        first = await r.session()
+        root = await checked_out(r, first)
+        (root / README).write_text("changed\n")
+        made = await r.run(first, "github.commit", {"repo": REPO, "branch": "work", "message": "Change a file."})
+        assert made.result is not None, made.answer
+        below = made.result["commit_sha"]
         newest = await r.session(2)
-        async with r.ok.env.pool.connection() as conn:
-            [tip] = await gittree.tips(conn, first)
-            assert tip.unpushed
-            await conn.execute(
-                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state)"
-                " SELECT id, task_id, org_id, wg_id, true, 'git_unsaved' FROM runner.session WHERE id = %s"
-                " ON CONFLICT (session_id) DO UPDATE SET turn_ended = true, workspace_state = 'git_unsaved',"
-                " due_at = NULL",
-                (first,),
-            )
-        params = {"repo": REPO, "branch": "work", "commit_sha": made.result["commit_sha"]}
-        pushed = await r.run(newest, "github.push", params)
-        assert pushed.state == "succeeded", pushed.answer
-        async with r.ok.env.pool.connection() as conn:
-            [tip] = await gittree.tips(conn, first)
-        assert (tip.base.commit, tip.unpushed) == (made.result["commit_sha"], False)
-        due = "SELECT due_at IS NOT NULL FROM runner.context_session WHERE session_id = %s"
-        assert await r.ok.env.rows(due, first) == [(True,)]
+        taken = await r.run(newest, "github.checkout", {"repo": REPO, "ref": below})
+        assert taken.state == "succeeded", taken.answer
+        (r.guest.work(newest) / "repos" / "octo-org" / "hello" / README).write_text("changed again\n")
+        above = await committed(r, newest, "work", below)
+        await rests_unsaved(r, first)
+        await pushed(r, newest, "work", above)
+        await asked_again(r, first, below)
 
     run10(store_dsn, github, tmp_path, body)
 

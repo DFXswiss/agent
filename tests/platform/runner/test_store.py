@@ -1024,7 +1024,8 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
 def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: str, tmp_path: Path) -> None:
     """`20270101185200_rest_commits` (ADR-4681 section 8): the runner before recorded a checkout by ID as pushed, also
     of a commit it had made and never pushed, and answered `git` for it. A session whose VM is gone is never checked
-    again, so its answer is corrected from the rows; one with a VM is checked again."""
+    again, so its answer is corrected from the rows; one with a VM is checked again. A main session the runner ended in
+    the middle of its turn had no rest at all: it rests now, and nothing is known of its workspace."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
@@ -1032,13 +1033,17 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
             (early / path.name).write_bytes(path.read_bytes())
     migrate(runner_dsn, early)
     own, pushed, foreign = "1" * 40, "2" * 40, "3" * 40
+    cut, working = uid(), uid()  # no end of their turn was recorded
     rests = {  # the commit, its branch, whether it was recorded as pushed, the VM: what must be known afterwards
         uid(): ((own, None, True, "deleted"), (False, "git_unsaved", False)),
         uid(): ((own, "feature", False, "deleted"), (False, "git_unsaved", False)),
         uid(): ((pushed, None, True, "deleted"), (True, "git", False)),
         uid(): ((foreign, None, True, "deleted"), (True, "git", False)),
         uid(): ((foreign, "main", True, "stopped"), (True, "git", True)),
+        cut: ((foreign, "main", True, "stopped"), (True, None, True)),
+        working: ((foreign, "main", True, "stopped"), (True, "git", False)),
     }
+    states = {cut: "failed", working: "working"}
     with psycopg.connect(runner_dsn, autocommit=True) as conn:
         vms = {"stopped": "vm-00000001", "deleted": "vm-00000002"}
         for state, vm_id in vms.items():
@@ -1060,14 +1065,13 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
         for session, ((commit, branch, recorded, vm), _after) in rests.items():
             ids = (session, uid(), uid(), uid())
             conn.execute(
-                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state)"
-                " VALUES (%s, %s, %s, %s, %s, 'idle')",
-                (*ids, vms[vm]),
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state) VALUES (%s, %s, %s, %s, %s, %s)",
+                (*ids, vms[vm], states.get(session, "idle")),
             )
             conn.execute(
                 "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
-                " rest_reported) VALUES (%s, %s, %s, %s, true, 'git', 'git')",
-                ids,
+                " rest_reported) VALUES (%s, %s, %s, %s, %s, 'git', %s)",
+                (*ids, session not in states, None if session in states else "git"),
             )
             conn.execute(
                 "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed)"

@@ -5,15 +5,19 @@ workgroup for results) and decrypted the event. The consumers check the signed t
 (`settings.signed_in_time`, `time_skew`) and the body shape (`settings.parse`, `results.valid`) - a failure is
 refused and audited like every failed inbound check (`runner.inbound_rejected`, source `setting` / `event`) - and keep
 the event as received with the author's signing key from the verified log at `lh`. A duplicate that waits for its
-original finds a stored result at its next poll.
+original finds a stored result at its next poll. The result of a `github.push` also saves the commits it names for the
+sessions of its task on this device (`contexts.gittree.record_push_of_task`): the task may have moved to another device
+before it pushed what it made here.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from psycopg import AsyncConnection
 
+from agent_runner.contexts import gittree
 from agent_runner.inbox.dispatch import Consumer, VerifiedEvent
 from agent_runner.operations import results, settings
 from agent_runner.orgs import audit
@@ -65,7 +69,7 @@ async def keep_result(context: Any, conn: AsyncConnection[Any], event: VerifiedE
     if not results.valid(event.header, event.body):
         await _reject(context, conn, event, "event", results.INVALID)
         return
-    await results.keep(
+    kept = await results.keep(
         conn,
         operation_id=str(event.header["ref"]),
         event_id=event.event_id,
@@ -74,6 +78,12 @@ async def keep_result(context: Any, conn: AsyncConnection[Any], event: VerifiedE
         author_sig=_author_sig(context, event),
         sealed=event.sealed,
     )
+    found = results.pushed(event.header, event.body) if kept else None
+    if found is not None:
+        now = datetime.now(UTC)
+        await gittree.record_push_of_task(
+            conn, found.task_id, found.branch, found.commits, wg_id=event.scope_id, at=now
+        )
 
 
 CONSUMERS = [

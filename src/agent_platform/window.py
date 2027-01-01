@@ -986,11 +986,15 @@ RECORDS = {
         " detached."
     ),
     ("blocked", "files_unsaved"): (
-        "The session finished its turn, but it holds files git does not; closing the task would lose them."
+        "The session finished its turn, but it or an earlier session of the task holds files git does not; closing the"
+        " task would lose them. A prompt can save those of this session; for an earlier one that ended, look at what it"
+        " left, or close the task."
     ),
     ("blocked", "files_unknown"): (
-        "The session finished its turn; whether git holds all its files is unknown, because its computer has not said"
-        " so or a subagent is still open, so the hub does not close the task."
+        "The session finished its turn; whether git holds all files of it and of the task's earlier sessions is"
+        " unknown, because the computer has not said so or a subagent is still open, so the hub does not close the"
+        " task. This session reports again after its next turn; for an earlier one that ended, no prompt helps: look at"
+        " what it left, or close the task."
     ),
 }
 """What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for

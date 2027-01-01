@@ -28,7 +28,7 @@ from agent_runner.subagents import guest_features
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
-from ..sessions.kit import WG, session_id
+from ..sessions.kit import TASK, WG, WG_OTHER, session_id
 from .kit import CONVERSATION, TURN, archive, ckit, context_json, real_stage, tar_bytes
 from .test_checkpoint import due_now, due_rows, guest_changes, objects
 from .test_restore import forget_cache, name_context, start
@@ -371,16 +371,51 @@ def test_a_push_by_the_next_session_saves_the_commit_of_the_one_before(rig: Rig)
         await committed(ck, sid, pushed=False)
         await checkpoint_object(ck, sid)
         assert await workspace_state(ck, sid) == "git_unsaved"
-        newest = await clean_session(ck, 2)
-        stranger = await ck.pk.add_session(3, state="idle", task=uuid7())
         async with ck.pk.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.context_session SET turn_ended = true")
-            assert await gittree.record_push_of_others(conn, stranger, "feature", SECOND) == []
-            others = await gittree.record_push_of_others(conn, newest, "feature", SECOND)
-            assert others == [sid]
-            await store.ask_again(conn, others, at=ck.contexts.now())
+            for task, wg in ((uuid7(), WG), (TASK, WG_OTHER)):
+                assert await push_of_task(ck, conn, SECOND, task=task, wg=wg) == []
+            assert await push_of_task(ck, conn, SECOND) == [sid]
             [tip] = await gittree.tips(conn, sid)
         assert (tip.base.commit, tip.base.branch, tip.unpushed) == (SECOND, "feature", False)
+        [due] = await due_rows(ck)
+        assert due.session_id == sid
+        await Checkpointer(ck.contexts).take(due)
+        assert await workspace_state(ck, sid) == "git"
+
+    run(rig, body)
+
+
+async def push_of_task(ck: Any, conn: Any, commit: str, *, task: str = TASK, wg: str = WG) -> list[str]:
+    return await gittree.record_push_of_task(conn, task, "feature", [commit], wg_id=wg, at=ck.contexts.now())
+
+
+def test_a_push_while_the_export_is_under_way_asks_the_session_again(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-4681 section 8: the first export of the rest read the commit as unpushed, and the push ends before the
+    export does. Red before: only a session already answered `git_unsaved` was asked again, so this one then wrote an
+    answer from before the push and held its task for ever."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await checked_out(ck, sid)
+        await committed(ck, sid, pushed=False)
+        first = await due_now(ck, sid)
+        async with ck.pk.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET turn_ended = true")
+        real = type(ck.guest).export_context
+        pushes = [SECOND]
+
+        async def export_context(self: Any, *args: Any, **kwargs: Any) -> Any:
+            if pushes:
+                async with ck.pk.env.pool.connection() as conn:
+                    assert await push_of_task(ck, conn, pushes.pop()) == [sid]
+            return await real(self, *args, **kwargs)
+
+        monkeypatch.setattr(type(ck.guest), "export_context", export_context)
+        await Checkpointer(ck.contexts).take(first)
+        assert pushes == []
+        assert await workspace_state(ck, sid) is None  # what it read before the push is no answer
         [due] = await due_rows(ck)
         assert due.session_id == sid
         await Checkpointer(ck.contexts).take(due)

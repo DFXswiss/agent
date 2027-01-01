@@ -1703,10 +1703,11 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128), `forget_rest`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49); `src/agent_runner/contexts/rest.py` `round`, `_RESTING`, `LIMIT`
+  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128), `forget_rest`, `ask_again`, `turn_cut`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49); `src/agent_runner/contexts/rest.py` `round`, `_RESTING`, `LIMIT`
   - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
     For a main session at rest (`contexts/rest.py`, ADR-4681 section 8) the device reports what it found (`session.rest` with `workspace`, `terminal`, `attaches` and `checks`) and the hub decides the close.
     The device itself decides that every main session of a task is reported, also one that ended, at most 32 in one round and the latest first, and that a terminal which left a resting session makes a new checkpoint due and drops what was known of its workspace.
+    It also decides that a push of the task asks the sessions again whose commits it saved, and that a main session the runner ended in the middle of its turn rests without an answer.
     Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
   - Package: WP-11
 - ID: CT-04

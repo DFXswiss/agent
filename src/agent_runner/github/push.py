@@ -56,6 +56,8 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote
 
+from psycopg import AsyncConnection
+
 from agent_runner import bulkio
 from agent_runner.contexts import gittree
 from agent_runner.contexts import store as context_store
@@ -407,9 +409,10 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
-        # an earlier session that made the commit rests: its answer is asked again (ADR-4681 section 8)
-        others = await gittree.record_push_of_others(conn, ctx.session.id, branch, sha)
-        await context_store.ask_again(conn, others, at=datetime.now(UTC))
+        # an earlier session that made the commit rests: its answer is asked again (ADR-4681 section 8), and so is that
+        # of this one, whose turn may have ended before the push did
+        await _save(ctx, conn, branch, {sha})
+        await context_store.ask_again(conn, [ctx.session.id], at=datetime.now(UTC))
     commits: list[dict[str, Any]] = []
     # every commit of the task, also those made on another device before the session moved
     operation = ctx.operation
@@ -418,7 +421,9 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     )
     if current != sha:
         commits = await brought(github, repo, sha, current, mine, compared=compared)
-    bounds, base = (None, None) if forked is not None else await walked(github, repo, sha, mine)
+    reached: Ahead = (None, None) if forked is not None else await _ahead(github, repo, sha)
+    bounds, base = _bounds(sha, mine, *reached)
+    await _save_under(ctx, branch, commits, reached[0])
     _BEFORE.pop(ctx.operation.id, None)
     result: dict[str, Any] = {
         "branch": branch,
@@ -434,6 +439,23 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         if kept:
             result["head_repo_id_kept"] = True  # from the response cache, device-only as well
     return result if forked is None else {**result, "fork": forked, "fork_of": str(ctx.params["repo"])}
+
+
+async def _save_under(
+    ctx: OperationContext, branch: str, commits: Sequence[Mapping[str, Any]], ahead: Mapping[str, Sequence[str]] | None
+) -> None:
+    """The branch names what the pushed head was made on as well, maybe an unpushed commit of an earlier session of the
+    task: the commits the push brought (`brought`) and every one the head reaches over all parents that the default
+    branch does not (`_ahead`; also after a repeated attempt, which finds the branch moved and brings none)."""
+    under = {str(item["sha"]) for item in commits} | set(ahead or ())
+    async with store_session(ctx.context.pool) as conn:
+        await _save(ctx, conn, branch, under)
+
+
+async def _save(ctx: OperationContext, conn: AsyncConnection[Any], branch: str, commits: set[str]) -> None:
+    """The commits are saved for every session of the task here (`gittree.record_push_of_task`)."""
+    session, now = ctx.session, datetime.now(UTC)
+    await gittree.record_push_of_task(conn, session.task_id, branch, commits, wg_id=session.wg_id, at=now)
 
 
 BOUNDARIES_MAX = 4
@@ -463,7 +485,13 @@ async def walked(
     GitHub's compare answers in full, the head is more than `AHEAD_MAX` commits ahead, the head itself is not one of
     the task's own commits (it would name itself as its boundary, Review 1 of #4172 at 8cfe05ae), or more than
     `BOUNDARIES_MAX` remain."""
-    ahead, base = await _ahead(github, repo, sha)
+    return _bounds(sha, mine, *await _ahead(github, repo, sha))
+
+
+def _bounds(
+    sha: str, mine: set[str] | frozenset[str], ahead: Mapping[str, Sequence[str]] | None, base: str | None
+) -> tuple[list[str] | None, str | None]:
+    """`walked` over the commits `ahead` of the default branch's head `base` (`_ahead`)."""
     if ahead is None or base is None or len(ahead) > AHEAD_MAX:
         return None, None
     if sha in ahead and sha not in mine:

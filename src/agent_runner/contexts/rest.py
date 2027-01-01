@@ -12,7 +12,8 @@ audit `session.rest {workspace, terminal, attaches, checks}` once per rest and a
   `checkpoint.WORKSPACE_CAUSES`). A later request without an answer (the VM is gone) takes none away. While the first
   request of the rest is due nothing is sent, and one that was `dropped` without an answer is made again every `AGAIN`.
   A rest whose checkpoint was `git` but left the file modes open is `unknown` only while the VM exists: with its
-  deletion the files are gone, and git holds what the checkpoint named;
+  deletion the files are gone, and git holds what the checkpoint named. A session the runner itself ended in the middle
+  of its turn is `unknown` at once and is asked every `AGAIN` while its VM runs (`store.turn_cut`);
 - `terminal`: whether a terminal is attached. `terminal.requests` stores each one before it is granted
   (`store.terminal_attached`), so neither a restart of the daemon nor a full round forgets one. An attached one is
   reported at once, also while a checkpoint is due (`workspace` is `unknown` then). When it is gone a new checkpoint is

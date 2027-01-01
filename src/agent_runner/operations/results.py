@@ -24,6 +24,8 @@
   with the session and the time of their signed headers (`github.list_reviews`).
 - `registered_outcome(...)`: the outcome of one operation of the task that ran on another device, the same way
   (`get_operation` of a session that moved devices, ADR-4685).
+- `pushed(...)`: what the event of a succeeded `github.push` saved for its task (`contexts.gittree.record_push_of_task`:
+  a session of the task on this device may have made the commit, ADR-4681 section 8).
 - `fetch_named(...)`: a device that began the workgroup's scope at its present position (ADR-538 section 6a) keeps no
   result written before; the attested results of `task_commits`/`task_pulls` and the original of a duplicate
   (`pipeline._duplicate`) are fetched as named, by their operation.
@@ -90,6 +92,34 @@ def valid(header: Mapping[str, object], body: Mapping[str, Any]) -> bool:
         and body.get("operation_id") == ref
         and outcome_of(body) is not None
     )
+
+
+@dataclass(frozen=True)
+class Pushed:
+    """The commits a push of the task brought onto `branch` (`pushed`)."""
+
+    task_id: str
+    branch: str
+    commits: frozenset[str]
+
+
+def pushed(header: Mapping[str, object], body: Mapping[str, Any]) -> Pushed | None:
+    """The pushed commit and the commits before it that a verified `operation.result` event names, None for any other
+    result. The signature of a device of the workgroup over the task and the exact shape of a push's result
+    (`records.shaped`) are the proof: that device saw GitHub's branch at the commit."""
+    task, outcome = header.get("task"), outcome_of(body)
+    result = None if outcome is None else outcome.result
+    if result is None or not isinstance(task, str) or not _UUID_RE.fullmatch(task):
+        return None
+    if not records.shaped(PUSH_TYPE, result) or not isinstance(result["branch"], str):
+        return None
+    listed = result.get("commits")
+    named = [result["sha"], *(item.get("sha") for item in _objects(listed))]
+    return Pushed(task, result["branch"], frozenset(sha for sha in named if isinstance(sha, str)))
+
+
+def _objects(found: object) -> list[dict[str, Any]]:
+    return [item for item in found if isinstance(item, dict)] if isinstance(found, list) else []
 
 
 async def keep(

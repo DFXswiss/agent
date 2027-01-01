@@ -15,6 +15,9 @@ from agent_runner.contexts import rest, store
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.sessions.journal import HANDLERS
+from agent_runner.sessions.service import SessionService
+from agent_runner.sessions.stop import stop_session
 from agent_runner.subagents import guest_features
 from agent_runner.sync.outbox import open_item
 from agent_runner.terminal import attached
@@ -466,6 +469,85 @@ def test_an_ended_session_without_an_answer_is_asked_again_only_while_its_vm_run
         await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
         assert await rest.round(ck.contexts) == 1
         assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
+
+    run(rig, body)
+
+
+async def unreachable(ck: CKit) -> None:
+    """The VM's guest does not answer any more: the runner fails its sessions itself, with no record of the guest."""
+    await SessionService(ck.pk.kit.session_env, handlers=HANDLERS).vm_unreachable(await ck.pk.vm())
+
+
+@pytest.mark.parametrize("end", ["failed", "stopped"])
+def test_a_session_the_runner_ends_in_the_middle_of_its_turn_is_reported(rig: Rig, end: str) -> None:
+    """ADR-4681 section 8. Red before: only a record of the guest ended the turn, so no report was ever sent, and the
+    task of such an earlier session stayed `files_unknown` although its guest answered again later."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        assert await rest.round(ck.contexts) == 1
+        await turn_start(ck, sid)
+        vm = await ck.pk.vm()
+        if end == "failed":
+            await unreachable(ck)
+        else:  # its VM does not run, so no guest says that the session stopped
+            await vm_runs(env, vm.id, "stopped")
+            assert await stop_session(ck.pk.kit.session_env, sid)
+            await vm_runs(env, vm.id, "running")
+        assert (await ck.pk.session(sid)).state == end
+        assert await rest.round(ck.contexts) == 1
+        assert await objects_due(ck, vm.id) == []  # a due request would keep a dead VM from being replaced
+        await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
+        await rest.round(ck.contexts)
+        assert [row.session_id for row in await due_rows(ck)] == [sid]
+        await guest_changes(ck, guest_features.NO_WORKSPACE.name)
+        ck.guest.fail["export_context"] = GuestRefused("context_export", 409, "state_conflict", cause="workspace_clean")
+        assert await Checkpointer(ck.contexts).round() == 1
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("git", False), ("unknown", False), ("git", False)]
+
+    run(rig, body)
+
+
+async def vm_runs(env: Any, vm_id: str, state: str) -> None:
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.vm SET state = %s WHERE id = %s", (state, vm_id))
+
+
+def test_an_export_begun_before_the_runner_ended_the_turn_is_no_answer(rig: Rig) -> None:
+    """The periodic checkpoint read the workspace while the agent worked: it proves nothing of the rest."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await turn_start(ck, sid)
+        [export] = await due_rows(ck)
+        await unreachable(ck)
+        async with env.pool.connection() as conn:
+            await store.taken(
+                conn, sid, due_seq=export.due_seq, sha256="a" * 64, workspace="git", at=ck.contexts.now()
+            )
+        assert (await stored(ck, sid))[1] is None
+        assert [row.session_id for row in await due_rows(ck)] == [sid]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("depth", [0, 1])
+def test_a_session_that_never_worked_and_a_subagent_have_no_rest(rig: Rig, depth: int) -> None:
+    async def body(env: Any) -> None:
+        ck = (await prepared(env, state="idle"))[0]
+        api(ck, rest.CHECKS_API)
+        other = await ck.pk.add_session(2, state="working", depth=depth)
+        if depth:
+            await turn_start(ck, other)
+        await unreachable(ck)
+        assert (await ck.pk.session(other)).state == "failed"
+        assert await rest.round(ck.contexts) == 0
 
     run(rig, body)
 
