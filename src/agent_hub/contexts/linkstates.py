@@ -1687,6 +1687,20 @@ def _by_workgroup(rows: Sequence[tuple[Any, ...]]) -> dict[UUID, list[Key]]:
     return found
 
 
+def _moved() -> bool:
+    """Whether a pull request moved since the last call (`MOVED`)."""
+    found = MOVED.is_set()
+    MOVED.clear()
+    return found
+
+
+def _leave(tell: set[tuple[UUID, UUID]], *, moved: bool) -> None:
+    """Leave to the next pass what this one could not do: the workgroups of `TELL`, and with `moved` the mark `MOVED`."""
+    TELL.add(tell)
+    if moved:
+        MOVED.set()
+
+
 class LinkStates:
     """The job `contexts.link_states` (module docstring); it remembers where its walk stopped."""
 
@@ -1715,9 +1729,8 @@ class LinkStates:
                 return 0
             self._missed = 0
             UNANNOUNCED.begin(context.clock)
-            tell = TELL.take()  # before the reads: a reason stored after them is the next pass's to tell
-            moved = MOVED.is_set()
-            MOVED.clear()  # before the reads as well
+            # before the reads: a reason stored after them is the next pass's to tell, a move after them its to look at
+            tell, moved = TELL.take(), _moved()
             decided: dict[UUID, int] = {}
             left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
@@ -1752,9 +1765,8 @@ class LinkStates:
                 pull_frames.send({org for org, wg in tell if wg not in failed})
                 tell = {(org, wg) for org, wg in tell if wg in failed}
             finally:
-                TELL.add(tell)  # those of a pass or of a workgroup that failed; no wake: the next pass is soon enough
-                if moved and left is None:
-                    MOVED.set()
+                # those of a pass or of a workgroup that failed; no wake: the next pass is soon enough
+                _leave(tell, moved=moved and left is None)
                 try:
                     connection.rollback()
                     advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
@@ -1963,7 +1975,8 @@ def wake() -> None:
 
 def wake_moved() -> None:
     """`wake` after the commit of an opening, an end or a task's title of a pull request. The pass finds its links by
-    what the hub stored, so they are named to nobody, and a run that gets no lock comes again soon for them (`MOVED`)."""
+    what the hub stored, so they are named to nobody, and a run without the lock comes again soon for them
+    (`MOVED`)."""
     MOVED.set()
     wake()
 

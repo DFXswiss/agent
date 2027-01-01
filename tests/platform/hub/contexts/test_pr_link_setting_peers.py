@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -239,12 +240,11 @@ def test_a_moved_pull_request_is_looked_at_soon_after_another_process_had_the_lo
         job(context)
         assert asked == [missed]
         holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
-        if fails:
-            with monkeypatch.context() as broken, pytest.raises(psycopg.errors.DivisionByZero):
+        with monkeypatch.context() as broken:
+            if fails:
                 broken.setattr(linkstates, "_GONE", "SELECT 1 / 0")
+            with pytest.raises(psycopg.errors.DivisionByZero) if fails else nullcontext():
                 job(context)
-        else:
-            job(context)
         holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
         job(context)
         assert asked == [missed] * (2 if fails else 1)
