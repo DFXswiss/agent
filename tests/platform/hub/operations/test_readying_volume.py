@@ -61,7 +61,8 @@ Readies that failed for a reason that passes by itself are no attempt, so nothin
 the growing wait between them (`plan.unsent_wait`). Beside the rows of `LARGE` a report of `REPORT_LINKS` heads has a
 day of such Readies each (`DAY_FAILED`, 52) and one of them a week (`WEEK_FAILED`, 340), 2,888 in all
 (`seeded_outage`). Its slowest call goes to `tests/platform/hub/measured.py` as the piece of work
-`readying.long_outage`, which the row `WORK readying.long_outage` of the response-time list judges at 100 ms (ADR-3753).
+`readying.long_outage`, which the row `WORK readying.long_outage` of the response-time list judges at its maximum
+(ADR-3753).
 """
 
 from __future__ import annotations

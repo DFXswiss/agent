@@ -2,7 +2,7 @@
 
 50 repositories with 1,000 pull requests each (900 open), half of the open ones linked to tasks of 20 people in three
 workgroups, the setting at its 50 entries, and 30 days of snapshots: 1,440 slots, each with its rows per person and
-workgroup. Measured, each single one within 100 ms:
+workgroup. Measured, each single one within the maximum:
 
 - every request of `GET /v1/orgs/{org}/pulls/open-history` through the hub app (signature, rights, read log,
   statements, encoding): the longest window for everyone and for one person, `CALLS` times each;
@@ -27,7 +27,7 @@ import httpx
 import psycopg
 import pytest
 
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every, history, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -38,7 +38,7 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 CALLS = 100
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
 PEOPLE, WGS = 20, 3
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 LINKS = f"""
@@ -113,7 +113,7 @@ def job(desk: Desk, monkeypatch: pytest.MonkeyPatch, *, written: int, hubs: int 
 
 
 @pytest.mark.timing
-def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
+def test_the_history_and_every_statement_of_its_job_stay_within_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
@@ -162,5 +162,5 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     over = {name: sum(value > BOUND_SECONDS for value in values) for name, values in durations.items()}
     print("median ms:", medians)
     print("per request or statement, the maximum in ms:", maxima)
-    job_summary(f"`routes/test_open_history_timing.py`: maximum in ms {maxima}, over 100 ms {over}")
+    job_summary(f"`routes/test_open_history_timing.py`: maximum in ms {maxima}, over the maximum {over}")
     assert not any(over.values()), (maxima, over)

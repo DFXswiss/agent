@@ -177,7 +177,7 @@ COUNT_COLUMNS: LiteralString = (
 the listed repositories (`c`, each repository by its own range of that index: grouped over all of them at once, the
 planner may sort every open pull request in a file first, 100 ms at 50,000, ADR-1191) and once over those the caller
 ignores (`x`, from the caller's few rows by `core_pull_ignore_user`, each pull request by its key) and answers the
-difference: a probe per pull request would cost the summary its 100 ms (ADR-1137 section 7)."""
+difference: a probe per pull request would cost the summary the 100 ms it had then (ADR-1137 section 7)."""
 READY_CLASSES = ("merge_ready", "superseded")
 """The classes of a counted pull request whose stored `merge_ready` can be true (`agent_hub.pulls.derive.derive` writes
 both together: `superseded` and `release` come before `merge_ready`, every class between them excludes it, and a

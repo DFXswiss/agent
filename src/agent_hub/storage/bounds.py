@@ -1139,6 +1139,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one per workgroup: the merge constraints of its newest settings event (ADR-1316 D-7)",
         ),
+        "wg_merge_constraints_state": (
+            "latest",
+            "one per workgroup: what its kept merge constraints are worth now (KONZEPT E-101,"
+            " 20261231214800_merge_constraints_state)",
+        ),
         "merge_manager": (
             "entity",
             "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",
@@ -1445,6 +1450,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_quota_phase": ("latest", "at most three rows per resource the quota chart shows (ADR-1914)"),
         "github_quota_row": ("latest", "one row per GitHub identity and resource, today core alone (ADR-1914)"),
         "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
+        "ops_item": (
+            "latest",
+            "one row per item of the operations page: a runner device of the platform overview, a part of the hub's own"
+            " environment, a kind another writer adds, and the summary (ADR-4753); a gone item's row is removed",
+        ),
         "github_held_total": (
             "record",
             "the held GitHub requests of all identities: one row per resource and hour or minute with one - at most 24"

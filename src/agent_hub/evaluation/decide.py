@@ -104,7 +104,7 @@ the merge executor), a view the ageing step marked or restored, an ended decisio
 request. A decision that says the same again sends nothing. While a pass decides many, one frame names the changes of
 at most `TELL_SECONDS`.
 
-Every statement stays within 100 ms on each call (ADR-1191, `tests/platform/hub/evaluation/test_decide_timing.py`).
+Every statement stays within the maximum on each call (ADR-1191, `tests/platform/hub/evaluation/test_decide_timing.py`).
 Most are a point read or write by a key, or bounded by `LIMIT` on an index, in a transaction of their own pull request.
 These are not:
 - `_KEPT_VIEW` reads by the key without a `LIMIT`: one row always;

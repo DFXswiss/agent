@@ -286,6 +286,9 @@ SPA_ROUTES = (
     "/platform/fleet/{device}/orgs",
     "/platform/fleet/{device}/vms",
     "/platform/alerts",
+    # the operations page and the list page of every item (ADR-4753)
+    "/platform/operations",
+    "/platform/operations/all",
     # the results of the registered operations sources (ADR-4755)
     "/platform/operations/sources",
     "/security",

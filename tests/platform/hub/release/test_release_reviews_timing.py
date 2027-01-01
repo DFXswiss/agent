@@ -1,6 +1,6 @@
 """U-HUB-release (timing, ADR-1191): every single request of the review buttons of a release pull request and every
-statement they run stays below 100 ms on a real PostgreSQL (docs/platform/pull-request-records.md, "How a release is
-recorded").
+statement they run stays below the maximum on a real PostgreSQL (docs/platform/pull-request-records.md, "How a release
+is recorded").
 
 Volume: `REVIEWS` reviews, `EARLIER` of them ended ones of the measured pull request at earlier heads and the others
 finished ones of other release pull requests; `GRANTS` merge grants of other persons; the person has a grant in
@@ -141,7 +141,7 @@ def _records_statement(page: Page, owner: psycopg.Connection[Any]) -> list[float
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_every_request_of_the_review_buttons_stays_below_100_ms(
+def test_every_request_of_the_review_buttons_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

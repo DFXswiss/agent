@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/o/{org}/repos` | anon | plain | open, section 5 |
+| GET | `/o/{org}/repos` | anon | plain | not measured |

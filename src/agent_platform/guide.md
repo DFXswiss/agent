@@ -2032,6 +2032,7 @@ agent-platform wg support revoke --wg <wg_id>                   # ends the relea
 agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name
 agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]
 agent-platform wg settings --wg <wg_id> --merge-verdicts 1 --merge-checks-green true --separate-duties true
+agent-platform wg settings publish --wg <wg_id>                  # the stored settings' merge constraints to the hub again
 agent-platform wg agent-default show --wg <wg_id>                # program, family and access new tasks take (ADR-1027)
 agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude --access subscription  # admins
 agent-platform profile list --wg <wg_id>                         # roles and own profiles (voluntary restrictions)
@@ -2043,6 +2044,12 @@ agent-platform repos list --wg <wg_id>
 agent-platform repos allow --wg <wg_id> --repo owner/name        # an empty list allows every repository
 agent-platform repos disallow --wg <wg_id> --repo owner/name
 ```
+
+A change of the workgroup settings (`wg settings` with an option, `repos allow`, `repos disallow`) is two steps: the sealed settings are stored, then their merge constraints are published to the hub, which merges nothing for the workgroup until it holds those of the newest settings.
+The command succeeds only when both are done.
+When only the first is, it fails with `constraints_unpublished`: `seq` names the stored settings event, `reason` says why, and `next` names the step, mostly `wg settings publish`, which makes no new settings event.
+`repos allow` and `repos disallow` that change nothing (`changed` false) fail the same way unless the hub confirms the constraints of the stored settings as `current`; the reason `state_unconfirmed` means that the hub did not say (`cause`).
+`wg settings --wg <wg_id>` shows the hub's state in `merge_constraints.state`: `current`, `stale` (those of the newest save are missing), `disputed` (save the settings again) or `unpublished` (nothing was ever saved or published); null when the hub does not say.
 
 **Devices**
 
@@ -2917,6 +2924,7 @@ agent-platform platform fleet                                    # every device 
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform alerts                                   # every alert rule with its state (platform admins)
+agent-platform platform operations [--order kind]                # the state of every item in operation (platform admins)
 agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
 agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
@@ -2988,6 +2996,10 @@ Each device's `storage_notice` is null or names what fills its disk: `held_vms`,
 With `--device` it gives one device's CPU, memory and disk use and its load figure, each with its free counterpart (`free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, `free_pct`).
 A step the hub's background pass has not computed, also one before the oldest measurement where its back-fill stops, says `computed: false`.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
+`platform operations` (ADR-4753) gives the state of every item in operation as the hub stored it: per item its `kind`, `name`, `state`, `colour` (`green`, `yellow`, `red`, `grey`), `measured_at` and `stale_at`, the worst first or with `--order kind` by kind, and in `summary` the number of items per colour (null while the hub holds no current count).
+An item whose measurement is missing or too old is `grey`, never `green`; its `state` is then the last known one.
+A registered operations source (`hub_env`, `live_tests`) is one item with the state of its worst result, which `value.result` names; `platform source list` gives every result.
+A firing alert (`alert`) is one item with its rule in `ref` and its beginning in `value.since`; the item `alerts` says that none fires (`ok`), that this is not known (`unknown`) or how many of the rules the hub measures have no data and were not judged (`not_judged`), with the number of rules the hub does not measure itself in `value.elsewhere`, and `platform alerts` gives every rule.
 `platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.
 A rule with `no_data` names its `reason`, and a row with `stale: true` was not evaluated again in time: its state no longer counts, also an `ok`.
 The hub only shows these states and sends no message about them.

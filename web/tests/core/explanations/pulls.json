@@ -112,6 +112,7 @@
     "pulls.auto-merge.reason.earlier_open": "state",
     "pulls.auto-merge.reason.executor_unavailable": "state",
     "pulls.auto-merge.reason.guard": "state",
+    "pulls.auto-merge.reason.merge_criteria": "state",
     "pulls.auto-merge.reason.merge_method": "state",
     "pulls.auto-merge.reason.migrations": "state",
     "pulls.auto-merge.reason.no_change_yet": "state",

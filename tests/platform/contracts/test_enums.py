@@ -809,6 +809,9 @@ task to merge after Review 1, or took it back; the two reads come from INDEX.jso
 MERGE_OWNERS_AUDIT = "org.merge_owner"
 """ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
 finished pull requests of a person at once; the read comes from INDEX.json."""
+ADR4753_AUDIT = "ops.log_access"
+"""The log store answers the hub's login otherwise than before (ADR-4753, contracts/changes/platform-operations.md); the
+read comes from INDEX.json."""
 ADR4767_AUDIT = "pr.rules_release"
 """An admin of a repository released one pull request that changes rules documents alone (ADR-4767,
 contracts/changes/ADR-4767.md)."""

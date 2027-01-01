@@ -9,7 +9,7 @@ open pull request of the first repository go through an `owner` hook of the repo
 `POST /v1/github/webhooks` is measured whole at the hub (`agent_hub.http.timing`), and after each one the job
 `webhooks.relay` hands the delivery on in a pass of its own, as it does after the request's commit: its read of the
 listed repositories in effect (`agent_hub.pulls.handoff.listed_repos`, with `IN_EFFECT`) and every other statement of
-the pass is measured as the job's. Every single request and statement within 100 ms; the figures are printed first.
+the pass is measured as the job's. Every single request and statement within `BOUND_MS`; the figures are printed first.
 Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import handoff
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
@@ -36,7 +36,9 @@ DELIVERIES = 100
 """Deliveries per event, each relayed in a pass of its own."""
 WARM = 5
 """Deliveries per event before the measured ones."""
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("POST /v1/github/webhooks")
+"""The maximum of the route in the list of the response times (ADR-4525), held for each of its statements and for
+those of the relay's pass as well."""
 ROUTE = ("POST", "/v1/github/webhooks")
 RELAY = "job webhooks.relay"
 LISTED = "SELECT r.id, r.org_id, r.default_branch, COALESCE(array_agg(b.name)"

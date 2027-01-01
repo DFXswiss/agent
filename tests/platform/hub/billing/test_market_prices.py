@@ -1,7 +1,7 @@
 """U-HUB-billing (the market prices page by page, 03-api.md section 4.11a, contracts/changes/LISTS-BILLING.md):
 `GET /v1/orgs/{org}/market-prices` with `before` or `limit` answers one page in the order of the whole list, the total
 and the prices in force of the whole list; without a parameter it answers every price as before. The pages stay within
-100 ms at the volume of the timing test (ADR-1191)."""
+the maximum at the volume of the timing test (ADR-1191)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.consumption import prices, routes
 from agent_hub.crypto.encoding import b64u_encode, canonical
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import HubDatabase
@@ -21,7 +22,7 @@ from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.orders import both_orders
 from tests.platform.hub.quiet import quiet
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/orgs/{org}/market-prices")
 ENTRIES = 12_000
 
 
@@ -200,7 +201,7 @@ def many(bill: Bill, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -
 
 
 @pytest.mark.timing
-def test_every_page_of_many_prices_stays_within_100_ms(many: Bill) -> None:
+def test_every_page_of_many_prices_stays_within_the_maximum(many: Bill) -> None:
     """The first page, the page after it and the last rows, each single request held to the bound, and with it each of
     its statements. The client's contract checks run after the time."""
     first = _get(many, limit="10")

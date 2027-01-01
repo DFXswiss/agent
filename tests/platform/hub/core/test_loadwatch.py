@@ -208,7 +208,7 @@ def test_a_stall_soon_after_another_is_written_too(figures: timing.Timings, line
 def test_the_reasons_of_a_high_load() -> None:
     quiet = loadwatch.Load(timing.InFlight(3, 0.5, "GET /v1/x"), 2, 0, 8, {"requests_waiting": 0}, 4, 0.01)
     assert loadwatch.reasons(quiet, 1.0) == []
-    high = loadwatch.Load(timing.InFlight(3, 1.5, "GET /v1/x"), 8, 4, 8, {"requests_waiting": 2}, 4, 0.2)
+    high = loadwatch.Load(timing.InFlight(3, 1.5, "GET /v1/x"), 8, 4, 8, {"requests_waiting": 2}, 4, 0.6)
     assert loadwatch.reasons(high, 1.0) == ["pool_waiting", "threads_queued", "slow_request", "loop_lag"]
     assert loadwatch.reasons(loadwatch.Load(timing.InFlight(0, 0.0, ""), 0, 0, 0, None, None, 0.0), 1.0) == []
 
