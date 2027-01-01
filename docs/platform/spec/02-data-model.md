@@ -901,7 +901,7 @@ The fields `start` and `due` of WM-09 (ADR-906 §5) read the two date columns of
 
 Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
 `system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened
-all ended, or its own agent; NULL while it is open and for a task closed before the migration (check
+all ended or once its result was delivered (ADR-4681), or its own agent; NULL while it is open and for a task closed before the migration (check
 `task_completed_by`: set only while `closed`; every path that leaves `closed` clears it).
 `pr_link.outcome` text NULL
 (`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
@@ -917,6 +917,18 @@ The facts of a conversation that no longer fits (ADR-064 section 1a, hub migrati
 `session.context_fact`, and `context_fact_received_at`, the hub's receive time of the newest report; the audit rows
 keep every report.
 `agent_hub.sessions.overflow` ends a session from them.
+
+The end of a turn that was checked (ADR-4681 section 7, hub migration `20261231220800_session_turn_checked`):
+`session.checked_turn_seq` integer NULL is the `seq` of the newest `idle` transition of a main session whose final text
+its guest checked for an early stop without a finding (outbox audit `session.turn_checked {rule}`).
+A turn without that proof and without a case of the check counts as unchecked (`agent_hub.tasks.pending`).
+
+What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231220900_session_rest`, outbox audit `session.rest {workspace, terminal}`):
+`session.rest_seq` integer NULL is the transition the newest report is bound to, `rest_workspace` text NULL (`git`, `git_unsaved`, `unknown`) says whether git holds every file of the session, `rest_terminal` boolean NULL whether a terminal is attached, and `rest_at` timestamptz NULL when the hub received it.
+A report from before the session's newest `working` transition says nothing about its present rest.
+On the device, `runner.context_session.rest_reported` (runner migration `20261231150500_rest_reported`) keeps the last report of the present rest.
+`runner.context_session.workspace_state` text NULL (same migration; `git`, `git_unsaved`) keeps the newest answer of this rest to whether git holds the workspace: from a checkpoint, or from an export the guest refused for its conversation alone (`detail.cause` `workspace_clean`, `workspace_unsaved`).
+A later request without an answer leaves it, and the next turn or a person's terminal clears it.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
@@ -2203,6 +2215,8 @@ The backup exports none of them: a restored hub projects its audit again.
     A request that GitHub gave no answer (`unclear`, `read_failed`) is none of the three.
     `merge_request.owner_exempt` boolean NOT NULL DEFAULT false (hub migration `20261229120000_owner_head_writes`): the request's last assessment lifted such a person's exemption, so the executor asks that person's authority again right before the write and at each look in GitHub's merge queue (ADR-695 addendum of 2026-12-29, `merging.executor._owner_gone`).
     Hub migration `20261229142415_owner_head_write_repairs` sets it on every request still waiting in GitHub's merge queue (`queued` with `enqueued_at`) that was enqueued before the column came, whose exemption no column recorded
+    `merge_request.review2_follows` boolean NOT NULL DEFAULT false (hub migration `20261231233800_merge_after_stored`, which sets it on such waiting requests without a clean Review 2 of their head):
+    the request's last assessment let Review 2 follow the merge, so the executor asks that fact again right before every send and at each look in GitHub's merge queue (ADR-1153, amendment of 2026-12-30, `merging.executor._follow_gone`)
 - Table: `core_head_write`
   - Columns: PK `operation_id`, `org_id`, `task_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters, counted so since `20261229142415_owner_head_write_repairs`), `head_sha` text (40 or 64 hex), `before_sha` text NULL (40 or 64 hex), `created` boolean (only with `before_sha` NULL), `boundaries` text[] NULL (at most 4), `at` timestamptz, `base_sha` text NULL (40 or 64 hex)
   - Indexes: (`repo_id`, `branch`, `at`) INCLUDE (`task_id`), (`repo_id`, `head_sha`) INCLUDE (`task_id`, `boundaries`, `base_sha`)
@@ -2611,9 +2625,9 @@ The backup exports none of them: a restored hub projects its audit again.
     (the hub's newest kept read of the default branch's ancestry, the newest sign of a step back and the newest break, bump columns of the history;
     ADR-695 addendum of 2026-12-30, hub migration `20261230100000_core_default_ancestry`, `agent_hub.automerge.heads`):
     the hub's time before the read asked, GitHub's ID, the default branch and its tip of the newest read that confirmed or broke the chain (`heads.answered`, an older read never replaces a newer one; the answers per base are rows of `core_default_answer`);
-    `ancestry_tip` is NULL after a break whose read GitHub failed on the default branch or its tip (`graphql.Page.default_read`, `graphql.Chain.default_read` false), when that break becomes the newest kept read:
+    `ancestry_tip` is NULL after a break whose read GitHub failed on the default branch or its tip (`graphql.Page.default_read`, `graphql.Chain.default_read` false), or whose read found no tip that parses without an error of GitHub, when that break becomes the newest kept read:
     such a read keeps the GitHub ID and the name it gave (else the kept one) and no tip, so no later read that asked a tip confirms that chain, and the next read starts it again;
-    a break that began before a newer kept read but commits after it only moves the void and keeps the newer tip (`heads._KEEP`);
+    a break that began before a newer kept read but commits after it keeps the newer kept read and its tip, and moves the void, the sign (`ancestry_doubt_at`) and the walk's cursor and round (`heads._KEEP`);
     `ancestry_doubt_at` the hub's time of the newest sign, which suspends the answers: a push to the default branch that was not a plain forward push, a push of another GitHub ID (`heads.doubted`),
     a row in doubt of the hub of before (trigger `core_default_head_doubt`), a read that broke the chain, the reader's pass once the newest kept read is older than `heads.MAX_AGE_S` (`heads.expire`);
     `ancestry_void_at` the newest break (a read that found the tip it asked outside the tip it found, another default branch or GitHub ID than the hub kept, or no default branch), at the latest of three times:
@@ -2828,7 +2842,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`,
     `pull_id` NULL (GitHub's ID of the pull request a `created` or `adopted` row named, check `core_pull_task_pull_id_check`; migration `20261231054500_core_pull_task_pull_id`, ADR-695 addendum of 2026-12-31:
-    a creation counts for an exemption only as the creation of the pull request the mirror holds under that ID with the reader's creation time, without one only by the times, `at` being the hub's receive time of the end, with the gaps the addendum names; a row of anybody else counts against it whatever it names, `agent_hub.automerge.admins.creation_counts`)
+    a creation counts for an exemption only as the creation of the pull request the mirror holds under that ID with the reader's creation time and author's login, without one only by the times, `at` being the hub's receive time of the end, with the gaps the addendum names; a row of anybody else counts against it whatever it names, `agent_hub.automerge.admins.creation_counts`)
   - Keys: index (`repo_id`, `number`, `at` DESC)
   - Notes: the task links of a core pull request (ADR-1137 section 6); append-only (`hub.refuse_change()`, E-66).
     A row that makes the rule name a task sets `core_pull.claimed` of its pull request (trigger `core_pull_task_claims`); closing or reopening a task sets it anew for its working rows (trigger `task_core_pull_claims`).
@@ -2942,7 +2956,11 @@ The backup exports none of them: a restored hub projects its audit again.
     `merge_by` and `refused_by` text (CHECK `person` or `hub`): who can merge the held build, and who after a write GitHub or the hub's writer refused, judged when each is kept.
     `hold_moved_at` timestamptz: the start of the transaction that changed the hold last, by which its writer finds the rows to announce (partial index `pull_record_pull_hold_moved`).
     The history trigger keeps no version for a change of these six alone.
-  - Since migration `20270101005000_pull_record_pull_opt_out` (#4791): partial index `pull_record_pull_opt_out` (`org_id`, `id`) of the open rows held for a link set `off` (`merge_failure` `held:opt_out`), by which a person's setting and the job `records.outside_merge` end the holds no `off` holds any more (`agent_hub.merging.requests.RELEASE`).
+  - Since migration `20270101005000_pull_record_pull_opt_out` (#4791): partial index `pull_record_pull_opt_out` (`org_id`, `id`) of the open rows held for a link set `off` (`merge_failure` `held:opt_out`), by which a person's setting and the job `records.outside_follow` end the holds no `off` holds any more (`agent_hub.merging.requests.RELEASE`).
+  - Since migration `20270101014500_pull_record_pull_by_person` (#4956): `by_person` boolean NOT NULL DEFAULT false, whether a link set `off` or a creation by no admin leaves the merge to a person; then `hold_by` is `person` whatever `merge_by` and `refused_by` say.
+    Each hold writes it, and so does every setting of a link, every change of the organization's admins and every pass of `records.outside_follow` and `records.outside_merge` (`agent_hub.records.outside_follow.FOLLOW`, at most 50 rows at once), by the partial index `pull_record_pull_hub_merges` (`org_id`, `id`) of the shown holds after which the hub may merge.
+    The history trigger keeps no version for a change of it alone.
+    The migration also gives the held builds that `20261231183000_pull_record_pull_hold` had cleared their reason and time back, from their newest audit row `pr.merge_held`, and marks every held row as changed, so it is judged again once it is ready.
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
   - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)
@@ -3024,6 +3042,8 @@ The backup exports none of them: a restored hub projects its audit again.
     While it is set the repository has no current count.
     Since migration `20261231160000_covered_told`: `archive_told_at` timestamptz NULL, when the hub received the newest `repository` delivery of the actions `archived` or `unarchived` it took over for the repository; `archived` holds its word.
     The list of what the installations reach changes `archived` only with an answer GitHub was asked for at least 60 s after that time (`agent_hub.pulls.covered.repos.TOLD_SECONDS`).
+    Since migration `20261231233000_covered_name_taken`: `name_taken_at` timestamptz NULL, when the hub learned that another repository has the name, by GitHub's ID; null for a name no other repository took.
+    A registration, a link or a review record that names a pull request by this name counts for the row's pull requests only from that time on (`agent_hub.pulls.covered.store.SINCE`).
     None of the four tables references a table of the core repositories, and only a display reads them.
     Since migration `20261231064500_created_pulls` ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)): `only_created` boolean, default false.
     It is true for a repository no owner webhook covers, of which the hub keeps only the pull requests the platform created; the job `pulls.covered_created` writes such a row.
@@ -3049,8 +3069,9 @@ The backup exports none of them: a restored hub projects its audit again.
     The sequence `covered_turn` (writer USAGE, the same migration) gives the turns: a delivery takes the next one, and a reconciliation takes one before it asks GitHub for a repository's list, so a list never reopens a row a delivery ended after that list was asked for (`agent_hub.pulls.covered.store.write_unread`); it only grows.
     A restore sets it to the highest restored `generation` (`TURNS` in `agent_hub.backup.restore`), so the turns of a restored hub stand above every restored row.
     A writer that finds no row of a pull request holds its place by an advisory lock of the transaction and looks again (`store.found`), so of two first writers the second finds the first one's row and its `generation`.
+    A transaction that writes a row of `covered_repo` and rows of its pull requests takes the repository's row first (`store.hold`).
     When GitHub's ID of the repository's name changes, another repository took the name: the rows held under it are ended and get an `updated_at` of 1970 and the `generation` 0 (`store.OTHER`), so the new repository's pull request of the same number is written by its first delivery or read.
-    Their checks, merge state and reviews are cleared with it.
+    Their checks, merge state and reviews are cleared with it, and so are `platform` and `responsible_task`.
     No text of a comment or a review and no code is stored (E-67).
     Never deleted; every change is kept in `row_history` (trigger `covered_pull_history`, E-66), except one of `responsible_task`, `changed_at`, `read_at`, `asked_at` or `due_at` alone.
     Exported with its organization.
@@ -3085,6 +3106,19 @@ The backup exports none of them: a restored hub projects its audit again.
     `database_notice` (hub migration `20261228201500_merge_rule_database_notice`, which seeds `develop` of the one repository whose workflow the judgement implements): the hub judges the database change notice of a pull request into that base itself (ADR-3826, amendment of 2026-12-28), never for `main`.
     A rule with it, of any base, has every deciding statement refuse kept facts of the repository without the current mark of the judged evidence, read as the rule is at the decision (`mergerules.NOTICE_OWED`, ADR-3826, second amendment of 2026-12-29).
     Written by `PUT /v1/orgs/{org}/merge-rules`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
+- Table: `core_pull_merge_release` **(new, ADR-1153, amendment of 2026-12-30)**
+  - Columns: PK (`repo_id`, `number`) (no FK; `number` above 0), `org_id`, `released` boolean, `set_by`, `set_at`, all NOT NULL; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_merge_release_history`
+  - Notes: whether an admin released this one pull request to merge after a clean Review 1 (hub migration `20261230231200_merge_release`); no row and `released` false both leave the word to the next level.
+    Written by `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`; a change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
+- Table: `task_merge_release` **(new, ADR-1153, amendment of 2026-12-30)**
+  - Columns: `task_id` PK (no FK), `org_id`, `released` boolean, `set_by`, `set_at`, all NOT NULL; writer grants SELECT, INSERT, UPDATE; history trigger `task_merge_release_history`
+  - Notes: the same for one task and every pull request it wrote to by an operation (`core_pull_task`, `source` `operation`), read with each decision (`mergerules.FACT`; same migration).
+    Written by `PUT /v1/tasks/{task}/merge-release`, kept like the row above.
+- Table: `core_pull_merge_after` **(new, ADR-1153, amendment of 2026-12-30)**
+  - Columns: `pull_id` PK → `core_pull`, `org_id`, `level` NULL (`pull`, `task` or `org`; null: the hub waits for both reviews), `releasable` boolean, `release` jsonb NULL (`{level, set_by, set_at}` of the release that holds, of a task with its `task_id` and `wg_id`), `stored_at`; writer grants SELECT, INSERT, UPDATE
+  - Notes: what the page of the pull request shows of the two tables above and the setting ([KONZEPT E-101](../KONZEPT.md#e-101); hub migration `20261231233800_merge_after_stored`).
+    Written when it changed (`mergereleases.store`): by the save of a pull request's own release for that one, by the job `automerge.merge_after` at once after every other event that concerns it, and by the job `coordinator.next_steps` for every open one as the safety net.
+    No decision reads it; a pull request without a row shows as one that takes no release.
 - Table: `org_release_branches` **(new, ADR-3800, amendment of 2026-12-29)**
   - Columns: `org_id` PK (no FK), `branches` text[] (at most 10 names in lower case, default `main`, `master`, `staging`), `set_by` NULL (null: the row the organization started with), `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_release_branches_history`
   - Notes: the release branches of an organization, whose workflow runs a session never re-runs outside the pull requests of its own task (check H4d; hub migration `20261229000500_org_release_branches`, which writes the default for every organization, as the genesis does for a new one).
@@ -3153,7 +3187,7 @@ The backup exports none of them: a restored hub projects its audit again.
     A report whose device time matches two `idle` transitions of the session is recorded as no case (fail closed).
 - Table: `task_supervision` [AO] **(new, ADR-1490)**
   - Columns: `id` PK, `org_id`, `task_id`, `session_id`, `event` (`woken`, `delivered`, `escalated`, `cleared`, `resolved`; `resolved` hub migration `20261217214854_core_repo_reconciled`), `key` (SHA-256 of the unfinished heads), `person_at` NULL (the newest input of a person the case is under),
-    `heads` jsonb array (per core pull request its `core_pull.id`, head commit and review results), `wake_id` NULL (exactly for `delivered`), `reason` NULL (`no_progress`, `undelivered`, `limit`; exactly for `escalated`), `at`
+    `heads` jsonb array (per core pull request its `core_pull.id`, head commit and review results; in a row about open to-dos (ADR-4681) per to-do `{todo}`, its ID, and `key` is then the SHA-256 of the open to-dos and the number of ended pull requests), `wake_id` NULL (exactly for `delivered`), `reason` NULL (`no_progress`, `undelivered`, `limit`; exactly for `escalated`), `at`
   - Keys: index (`task_id`, `at`, `id`), UNIQUE (`wake_id`) WHERE `event` = `delivered`, index (`at`, `id`) WHERE `event` = `woken`
   - Notes: the hub's supervision of unfinished pull request work of a task (hub migration `20261217164326_task_supervision`, `agent_hub.supervision`): its wakes of the task's main session, their delivery, the end of a wake whose case resolved, the escalation to people and its clearing; the state of a task is its newest rows; append-only (`hub.refuse_change()`, E-66).
 - Table: `telegram_bot_use`
@@ -3931,7 +3965,8 @@ may only read and insert; 08-monitoring.md section 4.1).
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 - Table: `audit_read_wait`
   - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash`, `chained_seq` bigint NULL UNIQUE.
-    `action` is only `read.*`, `audit.repeat`, `org.pull_overview`, `org.unique_name`, `org.merge_rule`, `org.merge_owner`, `org.release_branches`, `github.installation`, `github.head_read_installation`, `device.launcher_order`, `pr.release_approval`, or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`
+    `action` is only `read.*`, `audit.repeat`, `org.pull_overview`, `org.unique_name`, `org.merge_rule`, `org.merge_owner`, `org.release_branches`, `pr.merge_release`, `task.merge_release`, `github.installation`, `github.head_read_installation`, `device.launcher_order`, `pr.release_approval`,
+    or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`
   - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`), and the read log's `audit.repeat` row its sweeper cannot append at once (amendment of 2026-12-19, migration `20261219160000_audit_read_wait_repeat`).
     The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
     The write routes of `readwait.ROUTES` take the same way for their rows; the first one was proposed for the owner's decision (ADR-1191 V51, migration `20261221090500_audit_wait_writes`, index `audit_read_wait_open_action` of `20261221094500_audit_wait_open_action`, built concurrently).
@@ -3940,6 +3975,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     `PUT /v1/github-identities/{id}/installation` does the same with its row `github.installation` (ADR-1191 V52, `readwait.INSTALLATION_ROUTE`, migration `20261227044500_audit_wait_installation`).
     `PUT /v1/orgs/{org}/merge-rules` stores its `org.merge_rule` and its write log's rows the same way (migration `20261227090552_core_merge_rule`).
     `PUT /v1/orgs/{org}/release-branches` stores its `org.release_branches` and its write log's rows the same way (migration `20261229000500_org_release_branches`).
+    The two routes `PUT …/merge-release` store their `pr.merge_release` and `task.merge_release` and their write log's rows the same way (`readwait.MERGE_RELEASE_ROUTES`, migration `20261231233800_merge_after_stored`).
     The minimal VM launcher takes the same way (ADR-2020, ML-03, migrations `20261222201830_launcher_orders` and `20261222201831_audit_wait_open_target`, index `audit_read_wait_open_target` (`action`,`target_id`) WHERE `chained_seq` IS NULL, built concurrently).
     Every row `device.launcher_order` is stored in its writer's transaction behind any waiting row of the same order (`readwait.record_targeted`), and so is the write log's first row of a key of `POST /v1/device/launcher/orders/{id}/result` and `POST /v1/device/launcher/report`.
     The five routes of a placed CI check (`POST /v1/device/ci-placements`, `/room`, `/poll`, `/cancel`, `/report`, ML-20, migration `20261222210500_audit_wait_ci_placement`, whose check is the union of develop's launcher check and these routes) store the write log's first row of a key here the same way; they write no audit row of their own.
@@ -4135,6 +4171,7 @@ w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a c
 `org_current_name` (ADR-2813: overwritten by an admin's next change, `20261226234000_org_unique_name`),
 `core_merge_rule` (ADR-1153: overwritten by an admin's next change, `20261227090552_core_merge_rule`),
 `org_release_branches` (ADR-3800: overwritten by an admin's next change, `20261229000500_org_release_branches`),
+`core_pull_merge_release`, `task_merge_release` (ADR-1153: likewise, `20261230231200_merge_release`),
 `pull_person_wait` (ADR-1517 section 8: overwritten once by its end, `20261227120033_pull_person_wait`),
 `wg_hub_leads` (ADR-1417 addendum of 2026-12-28: overwritten by an admin's next change),
 `coordinator_figures` (each try of its job and its end, `20261231080000_coordinator_figures`),
@@ -4215,6 +4252,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-477): `task_figure` (computed by the job `consumption.task_figures` from `session`, `usage_counter`, `metric_total`, `metric_rollup` and `reservation_counter`)
   - Tables (KONZEPT E-101, contracts/changes/PULLS-LINK-STATES.md): `pr_link_state`, `pr_link_figure` and `pr_link_task_total` (worked out by the job `contexts.link_states` from `pr_link`, `pr_link_watch`, `pr_link_pull`, `core_pull`, `core_repo`, the involvement rows, the auto-merge tables and the open obligations)
   - Tables (ADR-4518): `covered_pull_shown` (worked out by the job `coordinator.next_steps` from `covered_pull`, which keeps its own history)
+  - Tables (ADR-1153, amendment of 2026-12-30): `core_pull_merge_after` (worked out by the jobs `automerge.merge_after` and `coordinator.next_steps` and by the save of a pull request's release from `core_pull_merge_release`, `task_merge_release`, `core_merge_rule` and `core_pull_task`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)

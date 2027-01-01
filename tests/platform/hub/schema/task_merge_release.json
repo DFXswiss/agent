@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["released", "boolean"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["task_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "a task whose pull requests an admin released to merge after a clean Review 1 (ADR-1153, amendment of 2026-12-30,",
+      "migration 20261230231200_merge_release); `released` false is taken back, the row is never deleted (E-66)"
+    ]
+  }
+}

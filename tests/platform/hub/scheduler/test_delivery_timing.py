@@ -26,6 +26,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.failover import watchdog
 from agent_hub.scheduler import delivery, load
 from agent_hub.sessions import transitions
 from tests.platform.hub.billing.support import price_list
@@ -36,6 +37,7 @@ from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import (
     BOUND,
+    DEVICES,
     SEEDED,
     TRIES,
     HubTime,
@@ -177,8 +179,11 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
         after = load.online_after(now, 30)
         assert delivery.measure(connection, now, after) == {str(device): delivery.Waits(1, 60.0)}
         figures = {"delivery.measure": _slowest(lambda: delivery.measure(connection, now, after))}
-        assert delivery.behind(connection, now, after) == {}
-        figures["delivery.behind"] = _slowest(lambda: delivery.behind(connection, now, after))
+        # every device of the estate counts as connected, so one reading covers all of them
+        every = now - timedelta(hours=1)
+        assert len(watchdog.report_lags(connection, now, every)) >= DEVICES
+        assert delivery.behind(connection, now, every) == {}
+        figures["delivery.behind"] = _slowest(lambda: delivery.behind(connection, now, every))
     # the steps between: every session's last one before the turn, all of them for the long histories
     owner.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, ready_since)"
