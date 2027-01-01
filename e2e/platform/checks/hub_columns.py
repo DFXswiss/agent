@@ -1090,7 +1090,7 @@ pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number
   merge_failure:code merge_built_at:time merge_asked:code head_read_at:time head_seen_at:time
   head_confirmed_at:time head_moved_at:time left_read_at:time registered_at:time noted_by:uuid
   head_observed:code head_observed_at:time hold:code hold_at:time hold_by:code merge_by:code refused_by:code
-  hold_moved_at:time
+  hold_moved_at:time by_person:flag
 pull_record_wait: corepulls | operation_id:uuid org_id:uuid first_at:time
 push_key: notifications | id:number private_key:bytes public_key:bytes created_at:time
 push_subscription: notifications | id:uuid user_id:uuid endpoint:clear service:code p256dh:bytes auth:bytes lang:code

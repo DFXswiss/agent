@@ -3,6 +3,7 @@
 ## Modules
 
 - `src/agent_runner/github/merge_commit.py` | GB-01
+- `src/agent_runner/github/merge_lists.py` | GA-51, GB-51
 - `src/agent_runner/github/merge_prep.py` | GB-02, GB-03
 - `src/agent_runner/github/migration_numbers.py` | DY-01, GB-04
 - `src/agent_runner/github/op_prechecks.py` | none - registry table only
@@ -440,6 +441,20 @@
 - verdict: moves
 - why: a policy threshold and a schedule of a fallback, not a physical necessity (ADR-820 section 3, `REVIEW.md` "A device decides nothing (E-76)"): it goes with the scheduler of GB-28, and once the central executor holds the one budget of an account no device holds a request below a floor of its own.
   Added after #2108, which brought the name; the inventory had missed it.
+- adr538: P4
+- risk: low
+
+### GB-51  Which maximum and which header of a generated list a merge keeps
+- where: `src/agent_runner/github/merge_lists.py` `_fixed` (219), `merge` (268); line numbers of `develop` a70c4708
+- names: `agent_runner.github.merge_lists:_fixed`, `agent_runner.github.merge_lists:merge` (listed in `tests/platform/runner_decisions/WP-27.json`, `ceiling` 12)
+- kind: choose
+- decides: that the lower maximum (`max_ms`) with its reason stays when both sides changed the one of an endpoint, and that the merged list is written with the longer of the two headers.
+- inputs: the two versions of the list and their common ancestor.
+- hub knows today: nothing.
+- two devices differ: with different runner versions the same merge keeps another maximum, or stays a conflict on one of them.
+- verdict: moves
+- why: it is a rule about the content of a list, not a physical necessity (ADR-820 section 3): it goes with the merge rules of GA-51 to the central executor.
+  Added after the columns `max_ms` and `max_reason` of ADR-3037's lists, which brought the names; the inventory had missed them.
 - adr538: P4
 - risk: low
 

@@ -70,7 +70,8 @@ def key() -> rsa.RSAPrivateKey:
 
 @pytest.fixture
 def pool(migrated_db: HubDatabase) -> Iterator[Any]:
-    opened = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
+    # two readers of one test share it: each holds its locks (`underway`) and owns a read beside its transaction
+    opened = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=6)
     try:
         yield opened
     finally:
