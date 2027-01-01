@@ -424,6 +424,9 @@ The hub's list places it anew: it takes the workgroup the list names and is judg
 Only one the hub says is of a core repository goes on without a workgroup, and the ledger says so from then on (`core`).
 One whose `taken` the hub confirmed and no longer lists starts nothing, because the answer names no workgroup; a new start runs the check.
 That also ends an admin's start of a core repository that waited for this answer across the upgrade.
+An order such a start had already given waits in the older ledger without a workgroup as well.
+This controller marks what it writes of such orders (`scoped`) and drops an order of an entry without the mark unless `bearers` names its workgroup (`ci.order_unproven`).
+A check the older controller had already queued for such an order is not cancelled: the ledger does not say which queued run came from it.
 An admin's start in a listed repository may then be refused `other_workgroup` until the hub is deployed.
 A hub from before `age_ms` does not say the age of a start, and a runner from before it does not relay it.
 This controller then ends every start past the review rule `pull_request_left`.

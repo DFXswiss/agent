@@ -1465,8 +1465,10 @@ class PollOnly:
         return name.startswith(SERVED) or name in self.orders
 
     def entry(self, key: tuple[str, int]) -> dict[str, Any]:
-        """The ledger's entry (`poll_only`); `ordered` only where there is one, as in a ledger of an older start."""
-        found = {"repo": key[0], "number": key[1], "sha": self.sha}
+        """The ledger's entry (`poll_only`); `ordered` only where there is one, as in a ledger of an older start.
+        `scoped`: a controller wrote it that compares the workgroup of every start outside the core repositories
+        (`Controller._load_marks`)."""
+        found = {"repo": key[0], "number": key[1], "sha": self.sha, "scoped": True}
         ordered = {"ordered": sorted(self.ordered)} if self.ordered else {}
         return {**found, "orders": sorted(self.orders), "runs": sorted(self.runs), **ordered}
 
@@ -2364,9 +2366,7 @@ class Controller:
         self._load_releases(data.get("past_review", []))
         self._load_opened(data.get("opened", []))
         self._load_bearers(data.get("bearers", []))
-        polled = data.get("poll_only", [])
-        found_polled = [poll_only_of(entry) for entry in (polled if isinstance(polled, list) else [])]
-        self.poll_only.update(dict(item for item in found_polled if item is not None))
+        self._load_marks(data.get("poll_only", []))
         self._load_starts(data.get("starts", []))
         self._load_ended(data.get("ended", []))
         left = data.get("left_ends", [])  # absent while none waits, and in a ledger of an older start
@@ -2495,6 +2495,33 @@ class Controller:
         """What the ledger keeps of `opened`; nothing while it is empty, as in a ledger of an older start."""
         rows = [[*rule, number] for rule, number in sorted(self.opened.items())]
         return {"opened": rows} if rows else {}
+
+    def _load_marks(self, entries: object) -> None:
+        """What only starts of ADR-4463 asked for (`poll_only`), after the pending orders and `bearers`. An entry
+        without the word `scoped` is of a controller from before the hub's word `outside`: it took an admin's start
+        outside the core repositories without its workgroup, so nothing says for whom such an order waits. An order of
+        it that names no workgroup (`bearers`) is dropped, from the pending orders as well, and starts nothing: the hub
+        holds its start as taken, and a new start orders the check again."""
+        for entry in entries if isinstance(entries, list) else []:
+            found = poll_only_of(entry)
+            if found is None or not isinstance(entry, dict):
+                continue
+            key, kept = found
+            if entry.get("scoped") is not True:
+                sha, named = self.bearers.get(key, ("", {}))
+                proven = {name for name in kept.orders if sha == kept.sha and named.get(name.removeprefix(AGAIN))}
+                unproven = {name for name in kept.orders - proven if not name.startswith(SERVED)}
+                waits, names = self.pending.get(key, ("", set[str]()))
+                if unproven and waits == kept.sha:
+                    left = names - unproven
+                    if any(not name.startswith(SERVED) for name in left):
+                        self.pending[key] = (waits, left)
+                    else:
+                        del self.pending[key]
+                if unproven:
+                    kept.orders -= unproven
+                    self.log(f"ci.order_unproven number={key[1]} checks={len(unproven)}")
+            self.poll_only[key] = kept
 
     def _load_starts(self, starts: object) -> None:
         """The hub's starts whose end the hub had not confirmed when the last start stopped (`_starts`): their end is
