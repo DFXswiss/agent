@@ -5,7 +5,7 @@ and each statement. The client's times are printed beside them, by the filter.
 
 The volume, seeded as marked fixture setup: `REPOS` repositories of the owner with both lists on both branches (`ROWS`
 rows each, 4,800 of one branch together, where production holds about 1,350, and as many rows that are gone), an
-assignment for every fifth row, `MARKERS` tests skipped in the code of each and as many that are gone, `PULLS` pull
+assignment for every fifth row, times up to 645 ms, so that some are over the default maximum, `MARKERS` tests skipped in the code of each and as many that are gone, `PULLS` pull
 requests for each repository, a tenth of them open, and an open release pull request with `CHECKS` checks at its head
 for each. The figures go to the job summary and to the log.
 
@@ -40,7 +40,7 @@ _FILES = (
 _ROWS = (
     "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration, result, ignored_until,"
     " gone_at) SELECT f.org_id, f.repo_id, f.branch, f.list, 'entry number ' || i, 'run',"
-    " %(now)s::timestamptz - (i %% 100) * interval '1 hour', i %% 130, CASE WHEN f.list = 'test-results' THEN"
+    " %(now)s::timestamptz - (i %% 100) * interval '1 hour', 5 * (i %% 130), CASE WHEN f.list = 'test-results' THEN"
     " CASE WHEN i %% 9 = 0 THEN 'fail' ELSE 'pass' END END,"
     " CASE WHEN i %% 4 = 0 THEN %(now)s::timestamptz + (1 + i %% 600) * interval '1 hour' END,"
     " CASE WHEN i > %(rows)s THEN %(now)s::timestamptz END"
