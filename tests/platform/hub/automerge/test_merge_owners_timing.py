@@ -603,6 +603,17 @@ def closed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, org: str, n
     quiet(migrated_db, "hub.task")
 
 
+def unasked(owner: psycopg.Connection[Any], pulls: list[tuple[UUID, int]]) -> None:
+    """None of `pulls` keeps one of the seed's three requests refused `policy_changed`, which would end its head for
+    this path (`unlinked.head_asked`)."""
+    owner.execute(
+        "DELETE FROM hub.merge_request m USING unnest(%s::uuid[], %s::int[]) k(repo, number)"
+        " JOIN hub.core_repo r ON r.id = k.repo WHERE m.org_id = r.org_id AND m.repo = lower(r.full_name)"
+        " AND m.number = k.number",
+        ([repo for repo, _number in pulls], [number for _repo, number in pulls]),
+    )
+
+
 def outage(
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -611,19 +622,14 @@ def outage(
     now: Any,
 ) -> None:
     """A week without an answer of GitHub on the present head of each of `pulls` (`OUTAGE`), instead of the seed's three
-    requests refused `policy_changed`, which would end the head for this path (`unlinked.head_asked`)."""
+    requests (`unasked`)."""
     values = {
         "repos": [repo for repo, _number in pulls],
         "numbers": [number for _repo, number in pulls],
         "wg": str(scene_.wg),
         "now": now,
     }
-    owner.execute(
-        "DELETE FROM hub.merge_request m USING unnest(%(repos)s::uuid[], %(numbers)s::int[]) k(repo, number)"
-        " JOIN hub.core_repo r ON r.id = k.repo WHERE m.org_id = r.org_id AND m.repo = lower(r.full_name)"
-        " AND m.number = k.number",
-        values,
-    )
+    unasked(owner, pulls)
     assert owner.execute(OUTAGE, values).rowcount == OUTAGE_REQUESTS * len(pulls)
     quiet(migrated_db, "hub.merge_request")
 
@@ -761,7 +767,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
 
 DEEP = "several proofs of the longest way back"
 """The state in which the first `unlinked.PER_PASS` pull requests of the sweep's window each have a way back of
-`owners.CHAIN_MAX` heads (`LONG`; Review 2 of #5035, to-do 60)."""
+`owners.CHAIN_MAX` heads (`LONG`) and no ended request (`unasked`; Review 2 of #5035, to-do 60)."""
 DEEP_CALLS = 40
 """The calls of each statement in that state, every one measured: each follows up to `unlinked.PER_PASS` such ways."""
 
@@ -782,10 +788,12 @@ def test_the_lists_with_several_deep_proofs_are_measured(
     monkeypatch.setitem(globals(), "CALLS", DEEP_CALLS)
     closed(owner, migrated_db, org, now)
     deep = swept(hub, now)[0][: unlinked.PER_PASS]
+    assert len(deep) == unlinked.PER_PASS
+    unasked(owner, deep)
     for repo, number in deep:
         chain = {"repo": repo, "number": number, "chain": owners.CHAIN_MAX, "now": now}
         assert owner.execute(LONG, chain).rowcount == owners.CHAIN_MAX
-    quiet(migrated_db, "hub.core_head_write")
+    quiet(migrated_db, "hub.core_head_write", "hub.merge_request")
     assert set(deep) <= swept(hub, now)[1], "the longest way back proves each of these heads"
     theirs = owner.execute(
         "SELECT DISTINCT i.wg_id::text, i.epoch, i.tag FROM unnest(%s::uuid[], %s::int[]) k(repo, number)"
