@@ -1268,7 +1268,7 @@ def test_a_kept_end_is_given_up_without_an_attempt_when_the_device_stays_away(op
     later(ops, steps.OFFLINE_LIMIT.total_seconds() + 1, online=False)
     assert steps.wake_due(context(ops)) == 0
     assert pings(ops, session) == [("operation.finished", operation, None, False, "device_offline")]
-    [gave_up]= audit_rows(ops.desk, "session.wake_undelivered")
+    [gave_up] = audit_rows(ops.desk, "session.wake_undelivered")
     assert gave_up[3] == {"step": "operation", "step_id": operation, "reason": "device_offline", "attempts": 0}
     assert record(ops, task) == ("blocked", "wake_undelivered")
     later(ops, 60)
