@@ -216,6 +216,8 @@ COORDINATOR = "coordinator"
 FIRST = (UUID(int=0), 0)
 """The position before every pull request (`candidates`)."""
 NOTICE, START, GAVE_UP = "notice", "start", "gave_up"
+BUSY = "busy"
+"""The kind of a step that decided nothing: another writer holds the task, the audit lock or the pull request."""
 WAITS, NO_TASK = "waits", "no_task"
 """The kinds that count a pull request the guard leaves alone (module docstring, "Counted"), once per head."""
 REPEAT_AFTER = timedelta(hours=1)
@@ -742,7 +744,7 @@ def _rule_5(connection: Connection, pull: Pull, now: datetime) -> Step | None:
     pull request's lock (it decides a task of this pull request now), `left` for a head it woke or escalated and the
     guard ordered nothing for, else None; the lock, once taken, is held until the caller's transaction ends."""
     if not pull_lock(connection, pull.pull_id):
-        return Step("busy", due=now)
+        return Step(BUSY, due=now)
     if supervised(connection, pull) and _newest_order(connection, pull, (NOTICE, START)) is None:
         return Step("left", why="supervision")
     return None
@@ -983,12 +985,12 @@ def step(
     if isinstance(found, Step):
         return found
     if not prompt_lock(connection, found) or not watch._task_free(connection, found, write=True):
-        return Step("busy", due=now)
+        return Step(BUSY, due=now)
     # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned
     # a task, so the pull request was read and is not None - the casts only narrow the types
     task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
     guarded = _rule_5(connection, pull, now) if supervision else None
-    if guarded is not None and (guarded.kind == "busy" or not pull.refused):
+    if guarded is not None and (guarded.kind == BUSY or not pull.refused):
         return guarded
     held, newest = _held(connection, task, now, pull)
     if held is not None:

@@ -55,7 +55,7 @@ from agent_hub.attention.derive import (
     PULLS_UNHEARD,
 )
 from agent_hub.jobs import Job
-from agent_hub.jobs.turns import Turns, bound
+from agent_hub.jobs.turns import REFUSED, Turns, bound
 from agent_hub.openpulls import noted
 from agent_hub.openpulls.wakes import limited, silent
 from agent_hub.sessions.effects import Effects
@@ -179,14 +179,23 @@ def recheck(context: Any) -> int:
 def _refreshed(
     context: Any, connection: Any, left: Turns[UUID], tasks: Sequence[UUID], known: Mapping[UUID, str]
 ) -> None:
-    """Derive the records of `tasks` anew, each in a transaction of its own with bounded waits (module docstring)."""
+    """Derive the records of `tasks` anew, each in a transaction of its own with bounded waits (module docstring). One
+    that fails is logged and stops no other."""
     with left.round() as pass_:
         for task_id in pass_.turns(tasks):
             effects = Effects()
             with pass_.step(task_id) as wait_ms:
-                with connection.transaction():
-                    bound(connection, wait_ms)
-                    store.refresh(connection, task_id, context.clock(), effects, pull_known=known)
+                try:
+                    with connection.transaction():
+                        bound(connection, wait_ms)
+                        store.refresh(connection, task_id, context.clock(), effects, pull_known=known)
+                except REFUSED:
+                    raise
+                except Exception:
+                    if connection.broken:
+                        raise
+                    LOG.exception("%s refresh of task %s failed", left.job, task_id)
+                    continue
                 effects.flush()
 
 

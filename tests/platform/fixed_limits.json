@@ -1449,6 +1449,7 @@
    "AGENTS_MAX": "integer"
   },
   "src/agent_hub/openpulls/jobs.py": {
+   "PASS_LIMIT": "page",
    "SWEEP_LIMIT": "page"
   },
   "src/agent_hub/openpulls/wakes.py": {
