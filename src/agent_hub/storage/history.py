@@ -558,6 +558,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
         # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
         "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
+        # the creations of a device's CI controller without an answer (20261231083000_ci_creation): every attempt and
+        # every authorization is a version
+        "ci_creation": (Kept(DEVICE, ("id",)),),
         # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
         # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (
@@ -952,6 +955,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
+        "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
+        "core_branch_red": (Kept(ORG, ("id",)),),
+        "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the row for every organization has none and is kept as `none`
+        "core_branch_rule": (Kept(ORG, ("id",), events="UPDATE"),),
         # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is
         # written
         "core_list": (Kept(ORG, ("repo_id", "branch", "list"), bumped=("asked_at",)),),
@@ -1415,6 +1424,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
             " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
+        ),
+        "alert_state": (
+            "3c",
+            "the states of the alert rules, computed by the job alerts.evaluate from the hub's own figures and the"
+            " devices' samples (ADR-4754)",
+        ),
+        "alert_input": (
+            "3c",
+            "measured values the job alerts.evaluate keeps while a window of an alert rule reads them (ADR-4754)",
         ),
         "list_total": (
             "3c",
