@@ -456,17 +456,18 @@ def test_a_pass_announces_each_cause_it_began_changed_or_ended(world: World, con
     passes.run(context)
     redrepair.taken()
     world.push("b", "a")
-    world.check("b", types="failure")
+    world.check("b", types="failure", web="failure")
     begun = judged()
     first = world.causes()["code"].id
     assert (begun, judged()) == ({first}, set())
-    world.check("b", web="failure")
-    assert judged() == {first}
     world.push("c", "b")
-    world.check("c", types="success", web="success")
+    world.check("c", types="success", web="failure")  # one of its two checks passes: the cause goes on with the other
     assert judged() == {first}
     world.push("d", "c")
-    world.check("d", types="failure")
+    world.check("d", types="success", web="success")
+    assert judged() == {first}
+    world.push("e", "d")
+    world.check("e", types="failure")
     begun = judged()
     second = world.causes()["code"].id
     world.writer.execute("UPDATE hub.core_branch SET unlisted_at = %s", (world.clock(),))

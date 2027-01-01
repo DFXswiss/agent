@@ -948,7 +948,8 @@ def test_only_its_own_announcement_in_time_explains_a_cause_the_timer_found(
     red.pass_()
     red.branch = "develop"
     red.broken(12)
-    assert red.pass_() == {"ordered": 1}
+    # `staging` gets its order now as well: the merge into `develop` names who owns its task
+    assert red.pass_() == {"ordered": 2}
     red.clock.advance(after)
     redrepair.announce([red.causes()["code"].id if own else other])
     red.pass_()
@@ -967,9 +968,10 @@ def test_an_announcement_outlives_a_pass_that_failed(
     red.pass_()
     red.broken(12)
     redrepair.announce([red.causes()["code"].id])
-    with monkeypatch.context() as broken, pytest.raises(RuntimeError, match="invented"):
+    with monkeypatch.context() as broken:
         broken.setattr(store, "due", fails)
-        red.pass_()
+        with pytest.raises(RuntimeError, match="invented"):
+            red.pass_()
     assert red.pass_() == {"ordered": 1}
     red.pass_(MINUTE)
     assert _missed(caplog) == 0
