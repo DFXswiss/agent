@@ -995,17 +995,26 @@ _NAMED_OFF = (
     " WHERE fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id AND " + tie_allows("fs", "p") + ")"
 )
 """A link named as the pull request `p` is set `off`."""
-_MARKED_OFF = (
-    "EXISTS (SELECT 1 FROM "
-    + _NAMED
-    + f" JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND ({_ROOT.format(a='fl')}) = ({_ROOT.format(a='fm')})"
-    + _UNNAMED_OFF
+_TIED_OFF = (
+    "EXISTS (SELECT 1 FROM hub.core_repo tr WHERE tr.org_id = p.org_id AND tr.full_name = p.repo AND "
+    + off_at("t", "tr.id", "p.number")
     + ")"
 )
-"""An unnamed link marked same as one named as the pull request `p` is set `off`."""
-LINKS_OFF = "(" + _NAMED_OFF + " OR (" + outside_records.UNLISTED_PULL + " AND " + _MARKED_OFF + "))"
-"""The part of `OUTSIDE_OFF` that rests on names and marks alone: what every link of the pull request `p` (`org_id`,
-`repo`, `number`) shows as its setting (`agent_hub.automerge.store.PULL_OFF`)."""
+"""A link tied to exactly the pull request `p` from when the organization listed the repository is set `off`, with or
+without a name: what `PULL_OFF` asks of the core pull request of that name right before the executor's write."""
+_TIE_OF = NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
+"""`{newest}` of the ties of `agent_hub.pulls.held`."""
+TIED_LINKS = held.TIED_LINKS.replace("{{newest}}", _TIE_OF)
+"""The links tied to the pull request `{pull}`, with or without a name (`held.TIED_LINKS`)."""
+_SAME = f" JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND ({_ROOT.format(a='fl')}) = ({_ROOT.format(a='fm')})"
+_MARKED_OFF = (
+    f"(EXISTS (SELECT 1 FROM {_NAMED}{_SAME}{_UNNAMED_OFF})"
+    f" OR EXISTS (SELECT 1 FROM {TIED_LINKS.format(pull='p')} fm{_SAME}{_UNNAMED_OFF}))"
+)
+"""An unnamed link marked same as one named as the pull request `p`, or as one tied to it, is set `off`."""
+LINKS_OFF = f"({_NAMED_OFF} OR ({outside_records.UNLISTED_PULL} AND ({_TIED_OFF} OR {_MARKED_OFF})))"
+"""The part of `OUTSIDE_OFF` that rests on names, ties and marks alone: what every link of the pull request `p`
+(`org_id`, `repo`, `number`) shows as its setting (`agent_hub.automerge.store.PULL_OFF`)."""
 _WORKED = (
     "(SELECT p.task_id UNION SELECT fm.task_id FROM "
     + _NAMED
@@ -1019,19 +1028,10 @@ _WORKED = (
 that gave a record of it."""
 
 
-_TIED_OFF = (
-    "EXISTS (SELECT 1 FROM hub.core_repo tr WHERE tr.org_id = p.org_id AND tr.full_name = p.repo AND "
-    + off_at("t", "tr.id", "p.number")
-    + ")"
-)
-"""A link tied to exactly the pull request `p` from when the organization listed the repository is set `off`, with or
-without a name: what `PULL_OFF` asks of the core pull request of that name right before the executor's write."""
-
-
 def _outside_off(marked: str, worked: str) -> str:
     """An `off` of a link named as `p`, or, only while the organization does not list the repository (a core pull
-    request has its own rows), one of a link tied to it, of an unnamed link marked same as a named one or of a task that
-    worked on it."""
+    request has its own rows), one of a link tied to it, of an unnamed link marked same as a named or a tied one or of a
+    task that worked on it."""
     return f"({_NAMED_OFF} OR ({outside_records.UNLISTED_PULL} AND ({_TIED_OFF} OR {marked} OR {worked})))"
 
 
@@ -1044,9 +1044,9 @@ pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link)
 (`hub.pr_link_pull`, `agent_hub.pulls.linked`), unless a link is tied to another core pull request (`tie_allows`); one
 tied to this very pull request, from when the organization listed the repository, is found by its tie (`_TIED_OFF`). A
 link without a name may be this pull request's as well - one made before its device named pull requests, or under an
-older key epoch -, so an `off` of it holds too while it is marked same as a named link (`pr_link_root`) or belongs to a
-task the hub knows worked on the pull request (`pr_link_task`): the row's, a named link's, one in a working role under a
-named link (`OWNING_ROLES`, `pr_involvement_pull`) or one that gave a record of it (`pull_record_outside_by_pull`). In
+older key epoch -, so an `off` of it holds too while it is marked same as a named or a tied link (`pr_link_root`,
+`held.TIED_LINKS`) or belongs to a task the hub knows worked on the pull request (`pr_link_task`): the row's, a named
+link's, one in a working role under a named link (`OWNING_ROLES`, `pr_involvement_pull`) or one that gave a record of it (`pull_record_outside_by_pull`). In
 doubt the hub does not merge, a person still can. A name (`agent-platform pr name`) ends that doubt. Once the
 organization lists the repository only the named links count here: the row is a leftover then, and the core pull request
 has its own (`off_at`)."""
@@ -1055,24 +1055,37 @@ _OWN_NAME = (
     " WHERE n.wg_id = {link}.wg_id AND n.epoch = {link}.epoch AND n.tag = {link}.tag"
 )
 _LINK_GROUP = {"wg": "{link}.wg_id", "root": f"({_ROOT.format(a='{link}')})"}
-LINK_PULL = (
+_LINK_PULL = (
     f"(SELECT o.org_id, o.repo, o.number FROM ({_OWN_NAME}"
     " UNION ALL SELECT min(n.org_id::text)::uuid, min(n.repo), min(n.number) FROM "
     + held.MEMBERS.format(**_LINK_GROUP)
     + " JOIN hub.pr_link_pull n ON n.wg_id = g.wg_id AND n.epoch = g.epoch AND n.tag = g.tag"
-    f" WHERE NOT EXISTS ({_OWN_NAME}) HAVING count(DISTINCT (n.org_id, n.repo, n.number)) = 1) o WHERE "
-    + held.TIED.format(**_LINK_GROUP, pull="o.org_id, o.repo, o.number").replace(
-        "{newest}", NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
-    )
+    f" WHERE NOT EXISTS ({_OWN_NAME}) HAVING count(DISTINCT (n.org_id, n.repo, n.number)) = 1"
+    " UNION ALL SELECT z.org_id, z.repo, z.number FROM "
+    + held.TIED_PULL.format(**_LINK_GROUP).replace("{newest}", _TIE_OF)
+    + " z(org_id, repo, number) WHERE NOT EXISTS (SELECT 1 FROM "
+    + held.MEMBERS.format(**_LINK_GROUP)
+    + " JOIN hub.pr_link_pull n ON n.wg_id = g.wg_id AND n.epoch = g.epoch AND n.tag = g.tag)[gate]) o WHERE "
+    + held.TIED.format(**_LINK_GROUP, pull="o.org_id, o.repo, o.number").replace("{newest}", _TIE_OF)
     + " IS NOT FALSE)"
 )
+LINK_PULL = _LINK_PULL.replace("[gate]", "")
 """The one pull request the link `{link}` (a row of `hub.pr_link`) says it is: its own name, else the name the links
-marked same with it agree on - none where they contradict each other, as `agent_hub.pulls.linked` spreads none, and none
-where the hub's own records tie a link of the group to another pull request (`held.TIED`). So a setting of one link
-never reaches a pull request the link may not be."""
+marked same with it agree on, else, while none of them has a name, the one of a repository the organization took off its
+list that the hub's own records tie them to (`held.TIED_PULL`) - none where they contradict each other, as
+`agent_hub.pulls.linked` spreads none, and none where those records tie a link of the group to another pull request
+(`held.TIED`). So a setting of one link never reaches a pull request the link may not be."""
+GROUP_PULL = _LINK_PULL.replace(
+    "[gate]",
+    " AND EXISTS (SELECT 1 FROM "
+    + held.MEMBERS.format(**_LINK_GROUP)
+    + " WHERE (g.epoch, g.tag) <> ({link}.epoch, {link}.tag))",
+)
+"""`LINK_PULL` for a statement over many links that looks at the link's own tie itself: the ties of a link that is
+marked same with no other one are not read here, which would cost each link its `NEWEST_ROWS` again."""
+_AMONG = f" WHERE (fm.wg_id, {_ROOT.format(a='fm')}) IN (SELECT o.wg_id, o.root_epoch, o.root_tag FROM offs o))"
 OFF_AMONG: LiteralString = _outside_off(
-    f"EXISTS (SELECT 1 FROM {_NAMED} WHERE (fm.wg_id, {_ROOT.format(a='fm')})"
-    " IN (SELECT o.wg_id, o.root_epoch, o.root_tag FROM offs o))",
+    f"(EXISTS (SELECT 1 FROM {_NAMED}{_AMONG} OR EXISTS (SELECT 1 FROM {TIED_LINKS.format(pull='p')} fm{_AMONG})",
     # every task is one lookup here, so none is worth the sort that leaves the double ones out
     f"EXISTS (SELECT 1 FROM {_WORKED.replace(' UNION ', ' UNION ALL ')}"
     " WHERE ft.task_id IN (SELECT o.task_id FROM offs o))",

@@ -24,7 +24,7 @@ from tests.platform.hub.automerge.reasons_timing import BOUND_SECONDS, SEEDED, p
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_hub_outcomes_timing import ENDS, _run
-from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN
+from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN, REPO
 from tests.platform.hub.quiet import quiet
 
 CURRENT = """
@@ -59,7 +59,7 @@ def test_every_booking_of_a_pass_stays_below_100_ms(
 ) -> None:
     prepare(checkpoints, owner, monkeypatch)
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
-    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg)}
+    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg), "repo": REPO}
     _run(JOIN, owner, values)
     _run(ENDS, owner, values)
     hub.clock.advance(300)

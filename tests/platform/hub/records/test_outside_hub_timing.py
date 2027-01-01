@@ -594,6 +594,20 @@ LINK_SEED = (
     " WHERE org_id = %(org)s AND state = 'open'",
 )
 """The links of the pull requests with their names and settings (`requests.OUTSIDE_OFF`)."""
+TIE_SEED = (
+    "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at) SELECT gen_random_uuid(), %(org)s,"
+    " found.repo, %(now)s, %(now)s FROM (SELECT DISTINCT repo FROM hub.pull_record_pull WHERE org_id = %(org)s) found",
+    "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+    f" SELECT {V7}, ln.wg_id, ln.epoch, ln.tag, %(task)s, gen_random_uuid(), 'pushed', repeat('A', 379), %(now)s,"
+    " %(now)s FROM hub.pr_link_pull ln WHERE ln.org_id = %(org)s",
+    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)"
+    " SELECT i.id, ln.org_id, r.id, ln.number, i.task_id, i.session_id, gen_random_uuid(), 'pushed', 'operation', i.at"
+    " FROM hub.pr_involvement i JOIN hub.pr_link_pull ln USING (wg_id, epoch, tag)"
+    " JOIN hub.core_repo r ON r.org_id = ln.org_id AND r.full_name = ln.repo WHERE i.role = 'pushed'",
+)
+"""The organization listed the repositories once and every named link is tied to its pull request from then, so each
+search for an `off` also follows the ties (`requests.TIED_LINKS`)."""
+TIES = ("hub.core_repo", "hub.pr_involvement", "hub.core_pull_task")
 
 
 @pytest.mark.timing
@@ -610,9 +624,9 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
-    for statement in LINK_SEED:
+    for statement in (*LINK_SEED, *TIE_SEED):
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge", *TIES)
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     links = owner.execute("SELECT wg_id::text, epoch, tag, repo, number FROM hub.pr_link_pull LIMIT 1000").fetchall()
@@ -678,11 +692,11 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
-    for statement in LINK_SEED:
+    for statement in (*LINK_SEED, *TIE_SEED):
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
     for statement in ONE_UNNAMED:
         owner.execute(statement)
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge", *TIES)
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     held = owner.execute(
@@ -781,14 +795,14 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     tasks = [ops.session()[0] for _ in range(LINK_TASKS)]
-    for statement in LINK_SEED:
+    for statement in (*LINK_SEED, *TIE_SEED):
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
     owner.execute("UPDATE hub.pr_link_auto_merge SET setting = 'inherit' WHERE setting = 'off'")
     for statement in OWNER_SEED[2:5]:  # the creation of each by the one task and its person as an admin
         owner.execute(statement, {**params, "session": session, "sealed": "A" * 379})
     owner.execute(HELD_BY_HUB, {"org": ops.desk.org})
     links = ("hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
-    seeded = (*SEEDED, *links, "hub.pr_involvement")
+    seeded = (*SEEDED, *links, *TIES)
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     who = "SELECT hold_by, count(*) FROM hub.pull_record_pull WHERE hold = 'held:pr_text' GROUP BY 1 ORDER BY 1"

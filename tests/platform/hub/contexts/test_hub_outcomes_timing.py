@@ -32,7 +32,7 @@ from agent_hub.tasks import hub_outcomes
 from tests.platform.hub.automerge.reasons_timing import BOUND_SECONDS, SEEDED, prepare
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN
+from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN, REPO
 from tests.platform.hub.quiet import quiet
 
 ENDS = """
@@ -114,7 +114,7 @@ def test_every_statement_of_a_compare_pass_stays_below_100_ms(
 ) -> None:
     prepare(checkpoints, owner, monkeypatch)
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
-    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg)}
+    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg), "repo": REPO}
     _run(JOIN, owner, values)
     _run(ENDS, owner, values)
     [(watched,)] = owner.execute("SELECT count(*) FROM hub.pr_link_watch").fetchall()

@@ -557,8 +557,11 @@ PULL_OFF = (
     + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
     + ") mp WHERE "
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
-    + ") OR EXISTS (SELECT 1 FROM "
-    + merge_requests.LINK_PULL
+    + " OR EXISTS (SELECT 1 FROM (SELECT u.org_id, u.full_name AS repo, mp.number FROM hub.core_repo u"
+    " WHERE u.id = mp.repo_id AND u.unlisted_at IS NOT NULL) p WHERE "
+    + merge_requests.LINKS_OFF
+    + ")) OR EXISTS (SELECT 1 FROM "
+    + merge_requests.GROUP_PULL
     + " p WHERE "
     + merge_requests.LINKS_OFF
     + "))"
@@ -567,8 +570,8 @@ PULL_OFF = (
 the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
 `merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
 keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
-`merging.requests.PULL_OFF`), or, for the pull request the link or the links marked same with it name
-(`merging.requests.LINK_PULL`), a link named as it or an unnamed one marked same with such a link
+`merging.requests.PULL_OFF`), or, for that pull request once the organization took its repository off the list, or for
+the one the link or the links marked same with it name (`merging.requests.GROUP_PULL`), a link named as it or tied to it or an unnamed one marked same with such a link
 (`merging.requests.LINKS_OFF`), which is how the links of a repository outside the core list are found for the merge as
 well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that only shares a task: that one may be
 another pull request's, so no other link shows it); false for a link with neither a core pull request nor a name. An
@@ -2709,10 +2712,13 @@ _TAKE_BACK_NAMED = (
     + " x),"
     " named AS MATERIALIZED (SELECT nb.wg_id, nb.epoch, nb.tag FROM pull JOIN hub.pr_link_pull nb"
     " ON nb.repo = pull.repo AND nb.number = pull.number AND nb.org_id = pull.org_id AND nb.wg_id = %(wg)s),"
-    # `roots`: the groups marked same of the link and of those named links
+    # `roots`: the groups marked same of the link, of those named links and of the links tied to the pull request
     " roots AS MATERIALIZED (SELECT coalesce(same_epoch, epoch) AS epoch, coalesce(same_tag, tag) AS tag FROM me UNION"
     " SELECT coalesce(nl.same_epoch, nl.epoch), coalesce(nl.same_tag, nl.tag) FROM named"
-    " JOIN hub.pr_link nl USING (wg_id, epoch, tag)),"
+    " JOIN hub.pr_link nl USING (wg_id, epoch, tag)"
+    " UNION SELECT coalesce(tl.same_epoch, tl.epoch), coalesce(tl.same_tag, tl.tag) FROM pull CROSS JOIN LATERAL "
+    + merge_requests.TIED_LINKS.format(pull="pull")
+    + " tl WHERE tl.wg_id = %(wg)s),"
     " members AS MATERIALIZED (SELECT r.epoch AS root_epoch, r.tag AS root_tag, g.epoch, g.tag, n.org_id, n.repo,"
     " n.number FROM roots r CROSS JOIN LATERAL "
     + held.MEMBERS.format(wg="%(wg)s", root="(r.epoch, r.tag)")
@@ -2748,8 +2754,8 @@ _TAKE_BACK_NAMED = (
 """`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list), or
 exactly this one from when the organization listed the repository (`merging.requests.tie_allows`, as it holds): those
 named as the same pull request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it
-agree on (`merging.requests.LINK_PULL`) -, those tied to it from that time, with or without a name
-(`pr_link_auto_merge_off`), and the unnamed ones marked same with the link or with one of those (`pr_link_root`). Where
+agree on, by their names or else by their ties (`merging.requests.LINK_PULL`) -, those tied to it from that time, with
+or without a name (`pr_link_auto_merge_off`), and the unnamed ones marked same with the link or with one of those (`pr_link_root`). Where
 the names of a group marked same contradict each other, or the hub's own records tie the group to another pull request
 or to more than one, the word for the link reaches no other pull request: a link without a name then names none, and the
 unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that only shares the task

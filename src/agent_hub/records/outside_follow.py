@@ -41,7 +41,8 @@ FOLLOW: LiteralString = (
 )
 """Write `by_person` of the organization's held rows again where a setting, a name or a role says something else now
 (`requests.OUTSIDE_OFF`, `admins.OUTSIDE`, `owners.OUTSIDE`). One range of `pull_record_pull_hub_merges`: a row a person
-merges for another reason never changes, so it is not read. What is beyond `FOLLOW_ROWS` follows in the next transaction
+merges for another reason never changes, so it is not read. A hidden hold follows once a write shows it again, which
+wakes the job (`outside_hold.announced`). What is beyond `FOLLOW_ROWS` follows in the next transaction
 of `settle`, what another transaction holds with its next pass."""
 
 
@@ -56,7 +57,7 @@ def settle(pool: Any, org: UUID) -> int:
     announced after its commit, until one leaves nothing beyond its limits; the number of holds ended."""
     ended = 0
     while True:
-        with outside_hold.announced(pool) as connection:
+        with outside_hold.announced(pool, follow=False) as connection:
             released = int(connection.execute(requests.RELEASE, {"org": org}).rowcount)
             followed = follow(connection, org)
         ended += released

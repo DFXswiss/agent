@@ -1397,6 +1397,7 @@ def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datet
         )
     if created:
         linkstates.wake()  # after the commit: the asked task may watch the link of a closed task from now on
+        outside_hold.wake()  # and it works on the pull request, so an `off` of its unnamed links holds it
     return created, row
 
 
