@@ -28,6 +28,16 @@ a short one of its own. A pair whose computation fails is logged, holds up nobod
 
 A changed row comes before a missing one and that before an old one, the oldest first.
 
+**A stored list reaches the open pages at once** (KONZEPT E-105). After the commit of a row that is new, says something
+else than the row before it, or takes the place of one too old to be answered, the job sends the frame `org_models`
+(`FRAME`) to the person (`announce`): it names the organization and the time of the computation, never a model. A page
+that shows the list reads it again then, and after every reconnect of its stream. A row computed again with the same
+content sends nothing, so the 60 s of `EVERY` are no frame a minute.
+
+**When the job falls behind.** A pass that did not get through what was due, in which a pair failed, or that found a
+row too old to be answered says so in one log line (`models.lists_behind`): such a row is an empty picker until the
+pass that computes it.
+
 **Who reads it.** `served` reads one row by its key. It answers a row only while it is younger than `STALE`; without
 one the answer holds the caller's stored default, no model and `computed_at` null, and nothing is computed for it. The
 right `org:member` is checked before, so nobody reads a row after leaving the organization.
@@ -55,31 +65,36 @@ from agent_hub.jobs import wake
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import choice
 from agent_hub.orgs.logs import platform_state
+from agent_hub.stream.publish import Audience, publish
+from agent_hub.subscriptions import overview
 from agent_hub.subscriptions.usagedays import NO_DISK_WAIT
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub")
 NAME = "models.lists"
+FRAME = "org_models"
+"""The frame of `GET /v1/stream` that says that the list of an organization was stored anew for the person."""
 PAIRS = 40
 """The pairs of an organization and a person of one pass at most."""
 INTERVAL_SECONDS = 10.0
 SPACING_SECONDS = 2.0
 """The least time between the beginnings of two passes: a burst of changes is one pass."""
-EVERY = timedelta(seconds=60)
-"""How old a row is when it is computed again without any other reason."""
-STALE = timedelta(minutes=5)
-"""How old a row may be that is answered (as `agent_hub.subscriptions.overview.STALE`)."""
+EVERY = overview.EVERY
+"""How old a row is when it is computed again without any other reason: the figures of a person's subscriptions are
+kept by the same clock (`agent_hub.subscriptions.overview`)."""
+STALE = overview.STALE
+"""How old a row may be that is answered."""
 MARGIN = timedelta(seconds=5)
 """How long before a row's time a kept change of the person still counts as newer: its request took its time before
 its commit, which the computation of the row may not have seen."""
-PAUSE_SECONDS = 0.05
+PAUSE_SECONDS = overview.PAUSE_SECONDS
 """The pause after each pair: the job runs in the hub's process beside its requests."""
 PERSONAL = ("owner", "credential")
 """The occasions of `hub.access_pending` that are a change of what the person's own lists show; `DUE` and the index
 `access_pending_personal` name the same two."""
 
 DUE = (
-    "SELECT m.org_id, m.principal_id FROM hub.org_member m LEFT JOIN hub.org_model_list l"
+    "SELECT m.org_id, m.principal_id, l.computed_at FROM hub.org_member m LEFT JOIN hub.org_model_list l"
     " ON l.org_id = m.org_id AND l.user_id = m.principal_id, LATERAL (SELECT l.computed_at < %(everyone)s::timestamptz"
     " OR (l.computed_at < %(asked)s::timestamptz"
     " AND (m.org_id = ANY(%(orgs)s::uuid[]) OR m.principal_id = ANY(%(users)s::uuid[])))"
@@ -91,14 +106,20 @@ DUE = (
     " ORDER BY CASE WHEN l.computed_at IS NULL THEN 1 WHEN c.changed THEN 0 ELSE 2 END, l.computed_at, m.org_id,"
     " m.principal_id LIMIT %(count)s"
 )
-"""The next pairs to compute (module docstring), without those that failed within the last `EVERY`. The kept changes
-of a person are found by `access_pending_personal`."""
+"""The next pairs to compute (module docstring) with the time of the row each has, without those that failed within
+the last `EVERY`. The kept changes of a person are found by `access_pending_personal`."""
 KEEP = (
-    "INSERT INTO hub.org_model_list AS l (org_id, user_id, listed, due_at, computed_at)"
+    "WITH before AS (SELECT listed, computed_at FROM hub.org_model_list"
+    " WHERE org_id = %(org)s AND user_id = %(user)s)"
+    " INSERT INTO hub.org_model_list AS l (org_id, user_id, listed, due_at, computed_at)"
     " VALUES (%(org)s, %(user)s, %(listed)s, %(due)s, %(now)s) ON CONFLICT (org_id, user_id) DO UPDATE"
     " SET listed = EXCLUDED.listed, due_at = EXCLUDED.due_at, computed_at = EXCLUDED.computed_at"
     " WHERE l.computed_at <= EXCLUDED.computed_at"
+    " RETURNING NOT EXISTS (SELECT 1 FROM before b WHERE b.listed = l.listed AND b.computed_at > %(fresh)s)"
 )
+"""Store the row unless a later computation stands there. It answers one row when it stored: whether a page shows
+something else from now on - there was no row, its content differs, or it was too old to be answered (`STALE`). The
+row before is read by its key in the same statement."""
 SERVED = (
     "SELECT listed, computed_at FROM hub.org_model_list"
     " WHERE org_id = %(org)s AND user_id = %(user)s AND computed_at > %(fresh)s"
@@ -191,21 +212,39 @@ def due_at(answer: Mapping[str, Any], now: datetime) -> datetime | None:
     return min((moment for moment in moments if moment > now), default=None)
 
 
-def keep(connection: Connection, org: UUID, user: UUID, answer: Mapping[str, Any], now: datetime) -> None:
-    """Store the row; one of a later computation stays. A crash of the database may forget it: the job computes it
-    again, so its commit does not wait for the disk."""
+def keep(connection: Connection, org: UUID, user: UUID, answer: Mapping[str, Any], now: datetime) -> bool:
+    """Store the row; one of a later computation stays. Whether a page shows something else from now on (`KEEP`). A
+    crash of the database may forget the row: the job computes it again, so its commit does not wait for the disk."""
     connection.execute(NO_DISK_WAIT)
-    named = {"org": org, "user": user, "listed": Jsonb(dict(answer)), "due": due_at(answer, now), "now": now}
-    connection.execute(KEEP, named)
+    named = {
+        "org": org,
+        "user": user,
+        "listed": Jsonb(dict(answer)),
+        "due": due_at(answer, now),
+        "now": now,
+        "fresh": now - STALE,
+    }
+    row = connection.execute(KEEP, named).fetchone()
+    return row is not None and bool(row[0])
 
 
-def write(context: Any, org: UUID, user: UUID, shared: Shared) -> None:
-    """Compute the row of one pair and store it, each in a transaction of its own."""
+def announce(org: UUID, user: UUID, now: datetime) -> None:
+    """Tell the person's open pages that the list of the organization was stored anew (after the commit): the frame
+    names the organization and the time of the computation, and a page reads the list again."""
+    publish(Audience("user", user), FRAME, {"org_id": str(org), "computed_at": format_time(now)})
+
+
+def write(context: Any, org: UUID, user: UUID, shared: Shared) -> bool:
+    """Compute the row of one pair and store it, each in a transaction of its own, and tell the person's open pages
+    after the commit when they show something else from now on; whether it told them."""
     with context.pool.connection() as connection:
         with connection.transaction():
             answer = compute(connection, org, user, shared)
         with connection.transaction():
-            keep(connection, org, user, answer, shared.now)
+            changed = keep(connection, org, user, answer, shared.now)
+    if changed:
+        announce(org, user, shared.now)
+    return changed
 
 
 def shared_at(context: Any, now: datetime) -> Shared:
@@ -213,6 +252,27 @@ def shared_at(context: Any, now: datetime) -> Shared:
     was before: it reads nothing the decision's settings are bound to (`agent_hub.scheduler.settings`)."""
     with context.pool.connection() as connection, connection.transaction():
         return Shared(now, platform_state(connection, context.config.platform_root_key), context.config)
+
+
+def behind(now: datetime, rows: list[datetime | None], stored: int, full: bool) -> None:
+    """The log line of a pass that is behind (module docstring): `rows` are the times of the rows its pairs had, None
+    for a pair without one. A row at least `STALE` old was answered to nobody (`unanswered`, with the age of the
+    oldest): a warning, as is a failed pair. A pass that only took as many pairs as it may is said as information: more
+    may be due, and the next pass goes on."""
+    failed = len(rows) - stored
+    late = [now - computed for computed in rows if computed is not None and computed <= now - STALE]
+    if not (full or failed or late):
+        return
+    LOG.log(
+        logging.WARNING if failed or late else logging.INFO,
+        "models.lists_behind due=%d stored=%d failed=%d unanswered=%d oldest_seconds=%d full=%s",
+        len(rows),
+        stored,
+        failed,
+        len(late),
+        int(max(late).total_seconds()) if late else 0,
+        "yes" if full else "no",
+    )
 
 
 class Pass:
@@ -228,8 +288,8 @@ class Pass:
         self.asked: datetime | None = None
         """The hub clock of the pass that last took something named."""
 
-    def _due(self, context: Any, now: datetime) -> list[tuple[UUID, UUID]]:
-        """The pairs of this pass (`DUE`)."""
+    def _due(self, context: Any, now: datetime) -> list[tuple[UUID, UUID, datetime | None]]:
+        """The pairs of this pass with the time of the row each has (`DUE`)."""
         orgs, users, everyone = ASKED.take()
         if orgs or users or everyone or self.asked is None:
             self.orgs |= orgs
@@ -248,7 +308,7 @@ class Pass:
             "count": PAIRS,
         }
         with context.pool.connection() as connection, connection.transaction():
-            return [(org, user) for org, user in connection.execute(DUE, named).fetchall()]
+            return [(org, user, computed) for org, user, computed in connection.execute(DUE, named).fetchall()]
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
         """One pass on the hub clock; the number of rows stored."""
@@ -259,7 +319,7 @@ class Pass:
             self.orgs, self.users, self.everyone = set(), set(), False
             return 0
         shared = shared_at(context, now)
-        for org, user in pairs:
+        for org, user, _computed in pairs:
             try:
                 write(context, org, user, shared)
                 stored += 1
@@ -267,8 +327,10 @@ class Pass:
                 self.failed[org, user] = now
                 LOG.warning("models.lists_failed org=%s user=%s error=%s", org, user, type(error).__name__)
             sleep(PAUSE_SECONDS)
-        if len(pairs) < PAIRS:  # the pass got through everything that was named
+        full = len(pairs) >= PAIRS
+        if not full:  # the pass got through everything that was named
             self.orgs, self.users, self.everyone = set(), set(), False
+        behind(now, [computed for _org, _user, computed in pairs], stored, full)
         return stored
 
 

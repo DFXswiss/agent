@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useParams } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/core/store/slices/tasks';
 import { Composer } from '../../src/ui/composer/Composer';
@@ -313,14 +314,16 @@ describe('the list of an organization', () => {
     expect(pending).toHaveLength(2);
   });
 
-  it('is read again while the hub has stored none, and no more once it has', async () => {
+  const NONE = { default: MODELS.default, models: [], withheld: [], computed_at: null };
+  const STORED = { ...MODELS, computed_at: UNTIL };
+  const LATER = '2027-01-01T12:00:00.000Z';
+
+  async function listed(answer: () => unknown) {
     const t = await taskWorld();
     const route = `GET /v1/orgs/${t.org}/models`;
-    const none = { default: MODELS.default, models: [], withheld: [], computed_at: null };
-    // the hub's job stores the list between the second and the third read (ADR-5092)
-    t.client.on(route, () => (t.client.of(route).length < 3 ? none : { ...MODELS, computed_at: UNTIL }));
+    t.client.on(route, answer);
     function Listed({ org }: { readonly org: string }) {
-      const read = useOrgModels(org, 5);
+      const read = useOrgModels(org);
       return <p data-testid="listed">{read.status === 'ready' ? read.list.models.length : read.status}</p>;
     }
     const app = appStandIn({ store: t.store, tasks: t.context });
@@ -331,12 +334,48 @@ describe('the list of an organization', () => {
         </I18nProvider>
       </AppEnvProvider>,
     );
+    const frame = (org: string) =>
+      act(() => void applyFrame(t.store, 'org_models', { org_id: org, computed_at: LATER }, 0));
+    return { t, reads: () => t.client.of(route).length, frame, unmount };
+  }
+
+  it('is read again when the hub says that it stored the list, and by no timer', async () => {
+    let stored = false;
+    // the hub's job stores the list and sends the frame `org_models` (ADR-5092)
+    const { t, reads, frame, unmount } = await listed(() => (stored ? STORED : NONE));
     await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent('0'));
-    await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent(String(MODELS.models.length)));
-    expect(t.client.of(route)).toHaveLength(3);
-    // a stored list is not read again
+    // nothing reads while no frame came
     await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(t.client.of(route)).toHaveLength(3);
+    expect(reads()).toBe(1);
+    // the frame of another organization is not this view's
+    frame('other');
+    await act(async () => undefined);
+    expect(reads()).toBe(1);
+    stored = true;
+    frame(t.org);
+    await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent(String(MODELS.models.length)));
+    expect(reads()).toBe(2);
+    // a list that says something else later comes the same way
+    frame(t.org);
+    await waitFor(() => expect(reads()).toBe(3));
+    unmount();
+  });
+
+  it('is read again after a reconnect of the live channel, and a list that is shown stays when that read fails', async () => {
+    let answer: () => unknown = () => STORED;
+    const { t, reads, frame, unmount } = await listed(() => answer());
+    const shown = String(MODELS.models.length);
+    await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent(shown));
+    answer = () => Promise.reject(new HubError('unavailable', 503));
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(reads()).toBe(2));
+    await act(async () => undefined);
+    expect(screen.getByTestId('listed')).toHaveTextContent(shown);
+    // the next frame reads again
+    answer = () => ({ ...STORED, models: STORED.models.slice(0, 1) });
+    frame(t.org);
+    await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent('1'));
+    expect(reads()).toBe(3);
     unmount();
   });
 });
@@ -455,6 +494,49 @@ describe('the model on the tab Details', () => {
     expect(
       options(await screen.findByTestId('task.model.select')).find((item) => item.value === DEEPSEEK),
     ).toBeEnabled();
+  });
+
+  it('keeps the stored model while the hub has stored no list, and shows the list once the frame says so', async () => {
+    // the hub stores the list before it is asked for (ADR-5092): without one yet it names no model and no time
+    let stored = false;
+    const none = { default: MODELS.default, models: [], withheld: [], computed_at: null };
+    const t = await details({
+      task: { model_id: 'claude-fable-5-2' },
+      models: () => (stored ? { ...MODELS, computed_at: UNTIL } : none),
+    });
+    // the owner's select stands on the stored model, by the name of its ID: never on the default entry
+    const select = await screen.findByTestId('task.model.select');
+    expect(select).toHaveValue('claude-fable-5-2');
+    expect(options(select).map((item) => item.textContent)).toEqual(['Default (settings)', 'Fable 5.2']);
+    expect(screen.getByTestId('task.model.select.kept')).toHaveValue('claude-fable-5-2');
+    expect(screen.getByTestId('task.model.select.preparing')).toHaveTextContent(
+      'The list of models is being prepared and appears here once it is ready.',
+    );
+    // nothing is saved for it
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/model`)).toHaveLength(0);
+    // the hub stored the list: the select shows it, still on the stored model
+    stored = true;
+    act(() => void applyFrame(t.store, 'org_models', { org_id: t.org, computed_at: UNTIL }, 0));
+    await waitFor(() => expect(screen.queryByTestId('task.model.select.preparing')).toBeNull());
+    expect(screen.getByTestId('task.model.select')).toHaveValue('claude-fable-5-2');
+    expect(screen.queryByTestId('task.model.select.kept')).toBeNull();
+    expect(options(screen.getByTestId('task.model.select'))).toHaveLength(
+      1 + MODELS.models.length + MODELS.withheld.length,
+    );
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/model`)).toHaveLength(0);
+    cleanup();
+    // everyone else reads the stored model by the name of its ID meanwhile
+    stored = false;
+    await details({ task: { owner_id: OTHER, model_id: 'claude-fable-5-2' }, models: () => none });
+    await act(async () => undefined);
+    expect(chosen()).toHaveTextContent('Fable 5.2');
+    expect(chosen()).toHaveAttribute('data-model', 'claude-fable-5-2');
+    cleanup();
+    // a task without a model of its own stays on the default entry, with the line
+    await details({ models: () => none });
+    expect(await screen.findByTestId('task.model.select')).toHaveValue('');
+    expect(screen.queryByTestId('task.model.select.kept')).toBeNull();
+    expect(screen.getByTestId('task.model.select.preparing')).toBeInTheDocument();
   });
 
   it('says "Default (settings)" for a task without a model of its own', async () => {

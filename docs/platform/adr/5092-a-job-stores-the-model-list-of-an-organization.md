@@ -2,7 +2,7 @@
 
 Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later review of #4899 made.
 
-- [KONZEPT](../KONZEPT.md): [E-101](../KONZEPT.md#e-101), [E-87](../KONZEPT.md#e-87), [E-66](../KONZEPT.md#e-66), [E-58](../KONZEPT.md#e-58)
+- [KONZEPT](../KONZEPT.md): [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-87](../KONZEPT.md#e-87), [E-66](../KONZEPT.md#e-66), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
 - Summary: The hub computes the model list of each organization for each of its members in the background, stores it in one row and answers `GET /v1/orgs/{org}/models` with that row alone.
 
@@ -46,15 +46,25 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 6. **Nothing of the list changes.**
    Every field of the answer is as before, with `unpinned`, with the result of a model of the family `openrouter` judged by DFX access alone, and with the switch `multi_agent` on and off.
    No feature switch guards the change.
+7. **A stored list reaches the open pages as an event** (E-105).
+   After the commit of a row the job sends the frame `org_models` of `GET /v1/stream` to the user channel of the row's person, with the organization and the time of the computation and no model.
+   It sends it when the row is the person's first of the organization, says something else than the row before, or follows a row too old to be answered; the statement that stores the row reads the one before by its key and compares.
+   A row computed again with the same content sends nothing, so the 60 s are no frame a minute.
+   Every view that shows the list reads it again on that frame and after a reconnect of its stream; no timer reads it.
+8. **A stored model is never replaced while the list is not there.**
+   While the answer names no time, a picker keeps showing the model that is stored or preset, by its ID, and the form "New task" sends the model of the workgroup's default agent as it is: the hub decides from the data itself and refuses what is not allowed.
+9. **A pass that is behind says so.**
+   A pass that took as many pairs as it may, in which a pair failed, or that found a row too old to be answered writes one log line, `models.lists_behind`, with the number of such rows and the age of the oldest; the last two cases as a warning.
 
 ## Consequences
 
 - A shown list is up to about 70 s old while the job keeps up, a few seconds after a change of the person's own settings or records.
-- A client that changes a setting and reads the list in the same moment may still read the list from before; `computed_at` tells it.
-  No frame of the event stream announces a new row yet.
+- A client that changes a setting and reads the list in the same moment may still read the list from before; `computed_at` tells it, and the frame `org_models` follows once the job stored the new one.
 - After a deploy and after a restore the list of a person is empty until the first pass over that person, and so is the list of a new member.
-  The web client says that the list is being prepared and reads it again every 3 s, at most ten times, while the answer names no time.
-  The agent tool says the same in words.
+  The web client says that the list is being prepared while the answer names no time, and reads it again when the frame arrives.
+  The agent tool says the same in words; it reads once and follows no stream.
+- A changed reading, limit or device state reaches a row with the pass after its 60 s, and a change a signal named in another hub process likewise; the frame then carries it to the open pages without a further wait.
+- The frame is delivered to connected streams only, as every frame: a page that was not connected reads the list when its stream is back.
 - An estimate, not a measurement: where a pair takes 25 ms, a pass over 40 pairs takes about 3 s with its pauses, so about 180 pairs are computed a minute.
   Above that number of pairs a row is renewed less often, and above about 900 a row would pass the five minutes; the constants then have to grow with the measured time of a pair.
   No test measures a pass at a volume like production's yet.
@@ -69,3 +79,5 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 - **Store the accesses per person and the models per organization apart and join them in the request**: the result for a picker depends on both, so the request would compute it again.
 - **Write the row in the request that changes a setting**: the request would compute the lists of every organization of the person, and a release passes without any request, so a clock is needed anyway.
 - **Answer an old row without a bound**: a list from before an outage of the job would stand as current.
+- **Let the page read the list again by a timer while it has none**: E-105 allows a timer only as a safety net beside an event, and a bounded one ends while its line still promises the list.
+- **Send a frame with every stored row**: every person would get one a minute per organization for a list that says the same.
