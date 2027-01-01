@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any, cast
 from uuid import UUID
 
@@ -265,8 +266,8 @@ def _batches(form: OwnForm) -> list[Batch]:
 def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> dict[str, Any]:
     if principal.kind not in ("session", "agent") or principal.principal_id is None or principal.key_id is None:
         raise HubError("forbidden")
-    # an own-identity agent holds no identity of its user (ADR-082 section 7): one with full access confirms with its own
-    # key, and the new agent ends with it (ADR-5003)
+    # an own-identity agent holds no identity of its user (ADR-082 section 7): one with full access confirms with its
+    # own key, and the new agent ends with it (ADR-5003)
     confirming = _agent_id(principal) if principal.attributes.get("own_identity") is True else None
     user = principal.principal_id
     form = body.own_form()

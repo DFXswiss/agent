@@ -5,8 +5,9 @@ agents, none is replaced). The flow at the hub:
 
 1. **Request** (`request`, `POST /v1/sessions/{id}/orchestrator`): only the task owner, by their browser session or
    their agent with full access (ADR-5003: with an identity of its own; the agent of a session and a device are refused
-   `403 forbidden`, and its request needs a device that reads its signature, `409 peer_outdated`; another reader of the session gets `403 forbidden`, a
-   session the user cannot read `404 not_found`) for a session that `allowed` admits, else
+   `403 forbidden`, and its request needs a device that reads its signature, `409 peer_outdated`; another reader of
+   the session gets `403 forbidden`, a session the user cannot read `404 not_found`) for a session that
+   `allowed` admits, else
    `409 orchestrator_unavailable` with `detail.reason`. The hub records the time on the session
    (`session.orchestrator_at`, audit `session.orchestrator`) and hints the session's device (`session.orchestrator`).
 2. **Keys** (`register`, `POST /v1/device/orchestrator-pairings`): the runner of the session registers the keys the
@@ -24,7 +25,8 @@ agents, none is replaced). The flow at the hub:
    here under the owner's registered identity, or under the key of the agent that confirmed (`confirmed_by`); the
    device is hinted and fetches it (`device_view`,
    `GET /v1/device/sessions/{id}/orchestrator`); the runner checks the signature under the key of
-   the same signer from its verified log before it passes the handover into the VM. The tool in the VM claims as a remote agent does.
+   the same signer from its verified log before it passes the handover into the VM. The tool in the VM claims as a
+   remote agent does.
 5. **End** (`end_session`, called by every session transition into `stopped`, `failed` or `suspended` - a suspended
    VM holds no keys -, in its transaction): every confirmed or active orchestrator of the session is revoked
    (`session_ended`), an open pairing of it is deleted - except the hosted orchestrator's main session that ended by
@@ -529,7 +531,8 @@ def store_handover(
     pairing_unknown` for anything but a confirmed session pairing of the user before its claim deadline,
     `409 orchestrator_unavailable` once the session may no longer be the orchestrator, `401 signature_invalid` unless
     `sig` is the signature over `orchestrator_handover_text` by who confirmed the pairing (`_signer_key`); a repeat with
-    the same values is unchanged, other values are `409 id_conflict`. `step` as in `request`. The answer and the device to hint (None for a repeat)."""
+    the same values is unchanged, other values are `409 id_conflict`. `step` as in `request`. The answer and the device
+    to hint (None for a repeat)."""
     row = connection.execute(
         "SELECT session_id, handover_ct, handover_sig, confirmed_by FROM hub.agent WHERE id = %s AND user_id = %s"
         " AND state = 'confirmed' AND session_id IS NOT NULL AND expires_at > %s FOR UPDATE",

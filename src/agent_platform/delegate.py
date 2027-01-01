@@ -12,8 +12,8 @@ entry carries the `chain` to the user's signature, and the new agent ends with i
   generation;
 - `user_ct`: the user's public keys and the certificate sealed to the agent under the handover secret `r`;
 - `batches`: per organization of `GET /v1/me` one append batch `agent_add` by the same signer with the wraps the batch
-  builder makes (`batch.build_batch`): every epoch the user holds of every scope it reads, to the agent; the entry is added
-  `alongside` (ADR-432): the user's other agents stay, none is replaced or revoked;
+  builder makes (`batch.build_batch`): every epoch the user holds of every scope it reads, to the agent; the entry is
+  added `alongside` (ADR-432): the user's other agents stay, none is replaced or revoked;
 - `cred_wraps`: every epoch of the user's `CK` the account holds, wrapped to the agent.
 
 `submit` sends the body; after `seq_conflict` (a log moved on meanwhile) the logs are read again and everything is

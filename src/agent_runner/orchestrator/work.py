@@ -29,8 +29,8 @@ pairing with a stored handover `{ct, sig}`, and `sig` must verify over `orchestr
 session)` under the signing key **from the verified log** of who confirmed the pairing (`_signer`): the task owner, or
 the owner's agent with full access that signed the certificate of the session's agent (ADR-5003; the log names it, never
 the hub); anything else is `handover_refused` and nothing reaches the guest. While the log here does not hold the entry
-of the session's agent yet, an agent's handover is refused, and the hub lists it again. The handover goes into the VM unopened with the owner's public keys from the log; the row is
-`handed_over`.
+of the session's agent yet, an agent's handover is refused, and the hub lists it again. The handover goes into the VM
+unopened with the owner's public keys from the log; the row is `handed_over`.
 
 `revoked(env, session_id, pairing_id)` - the hub revoked this device's pairing. While the session goes on (replaced, or
 revoked by its user) the row ends (`ended`: no relay, still no checkpoint), the state kept for it is deleted and the

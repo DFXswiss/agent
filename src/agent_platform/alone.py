@@ -370,8 +370,8 @@ def recover(
     sealed.store(home, origin, hub_key, root, reason=reason)
     account = Account.open(home)
     try:
-        # beside the person's passkeys their code stays as it is (ADR-5003); this agent converts itself to an identity of
-        # its own before its next command (`convert.ensure`)
+        # beside the person's passkeys their code stays as it is (ADR-5003); this agent converts itself to an identity
+        # of its own before its next command (`convert.ensure`)
         person = account.call("GET", "/v1/agent/me").get("migrate") is True
         fresh = {"recovery_code_kept": True} if person else recovery_new(account, {})
     finally:

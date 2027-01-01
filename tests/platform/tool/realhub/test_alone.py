@@ -1,8 +1,8 @@
 """An account of an agent alone against the real hub (rule E-27, KOR-62; 11-agent-access.md section 5.5): no person,
 no passkey and no browser in any step. The agent registers through a platform invitation (its private organization)
 and through an org invitation (it joins), works like any member, takes its account to another computer with the
-recovery code, and hands it on to an agent of a remote pairing; an account with a passkey keeps the person's
-approval (concept idea 34)."""
+recovery code, and hands it on to an agent of a remote pairing; the recovery code of an account with a passkey lets a
+further agent in (ADR-5003)."""
 
 from __future__ import annotations
 
@@ -126,14 +126,19 @@ def test_an_agent_alone_registers_works_moves_and_hands_over(real: RealHub, monk
     assert run_ok(third, "recovery", "new")["secret_fields"] == ["recovery_code"]
 
 
-def test_an_account_with_a_passkey_keeps_the_persons_approval(real: RealHub) -> None:
+def test_an_account_with_a_passkey_recovers_to_a_further_agent(real: RealHub) -> None:
+    """ADR-5003 (A6): the recovery code lets a new agent in beside the person's passkey and agents, and stays
+    valid. Both agents converted themselves, so no certificate names their full access: they connect no agent (A1)."""
     bot, made = register_alone(real, "Bot", platform_invitation(real))
     give_passkey(real, made["user_id"])
     _other, started = remote_pairing(real, "other")
     refused = bot.run("agents", "confirm", "--link", started["connect_link"], "--code", started["code"])[1]
-    assert refused["error"] == "not_own_account"
-    moved = make_tool(real.root / "moved").run("recover", "--hub", real.origin, stdin=made["recovery_code"])[1]
-    assert moved["error"] == "not_own_account"
+    assert (refused["error"], refused["reason"]) == ("not_own_account", "access_unproven")
+    computer = make_tool(real.root / "moved")
+    moved = run_ok(computer, "recover", "--hub", real.origin, stdin=made["recovery_code"])
+    assert (moved["user_id"], moved["recovery_code_kept"], "recovery_code" in moved) == (made["user_id"], True, False)
+    status = run_ok(computer, "status")
+    assert (status["agent_id"], status["identity"]) == (moved["agent_id"], "own")
     assert run_ok(bot, "status")["agent_id"] == made["agent_id"]
 
 

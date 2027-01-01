@@ -164,7 +164,7 @@ def test_recover_checks_the_finish(home: Home, monkeypatch: pytest.MonkeyPatch) 
 
 @pytest.mark.parametrize("person", [True, False])
 def test_recover_beside_a_passkey_keeps_the_code(home: Home, monkeypatch: pytest.MonkeyPatch, person: bool) -> None:
-    """The code of an account with a passkey stays the person's (ADR-5003); an account of an agent alone gets a new one."""
+    """The code of an account with a passkey stays the person's (ADR-5003); an agent alone gets a new one."""
     begun = Begun()
 
     def hub(method: str, path: str, body: Any) -> dict[str, Any]:
@@ -177,7 +177,7 @@ def test_recover_beside_a_passkey_keeps_the_code(home: Home, monkeypatch: pytest
         return {"identity": "user", "migrate": person}
 
     script(monkeypatch, hub)
-    monkeypatch.setattr(alone.Account, "call", call)
+    monkeypatch.setattr(account_module.Account, "call", call)
     monkeypatch.setattr(alone, "recovery_new", lambda account, environ: {"recovery_code": "new"})
     found = recover(home, begun.code)
     assert home.load()["agent_id"] == found["agent_id"]

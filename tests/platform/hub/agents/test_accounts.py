@@ -28,7 +28,7 @@ from agent_hub.crypto.bundle import RECOVERY_SLOT, open_bundle, seal_bundle
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.keys import Identity
-from agent_hub.crypto.recovery import generate_recovery_code, recovery_id, sign_proof
+from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
 from agent_hub.crypto.wrap import sign_wrap, wrap_key
 from agent_hub.invites import signals as invite_signals
 from tests.platform.hub.agents.support import STEP_CONFIRMATION_OFF, TestAgent, agent_row, new_agent, rows, stored_agent
@@ -561,8 +561,8 @@ def test_the_recovery_code_makes_a_new_agent_the_main_orchestrator(hub: HubHarne
 
 
 def test_the_recovery_code_lets_a_new_agent_in_beside_the_persons_passkey_and_agents(hub: HubHarness) -> None:
-    """ADR-5003 (A6): the code of an account with a passkey opens it to a new agent; the passkey, the other agent and the
-    code stay, and the person is told."""
+    """ADR-5003 (A6): the code of an account with a passkey opens it to a new agent; the passkey, the other agent and
+    the code stay, and the person is told."""
     browser = FakeBrowser(hub)
     person = browser.register(seed_invite(hub))
     user = uuid.UUID(person.user_id)

@@ -110,6 +110,7 @@ Nobody gains anything: who has the code has the identity key and could register 
 - The proof is the identity's signature over the hub's single-use challenge, the person, and the keys of the new agent.
 - The passkeys, the other agents and the recovery code stay as they are, and the person is told at once.
 - The new agent converts itself to an identity of its own before its first command (ADR-082), and the person can revoke it like every other.
+  The certificate of that conversion names no kind of access, so this agent connects no other one until the person connects it again once (section 4).
 
 ### 7. What protects the person from a stolen agent key
 

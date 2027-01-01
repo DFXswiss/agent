@@ -89,7 +89,8 @@ class Session(FakeAccount):
 @pytest.fixture
 def account(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Session:
     monkeypatch.setattr(delegate, "_batch", lambda _account, org, add: {"org": org, "add": add})
-    made = Session(Home(tmp_path), identity=None)
+    home = Home.from_env({"AGENT_PLATFORM_HOME": str(tmp_path / "home"), "AGENT_PLATFORM_SECURITY": "/nonexistent"})
+    made = Session(home, identity=None)
     version = agent_crypto.CERT_VERSION_ACCESS
     made.cert = agent_crypto.sign_cert(
         made.person.sig, made.agent_id, made.agent.public(), made.user_id, 1, version=version, access="full"
