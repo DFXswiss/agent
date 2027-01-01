@@ -3545,8 +3545,9 @@ def test_a_review_2_that_has_its_job_keeps_it_while_a_light_check_runs_again() -
 
 
 def test_a_head_whose_light_checks_nothing_would_end_gets_its_review_2() -> None:
-    """A fork's head nobody started checks for, checks held without a red or running one, and, by review comments, the
-    draft that gets its label `ci` with the job `review_2`; held checks with open rows wait."""
+    """A fork's head of which at least one required light workflow has no run yet, checks held without a red or running
+    one, and, by review comments, the draft that gets its label `ci` with the job `review_2`; held checks with open rows
+    wait."""
     pending = facts(ci="pending", review1=clean(1), wait=(machine.LIGHT_MISSING, None, ()))
     fork = replace(pending, records=True, wait=(machine.FORK_HEAD, None, ()))
     held = replace(pending, records=True, wait=(machine.CHECKS_HELD, None, ()))

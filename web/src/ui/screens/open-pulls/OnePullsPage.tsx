@@ -14,12 +14,12 @@
 // 5. how many are open, in all and older than each age (`Ages`), the chosen age marked: the same four figures with
 //    every age, so the page compares them;
 // 6. for the chosen age, which each card names: what holds them (`states`), who acts next (`next`), and their kind with
-//    those without a responsible task (`CountCard`); below them the repositories the hub counts (the setting's, the
-//    core ones and every other of a GitHub owner with an active webhook), which follow no age, and how many it cannot
+//    those without a responsible task (`CountCard`); below them the counted repositories (those of the setting, the core
+//    ones and every other of a GitHub owner with an active webhook), which follow no age, and how many the hub cannot
 //    read or has not read completely yet (`Unreadable`);
 // 7. the pull requests linked to tasks of the chosen workgroup (`Linked`): a different set, the only one with auto-merge,
 //    notices and obligations, and the ones whose state the hub does not know, with the reasons; its figures are read
-//    again whenever those of the setting are (`linkFigures.ts`);
+//    again whenever the hub stored a change of them (`useLinkQuery`);
 // 8. "Who worked on a pull request?" (`InvolvedLookup`), closed until asked for: it starts from an address and belongs to
 //    no list.
 //
@@ -55,6 +55,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { InvolvedLookup } from '../../pulls/Involved';
 import { LinkError } from '../../pulls/LinkList';
+import { useLinkQuery } from '../../pulls/useLinkQuery';
 import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
@@ -65,7 +66,6 @@ import { EVERY_FILTER_KEYS, EVERY_KEYS, everyOpenPath, KIND_KEY, STATE_TONE } fr
 import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
 import { type FormerList, formerState } from './FormerLists';
 import { LINK_FILTER_KEYS } from './LinkedPulls';
-import { useLinkFigures } from './linkFigures';
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
 import { OpenPullHistory } from './OpenPullHistory';
 import { allReposPath, Empty, type OrgRead, PersonBar, Unreadable, useOrgRead, withPerson } from './OpenPullsScreen';
@@ -176,16 +176,17 @@ function Complete() {
   const named = useNamedChoices();
   const found = usePullsScope(wg);
   const { meant, others } = useFormerList(org, wg);
-  // a workgroup that is not found has no list to lead to: the page stands and says so
-  const former = meant !== 'open' && found.kind === 'not-found' ? null : meant;
   // a workgroup that is not found counts nobody's pull requests; without a person the figures do not depend on it
   const counted = choice === '' || found.kind !== 'not-found';
+  // a workgroup that is not found has no list to lead to: the page stands and says so; the list of every open pull
+  // request depends on it only with a person
+  const former = found.kind === 'not-found' && (meant !== 'open' || !counted) ? null : meant;
   // the hub refuses a workgroup it does not know: none goes out with a person before the organization's log confirms it
   const confirmed = choice === '' || wg === '' || found.kind === 'ready';
   const read = useAges(org, person, aged, ready && counted && confirmed && former === null);
   useSectionScroll(found.kind === 'ready');
-  if (former === 'open') return <FormerOpen org={org} wg={wg} others={others} />;
-  if (former !== null && found.kind === 'ready') {
+  if (former === 'open' && confirmed) return <FormerOpen org={org} wg={wg} others={others} />;
+  if (former !== null && former !== 'open' && found.kind === 'ready') {
     return <FormerLinked scope={found.scope} page={former} others={others} />;
   }
   const chosen = read.answer?.[aged ? AGES.indexOf(age) : 0] ?? null;
@@ -424,7 +425,7 @@ function CountCard({
   );
 }
 
-/** The figures of the open pull requests of the setting's repositories (module comment, parts 5 and 6). */
+/** The figures of the open pull requests of the counted repositories (module comment, parts 5 and 6). */
 function Figures({
   org,
   read,
@@ -600,7 +601,7 @@ function Linked({
   const { org, wg } = scope;
   const locked = useLocked(org, wg);
   // only the hub's figures are wanted: one row of the open list, which the page does not show, and one of the persons
-  const links = useLinkFigures(org, wg, locked || !ready ? null : { person, age, limit: 1, people: 1 });
+  const links = useLinkQuery(org, wg, locked || !ready ? null : { person, age, limit: 1, people: 1 }, false);
   const { counts, openPeopleTotal } = links.list;
   const title = t('pulls.every.linked.title', { wg: scope.wgName(wg) });
   const choices = { [PERSON_KEY]: named.person, [AGE_KEY]: named.age };
