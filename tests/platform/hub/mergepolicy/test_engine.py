@@ -569,6 +569,18 @@ def test_the_answer_on_kept_facts_names_their_generation() -> None:
     assert assessor(row(clean, failure="moved")).assess(request()).generation is None
 
 
+@pytest.mark.parametrize("first", [None, NOW - timedelta(minutes=5)], ids=["no build yet", "an older build"])
+def test_with_decided_the_generation_is_that_of_the_decisions_own_read(first: Any) -> None:
+    """Review 2 of #4601: a build kept between the executor's first read and the decision's own one is what the
+    decision judges. Before, the answer named the first read's generation: none where no build was kept yet, so it
+    passed and the executor asked nothing about the facts before it wrote, not even where the head was red since."""
+    pool = decided_pool(stored(UNREAD_FACTS))
+    assert pool.found is not None
+    pool.found = (*pool.found[:8], first, first, *pool.found[10:])
+    found = decided_assessor(pool, decided=True).assess(request())
+    assert (found.passes, found.generation) == (True, (BUILT, BUILT))
+
+
 @pytest.mark.parametrize("missing", [8, 9])
 def test_a_row_without_a_build_has_no_generation(missing: int) -> None:
     found = list(row(stored(feature_facts(APP))))

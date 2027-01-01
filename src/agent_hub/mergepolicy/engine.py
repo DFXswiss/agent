@@ -81,9 +81,10 @@ from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment,
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "8"
+ENGINE = "9"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means (8: a head that adds
-nothing to its base is never merged, `agent_hub.automerge.holds`)."""
+nothing to its base is never merged, `agent_hub.automerge.holds`; 9: rules documents change alone and with the release
+of an admin of the repository, `agent_hub.automerge.rulesrelease`)."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
@@ -419,8 +420,9 @@ class HubAssessor:
         """`assess` on the stored decision (`decided`, ADR-2363): the same read by the request's key names its origin
         and its pull request, the workgroup's kept constraints are checked as before, and the decision of the pull
         request is taken and stored in the same transaction (`agent_hub.evaluation.decide.decided`); `judged` answers
-        on it. Its generation is that of the facts the first read saw: a build kept between it and the decision's own
-        read differs from it, so the executor assesses once more instead of writing on an unnamed one."""
+        on it. Its generation is that of the facts in the decision's own read (`Decision.generation`), never of the
+        first one: a build kept between the two is what the decision judged, and a pull request without facts at the
+        first read would leave a passing answer without a generation, which the executor could not check."""
         from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports this module
 
         switches = self.switches
@@ -433,7 +435,8 @@ class HubAssessor:
                 return Assessment(False, "", VERSION, None, ("pull_unknown",))
             refused = self.criteria(connection, request)
             decision = decide.decided(connection, cast(UUID, row[14]), int(row[15]), self.clock(), switches)
-        return replace(judged(decision, request, str(row[0]), refused), generation=generation_of(tuple(row)))
+        generation = None if decision is None else decision.generation
+        return replace(judged(decision, request, str(row[0]), refused), generation=generation)
 
 
 def install(context: Any) -> bool:

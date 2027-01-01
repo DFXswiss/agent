@@ -110,6 +110,13 @@
       "type": "integer",
       "minimum": 1
     },
+    "begun": {
+      "description": "ADR-1417: only on a device's row of a job it handed over, never beside mid - the hub knew the turn the job began before the device reported the hand-over, so no turn of the job is still to come",
+      "type": "boolean",
+      "enum": [
+        true
+      ]
+    },
     "mid": {
       "description": "ADR-3486: only on a device's row of a job it handed over - the job went into a turn of the session with its own work: one that ran before the job was ordered, or one a person began",
       "type": "boolean",

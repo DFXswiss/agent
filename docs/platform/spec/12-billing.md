@@ -246,6 +246,7 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
   The balance and every other figure stay those of the organization.
 - `GET /v1/orgs/{org}/billing?part=&before=&limit=`: one page of one list, `part` being `credits`, `days`, `workgroups`, `people` or `token_prices` -> `{currency, part, <part>: [...], next_before, total}` (`limit` 1-200, default 50; `before` the `next_before` of the previous page, null at the end).
   The order is that of the answer with `limit`; `token_prices` holds the rows of `price_list.customer.tokens`, and its pages stay in the price list of the first page.
+  `credits` and `days` take `sort`, `newest` (the order without it) or `oldest`; `before` then belongs to that order and that list, and `sort` with another `part` or without one is `400 request_invalid` at `/sort` (`contracts/changes/LISTS-VIEWS-TIMES.md`).
   A `before` that names a price list that was never in force is refused like one of an unknown price list: one whose `valid_from` is still to come, and one that a higher version with the same `valid_from` replaced (section 2).
   A workgroup or person whose amount changes between two pages may move: above the cursor it is missing until the list is read again, below the cursor it comes a second time.
   Another `part`, a `before` without `part` and a malformed value answer `400 request_invalid`.

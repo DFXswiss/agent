@@ -113,6 +113,11 @@ def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> 
         # the hub's own decision fails and it tries again, also for a ready one
         (Next("idle", "step_failed"), {"ready": True}, "hub"),
         (Next("idle", "not_led"), {}, "session"),
+        # only a condition of the hub's merge holds it: nobody else has a step, whether a task has it or not
+        (Next("idle", "not_led"), {"held": True}, "hub"),
+        (Next("idle", "no_task"), {"held": True, "task": False}, "hub"),
+        (Next("running", "work", "session", SUB), {"held": True}, "session"),
+        (Next("idle", "person_wait"), {"held": True}, "person"),
         (Next("idle", "no_task"), {"task": False}, "author"),
         # the responsible task is closed, so no open task works on it
         (Next("idle", "no_task"), {}, "author"),
@@ -181,7 +186,7 @@ def every_head() -> list[facts.Facts]:
         item |= {"review1_result": one, "review1_on_head": one is not None}
         item |= {"review2_result": two, "review2_on_head": two is not None}
         item |= {"title": "Superseded by #8" if superseded else "Change", "labels": []}
-        item |= {"merge_ready": clean and not draft}
+        item |= {"merge_ready": clean and not draft, "merge_hold": None}
         found.append(facts.facts_of((MAIN, MAIN, MAIN, 7, NOW, NOW, release, None, None, None, item)))
     return found
 
@@ -196,7 +201,7 @@ def test_a_superseded_release_is_never_ready() -> None:
         ("Release", ["superseded"], "waiting", ("superseded", "release")),
         ("Release (superseded by #8)", [], "waiting", ("superseded", "release")),
     ):
-        item = {**clean, "release": True, "title": title, "labels": labels}
+        item = {**clean, "release": True, "title": title, "labels": labels, "merge_hold": None}
         found = facts.facts_of((MAIN, MAIN, MAIN, 7, NOW, NOW, True, None, None, None, item))
         assert (found.state, found.blockers) == (state_, blockers), title
 
@@ -235,7 +240,8 @@ def test_the_state_the_blockers_and_what_a_head_waits_for_agree_for_every_head()
             assert (blockers - {"release"}, head.finished, head.awaits) == (set(), True, None), head
         elif head.state == "waiting":
             assert not head.broken, head
-            assert blockers - {"release"}, head
+            # a release names no missing review, since none is due for it (`shown._due`), so `release` may stand alone
+            assert head.release or blockers, head
         else:
             assert blockers & names[head.state], head
 
@@ -354,6 +360,25 @@ def test_no_row_contradicts_itself_where_the_machine_leads() -> None:
         # red before with no check on the head: it waited for the person (Review 2 of #4386)
         if value is not None and value["step"] == machine.DONE and not head.finished:
             assert actor not in ("person", "merge"), (head.blockers, value, work)
+
+
+def test_the_merge_of_a_held_pull_request_is_not_next() -> None:
+    """Only a condition of the hub's merge holds it (ADR-1869 section 7): the hub acts next where the machine or an old
+    decision waits for the merge and where nobody has the step. Whoever has another step keeps it, and so does a merge
+    that is queued or runs."""
+
+    def next_of(pull: Pull, kept: dict[str, Any] | None, live: Any = None, *, held: bool = True) -> str:
+        work = derive(pull, kept, live, NOW).json(NOW)
+        return nextstep.actor(work, ready=not held, release=False, task=True, held=held)
+
+    pending = state("done", ago(minutes=5), wait_reason="merge_pending")
+    decided = Pull(HEAD, leads=False, verdict="merge", changed=ago(minutes=5))
+    for pull, kept in ((Pull(HEAD), pending), (decided, None), (Pull(HEAD, leads=False), None)):
+        assert next_of(pull, kept) == "hub"
+        assert next_of(pull, kept, held=False) == "merge"
+    assert next_of(Pull(HEAD, verdict="person"), None) == "person"
+    assert next_of(Pull(HEAD), None, LIVE) == "session"
+    assert next_of(Pull(HEAD, request=Request(False, ago(minutes=2), None)), None) == "merge"
 
 
 def test_a_decision_that_keeps_failing_is_the_next_step() -> None:

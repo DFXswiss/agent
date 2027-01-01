@@ -422,25 +422,33 @@
           "$ref": "../../common.json#/$defs/capacity"
         },
         "sessions": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "session_id": {
-                "$ref": "../../common.json#/$defs/uuid"
+          "description": "the open sessions of the device and their states; null when the device could not read them (HEARTBEAT-UNKNOWN.md): the frame then says nothing of any session, also not that the device has none",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "session_id": {
+                    "$ref": "../../common.json#/$defs/uuid"
+                  },
+                  "state": {
+                    "$ref": "../../common.json#/$defs/session_state"
+                  }
+                },
+                "required": [
+                  "session_id",
+                  "state"
+                ],
+                "additionalProperties": false
               },
-              "state": {
-                "$ref": "../../common.json#/$defs/session_state"
-              }
+              "minItems": 0,
+              "maxItems": 1000
             },
-            "required": [
-              "session_id",
-              "state"
-            ],
-            "additionalProperties": false
-          },
-          "minItems": 0,
-          "maxItems": 1000
+            {
+              "type": "null"
+            }
+          ]
         },
         "vms": {
           "type": "array",

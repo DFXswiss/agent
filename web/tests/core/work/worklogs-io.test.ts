@@ -254,6 +254,9 @@ describe('a change applied in place', () => {
     expect(corrected).toHaveLength(251);
     expect(corrected[0]).toBe(correction);
     expect(corrected[246]).toEqual({ ...page[245], voided_at: '2026-12-15T09:00:00.000Z', voided_by: ME });
+    // oldest first, a new log is the last one, and an answered one stays in its place
+    expect(applyLogChange(page, correction, true).at(-1)).toBe(correction);
+    expect(applyLogChange(page, voided, true)[240]).toBe(voided);
     // a log voided before keeps its own void
     expect(applyLogChange([voided], log(id(7), { replaces_id: id(240) }))[1]).toBe(voided);
   });

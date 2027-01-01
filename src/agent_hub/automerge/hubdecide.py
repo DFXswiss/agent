@@ -18,9 +18,9 @@ Now the hub also decides a link whose pull request may be finished by its own re
   pull request that is no draft and may be finished by the reader's rows
   (`hubfacts.FINISHED`: Review 1 and Review 2 of exactly its head without a defect, no failed check), in a listed,
   coordinated repository, whose kept facts are of that head, without a failure, at most `hubfacts.MAX_AGE_S` old and
-  built after the reader's newest change, and which comes from an admin or lies where an admin's merge order is open
-  (`BY_ADMIN`), so the pull requests a person merges take no place of the others. This only chooses what to decide: the
-  decision itself is the report's.
+  built after the reader's newest change, and which comes from an admin, lies where an admin's merge order is open or
+  has an admin's release of its rules documents (`BY_ADMIN`), so the pull requests a person merges take no place of the
+  others. This only chooses what to decide: the decision itself is the report's.
 - **The same decision** (`_decide_one`): one transaction per link with the report's locks in the report's order - a
   key share of the link's row, then the audit lock (`agent_hub.contexts.watch._lock`), then the link's state `FOR
   UPDATE` (`store.prefetch`) - and the report's `store.decide` with no attempt reported: the same conditions, merge
@@ -42,10 +42,10 @@ Now the hub also decides a link whose pull request may be finished by its own re
   head is never ordered again in a loop, and a `stopped` link stays stopped for that head until a person sets it again
   (ADR-695 section 7); a new head is decided anew (`store.Link.moved`).
   Any other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it
-  alone delivers is marked delivered. Only why the link waits is stored afterwards in the same transaction, with one
-  audit row per head and reason (`store.name_wait`, ADR-695 addendum of 2026-12-31): its page names what holds it
-  without a device's report. The links of a pull request no pass selects are named after a build that changed it
-  (`name_waits`). A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
+  alone delivers is marked delivered. Only why the link waits is stored afterwards in the same transaction, with an
+  audit row when the head has none of that reason yet (`store.name_wait`, ADR-695 addendum of 2026-12-31): its page
+  names what holds it without a device's report. The links of a pull request no pass selects are named after a
+  build that changed it (`name_waits`). A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
   the hub writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the
   task, while this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch
   `hub_self_merge` is on (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts
@@ -101,7 +101,7 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -113,7 +113,7 @@ import psycopg
 from psycopg_pool import PoolTimeout
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import heads, hubfacts, metrics, owners, selfmerge, store, unlinked
+from agent_hub.automerge import heads, hubfacts, metrics, owners, rulesrelease, selfmerge, store, unlinked
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging.requests import EXECUTE_JOB, HEAD_MOVED
@@ -266,10 +266,11 @@ _ORDERED = (
     "EXISTS (SELECT 1 FROM hub.auto_merge_order ao WHERE ao.ended_at IS NULL AND ao.repo = p.full_name"
     " AND ao.base = p.base)"
 )
-BY_ADMIN = "(" + owners.ADMIN_OR_OWNER + " OR " + _ORDERED + ")"
+BY_ADMIN = "(" + owners.ADMIN_OR_OWNER + " OR " + _ORDERED + " OR " + rulesrelease.CORE + ")"
 """The hub may merge the pull request by itself: it comes from an admin or from a person whose pull requests it merges
-at once (`agent_hub.automerge.owners`), or an admin's merge order is open for its repository and base (whether that
-order covers it, the decision says: `orders.COVERING`)."""
+at once (`agent_hub.automerge.owners`), an admin's merge order is open for its repository and base (whether that
+order covers it, the decision says: `orders.COVERING`), or an admin of the repository released its rules documents at
+its head (`agent_hub.automerge.rulesrelease`; one range of the unique key of `hub.rules_release`, asked last)."""
 FINISHED_WINDOW_LIMIT = 100
 """The most keys one call of a statement of the link path walks (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`,
 `_REVIEWED_ONCE`, their window, `_walk`): the next ones of its partial index after the statement's cursor in the order
@@ -313,7 +314,7 @@ _OK = "f.built_at IS NOT NULL AND r.unlisted_at IS NULL AND r.coordinated" + _WI
 task link (`_WITH_TASK`)."""
 _FINISHED_PULLS = (
     "SELECT p.repo_id, p.number, p.built_at, p.ok AND " + BY_ADMIN + " AS mine FROM ("
-    f"SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, r.full_name, ({_OK}) AS ok"
+    f"SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, p.head_sha, r.full_name, ({_OK}) AS ok"
     + _walk("p.state = 'open' AND NOT p.draft AND " + hubfacts.FINISHED)
     + _FINISHED_FACTS
     + ") p ORDER BY p.repo_id, p.number"
@@ -332,8 +333,8 @@ _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
 `core_pull_finished_draft`."""
 _REVIEWED_ONCE = (
     "SELECT p.repo_id, p.number, p.built_at,"
-    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND {_ORDERED})) AS mine FROM ("
-    "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls,"
+    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND ({_ORDERED} OR {rulesrelease.CORE}))) AS mine FROM ("
+    "SELECT p.org_id, p.repo_id, p.number, p.base, p.head_sha, r.full_name, f.built_at, mr.pulls,"
     f" (mr.org_id IS NOT NULL AND {_OK}) AS ok"
     + _walk(
         "p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
@@ -345,7 +346,8 @@ _REVIEWED_ONCE = (
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
 and base (`agent_hub.automerge.mergerules`; without such a rule a key does not qualify): a clean Review 1 is enough,
 but for a head whose Review 2 has defects: the decision holds it, so it takes no place of another one. Whose they are
-is asked as above (`BY_ADMIN`; under a rule for `admins` a merge order does not stand in for it), of its window alone.
+is asked as above (`BY_ADMIN`; under a rule for `admins` neither a merge order nor a release of rules documents stands
+in for it, since Review 2 then follows no merge of a member's pull request), of its window alone.
 Read only while the switch `hub_self_merge` is on, through the partial index `core_pull_review1_clean`. Before its
 window it asked the 1,000 newest of all fresh ones and so hid an older one until its facts were renewed."""
 FINISHED_STATEMENTS = {"pulls": _FINISHED_PULLS, "drafts": _FINISHED_DRAFTS, "reviewed": _REVIEWED_ONCE}
@@ -418,10 +420,10 @@ NO_JIT: LiteralString = (
 """The statements of `_unlinked` run without JIT compilation and with a plan of their own values on every call, local to
 the caller's transaction (one statement, so psycopg may prepare it). Their estimate of a window with a question per pull
 request can pass `jit_above_cost`, and compiling costs more than the read of a window takes (as
-`agent_hub.models.access.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs). And a connection that
-prepared them (psycopg's `prepare_threshold`) built a generic plan on their eleventh call: that one call took up to
-79 ms in the measuring run of #3829, every other one of the same connection 2 to 16 ms (as
-`agent_hub.monitoring.rollup.OWN_PLANS` keeps its own plans)."""
+`agent_hub.monitoring.capacity._no_jit` found for its own). And a connection that prepared them (psycopg's
+`prepare_threshold`) built a generic plan on their eleventh call: that one call took up to 79 ms in the
+measuring run of #3829, every other one of the same connection 2 to 16 ms (as `agent_hub.monitoring.rollup.OWN_PLANS`
+keeps its own plans)."""
 _UNLINKED_FACTS = (
     " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
     " WHERE f.repo_id = p.repo_id AND f.number = p.number"
@@ -1109,11 +1111,16 @@ def _patiently[T](pool: Any, work: Callable[[Connection], T], *, patient: bool) 
         return work(connection)
 
 
-_UNNAMED: dict[Pull, None] = {}
-"""The pull requests of which a link is still to be named, the oldest first: another transaction held a lock, or the
-links read at once did not reach it (`_name_links`), or an error ended its name in a sweep. The next sweep names them
-(`_name_left`). Memory only, under `_WAITING_LOCK`, at most `WAITING_MAX`; one forgotten there or by a restart is named
-by its next changed build or a device's report."""
+_UNNAMED: dict[Pull, int] = {}
+"""The pull requests of which a link is still to be named, the oldest first, each with its failed tries (`NAME_TRIES`):
+another transaction held a lock, or the links read at once did not reach it (`_name_links`), or an error ended its name
+after a build or in a sweep (`_name_pulls`). The next sweep names them (`_name_left`). Memory only, under
+`_WAITING_LOCK`, at most `WAITING_MAX`; one forgotten there, after its tries or by a restart is named by its next
+changed build or a device's report."""
+NAME_TRIES = 12
+"""How often an error may end the name of a pull request's link before the sweeps leave it (`_name_pulls`), about a
+minute of sweeps: a failure that passes is repaired, a lasting one is not tried and logged for ever. A held lock, a
+pool without a free connection and links that could not be read are no try of the link."""
 
 
 def _name_one(connection: Connection, key: Key, now: datetime) -> Told | None:
@@ -1132,10 +1139,27 @@ def name_waits(pool: Any, clock: Any, pulls: Collection[Pull], *, patient: bool 
     with a red check or a merge blocker of Review 2 is not finished (`_FINISHED_PULLS`) -, so their pages show it
     without a device's report (`store.name_wait`: it decides, orders and tells nothing). `passed`: a pass just read
     them (`decide_finished` with `pulls`), so those in the waiting list are named or due already. The links that
-    changed; the first error of a link is raised once every other link had its turn."""
+    changed; the first error of a link is raised once every other link had its turn, and the sweeps try its pull request
+    again (`_name_pulls`)."""
     with _WAITING_LOCK:
-        wanted = [pull for pull in dict.fromkeys(pulls) if not (passed and pull in WAITING)]
-    named, failed = _name_links(pool, clock, wanted, patient=patient)
+        wanted = {pull: 0 for pull in pulls if not (passed and pull in WAITING)}
+    return _name_pulls(pool, clock, wanted, patient=patient)
+
+
+def _name_pulls(pool: Any, clock: Any, pulls: Mapping[Pull, int], *, patient: bool = False) -> int:
+    """Name the links of `pulls`, each with its failed tries so far (`_name_links`): the number of those that changed.
+    One with a link whose name failed waits for the next sweep, behind the others, up to `NAME_TRIES`, and the first
+    error is raised; all of them wait when the links could not be read."""
+    try:
+        named, failed = _name_links(pool, clock, list(pulls), patient=patient)
+    except Exception:
+        for pull, tries in pulls.items():
+            _unnamed(pull, tries)
+        raise
+    for pull, error in failed.items():
+        tries = pulls.get(pull, 0) + (0 if isinstance(error, PoolTimeout) else 1)
+        if tries < NAME_TRIES:
+            _unnamed(pull, tries)
     if failed:
         raise next(iter(failed.values()))
     return named
@@ -1187,33 +1211,22 @@ def _name_links(
     return len(named), failed
 
 
-def _unnamed(pull: Pull) -> None:
-    """Keep `pull` for the next sweep (`_UNNAMED`)."""
+def _unnamed(pull: Pull, tries: int = 0) -> None:
+    """Keep `pull` with its failed tries for the next sweep (`_UNNAMED`)."""
     with _WAITING_LOCK:
-        _UNNAMED[pull] = None
+        _UNNAMED[pull] = tries
         while len(_UNNAMED) > WAITING_MAX:
             del _UNNAMED[next(iter(_UNNAMED))]
 
 
 def _name_left(pool: Any, clock: Any) -> int:
-    """Name the links an earlier call left (`_UNNAMED`), at most `SCAN_LIMIT` pull requests; no statement without any.
-    One with a link whose name failed waits again, behind the others, and its error is raised; all of them do when the
-    links could not be read."""
+    """Name the links an earlier call left (`_UNNAMED`), at most `SCAN_LIMIT` pull requests; without any no
+    statement."""
     with _WAITING_LOCK:
-        left = list(itertools.islice(_UNNAMED, SCAN_LIMIT))
+        left = dict(itertools.islice(_UNNAMED.items(), SCAN_LIMIT))
         for pull in left:
             del _UNNAMED[pull]
-    try:
-        named, failed = _name_links(pool, clock, left)
-    except Exception:
-        for pull in left:
-            _unnamed(pull)
-        raise
-    for pull in failed:
-        _unnamed(pull)
-    if failed:
-        raise next(iter(failed.values()))
-    return named
+    return _name_pulls(pool, clock, left)
 
 
 def wake_writers(events: Collection[str]) -> None:

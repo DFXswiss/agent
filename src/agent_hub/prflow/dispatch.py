@@ -78,7 +78,9 @@ pass at its next page read.
 
 A start leaves out each workflow, required or not, that has a run of the head already by the kept facts of exactly it,
 as long as they name a required one that has none (`live._ran`): with one of two workflows green or running, only the
-other starts. A run that was only skipped is none.
+other starts. A run that was only skipped is none. The start is judged and its workflows are chosen on the same kept
+facts: when a build changed them in between, it waits as `deferred` for the next pass (`live._chosen`), because the
+workflow it was judged missing may have its run by then, and facts that name none missing would send every one again.
 
 The light workflows of a repository are those `light.LIGHT` names (DFXswiss/agent and DFXswiss/app, as the gate and
 `prflow.live` dispatch them), else those of the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,

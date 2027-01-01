@@ -155,9 +155,11 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   A repository made anew numbers from 1 again: rows of one number before and from a creation that did not find it open
   (which opened a new pull request then), and rows that name two IDs of a pull request, two head branches or two IDs
   of the head's repository, are two pull requests, joined only by these facts.
-  The pull requests of one number follow each other in time: from the first row that proves the newer one, the older
-  one is over for every later push (where no row proves the older one after it; rows that interleave show no order), and a newer one not known opened counts for no push before the older one's last
-  proof; a row without an ID that names no branch, or a branch both name, belongs to the one whose time it lies in.
+  The pull requests of one number follow each other in time: from the first row that proves the next one, begun after
+  the older one's last proof, the older one is over for every later push (rows that interleave show no order, so a
+  newer one that interleaves with it does not end it), and a newer one not known opened counts for no push before the
+  last proof of the one before it; a row
+  without an ID that names no branch, or a branch both name, belongs to the one whose time it lies in.
   A closing without an ID or a branch counts against every pull request of its number that may be open then (Review 2
   of #4461, addendum below), since no link is better than a wrong one, and a reopening or a read that says open
   without them counts for the same ones.
@@ -199,10 +201,12 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   no ID of the head's repository also the moment each pull request of the number begins (when the one before it ends)
   and its last proof.
   The first and the last row of each class between the openings already tell these moments, so the second read cuts
-  only there, never at the time of every row found, whose count grows with the classes (Review 1 of #4532: the steps
+  only there, never at the time of every row found, whose count grows with the rows (Review 1 of #4532: the steps
   of the index grew with the square of the classes).
   An adoption is no cut: its time counts only through the first and the last proof of its pull request and the newest
   state at the push, which these rows keep (the steps grew with the classes times the creations).
+  The bound of these steps is stated in the addendum of 2026-12-31: they grow with the classes times the openings and
+  with the classes placed by time times the pull requests of the number, not linearly in the classes alone.
   A row in the middle of such a stretch is placed like the first and the last of its class there and tells nothing they
   do not.
   Runner migration `20261230131500_operation_pull_seen` adds the indexes `operation_pull_named` and
@@ -211,3 +215,110 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   nothing rather than a wrong one, so a push to the one still open after such a closing waits for a pull request opened
   later or is skipped.
   Creations of a number (openings and adoptions) are still read in full: each is one creating call of a session.
+
+## Addendum (2026-12-31, follow-up of #4532): every row of a pull request, and the bound of the reads
+
+- The order of the pull requests of a number and their recorded outcomes stay develop's rule: only the next pull
+  request ends or delays one, and a recorded merge or closing counts only for the group of its creation.
+  This pull request tried two extensions and the reviews found, in three rounds, histories where each did worse than
+  develop; at da68f602 both were taken out, not refined.
+  The first let a pull request that is not the neighbour end or delay an older one whose facts it contradicts; a read
+  of the old pull request from the response cache, after the new one of its number began, then ended or delayed the
+  new one, and the push went to a later pull request instead of the open #1.
+  The second spread a recorded merge to the other groups of its part; with GitHub's clock ahead of the runner's, the
+  merge of the old repository's pull request reached the group of the new repository's #1, which then gave no
+  candidate.
+  Two older gaps they closed stay open, as on develop, pinned by
+  `test_involvement.test_every_row_of_a_pull_request_counts_for_all_of_it`: (a) the merge of an adoption stored
+  without the ID of its head's repository, between reads that name one, reaches only the adoption's group, so the
+  reads' group of the merged pull request takes a later push; (b) a third pull request of a number ends only the one
+  next to it, so where the two before it interleave the older one stays open, and a newer one not known opened may
+  take a push made before it began.
+  The histories of the reviews are tests with develop's answer
+  (`test_involvement.test_the_histories_of_the_reviews_at_da68f602_answer_as_on_develop`).
+- The session's own pull request found again after a lost answer (`github.create_pull_request` without `existing`)
+  keeps develop's rule: the creation that found it counts as its opening at its row, like any creation that did not
+  find its pull request open, and a creation that names GitHub's ID of a pull request an earlier opening of the number
+  named counts so too.
+  This pull request tried to place such an opening otherwise - first as no opening at all, then at GitHub's
+  `created_at` with an allowance of 30 s for the two clocks - and Review 2 found in each round a history where develop
+  gives the true pull request and that placement a wrong one: the pull request found again counted as possibly open
+  at a push made before it was opened; a closing that names no branch of the old pull request of the number, in a
+  repository made anew, ruled out the new one found again before its opening was consulted; and an opening of
+  unknown order turned the task's own pull request into no link, after which the delayed resolution took another
+  task's pull request.
+  Review 1 found the same for a sole candidate: opened by GitHub 5 s after the push and found again later, it lay
+  within the allowance and gave no link, and after the two days of the delayed resolution (`contexts.involvement`)
+  that no link read as "the task names none", so another task's pull request of the branch took the push and its
+  author evidence; the earlier text of this addendum, which called that outcome no link, was false once the two days
+  were over.
+  Opening a pull request within seconds of a push is the normal order of work, so no allowance excuses losing it.
+  The opening of a pull request found again lies before the row that found it, and every placement before that row
+  joins it with rows and states of the number the device cannot tell apart, so this addendum takes that part out:
+  the rows found again are judged by develop's rule, the result keeps no `found_again` and no `opened_at`, and a
+  pull request found again splits its rows at the row that found it, as on develop.
+  The rule refuses no candidate for an unknown order of openings, so the delayed resolution asks other tasks only
+  where no row of the task's own names a candidate, as on develop.
+  `tests/platform/runner/contexts/test_pull_of_branch_table.py`
+  (`test_the_rule_never_does_worse_than_develop_over_generated_histories`) compares the rule with develop's own, a
+  true copy of its statements and functions (`develop_pull.py`), over generated histories: creations at the opening,
+  recovered with and without `opened_at`, adopted or unseen, with and without the IDs of the pull request and of its
+  head's repository, their outcomes `merged` and `closed`, closings and reopenings without a branch, reads as an
+  issue and as a pull request, merge preparations, another branch under the same number, a repository made anew, two
+  tasks, the delayed resolution, pushes with and without the ID of their repository, exactly 30 s around an opening or
+  a recovery, and since the reviews at da68f602 reads of the old pull request from the cache after the new one of its
+  number began, outcomes recorded of adoptions and outcomes recorded by GitHub's clock up to 30 s ahead of the
+  runner's.
+  The rule answers every push as develop does; the test fails on any other answer.
+  `pull_of_branch` judges by develop's rule unchanged (`_spans`, `_pulls`, `_joined`, `_judged`, `_fits`); what this
+  addendum changes there is how the rows are read: the bounded reads of a number below, in statements of at most
+  `store._BATCH` pairs, and one snapshot of the store per push or rebase (`store.snapshot`).
+  Outside `pull_of_branch` it changes the comparison of IDs for a session's own creations (`OWN_CREATION`,
+  `settle_own_adoptions`) and `store.read_before`, which tell the new #1 of a repository made anew from the old #1.
+- The bound of the reads of a number with more than `store.ENOUGH` closings, reads and merge preparations (Review 2 of
+  #4532: the statement "linear in the classes" was false).
+  The steps of the index are at most two per class and stretch of time: for every class the stretches between the K
+  openings of the number and the push (2K + 3), and for the classes placed by time also between the beginnings and
+  last proofs of the P pull requests of the number by their facts (2(K + 2P) + 3).
+  A row that names no branch and no ID of the head's repository (a closing, a reopening, a read of an issue) is read
+  without its task, by type and state (index `operation_pull_unnamed`, runner migration
+  `20261230234500_operation_pull_unnamed`): it is never a row of the scope, proves no fact, and the rule reads of it
+  only its time, type and state, so such rows of any number of tasks are at most ten classes in the reads of the
+  stretches.
+  `_CLASSES` still finds the classes with their task: it takes two steps of the index for every type, state and task
+  of these rows (the first row of a class and its last one), so its steps grow with the tasks that made such rows of
+  the number, up to ten classes for each task, before they are merged; its rows are the classes, never the rows.
+  Before, N reads of one number on N heads (N pull requests one after the other, no opening) and such reads of N tasks
+  spread over them cost about 16N² steps (2N classes, 4N stretches, two steps each); now about 25N (two classes in
+  those stretches, the N reads on a head each in three, and the two steps of `_CLASSES` for each class of each task).
+  A read that names a branch without an ID of its head's repository keeps its task in its class (a row of the scope
+  names the branch), so these classes still count times the pull requests of the number: the steps of the reads of
+  the stretches grow with the classes times the openings and with these classes times the pull requests by their
+  facts, never with the tasks of the rows that name neither; those of `_CLASSES` grow with the classes of every task.
+  The timing fixture `tests/platform/runner/contexts/test_pull_of_branch_timing.py` measures that shape (`UNNAMED`)
+  and the shapes with every creation an opening (`OPENINGS`).
+- A pair of a class and a stretch is asked only where the stretch overlaps the time from the first to the last row of
+  the class, which `_CLASSES` reads with the class (one more step each).
+  The pairs are made one after another and read in statements of at most `store._BATCH` pairs: that bounds one
+  statement, not the work of the call, which grows as stated above with the distinct spans of the number; more pairs
+  take more statements.
+- One snapshot: the resolution of a push or rebase, both task scopes and every statement of the reads above, runs in
+  one transaction at `REPEATABLE READ` (`store.snapshot`).
+  Under `READ COMMITTED` a row committed between `_CLASSES` and the read of the stretches was seen by the second but
+  its class not by the first, so the rule could take a pull request open that no state of the store showed open.
+- A row that two pull requests of a number may hold (a read without an ID or a branch, or with a branch both name,
+  placed by time) counts whole for each one that may be open then, as on develop.
+  This pull request first gave each but the one whose time it lies in only the state of such a row (finding A of the
+  review of #4532), and Review 1 of #4598 at 1ab81b29 found a history where develop gives the true pull request and
+  that repair a later one: the new #1 of a repository made anew, open at the push and named by the task only through
+  such a read, lost the push to the task's #2 opened after it; so that repair is taken out.
+- The session's own creation (`OWN_CREATION`, CI-02 D-12) requires equal immutable IDs where both rows name one: the
+  ID of the pull request and the ID of its head's repository.
+  The read a session made before (`read_before`) compares only the ID of the head's repository and the head branch,
+  each where both rows name one.
+  Name and number alone took the new #1 of a repository made anew under the same name for the session's own old #1:
+  its adoption was settled without a registration, its link stayed sealed as created, and the merge owner's exemption
+  lost the adoption that should deny it.
+  A creation found again after a lost answer is the session's own only by the author and time window of
+  `github.pulls._own`; another session of the same GitHub account that opened the pull request inside that window
+  can still be taken for it, which this addendum does not close.

@@ -151,12 +151,13 @@ head that adds nothing to its base the wait `no_change_yet`, and the quiet time 
 `merge_pending`. When nothing holds it, the hub has `HUB_WAIT` for its own step from the finish and from the end of the
 head's newest check run and merge request; a check run or a merge request that goes on (`Facts.merging`) holds that
 hour, and both together at most `CHECKS_WAIT`; then the session gets the job `ask` with the reason `not_merged`, which
-names the merge request and its reason (`Order.code`). The same holds while the hub cannot read what holds it
-(ADR-3398). A draft whose hold keeps only the hub's own Ready from it (`Facts.session_ready`) gets the job `closing`
-once, whose session requests Ready itself (`_ready_left`, ADR-1905).
+names the merge request and its reason (`Order.code`). A merge request that starts within those `CHECKS_WAIT` takes back
+the job no session got yet (`_merges_again`), and they go on from where they began. The same holds while the hub cannot
+read what holds it (ADR-3398). A draft whose hold keeps only the hub's own Ready from it (`Facts.session_ready`) gets
+the job `closing` once, whose session requests Ready itself (`_ready_left`, ADR-1905).
 While the facts of the finished head are only stale (`Facts.checks_stale`: a push to the base) it stays `done` with
 their read reason, and that time is none of the hub's hour, whatever starts it (`State.stale_since`,
-`State.stale_span`); facts that stay stale for
+`State.stale_spans`); facts that stay stale for
 `CHECKS_WAIT` end in the job `ask` as in `checks`. Only the reviewer takes back a request for changes, so that job comes
 once per request (`Facts.requests`, `State.changes`: from the moment a session got it), again at most `REOFFERS` times;
 then a person's step is what is left. A job no session got yet is withdrawn once its cause is over (`_cause_over`).
@@ -193,14 +194,17 @@ judgement before the run's job is given. A carried Review 1 starts no light chec
 on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the judgement (`Facts.light_ran`), the head
 gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one. A private
 repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655). While
-the review records decide `Facts.carry_on` is false and none of this happens: the next paragraph names the one carry.
+the review records decide `Facts.carry_on` is false and none of this happens: the next paragraph names what counts then.
 
 **A review that stays valid** (ADR-2930): while the review records decide, the hub carries the clean Review 1 and Review
 2 of an earlier head over to a head that only takes the base branch in or changes only CSV files (ADR-3588,
 `agent_hub.pulls.review_carry`). The carried
 record is a review of the head here (`Facts.review1`, `Facts.review2`), in a private repository as well, and its Review
 1 starts the light checks as the record of a review does. Until the comparison is done (`Facts.comparing`) a newly
-observed head waits at most `CARRY_WAIT` before the run's job is given.
+observed head waits at most `CARRY_WAIT` before the run's job is given. A head that changes only approved screenshot
+baselines keeps its clean reviews as well (ADR-1525, `store.review_rows`), by the rule the merge reads; such a Review 1
+is no record of the head, so it counts here only once the light checks of the head have a run. A build that could not
+read the workflow runs does not say so and hides none: its checks are no `success`, so the head only waits for the next.
 
 **Scoped Review 1** (ADR-1476, switch `coordinator_review1_scope`): from the second round on - an earlier head has a
 clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the head (`State.scope`, written by
@@ -358,6 +362,8 @@ PERSON_HOLDS = frozenset(
         "base_not_allowed",
         "draft_hold",
         "protected_path",
+        "rules_mixed",
+        "rules_release",
         "merge_method",
         "approvals",
         "named_checks",
@@ -526,6 +532,8 @@ CLAIM_WAIT = timedelta(minutes=10)
 machine ends it `NO_OUTCOME` (`_settled`), so it is never left open."""
 Runs = tuple[tuple[int, int], ...]
 """GitHub Actions runs as `(run id, attempt)`."""
+Spans = tuple[tuple[datetime, datetime], ...]
+"""Times as `(start, end)`, the oldest first."""
 ReadFacts = tuple[tuple[str, str | int], ...]
 """A failed read of the hub's reader as `(name, value)` pairs sorted by name, with auto-merge's audit names
 (`read_status`, `read_at`, `read_remaining`, `read_reset_at`, `contracts/audit/pr.auto_merge.json`)."""
@@ -1009,9 +1017,13 @@ class Order:
     `NOT_MERGED`; kept only when it has one."""
     merging: bool = False
     """That request had not ended when the job was given (`Facts.merging`); kept only then."""
+    hub_since: datetime | None = None
+    """The `State.hub_since` that ended in this job `NOT_MERGED`: a merge request that starts before a session got the
+    job goes on from it (`_merges_again`); kept only with that reason."""
 
     def json(self) -> dict[str, Any]:
         return {
+            **({"hub_since": format_time(self.hub_since)} if self.hub_since is not None else {}),
             **({"refused": [list(item) for item in self.refused]} if self.refused else {}),
             **({"notice": True} if self.notice else {}),
             **({"code": self.code} if self.code is not None else {}),
@@ -1114,6 +1126,7 @@ class Order:
             notice=value.get("notice") is True,  # none in a job written before ADR-3826's amendment of 2026-12-28
             code=value.get("code"),
             merging=value.get("merging") is True,
+            hub_since=None if value.get("hub_since") is None else parse_time(value["hub_since"]),
             **_overlap_of(value),
         )
 
@@ -1240,7 +1253,7 @@ class State:
     closed_head: bool = False
     order: Order | None = field(default=None)
     carry: tuple[Carry, ...] = ()
-    """The hub's judgements of the head's review runs, at most one per run (ADR-1468)."""
+    """The hub's judgements of the head's review runs, at most one per run and source (ADR-1468, `judged`)."""
     own_review1: bool = False
     """The head needs its own Review 1: its light checks did not start on the carried one (module docstring)."""
     scope: Scope | None = None
@@ -1315,9 +1328,10 @@ class State:
     stale_since: datetime | None = None
     """Since when the facts of the finished head are stale without a break, while the hub leads and the step is `done`
     (`_fresh`)."""
-    stale_span: tuple[datetime, datetime] | None = None
-    """The time the facts of the finished head were stale since the newest end of a check run or merge request, as one
-    span up to the first fresh pass after it: such an end counts later by it (`_lost`). Kept only with `hub_since`."""
+    stale_spans: Spans = ()
+    """The times the facts of the finished head were stale, each up to the first fresh pass after it, the oldest first:
+    an end of a check run or merge request counts later by what of them is after it (`_lost`). Those no known end lies
+    between are one (`_spans`). Kept only with `hub_since`."""
     ready_open: bool = False
     """The hub closed the head without the job `closing` (`_checks`), so nobody asked the session for its Ready: that
     job still comes, once, when the hub's own Ready turns out to be held (`_ready_left`)."""
@@ -1400,7 +1414,7 @@ class State:
             **({"late": self.late} if self.late is not None else {}),
             **({"hub_since": format_time(self.hub_since)} if self.hub_since is not None else {}),
             **({"stale_since": format_time(self.stale_since)} if self.stale_since is not None else {}),
-            **({"stale_span": [format_time(at) for at in self.stale_span]} if self.stale_span is not None else {}),
+            **({"stale_spans": _spans_json(self.stale_spans)} if self.stale_spans else {}),
             **({"ready_open": True} if self.ready_open else {}),
             **({"unread_since": format_time(self.unread_since)} if self.unread_since is not None else {}),
             **({"changes": list(self.changes)} if self.changes else {}),
@@ -1478,7 +1492,7 @@ class State:
             late=value.get("late"),
             hub_since=None if value.get("hub_since") is None else parse_time(value["hub_since"]),
             stale_since=None if value.get("stale_since") is None else parse_time(value["stale_since"]),
-            stale_span=_span_of(value.get("stale_span")),
+            stale_spans=_spans_of(value),
             ready_open=value.get("ready_open") is True,
             unread_since=None if value.get("unread_since") is None else parse_time(value["unread_since"]),
             hidden_since=None if value.get("hidden_since") is None else parse_time(value["hidden_since"]),
@@ -1510,7 +1524,7 @@ class State:
 
 _REBUILT = ("changes", "changes_asked", "taken")
 """What `rebuilt` takes over whatever the head is, as far as each reads by itself."""
-_REBUILT_OF_HEAD = ("carry", "scope", "own_review1", "conflict_given")
+_REBUILT_OF_HEAD = ("carry", "scope", "own_review1", "conflict_given", "writes")
 """What `rebuilt` takes over for the head the unreadable state names."""
 
 
@@ -1520,7 +1534,9 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     knows which job the session got, so a review of the head may be running. The state is therefore the wait for that
     review, as after its delivered job: a result the hub holds moves it on at once, and only a run that has ended
     without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
-    fact tells. Without facts it is the start."""
+    fact tells. The job `closing` no session got is lost with the state, so the head counts as not closed and the job
+    comes again (as `_withdrawn`), but not where the hub writes the closing comment and its write does not read: a
+    second one could follow it. Without facts it is the start."""
     if facts is None:
         return State()
     same = value.get("head") == facts.head
@@ -1534,11 +1550,15 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
                 continue
             kept[key] = value[key]
     rounds, order = value.get("rounds"), value.get("order")
-    unnamed = isinstance(order, Mapping) and bool(order.get("light")) and order.get("delivered_at") is None
+    ungiven: Mapping[str, Any] = {}
+    if isinstance(order, Mapping) and order.get("delivered_at") is None:
+        ungiven = order
+    unnamed = bool(ungiven.get("light"))
+    lost = ungiven.get("kind") == CLOSING and (ungiven.get("hub") is not True or "writes" in kept)
     state = replace(
         State.of({**empty, **kept}),
         rounds=rounds if type(rounds) is int else 0,
-        closed_head=same and value.get("closed_head") is True,
+        closed_head=same and value.get("closed_head") is True and not lost,
         ready_open=same and value.get("ready_open") is True,
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,
@@ -1556,9 +1576,16 @@ def runs_of(value: object) -> Runs:
     return tuple((int(item[0]), int(item[1])) for item in value)
 
 
-def _span_of(value: object) -> tuple[datetime, datetime] | None:
-    """`State.stale_span` as the driver state keeps it; None for a missing value."""
-    return (parse_time(value[0]), parse_time(value[1])) if isinstance(value, list) else None
+def _spans_json(spans: Spans) -> list[list[str]]:
+    """`State.stale_spans` as the driver state keeps it."""
+    return [[format_time(start), format_time(end)] for start, end in spans]
+
+
+def _spans_of(value: Mapping[str, Any]) -> Spans:
+    """`State.stale_spans` of a kept driver state; one stored while they were a single span names it `stale_span`."""
+    before = value.get("stale_span")
+    kept = value.get("stale_spans") or ([] if before is None else [before])
+    return tuple((parse_time(start), parse_time(end)) for start, end in kept)
 
 
 MakeId = Callable[[], UUID]
@@ -1709,7 +1736,18 @@ def _undelivered(facts: Facts, state: State, now: datetime) -> State:
         return replace(_withdrawn(state), step=OBSERVE, since=order.at, tries=max(state.tries - 1, 0))
     if _rows_over(facts, state):
         return _step(_withdrawn(state), CHECKS, now)
+    if _merges_again(facts, order, now):
+        return replace(_step(_withdrawn(state), DONE, now), hub_since=order.hub_since)
     return _unconfirmed(facts, replace(state, order=_renewed(facts, order)), now)
+
+
+def _merges_again(facts: Facts, order: Order, now: datetime) -> bool:
+    """While the hub leads, a merge request goes on again although the undelivered job `order` says that none came, and
+    the `CHECKS_WAIT` of the hub's own step is not over (`_finished`): the job is withdrawn, since its session would
+    push a new head under that merge. After that time a request that goes on keeps the job, as it gives one."""
+    if not facts.leads or not facts.merging or order.reason != NOT_MERGED:
+        return False
+    return order.hub_since is not None and now <= order.hub_since + CHECKS_WAIT
 
 
 def _started(state: State, why: Why) -> State:
@@ -1764,29 +1802,39 @@ def _observed(facts: Facts, state: State, now: datetime) -> State:
 def _fresh(facts: Facts, state: State, now: datetime) -> State:
     """The state with since when the facts of the finished head are stale (`State.stale_since`). While they are, the hub
     makes neither its Ready nor its merge, so the first fresh facts move the start of its hour (`State.hub_since`) by
-    that time, and the ends that start the hour again as well (`State.stale_span`, `_lost`)."""
+    that time, and the ends that start the hour again as well (`State.stale_spans`, `_lost`)."""
     if facts.leads and state.step == DONE and facts.checks_stale:
         return replace(state, stale_since=state.stale_since or now)
     if state.stale_since is None:
         return state
     if state.hub_since is None:
         return replace(state, stale_since=None)
-    stale, before = now - state.stale_since, state.stale_span
+    spans = (*_spans(facts, state.stale_spans), (state.stale_since, now))
+    since = state.hub_since + (now - state.stale_since)
+    return replace(state, hub_since=since, stale_since=None, stale_spans=spans)
+
+
+def _spans(facts: Facts, spans: Spans) -> Spans:
+    """The `spans` with neighbours as one where no known end of a check run or merge request lies between them, so
+    their number stays small whatever the time: such an end counts later by the sum of both or by none of them, and one
+    to come is after both. The one span ends with the later of the two and is as long as both."""
     ends = [at for at in (facts.checked_at, facts.merge_ended) if at is not None]
-    if before is None or (ends and max(ends) >= before[1]):  # an earlier span moves no end after it
-        span = (state.stale_since, now)
-    else:
-        span = (now - stale - (before[1] - before[0]), now)
-    return replace(state, hub_since=state.hub_since + stale, stale_since=None, stale_span=span)
+    kept: list[tuple[datetime, datetime]] = []
+    for start, end in spans:
+        if kept and not any(kept[-1][0] < at < end for at in ends):
+            first = kept.pop()
+            kept.append((start - (first[1] - first[0]), end))
+        else:
+            kept.append((start, end))
+    return tuple(kept)
 
 
 def _lost(state: State, at: datetime | None) -> datetime | None:
     """The end `at` of a check run or merge request, later by the time the facts were stale after it
-    (`State.stale_span`); one while they were stale counts from the first fresh pass."""
-    span = state.stale_span
-    if at is None or span is None or at >= span[1]:
-        return at
-    return min(at + (span[1] - span[0]), span[1])
+    (`State.stale_spans`); one while they were stale counts from the first fresh pass."""
+    if at is None:
+        return None
+    return at + sum((max(end - max(start, at), timedelta()) for start, end in state.stale_spans), timedelta())
 
 
 def _urgent(facts: Facts, state: State) -> bool:
@@ -1818,7 +1866,7 @@ def _beside(facts: Facts, order: Order) -> bool:
     """While the hub leads, a review the session started itself (`Facts.own_review_since`) is the one the undelivered
     review job `order` asks for: hub and session acted at the same time, so the job is withdrawn and no second review of
     the head starts. Only one started within `DELIVERY_BOUND` before the job or after it: an older one was known when
-    the job was ordered, which is then the run's next start after `REVIEW_WAIT`."""
+    the job was ordered, whose text says whether that review answers it (`texts.OWN_REVIEW`)."""
     if order.kind not in (REVIEW_1, REVIEW_2):
         return False
     own = _own_review(facts, cast(int, order.run))
@@ -1826,13 +1874,18 @@ def _beside(facts: Facts, order: Order) -> bool:
 
 
 def _own_review(facts: Facts, run: int) -> datetime | None:
-    """When the review the session started itself was created (`Facts.own_review_since`) that can be review run `run`,
-    None without one. The hub knows no run of a review, but Review 2 starts only after the result of Review 1: one that
-    is older is the head's Review 1, whose subagent may run on for a moment after its result."""
-    own = facts.own_review_since
-    if not facts.leads or own is None:
+    """When the review the session started itself was created (`Facts.own_review_since`) that can be review run `run`
+    (`_of_run`), None without one."""
+    return _of_run(facts, run, facts.own_review_since) if facts.leads else None
+
+
+def _of_run(facts: Facts, run: int, created: datetime | None) -> datetime | None:
+    """`created`, when a review that runs was created, if it can be review run `run`, else None. The hub knows no run
+    of a review, but Review 2 starts only after the result of Review 1: one that is older is the head's Review 1, whose
+    subagent may run on after its result."""
+    if created is None or (run == 2 and facts.review1 is not None and created <= facts.review1.at):
         return None
-    return None if run == 2 and facts.review1 is not None and own <= facts.review1.at else own
+    return created
 
 
 def _rows_over(facts: Facts, state: State) -> bool:
@@ -2566,8 +2619,8 @@ def _review_running(facts: Facts, state: State, run: int, now: datetime) -> bool
     not start the run a second time (test (a) of 2026-12-23: the hub's `review_2` job came while the review it ordered
     ran on another order). While the hub leads only a review it ties to this pull request holds the job
     (`Facts.reviewing_since`), or one the session started itself since the push of the head, also before the hub saw the
-    head (`_own_review`)."""
-    busy = facts.reviewing_since if facts.leads else facts.helper_busy_since
+    head (`_own_review`); neither is a Review 2 when it is older than the result of Review 1 (`_of_run`)."""
+    busy = _of_run(facts, run, facts.reviewing_since) if facts.leads else facts.helper_busy_since
     since = cast(datetime, state.since)
     runs = (busy is not None and busy >= since) or _own_review(facts, run) is not None
     return facts.helpers_read and runs and now - since <= REVIEW_WAIT
@@ -3002,7 +3055,7 @@ def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     if hold in JOB_HOLDS and (hold != CHANGES_REQUESTED or asked):
         return _ask(state, now, make_id, hold, requests=asked, code=facts.merge_code)
     if hold is not None or facts.held:
-        return replace(state, hub_since=None, stale_span=None)
+        return replace(state, hub_since=None, stale_spans=())
     since, checked, merged = state.hub_since or now, _lost(state, facts.checked_at), _lost(state, facts.merge_ended)
     latest, until = since + CHECKS_WAIT, max(since, checked or since) + HUB_WAIT
     if now <= latest and (facts.checking or facts.merging):
@@ -3010,9 +3063,9 @@ def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     elif now <= latest and merged is not None:
         until = max(until, min(merged + HUB_WAIT, latest))
     if now > until:
-        return _ask(state, now, make_id, NOT_MERGED, code=facts.merge_code, merging=facts.merging)
+        return _ask(state, now, make_id, NOT_MERGED, code=facts.merge_code, merging=facts.merging, hub_since=since)
     state = replace(state, hub_since=since)
-    if facts.merging or merged is not None or state.stale_span is not None:
+    if facts.merging or merged is not None or state.stale_spans:
         # an end the page cannot tell by itself (`nextstep._finished`)
         return _waiting(state, (_done_reason(facts), None, ()), until)
     return state
@@ -3137,7 +3190,7 @@ def _step(state: State, step: str, now: datetime) -> State:
         merge_since=None,
         hub_since=None,
         stale_since=None,
-        stale_span=None,
+        stale_spans=(),
     )
 
 
@@ -3261,5 +3314,5 @@ def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: in
         merge_since=None,
         hub_since=None,
         stale_since=None,
-        stale_span=None,
+        stale_spans=(),
     )

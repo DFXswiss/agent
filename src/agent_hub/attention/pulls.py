@@ -558,7 +558,7 @@ def lacks_sent(
         "gated": sorted(GATED),
         "kept": [MERGE[1], HUB_MERGE],
         "outside": outside.kept(),
-        **review_source.params(review_columns.records()),
+        **review_source.params(review_columns.records(), now),
     }
 
     def send(places: Mapping[UUID, tuple[datetime, int, str]]) -> Any:

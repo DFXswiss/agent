@@ -20,8 +20,10 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill, price_list
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.walking import refused
 
 ZERO = str(UUID(int=0))
 BOUND_MS = 100.0
@@ -154,6 +156,23 @@ def test_every_list_is_read_page_by_page(spent: Bill, limit: int) -> None:
     workgroups = _pages(spent, "workgroups", limit)
     assert sorted(workgroups, key=lambda row: row["wg_id"]) == whole["workgroups"]
     assert [row["wg_id"] for row in workgroups] == [_wg(number) for number in (2, 3, 1, 4)]
+
+
+def test_the_credits_and_the_days_come_in_both_orders(spent: Bill) -> None:
+    """LISTS-VIEWS-TIMES: the two lists that stand by a time; a cursor belongs to its list."""
+    _credits(spent, 2)
+    whole, browser, path = _get(spent), spent.scene.reader.browser, f"/v1/orgs/{spent.org}/billing"
+    days = {"part": "days"}
+    assert both_orders(browser, path, "credits", beside=days, part="credits") == whole["credits"]
+    assert both_orders(browser, path, "days", beside={"part": "credits"}, part="days") == whole["days"][::-1]
+    page = _get(spent, part="days", sort="oldest", limit="1")
+    assert (page["days"], page["total"]) == (whole["days"][:1], len(whole["days"]))
+
+
+@pytest.mark.parametrize("beside", [{}, *({"part": part} for part in ("workgroups", "people", "token_prices"))])
+def test_a_list_without_a_time_has_no_order_to_name(spent: Bill, beside: dict[str, str]) -> None:
+    for sort in ("newest", "oldest"):
+        assert refused(spent.scene.reader.browser, f"/v1/orgs/{spent.org}/billing", **beside, sort=sort) == ["/sort"]
 
 
 def test_the_pages_of_the_prices_stay_in_their_price_list(spent: Bill) -> None:
@@ -346,5 +365,12 @@ def test_every_kind_of_answer_at_volume_stays_within_100_ms(many: Bill) -> None:
         assert page[part]
     worst["credits, last rows"], page = _slowest(many, part="credits", limit="200", before="101")
     assert (len(page["credits"]), page["next_before"]) == (100, None)
+    for part in listing.TIMED:
+        turned = {"part": part, "sort": "oldest"}
+        worst[f"{part}, oldest first"], page = _slowest(many, **turned, limit="10")
+        worst[f"{part}, oldest, next page"], after = _slowest(many, **turned, limit="10", before=page["next_before"])
+        assert (len(page[part]), len(after[part])) == (10, 10)
+        worst[f"{part}, oldest, 200 rows"], page = _slowest(many, **turned, limit="200")
+        assert page[part]
     print(worst)
     assert max(worst.values()) <= BOUND_MS, worst

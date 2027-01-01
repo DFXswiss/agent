@@ -145,7 +145,7 @@ the general pull request quality rules of A38
 ([Pull request quality rules](../../../../docs/a38.md#pull-request-quality-rules)):
 declared deviations, complete tests of every function the change adds or
 changes, real tests instead of fake tests, a self-contained pull request,
-no rules document changed together with any other file, every bug found reported, a feature switched by one line,
+no rules document changed together with a file that is no rules document, every bug found reported, a feature switched by one line,
 `docs/ci-runner-budget.md` updated with every change of the automatic jobs or
 their measured figures, and `docs/ci-workflows.md` updated with every workflow
 or platform check added, removed or renamed and every change of what starts

@@ -332,7 +332,8 @@ def test_the_writer_cannot_delete_and_the_database_keeps_an_alias_error_consiste
     writer: psycopg.Connection[Any],
 ) -> None:
     write(writer, (AGENT,))
-    for table in ("core_repo", "core_branch", "core_pull", "core_check", "core_review"):
+    # Not hub.core_check: a run whose key changed leaves its old row, and hub.row_history keeps that one (ADR-3794).
+    for table in ("core_repo", "core_branch", "core_pull", "core_review"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             writer.execute(f"DELETE FROM hub.{table}")
     with pytest.raises(psycopg.errors.CheckViolation):

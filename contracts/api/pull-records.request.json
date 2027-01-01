@@ -6,8 +6,17 @@
   "type": "object",
   "properties": {
     "before": {
-      "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{40,256}$"
+        }
+      ],
+      "description": "the next of the page before: the time and the ID of its last record, with sort oldest the cursor of that order"
     },
     "limit": {
       "type": "string",
@@ -19,6 +28,14 @@
       "enum": [
         "earlier"
       ]
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by the time of the record: newest first (the order without it) or the other way round (LISTS-VIEWS-TIMES); before then belongs to this order and to heads (any other 400 request_invalid, pointer /before)"
     }
   },
   "required": [],

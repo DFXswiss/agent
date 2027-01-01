@@ -311,6 +311,9 @@
         },
         "untold": {
           "$ref": "../../api/objects.json#/$defs/pr_untold"
+        },
+        "fork": {
+          "$ref": "../../api/objects.json#/$defs/pr_link_fork"
         }
       },
       "required": [
@@ -643,8 +646,75 @@
         },
         {
           "$ref": "#/$defs/frame_org"
+        },
+        {
+          "$ref": "#/$defs/frame_platform_alerts"
+        },
+        {
+          "$ref": "#/$defs/frame_platform_ops_sources"
         }
       ]
+    },
+    "data_platform_alerts": {
+      "type": "object",
+      "description": "the hub evaluated the platform's alert rules (ADR-4754): with `changed` reload GET /v1/platform/alerts, else the listed states hold until `stale_at`",
+      "properties": {
+        "evaluated_at": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "stale_at": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "evaluated_at",
+        "stale_at",
+        "changed"
+      ],
+      "additionalProperties": false
+    },
+    "frame_platform_alerts": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "platform_alerts"
+        },
+        "data": {
+          "$ref": "#/$defs/data_platform_alerts"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_platform_ops_sources": {
+      "type": "object",
+      "description": "an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755): reload GET /v1/platform/ops-sources; the frame names nothing",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "frame_platform_ops_sources": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "platform_ops_sources"
+        },
+        "data": {
+          "$ref": "#/$defs/data_platform_ops_sources"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_community": {
       "type": "object",
@@ -793,10 +863,14 @@
     },
     "data_pulls": {
       "type": "object",
-      "description": "the stored pull requests of the organization's core repositories changed (ADR-1137 section 7): the hub's reader wrote a change",
+      "description": "the stored pull requests of the organization's core repositories changed (ADR-1137 section 7): the hub's reader wrote a change; with measuring true only the standstill of a measuring run began or ended (ADR-2852)",
       "properties": {
         "org_id": {
           "$ref": "../../common.json#/$defs/uuid"
+        },
+        "measuring": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

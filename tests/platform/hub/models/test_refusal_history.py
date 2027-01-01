@@ -28,6 +28,7 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _further, _session
 from tests.platform.hub.models.test_limits import _now, _placed, _wait
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.walking import refused, walk
 from tests.platform.kind_cases import each_kind
@@ -623,6 +624,19 @@ def test_pages_of_fifty_newest_first(keys: Keys, subscription_kind: str) -> None
         response = keys.bill.scene.writer.browser.get(_path(record), params={"cursor": cursor})
         assert response.status_code == 400, cursor
         assert response.json()["detail"]["pointers"] == ["/cursor"], response.text
+
+
+@each_kind()
+def test_the_history_comes_in_both_orders(keys: Keys, subscription_kind: str) -> None:
+    """LISTS-VIEWS-TIMES: the first limit first with `sort=oldest`, also among limits of the same time; without a
+    `limit` a page of `PAGE` in either order."""
+    keys.kind = subscription_kind
+    record, _at = _deferrals(keys, 5)
+    reader = keys.bill.scene.writer.browser
+    listed = both_orders(reader, _path(record), "limits", cursor="cursor", following="next_cursor")
+    assert listed == _history(keys, record)["limits"]
+    whole = reader.get(_path(record), params={"sort": "oldest"}).json()
+    assert (whole["limits"], whole["next_cursor"], "total" in whole) == (listed[::-1], None, False)
 
 
 @each_kind()

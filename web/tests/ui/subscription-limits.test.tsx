@@ -151,7 +151,7 @@ describe.each(SUBSCRIPTIONS)('refusals and limits of a $kind', ({ kind }) => {
     t.client.on(LIMITS, () => page(EVERY));
     open(t);
     await waitFor(() => expect(rows()).toHaveLength(7));
-    expect(t.client.of(LIMITS)[0]!.target).toBe(`/v1/subscriptions/${SUB}/limits`);
+    expect(t.client.of(LIMITS)[0]!.target).toBe(`/v1/subscriptions/${SUB}/limits?sort=newest`);
     expect(kinds()).toEqual([
       'blocked',
       'deferred',
@@ -237,12 +237,44 @@ describe.each(SUBSCRIPTIONS)('refusals and limits of a $kind', ({ kind }) => {
     readOn('sublimits.page.rows');
     await waitFor(() => expect(rows()).toHaveLength(3));
     expect(t.client.of(LIMITS).map((request) => request.target)).toEqual([
-      `/v1/subscriptions/${SUB}/limits`,
-      `/v1/subscriptions/${SUB}/limits?cursor=older`,
+      `/v1/subscriptions/${SUB}/limits?sort=newest`,
+      `/v1/subscriptions/${SUB}/limits?sort=newest&cursor=older`,
     ]);
     expect(kinds()).toEqual(['blocked', 'blocked', 'deferred']);
     expect(screen.queryByTestId('sublimits.page.rows.older')).toBeNull();
     expect(screen.getByTestId('sublimits.page.count')).toHaveTextContent('3');
+  });
+
+  it('reads the oldest first from the hub, page by page, and drops a late page of the order before', async () => {
+    const t = await world();
+    const deferred = { kind: 'deferred', status: '429' };
+    let late: (value: unknown) => void = () => undefined;
+    t.client.on(LIMITS, (_body, target) => {
+      if (target.endsWith('sort=newest&cursor=older')) return new Promise((resolve) => (late = resolve));
+      if (target.endsWith('sort=oldest&cursor=newer')) return page([limit(1)]);
+      return target.endsWith('sort=oldest') ? page([limit(3, deferred)], 'newer') : page([limit(1)], 'older');
+    });
+    open(t);
+    await waitFor(() => expect(kinds()).toEqual(['blocked']));
+    readOn('sublimits.page.rows');
+    await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(2));
+    fireEvent.change(screen.getByTestId('sublimits.page.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(kinds()).toEqual(['deferred']));
+    await act(async () => late(page([limit(2), limit(4)])));
+    expect(kinds()).toEqual(['deferred']);
+    readOn('sublimits.page.rows');
+    await waitFor(() => expect(kinds()).toEqual(['deferred', 'blocked']));
+  });
+
+  it('offers no order on a hub that takes none', async () => {
+    const t = await world();
+    t.client.on(LIMITS, (_body, target) => {
+      if (target.includes('sort=')) throw new HubError('request_invalid', 400);
+      return page([limit(1)]);
+    });
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(screen.queryByTestId('sublimits.page.sort')).toBeNull();
   });
 
   it('renders at most LIMITS_MAX_ROWS limits, below the window of a table, however often the window moves', async () => {
@@ -291,9 +323,9 @@ describe.each(SUBSCRIPTIONS)('refusals and limits of a $kind', ({ kind }) => {
     // the page arrived: the failure of the first try is gone
     expect(screen.queryByTestId('sublimits.load-failed')).toBeNull();
     expect(t.client.of(LIMITS).map((request) => request.target)).toEqual([
-      `/v1/subscriptions/${SUB}/limits`,
-      `/v1/subscriptions/${SUB}/limits?cursor=older`,
-      `/v1/subscriptions/${SUB}/limits?cursor=older`,
+      `/v1/subscriptions/${SUB}/limits?sort=newest`,
+      `/v1/subscriptions/${SUB}/limits?sort=newest&cursor=older`,
+      `/v1/subscriptions/${SUB}/limits?sort=newest&cursor=older`,
     ]);
   });
 

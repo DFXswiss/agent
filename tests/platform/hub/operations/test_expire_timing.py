@@ -2,7 +2,8 @@
 
 Every audited write of the hub waits for the global audit lock, so each single search of the job and each single
 transaction that holds the lock stays within 100 ms; the statement budget (`tests/platform/hub/statement_budget.py`)
-holds every statement to it as well. The search reads the partial index `operation_unstarted`, never the table.
+holds every statement to it as well. The searches read the partial indexes `operation_unstarted` and
+`operation_executing`, never the table.
 The test marked `timing` holds the bound; the test of every run (ADR-3753) proves the search, the transactions and
 their number beside `PLANNED_ROWS` operations and judges no time.
 
@@ -47,8 +48,10 @@ _SESSION = (
 _OPERATIONS = (
     "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
     " decided_at)"
-    " SELECT gen_random_uuid(), %(task)s, %(session)s, %(org)s, %(wg)s, %(owner)s, %(owner)s, 'github.comment',"
-    " %(state)s, %(at)s - make_interval(secs => n), %(at)s - make_interval(secs => n)"
+    # an ID of version 7: the audit row of the wake names the ended step (ADR-4685)
+    " SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, %(task)s, %(session)s, %(org)s,"
+    " %(wg)s, %(owner)s, %(owner)s, 'github.comment', %(state)s, %(at)s - make_interval(secs => n),"
+    " %(at)s - make_interval(secs => n)"
     " FROM generate_series(1, %(rows)s) AS n"
 )
 
@@ -122,9 +125,10 @@ def _expired(
     context = SimpleNamespace(clock=lambda: FIXED_NOW, pool=pool)
     values = {**jobs._limits(FIXED_NOW), "skipped": [], "batch": jobs.BATCH}
     with pool.connection() as connection:
-        plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {jobs.DUE_SQL}", values).fetchall())
-    assert "operation_unstarted" in plan, plan
-    assert "Seq Scan" not in plan, plan
+        for sql, index in ((jobs.DUE_SQL, "operation_unstarted"), (jobs.LOST_DUE_SQL, "operation_executing")):
+            plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {sql}", values).fetchall())
+            assert index in plan, plan
+            assert "Seq Scan on operation" not in plan, plan
 
     for _ in range(passes):
         assert jobs.expire(context) == 0

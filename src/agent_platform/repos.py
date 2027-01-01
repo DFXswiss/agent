@@ -6,6 +6,9 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   branches, `blocked`, its newest read and the reader's state `ok`, `throttled` with `reset_at` or `not_configured`)
   and `GET /v1/orgs/{org}/pulls` (every page after `next`, at most `PULL_PAGES`; `more` when it stopped before the
   end). No GitHub token and no key is needed: the hub counts (KONZEPT E-58), the tool prints.
+  `merge_ready` and the class `merge_ready` hold only while the hub's own merge decision lets the pull request merge;
+  `merge_hold` names the condition that holds one whose reviews, checks and merge state are clean (`kind` and what was
+  `found`, the words of the merge conditions), null for every other (ADR-1869 section 7).
   `--repo <owner/name>` or `--repo <alias>` (repeatable) only those repositories; `--summary` one object per repository
   without its pull requests; `--fields a,b,...` only these fields of each pull request (`PULL_FIELDS`); `--class`
   (repeatable) only pull requests of these classes, `--author` only those of an author (without case), `--no-task`
@@ -79,6 +82,7 @@ PULL_FIELDS = (
     "ci",
     "review",
     "merge_ready",
+    "merge_hold",
     "ignored",
     "updated_at",
     "url",
@@ -173,6 +177,7 @@ def pull_of(item: object) -> dict[str, Any]:
         "ci": item.get("ci"),
         "review": REVIEWS.get(str(item.get("review_decision")), "none"),
         "merge_ready": item.get("merge_ready"),
+        "merge_hold": item.get("merge_hold"),
         "ignored": item.get("ignored"),
         "updated_at": item["updated_at"],
         "url": f"https://github.com/{item['repo']}/pull/{item['number']}",

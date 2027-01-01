@@ -13,7 +13,11 @@ and `Mirrored.answer` answers those reads in GitHub's form, so the rules decide 
   build waits for the projector at most `hubfacts.PROJECTED_S`).
 - *The ledger shows no gap* (`gapless`): GitHub's own list of deliveries of every webhook the hub compares was compared
   within `ledger.COMPARED_SECONDS`, its last list request was answered, no import is due, and no delivery of `EVENTS`
-  is missing. A hub that compares no webhook proves nothing here.
+  is missing that names the repository of the pull request or none. GitHub's list names the repository of a delivery and
+  neither its pull request nor its commit, so a missing one holds every pull request of its repository, one that names
+  no repository holds all, and one of another repository holds none (since 2026-12-31; before, any open gap held every
+  build of the hub). With more than `ledger.MAX_MISSING` open gaps nothing is proven for any repository. A hub that
+  compares no webhook proves nothing here.
 - *Two witnesses agree*: the pull reader, which asks GitHub itself, read the repository without an error and began its
   last completed reconciliation at most `RECONCILED_S` ago, and its row and the mirror's name the same state, draft,
   head and base; no delivery of the pull request is older than the reader's newest time of it by more than `SLACK_S`,
@@ -50,7 +54,7 @@ Beyond that each fact has its own condition:
   leave out - a run that ends `startup_failure` has no check run at all -, an empty list, also of statuses beside
   the hub's own, a head without any check, and the hub's own displays, the entry of the light checks among them, which
   no count holds (`derive.counts_as_check`) and a rule reads (`Mirrored._entered`). The reader is no
-  witness of these: for a head just pushed the hub fills its row from deliveries (`pulls.handoff.head_ci`). So only the
+  witness of these: for a head just pushed the hub fills its row from deliveries (`pulls.sync.head_ci`). So only the
   ledger shows a lost one, and it proves them from `BEFORE_S` before the opening, since a branch can be pushed and
   checked before its pull request, up to the newest change as for the lists, and up to the newest delivery of a check,
   a status or a workflow run of the commit. A build right after one of these therefore asks GitHub for them.
@@ -175,16 +179,19 @@ THREADS = (
     " AND owner = %(owner)s"
 )
 _OPEN = (
-    "(SELECT g.event FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_at IS NULL"
+    "(SELECT g.event, g.repository_id FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_at IS NULL"
     " AND g.reason = '{reason}' ORDER BY g.delivered_at LIMIT %(most)s)"
 )
 GAPS = (
     "SELECT EXISTS (SELECT 1 FROM unnest(%(hooks)s::text[]) h(hook) CROSS JOIN LATERAL ("
     + " UNION ALL ".join(_OPEN.format(reason=reason) for reason in ledger_store.OPEN_REASONS)
-    + ") o WHERE o.event IS NULL OR o.event = ANY(%(events)s))"
+    + ") o WHERE (o.event IS NULL OR o.event = ANY(%(events)s))"
+    " AND (o.repository_id IS NULL OR o.repository_id = %(repository)s))"
 )
-"""Whether an open gap is of one of `EVENTS` or of no named event, by the partial index of each reason: the order and
-the limit keep each read on it, whatever share of the never deleted table the statistics expect to match."""
+"""Whether an open gap is of one of `EVENTS` or of no named event, and of the repository or of none GitHub's list named,
+by the partial index of each reason: the order and the limit keep each read on it, whatever share of the never deleted
+table the statistics expect to match. The limit is `ledger.MAX_MISSING`, above which `gapless` does not ask, so no gap
+is left out unseen."""
 _GIVEN_UP = (
     " SELECT 1 FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_by IN ('settled', 'expired', 'import')"
     " AND g.repository_id {repository} AND g.event {event} AND g.delivered_at >= %(since)s"
@@ -576,8 +583,9 @@ def _lost_since(connection: Any, repository: int, oldest: datetime) -> bool:
 def doubtful(connection: Any, repo_id: UUID, number: int, built_at: datetime) -> bool:
     """Whether a delivery of checks may have been lost that facts built at `built_at` did not see, by the rule of
     `_lost`, for whoever keeps such facts without a build (`hubfacts._carry`). It asks the ledger itself and needs no
-    proven mirror: `load` hands out nothing while any gap is open, also another repository's, or while the ledger is
-    behind, and no `doubted` head where the rows are not certain, but the ledger knows the loss all the same. Where
+    proven mirror: `load` hands out nothing while a gap of the repository or of no named one is open or while the ledger
+    did not compare every webhook in time, and no `doubted` head where the rows are not certain, but the ledger knows
+    the loss all the same. An open gap counts here as in `load`: its repository's or no named one's. Where
     nothing of the head is stored it looks back from the build. During a rebuild of the mirror the rows do not show how
     old the head is, so it is doubtful, as is a pull request the hub has no row of."""
     row = connection.execute(OLDEST, {"repo": repo_id, "number": number}).fetchone()
@@ -595,9 +603,12 @@ def _unseen(row: Sequence[Any] | None) -> str:
     return buildhours.NO_ROW if row[2] else buildhours.NOT_RECONCILED
 
 
-def gapless(connection: Any, hooks: Collection[str], now: datetime) -> list[ledger_store.Health] | None:
-    """The rows of the webhooks when GitHub's own lists of deliveries show none of `EVENTS` missing now (module
-    docstring), else None."""
+def gapless(
+    connection: Any, hooks: Collection[str], repository: int, now: datetime
+) -> list[ledger_store.Health] | None:
+    """The rows of the webhooks when GitHub's own lists of deliveries show none of `EVENTS` missing now for the
+    repository with GitHub's ID `repository` (module docstring), else None. A webhook whose list was not compared, or
+    with more open gaps than can be looked through, says nothing of any repository."""
     rows = [item for item in ledger_store.health(connection) if item.hook in hooks]
     if not hooks or len(rows) != len(hooks):
         return None
@@ -609,7 +620,7 @@ def gapless(connection: Any, hooks: Collection[str], now: datetime) -> list[ledg
         return rows
     if missing > ledger.MAX_MISSING:  # an outage of the webhook, too many to look through for their events
         return None
-    values = {"hooks": sorted(hooks), "events": list(EVENTS), "most": ledger.MAX_MISSING}
+    values = {"hooks": sorted(hooks), "events": list(EVENTS), "repository": repository, "most": ledger.MAX_MISSING}
     row = connection.execute(GAPS, values).fetchone()
     return None if row[0] else rows
 
@@ -653,7 +664,7 @@ def load(
     repository = Repository(github_id, row[14])
     names = {"repository": key[0], "number": number, "owner": key[2]}
     held = connection.execute(sessionread.HELD, {**names, "text": False}).fetchone()
-    listed = None if held is None else gapless(connection, hooks, now)
+    listed = None if held is None else gapless(connection, hooks, github_id, now)
     if held is None or listed is None:
         proof.nothing(buildhours.NO_ROW if held is None else buildhours.GAP)
         return None

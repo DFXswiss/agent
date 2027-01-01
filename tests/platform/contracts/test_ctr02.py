@@ -814,7 +814,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
-    "github.create_branch": ("repo branch from github_identity", "branch sha fork", "repo branch", 86400),
+    "github.create_branch": ("repo branch from github_identity", "branch sha fork fork_notice", "repo branch", 86400),
     "github.commit": (
         "repo branch message paths github_identity author committer co_authors signing merge decisions allow_empty",
         "commit_sha parent_sha tree_sha files_changed merge_parent fork",
@@ -829,7 +829,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "github.create_pull_request": (
         "repo head base title body draft github_identity",
-        "number url id draft existing fork",
+        "number url id draft existing fork fork_notice",
         "repo head base",
         604800,
     ),
@@ -1089,6 +1089,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "pull.note_list": ("repo number before", "head_sha notes next", "", None),
     # ADR-889, addendum of 2026-12-29: ended CI checks of the platform run again on the same head
     "ci.rerun": ("repo number head_sha checks", "id repo number head_sha checks state created_at", "", None),
+    # ADR-4767: the release of a pull request that changes rules documents, at one head
+    "github.release_rules": ("repo number head_sha", "number head_sha released_at", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

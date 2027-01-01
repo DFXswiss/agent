@@ -79,7 +79,9 @@ def pull(**change: Any) -> dict[str, Any]:
 def run_(
     name: str, conclusion: str = "success", suite: int | None = 1, status: str = "completed", ident: int = 11
 ) -> dict[str, Any]:
-    return {"id": ident, "name": name, "status": status, "conclusion": conclusion, "check_suite": {"id": suite}}
+    app = {"id": 15368, "slug": "github-actions"}
+    ended = {"status": status, "conclusion": conclusion}
+    return {"id": ident, "name": name, **ended, "check_suite": {"id": suite}, "app": app}
 
 
 def world() -> Answers:
@@ -250,6 +252,7 @@ EXPECTED = {
     "approvals": 1,
     "protected": False,
     "changes_workflows": False,
+    "rules_files": "none",
     "head_at": "2026-12-15T09:00:00.000Z",
     "change_class": "none",
     "class_check": None,
@@ -400,6 +403,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "approvals": 0,
         "protected": True,
         "changes_workflows": None,  # the file list did not read: not known whether it changes a workflow file
+        "rules_files": None,  # nor what it changes of the rules documents, which holds the merge (ADR-4767)
         "head_at": "2026-12-15T20:00:00.000Z",
         "migration_files": True,
         "wording": False,
@@ -757,8 +761,11 @@ def test_an_ignored_run_linked_only_to_a_stacked_pull_request_holds_no_head(
 ) -> None:
     """ADR-695, addendum of 2026-12-15 as changed on 2026-12-29: a pull request stacked on this branch gets a
     canceller's run of its own at this head. Red without the change: its skipped check run made `checks` a `failure`.
-    Any other workflow still counts."""
-    read = world()
+    Any other workflow still counts: the base has its file (addendum of 2026-12-31)."""
+    read, tip = world(), "d" * 40
+    listed = [{"name": name, "path": f".github/workflows/{name}"} for name in ("check.yml", "more.yml")]
+    read.answers[f"/repos/{REPO}/git/ref/heads/develop"] = {"object": {"sha": tip}}
+    read.answers[f"/repos/{REPO}/contents/.github/workflows"] = listed
     read.answers[f"/repos/{REPO}/actions/runs"]["workflow_runs"].append(
         {"id": 4, "path": f".github/workflows/{path}", "status": "completed", "conclusion": conclusion,
          "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 12, "pull_requests": [{"number": 99}]}

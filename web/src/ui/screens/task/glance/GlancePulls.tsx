@@ -2,7 +2,8 @@
 // `/o/:org/t/:task/pulls` (`GlancePullsScreen.tsx`), reached from the tab "Pull requests" ("Where each change is"):
 // for each its repository and number (the link to GitHub) with its title, its state (draft, open, merged, closed) as
 // the design's ring and word, its author and branches, Review 1 and Review 2 on its current head, its CI and, while it is
-// open, whether it merges without a conflict and whether the hub counts it ready to merge. A merged pull request shows
+// open, whether it merges without a conflict and whether the hub counts it ready to merge or which condition of its merge
+// holds it (`MergeHoldLine`). A merged pull request shows
 // the stages of its repository's release flow as a stepper: each branch with whether it contains the change, since when
 // and how the hub knows it, an outstanding one with the open release pull request into it, an unknown one with the
 // hub's reason in plain words; a reverted one names the pull request that took it back. The tab itself is the one
@@ -17,6 +18,7 @@ import { type RingKind, RingMark } from '../../../calm/ring';
 import { TimeLabel } from '../../../calm/TimeLabel';
 import type { Tone } from '../../../calm/tone';
 import { useI18n } from '../../../i18n';
+import { MergeHoldLine } from '../../../merges/MergeHoldLine';
 import { PullName } from '../../../pulls/PullRow';
 import { Icon, type IconName, Pill } from './marks';
 
@@ -191,6 +193,7 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
   const [tone, icon] = PULL_MARK[pull.state];
   const [mergeTone, mergeIcon] = MERGE_MARK[pull.mergeable];
   const open = pull.state === 'open' || pull.state === 'draft';
+  const hold = pull.merge_hold ?? null;
   const headingId = useId();
   return (
     <article
@@ -246,6 +249,11 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
             <Pill tone="good" icon="check" testId="glance.pull.ready">
               {t('glance.merge.ready')}
             </Pill>
+          </li>
+        )}
+        {open && hold !== null && (
+          <li className="flex min-w-0 items-center">
+            <MergeHoldLine hold={hold} testId="glance.pull.hold" />
           </li>
         )}
       </ul>
