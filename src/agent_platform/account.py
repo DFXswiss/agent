@@ -69,13 +69,6 @@ MEMBER_NAME = "member.name"
 KeyRing = dict[tuple[str, str, int], bytes]
 
 
-def user_identity_only(account: Account) -> None:
-    """A command that replaces or shows the provider's mail passwords runs only where the tool holds the user's own
-    identity: the agent of an account of an agent alone (`invalid_argument` `owner_only` for every other one)."""
-    if account.identity is None:
-        raise PlatformError("invalid_argument", reason="owner_only")
-
-
 def unverified(reason: str) -> PlatformError:
     """An answer of the hub that does not verify (`reason`: a crypto code or a fixed reason)."""
     return PlatformError("hub_refused", reason=reason)

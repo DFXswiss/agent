@@ -135,9 +135,11 @@ on, the KAS login is the organization's (`agent_hub.credentials.orgkas`): the ro
 active admin of the organization (`404 not_found` for anybody else, an unknown or malformed organization, and while it
 is off), and a user's `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` - a user's record from
 before stays readable, deletable and rotated with the user's `CK` until its owner moves it (`POST
-/v1/orgs/{org}/kas/move`). The reveal route admits only the person's own identity, never an agent with its own
-identity or one paired to a session (`403 forbidden` with reason `human_only`, the rule of
-`agent_platform.account.user_identity_only`). A write, delete or move by the caller's agent writes the account
+/v1/orgs/{org}/kas/move`). The reveal route takes the person's own identity with its request alone and the person's
+agent with full access with the proof of its own key (ADR-4749 D5, ADR-4880; `orgkas.reveal`); the agent of an
+ordinary session and every agent without full access is `403 forbidden` with reason `human_only`. The person's hosted
+orchestrator uses the login like the agent the person connected (ADR-4749 D6, `orgkas.allow`); the agent of an
+ordinary session uses none of these routes. A write, delete or move by the caller's agent writes the account
 notification `credential_changed` (target `kas`); the
 organization's record notes no change for any device, since no device reads it (the device routes serve an
 organization only its records of `records.ORG_PRIMARY_KINDS`).
@@ -750,13 +752,25 @@ async def put_device_credential(
 # --- the organization's KAS login (module docstring), behind the switch `org_kas` ----------------------------------
 
 
+class OwnProofBody(BaseModel):
+    """The proof of an agent with full access in the place of a step only the person took before (ADR-4880): the ID of
+    the statement the hub answered and the agent's signature over it, made with its own key."""
+
+    model_config = ConfigDict(extra="forbid")
+    proof_id: Annotated[str, Field(pattern=UUID7)]
+    signature: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{86}$")]
+
+
 class RevealBody(BaseModel):
     """Body of `POST /v1/orgs/{org}/kas/reveal`: the ID and version of the record the client opened to show its
-    password (both are checked against the stored record, so the audit row names the record that was shown)."""
+    password (both are checked against the stored record, so the audit row names the record that was shown), and for
+    an agent with full access the proof of its own key for exactly them (`proof`; without it the answer is the
+    statement to sign)."""
 
     model_config = ConfigDict(extra="forbid")
     record_id: Annotated[str, Field(pattern=UUID7)]
     version: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
+    proof: OwnProofBody | None = None
 
 
 def org_kas_on(context: HubContext) -> bool:
@@ -779,9 +793,9 @@ def _org_kas(context: HubContext, org: str) -> UUID:
 @router.get("/v1/orgs/{org}/kas", auth="browser", right="org:admin", read_resource="org.kas", feature=ORG_KAS)
 async def get_org_kas(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     """The organization's sealed KAS login for every active admin; its client opens it with the organization's key."""
-    user, found, session = user_id(principal), _org_kas(context, org), session_paired(principal)
+    user, found = user_id(principal), _org_kas(context, org)
     return await _in_transaction(
-        context, lambda c: orgkas.answer(orgkas.read(c, org=found, user=user, session=session))
+        context, lambda c: orgkas.answer(orgkas.read(c, org=found, user=user, caller=principal))
     )
 
 
@@ -799,7 +813,7 @@ async def put_org_kas(context: Context, principal: CurrentPrincipal, org: str, b
             record=body.record,
             expected_version=body.expected_version,
             now=now,
-            session=session_paired(principal),
+            caller=principal,
         )
         return change, account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
 
@@ -843,7 +857,7 @@ async def delete_org_kas(
             record_id=named,
             version=shown,
             now=now,
-            session=session_paired(principal),
+            caller=principal,
         )
         return account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
 
@@ -853,18 +867,23 @@ async def delete_org_kas(
 
 @router.post("/v1/orgs/{org}/kas/reveal", auth="browser", right="org:admin", feature=ORG_KAS)
 async def reveal_org_kas(context: Context, principal: CurrentPrincipal, org: str, body: RevealBody) -> dict[str, Any]:
-    """The audit row of a password an admin's client shows to the person (`orgkas.reveal`); only the person's own
-    identity (module docstring)."""
+    """The audit row of a password an admin's client shows (`orgkas.reveal`, module docstring): the person's own
+    identity with its request alone, the person's agent with full access with the proof of its own key - its first
+    request answers the statement to sign (`proof`), its second carries the signature. The agent of an ordinary
+    session, and every agent without full access, is `403 forbidden` `human_only`."""
     user, found, now = user_id(principal), _org_kas(context, org), context.clock()
     shown_to = records.Author(id=user, kind="user", sig_public=b"")
     person = actor(principal).kind == "user" and not session_paired(principal)
+    signed = None if body.proof is None else (UUID(body.proof.proof_id), body.proof.signature)
 
-    def work(connection: Any) -> None:
-        # the 404 rule first (ADR-1892): only an active admin learns that the agent is refused
+    def work(connection: Any) -> tuple[dict[str, Any], list[Notification]]:
+        # the 404 rule first (ADR-1892): only an active admin learns that an agent is refused
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
-        if not person:
+        if orgkas.limited(principal):
             raise HubError("forbidden", detail={"reason": "human_only"})
-        orgkas.reveal(
+        if person and signed is not None:  # a person proves nothing with a key of an agent
+            raise HubError("request_invalid", detail={"pointers": ["/proof"]})
+        return orgkas.reveal(
             connection,
             org=found,
             user=user,
@@ -872,10 +891,12 @@ async def reveal_org_kas(context: Context, principal: CurrentPrincipal, org: str
             record_id=UUID(body.record_id),
             version=body.version,
             now=now,
+            own=None if person else orgkas.OwnProof(principal, signed),
         )
 
-    await _in_transaction(context, work)
-    return {}
+    answer, told = await _in_transaction(context, work)
+    await publish_rows_async(context, told)  # after the commit: telling the person never holds the act
+    return answer
 
 
 @router.post("/v1/orgs/{org}/kas/move", auth="browser", right="org:admin", feature=ORG_KAS)
@@ -893,7 +914,7 @@ async def move_org_kas(context: Context, principal: CurrentPrincipal, org: str, 
             expected_version=body.expected_version,
             now=now,
             root_key=context.config.platform_root_key,
-            session=session_paired(principal),
+            caller=principal,
         )
         return change, account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
 

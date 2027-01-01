@@ -88,14 +88,11 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("host", "allow"): "allows a request on the person's own laptop: an approval of the person there",
     ("host", "revoke"): "revokes an allowance on the person's own laptop: only the agent tool on that laptop",
     ("vnc",): "opens the VNC viewer on the person's own computer (ADR-106 section 3b)",
-    # the organization's KAS login (ADR-418 as amended on 2026-12-23, the owner's order "never to a session"): no
-    # session reads, stores, moves or removes it, and its password is shown to the person only; the hub refuses its
-    # routes to an agent paired to a session as well (`agent_hub.credentials.orgkas.admit`). `credentials set-kas` and
-    # `subscriptions org-rotate` are refused only in part (`ORG_KAS_IN_SESSION`)
-    ("credentials", "show-kas"): "reads the organization's KAS login: never in a session, only the person",
-    ("credentials", "reveal-kas"): "shows the password of the organization's KAS login: only the person's own identity",
-    ("credentials", "move-kas"): "moves the person's own KAS login with the person's own key: only the person",
-    ("credentials", "delete-kas"): "removes the organization's KAS login: never in a session, only the person",
+    # The organization's KAS login (ADR-418 as amended on 2026-12-23) is no entry since ADR-4749 D5 and D6: the hub
+    # decides every one of its routes by the agent that sends the request (`agent_hub.credentials.orgkas.admit` and
+    # `allow`) - the person's hosted orchestrator does what its person does, and the agent of an ordinary session is
+    # refused there (`403 forbidden` `human_only`). The tool cannot tell the two apart, so it refuses neither
+    # (`ORG_KAS_IN_SESSION`).
     # the computer the tool runs on: in a session the guest's account that holds the agent's keys
     ("claude",): "the Claude Code login and service of this computer: the session's guest has none of its own",
     ("program", "login"): "a program login of this computer: the session's guest has none of its own",
@@ -116,7 +113,9 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     # MCP server staged for the call is admitted, `unstaged`)
     ("github", "connect"): ("--from-gh", "--private-key"),
     # the steps of a subscription login on the person's computer: the viewer of the screen (ADR-106 section 3b),
-    # a person's click into that check (E-39) and replacing the mailbox passwords at the provider (`owner_only`)
+    # a person's click into that check (E-39) and replacing the mailbox passwords at the provider: `--from-kas` calls
+    # the mail provider from the computer the tool runs on, and a session's guest reaches the hub alone (module
+    # docstring), so there it could only replace nothing
     ("subscriptions", "add"): ("--vnc",),
     ("subscriptions", "login"): ("--vnc",),
     ("subscriptions", "check"): ("--click",),
@@ -293,14 +292,13 @@ SELF_REVOCATION = (
 )
 """The refusal of `agent_platform.revoke` in a session, named in the `next` of `not_in_session`."""
 ORG_KAS_IN_SESSION = (
-    "`credentials set-kas` stores your user's own KAS login in a session only while the hub's organization KAS login "
-    "is off (switch `org_kas` or `org_subscriptions` off); the organization's KAS login stays with the person, so with "
-    "both switches on it is refused, and so is "
-    "`subscriptions org-rotate` of an organization that holds its KAS login (a rotation must seal it again; ADR-418 "
-    "as amended on 2026-12-23)."
+    "The organization's KAS login (`credentials set-kas`, `show-kas`, `reveal-kas`, `move-kas`, `delete-kas`) and "
+    "`subscriptions org-rotate` of an organization that holds it are decided by the hub: it serves the person's "
+    "hosted orchestrator like the person and refuses the agent of any other session (`human_only`; a rotation must "
+    "seal the login again; ADR-418 as amended on 2026-12-23, ADR-4749 D5 and D6)."
 )
-"""The refusals of `agent_platform.orgkas.store` and `agent_platform.orgsubs.org_rotate` in a session (the owner's
-order "never to a session"), named in the `next` of `not_in_session`."""
+"""How a session reaches the organization's KAS login (`agent_platform.orgkas`, `agent_platform.orgsubs.org_rotate`):
+the hub decides by the agent that asks, named in the `next` of `not_in_session`."""
 
 
 class _Body(httpx.AsyncByteStream):

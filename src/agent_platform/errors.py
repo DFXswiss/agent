@@ -792,12 +792,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         'web ("Alle Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
         "up."
     ),
-    ("invalid_argument", "owner_only"): (
-        "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
-        "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "
-        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`. The "
-        'password of an organization\'s KAS login an admin of it reads in the web ("Passwort anzeigen").'
-    ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
         "set-kas --login <login>`, then run the command again."
@@ -875,9 +869,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "human_only"): (
         "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
-        "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
-        "organization that holds it for one, and shows its password to no agent of a person: an admin reads it in the "
-        "web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
+        "confirm it with a passkey. The hub gives the organization's KAS login, its password and the rotation of an "
+        "organization that holds it to an admin and to the admin's agent with full access (the agent the person "
+        "connected, or the person's hosted orchestrator), never to the agent of another session: there an admin reads "
+        "it in the web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
         "sandbox opens only from the agent tool on your user's own computer (`agent-platform vnc`)."
     ),
     ("hub_refused", "kas_takeover_running"): (

@@ -242,15 +242,11 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks: `PUT /v1/me/host`, `POST /v1/me/host/poll`, `POST /v1/me/host/answer` and `PUT /v1/workgroups/{wg}/host`.
   In its session the tool refuses `host on`, `off`, `release`, `confirm`, `allow` and `revoke` as well (`src/agent_platform/relay.py:84` to `:89`).
   Set by: ADR-904 section 4, ADR-1528 section 3.
-- **D5, showing the password of the organization's mail provider login.**
-  Place: `credentials/routes.py:860`, `src/agent_platform/account.py:71`.
-  Blocks: `POST /v1/orgs/{org}/kas/reveal` for every agent with an identity of its own.
-  Set by: [ADR-418](418-subscription-mailboxes-from-kas.md), "The password and the reveal".
-- **D6, using that login from the hosted orchestrator.**
-  Place: `credentials/orgkas.py:116`, `subscriptions/orgowned.py:899`, `subscriptions/routes.py:1611`.
-  Blocks: every route of `/v1/orgs/{org}/kas`, and the rotation of the organization's key while the login is stored; the list of subscriptions leaves the login out without a word.
-  In its session the tool refuses the option `--from-kas` as well (`src/agent_platform/relay.py`).
-  Set by: ADR-418, "Never to a session"; ADR-1750 names it as open.
+- **D6, taking mailboxes over from the organization's mail provider login inside the hosted orchestrator's session.**
+  Place: `src/agent_platform/relay.py`, `LOCAL_OPTIONS`.
+  Blocks: the option `--from-kas` of `subscriptions mailbox` in a session. The command calls the mail provider from the computer the tool runs on, and a session's guest reaches the hub alone.
+  Everything else of D6 and all of D5 is opened by [ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md).
+  Set by: [ADR-418](418-subscription-mailboxes-from-kas.md), "Never to a session"; ADR-1750 names it as open.
 - **D7, showing a value of the personal vault.**
   Place: the row `vault-reveal` of the [parity matrix](../agent-parity.md).
   Blocks: the tool never gives out a value of an item.

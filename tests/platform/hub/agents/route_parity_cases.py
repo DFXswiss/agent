@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto import agent as agent_format
+from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import LOG_POLICY
 from tests.platform.hub import subscription_addresses
@@ -434,6 +435,47 @@ def organization_login(stage: Stage) -> None:
     own = suite._own(studio, stage.person)
     moved = suite._org_record(studio, own["header"]["id"], 2, actor, body=suite.OWN_BODY)
     actor.browser.post(suite._url(studio, "/move"), json={"record": moved, "expected_version": 1})
+
+
+def own_proof(stage: Stage, url: str, body: dict[str, object]) -> dict[str, object]:
+    """What the one who acts adds to `body` where the hub takes an agent's own proof in place of the person's plain
+    request (`agent_hub.agents.proof`, ADR-4880): the person nothing. The agent asks for the statement first - a
+    request of its own that the person has none of, so it is sent beside the recorded ones - and signs it with its own
+    key; the request the case then sends is the one the person sends, with that proof."""
+    if not stage.as_agent:
+        return {}
+    asked = stage.agent.browser.post(url, json=body).json()["proof"]
+    text = agent_format.act_text(
+        act=asked["act"],
+        agent_id=asked["agent"],
+        challenge=b64u_decode(asked["challenge"]),
+        content=b64u_decode(asked["content"]),
+        expires=asked["expires"],
+        person=asked["person"],
+        target=asked["target"],
+    )
+    signature = agent_format.sign_text(stage.agent.identity.sig, text)
+    return {"proof": {"proof_id": asked["proof_id"], "signature": signature}}
+
+
+@case("admin", session_refused=True)
+def organization_login_shown(stage: Stage) -> None:
+    """The organization's provider login, shown to the one who opened it: the person reports it, the agent proves it
+    with its own key (ADR-4749 D5)."""
+    org_owned_suite._first_key(stage.studio, stage.agent)
+    record = org_kas_suite._stored(stage.studio)
+    url, body = org_kas_suite._url(stage.studio, "/reveal"), {"record_id": record, "version": 1}
+    stage.actor.browser.post(url, json={**body, **own_proof(stage, url, body)})
+
+
+@case("admin", session_refused=True)
+def organization_key_with_login(stage: Stage) -> None:
+    """The organization's key replaced while its provider login is stored."""
+    suite, studio, actor, scene = org_kas_suite, stage.studio, stage.actor, stage.scene
+    org_owned_suite._first_key(studio, stage.agent)
+    record = suite._stored(studio)
+    again = suite._org_record(studio, record, 2, actor, epoch=2, body=suite.STORED_BODY)
+    suite._rotate_as(studio, actor, 2, [scene.device, scene.other_device, stage.person, stage.agent], [again])
 
 
 @case("admin")

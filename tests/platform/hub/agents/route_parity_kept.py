@@ -47,8 +47,6 @@ from tests.platform.hub.release import support as release_suite
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.stepconfirm.test_step_confirmation import Appointment, Person, required, victim
 from tests.platform.hub.stream import test_vnc_tunnel as screen_suite
-from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
-from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
 from tests.platform.hub.tasks.support import Desk as Tasks
 from tests.platform.hub.vault import test_telegram as telegram_suite
 from tests.platform.hub.vault import test_vault as vault_suite
@@ -367,24 +365,6 @@ def laptop_bridge(stage: Stage) -> None:
     assert scene.answered(operation) == {"outcome": "pending"}
     scene.poll()
     scene.answer(operation, answer=scene.envelope(operation))
-
-
-@case("admin", session_refused=True)
-def organization_login_shown(stage: Stage) -> None:
-    """The organization's provider login, shown to the person who opened it."""
-    org_owned_suite._first_key(stage.studio, stage.agent)
-    record = org_kas_suite._stored(stage.studio)
-    org_kas_suite._reveal(stage.actor, stage.studio, 1, record)
-
-
-@case("admin", session_refused=True)
-def organization_key_with_login(stage: Stage) -> None:
-    """The organization's key replaced while its provider login is stored."""
-    suite, studio, actor, scene = org_kas_suite, stage.studio, stage.actor, stage.scene
-    org_owned_suite._first_key(studio, stage.agent)
-    record = suite._stored(studio)
-    again = suite._org_record(studio, record, 2, actor, epoch=2, body=suite.STORED_BODY)
-    suite._rotate_as(studio, actor, 2, [scene.device, scene.other_device, stage.person, stage.agent], [again])
 
 
 @case("writer")

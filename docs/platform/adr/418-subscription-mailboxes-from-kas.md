@@ -6,7 +6,8 @@ Amended 2026-12-23 by the owner's decision on the KAS login (section "Amendment 
 Amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Built: one list and one shape"): with `list=one` the organization's list names the KAS login in its own field `kas`, null for an agent paired to a session; where this record says `program_records`, that is the form for older clients.
 Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: one login for both programs"): `subscriptions mailbox --from-kas` takes the subscriptions of both providers.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): the sections "The password and the reveal" and "Never to a session" are superseded where they bar the agent with full access of an admin, the hosted orchestrator included; a session without full access stays barred.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D5 and D6).
+[ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md) opens both: the agent with full access shows the password on the proof of its own key, and the hosted orchestrator uses the login like the agent a person connected.
+Where this record says that only the person's own identity shows the password or runs `--from-kas`, or that the login never reaches a session, it holds for the agent of an ordinary session alone; what is still open is the option `--from-kas` inside a session (ADR-4749 section 4, D6).
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no

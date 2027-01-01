@@ -84,22 +84,16 @@ confirmation decides these routes for both sides alike), the built gap G1 while 
 TOOL_GAPS: dict[tuple[str, ...], str] = {
     ("recovery", "new"): G1,
     ("vnc",): G1,
-    ("credentials", "show-kas"): G1,
-    ("credentials", "reveal-kas"): G1,
-    ("credentials", "move-kas"): G1,
-    ("credentials", "delete-kas"): G1,
 }
 """The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1. The other commands of G1
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
 in a session since G1 was closed behind the switch: their hub route decides, as for a local agent. `recovery new` draws
 a new code each run and shows it on the agent's terminal, so the person's confirmation of one exact request cannot
 bind it and the person would never see the code; `vnc` opens the viewer on the person's computer (ADR-106).
-The organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order): `credentials
-show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to the person only and `move-kas` opens
-the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
-(`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself like
-`agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
-`org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login."""
+The commands of the organization's KAS login (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`)
+and `subscriptions org-rotate` of an organization that holds it run in a session since ADR-4749 D5 and D6: the hub's
+routes decide by the agent that asks (`agent_hub.credentials.orgkas.admit` and `allow`) - the hosted orchestrator like
+a local agent, the agent of an ordinary session never (`relay.ORG_KAS_IN_SESSION`)."""
 
 OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
@@ -139,7 +133,9 @@ LOCAL_OPTION_CLASSES: dict[tuple[str, ...], dict[str, str]] = {
 platform action itself, connecting with a token on stdin, stays with both) or an open gap. `org catch-up --trust` runs
 in a session since G1 was closed behind the switch: the hub decides the trust entry with the person's confirmation for
 both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: `--vnc` opens the viewer on the
-person's computer, and the tool refuses `--click` and `--from-kas` to every agent without the user's own identity."""
+person's computer, the tool refuses `--click` to every agent without the user's own identity, and `--from-kas` calls
+the mail provider from the computer the tool runs on, which a session's guest does not reach (ADR-4749 D6, still
+open there; a local agent runs it like its person)."""
 
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
@@ -249,19 +245,19 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "(`agents.scope.EXCEPTIONS`)",
     ),
     "credentials/routes.py": (
-        7,
-        "the organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order): "
-        "every route of `/v1/orgs/{org}/kas` refuses an agent paired to a session (`human_only`), the audit of a shown "
-        "password every agent alike, a local one and the hosted orchestrator; the tool's commands are G1 (`TOOL_GAPS`);"
-        " and a session rule (E-72): the shared mission of the user's orchestrators is refused to an agent that acts "
-        "as a session (`orchestrator_only`); the hosted orchestrator is its user, like a local agent",
+        3,
+        "a session rule (E-72): the shared mission of the user's orchestrators is refused to an agent that acts as a "
+        "session (`orchestrator_only`); and who reports a shown password of the organization's KAS login with its "
+        "request alone - the person's own identity, never an agent paired to a session; the hosted orchestrator is its "
+        "user, like a local agent, and proves the reveal with its own key like one (ADR-4749 D5)",
     ),
-    "subscriptions/routes.py": (
-        4,
-        "the organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23): the list of the "
-        "organization's subscriptions leaves it out for an agent paired to a session, and its rotation - at once or in "
-        "parts, its records and its finish (ADR-1882) - is refused to such an agent while the organization holds it "
-        "(`human_only`); G1 (`TOOL_GAPS`, `subscriptions org-rotate`)",
+    "credentials/orgkas.py": (
+        3,
+        "a session rule (ADR-418 as amended on 2026-12-23, narrowed by ADR-4749 D6): the organization's KAS login never "
+        "reaches the agent of an ordinary session (`limited`: every route of `/v1/orgs/{org}/kas`, the `kas` item of "
+        "the list of the organization's subscriptions and the rotation of an organization that holds it, "
+        "`human_only`); the hosted orchestrator is its user, like a local agent, and each of its writes asks the one "
+        "check of ADR-4880 inside the act (`allow`)",
     ),
     "vnc/routes.py": (
         2,
