@@ -26,6 +26,7 @@ from agent_hub.measuring import signals as measuring_signals
 from agent_hub.notifications import rules as notification_rules
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import load
+from agent_hub.stream import bus
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measuring.support import Heard, heard, prompted
@@ -407,11 +408,11 @@ def test_an_error_kept_without_its_frame_covers_no_newer_one_of_another_hub(
     run_of(scene, vm(4, UNIT))
     later(scene, rules.STANDS)
     online(scene)
-    tell, keep = store.tell, standstill._keep_code
+    keep = standstill._keep_code
 
     def beside(context: Any, run: Any, code: str | None, now: datetime, *, tells: bool) -> None:
         if not tells:
-            monkeypatch.setattr(store, "tell", tell)
+            monkeypatch.setattr(store, "tell", bus.tell)
             keep(context, run, "newer", now, tells=True)
         keep(context, run, code, now, tells=tells)
 

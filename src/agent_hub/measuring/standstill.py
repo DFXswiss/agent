@@ -245,7 +245,7 @@ def _code(error: Exception) -> str:
 def _keep_code(context: Any, run: Run, code: str | None, now: datetime, *, tells: bool) -> None:
     """Write the code of `_failing`, and with `tells` the frame of the page in the same transaction, also for the same
     code while its frame is missing (`_UNTOLD`). Without `tells` only the code this look read is replaced: another one
-    came from a later look, with its frame."""
+    is newer, and the look that kept it tells the page."""
     with transaction(context.pool) as connection:
         held = connection.execute(_FAILED, (run.id, run.stands_since)).fetchone()
         if held is None or (held[1] == code and not (tells and run.id in _UNTOLD)):
@@ -259,10 +259,10 @@ def _keep_code(context: Any, run: Run, code: str | None, now: datetime, *, tells
         )
         if tells:
             store.page_changed(connection, held[0])
+        else:
+            _UNTOLD.add(run.id)  # before the commit: its answer may be lost, and a mark too many costs one frame
     if tells:
         _UNTOLD.discard(run.id)
-    else:
-        _UNTOLD.add(run.id)
 
 
 def _failing(context: Any, run: Run, code: str | None, now: datetime) -> None:
