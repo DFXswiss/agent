@@ -2,7 +2,7 @@
 operation of the session's task, from the operation pipeline (`Pipeline.wait_answer`, RUN-07): at once when it is
 final, else after `wait_seconds` (default 0) with `status:"pending"`. An operation of the own task this device does not
 know - an earlier session of the task requested it on another device - is answered from the hub, and so is the end of
-one it still holds as running when the hub may have ended it (`queries.elsewhere`, ADR-4685). An operation of another
+one it still holds as running when the hub has ended it (`queries.elsewhere`, ADR-4685). An operation of another
 task, or one neither knows, is `not_found` - also of a task of another readable workgroup (ADR-089 section 3:
 parameters and results stay with the session's own task). Workgroup level. A guest before HOT-33 or ADR-390 gets the
 answer in the form its contracts allow (`guest_features.answer_for`). A `pending` answer to a main session about its

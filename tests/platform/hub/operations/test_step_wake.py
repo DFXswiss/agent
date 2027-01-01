@@ -36,7 +36,6 @@ from agent_hub.sessions.signals import follow_device
 from agent_hub.stream.publish import MemoryPublisher
 from agent_runner.operations import pipeline
 from agent_runner.pings import note, send
-from agent_runner.queries import elsewhere
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -1068,8 +1067,6 @@ def test_the_limits_stay_apart() -> None:
     one = timedelta(seconds=queue + run_lifetime.LIMIT_SECONDS)
     assert quota + pauses + attempts * one < jobs.TEST_LIMIT
     assert jobs.EXECUTING_LIMIT < jobs.TEST_LIMIT < jobs.LONG_LIMIT
-    # from then on the runner asks the hub whether it ended the operation
-    assert jobs.EXECUTING_LIMIT.total_seconds() == elsewhere.HUB_ENDS_AFTER_S
 
 
 def test_a_test_run_that_still_has_attempts_is_not_ended(ops: Ops) -> None:

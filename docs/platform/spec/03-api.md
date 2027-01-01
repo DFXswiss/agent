@@ -8764,7 +8764,8 @@ only from events sealed in the checked workgroup's scope, so a hub naming a wron
 read.
 `get_operation` and `list_operations` stay with the own task; credentials stay out of reach.
 An operation of the own task that this device does not know, because an earlier session requested it on another device, `get_operation` answers from the hub's registration and the signed `operation.result` event it names (ADR-4685).
-It also asks the hub about an operation the device still holds as running: at once when another session requested it, else four hours after the request; an end the hub set is answered with its error code.
+It also asks the hub about an operation the device still holds as running, each time it would answer `pending`; an end the hub set is answered with its error code.
+One the hub registered as `duplicate` did nothing and is answered `not_found` with that reason, since it never gets a result of its own.
 Writes stay in
 the own workgroup and task; a task owner who lost write access turns `request_operation` into `denied`.
 The audit

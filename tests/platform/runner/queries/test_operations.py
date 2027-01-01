@@ -157,6 +157,21 @@ def test_a_step_that_ended_without_a_result_names_the_reason_of_the_hub(rig: Rig
     run(rig, body)
 
 
+def test_a_repeated_step_of_another_device_is_refused_for_good(rig: Rig) -> None:
+    """A duplicate did nothing and never gets a result: the answer says so and where to look, not to try again."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = uuid7()
+        _at_hub(k, op_id, "duplicate")
+        answer = await k.read(sid, "get_operation", {"operation_id": op_id, "wait_seconds": 25})
+        assert answer["error"] == {"error": "not_found", "message": elsewhere.DUPLICATE.message}
+        assert len(k.hub.queries) == 1  # final: no wait for a change
+        assert "again" not in elsewhere.DUPLICATE.message
+
+    run(rig, body)
+
+
 def test_a_step_that_runs_on_another_device_is_pending_after_the_wait(rig: Rig) -> None:
     async def body(k: RKit) -> None:
         sid = await k.session(1)
@@ -172,8 +187,9 @@ def test_a_step_that_runs_on_another_device_is_pending_after_the_wait(rig: Rig) 
 
 
 def test_an_end_the_hub_set_replaces_the_running_operation_of_this_device(rig: Rig) -> None:
-    """ADR-4685: the hub ended the operation for want of a report. The session reads that end instead of `pending`: at
-    once for an operation of an earlier session, for its own one once the hub may have ended it."""
+    """ADR-4685: the hub ended the operation for want of a report. The session reads that end at once instead of
+    `pending`, for its own operation and for one of another session of its task; what the hub decided at the
+    registration is no end, since this device hears it itself."""
 
     async def body(k: RKit) -> None:
         first = await k.session(1)
@@ -182,22 +198,17 @@ def test_an_end_the_hub_set_replaces_the_running_operation_of_this_device(rig: R
         pending = {"operation_id": op_id, "status": "pending"}
         _at_hub(k, op_id, "executing")
         assert await k.ok(second, "get_operation", {"operation_id": op_id}) == pending
+        for state, code in (("duplicate", None), ("denied", "rights_denied"), ("rejected", "params_invalid")):
+            _at_hub(k, op_id, state, code=code)
+            assert await k.ok(first, "get_operation", {"operation_id": op_id}) == pending
         _at_hub(k, op_id, "expired", code="timeout")
         ended = {
             "operation_id": op_id,
             "status": "failed",
             "error": {"code": "timeout", "message": elsewhere.UNREPORTED},
         }
-        assert await k.ok(second, "get_operation", {"operation_id": op_id}) == ended
-        asked = len(k.hub.queries)
-        assert await k.ok(first, "get_operation", {"operation_id": op_id}) == pending
-        assert len(k.hub.queries) == asked  # too young for the hub to have ended it: no question
-        async with k.env.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE runner.operation SET created_at = now() - make_interval(secs => %s) WHERE id = %s",
-                (elsewhere.HUB_ENDS_AFTER_S + 60, op_id),
-            )
-        assert await k.ok(first, "get_operation", {"operation_id": op_id}) == ended
+        for session in (second, first):
+            assert await k.ok(session, "get_operation", {"operation_id": op_id}) == ended
         k.hub.unreachable = True
         assert await k.ok(first, "get_operation", {"operation_id": op_id}) == pending
 
