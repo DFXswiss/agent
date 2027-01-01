@@ -83,7 +83,8 @@
     ["rest_at", "timestamp with time zone"],
     ["worked_turn_seq", "integer"],
     ["terminal_attaches", "integer"],
-    ["rest_attaches", "integer"]
+    ["rest_attaches", "integer"],
+    ["rest_checks", "integer"]
   ],
   "unique": [
     "task_id, agent_path",

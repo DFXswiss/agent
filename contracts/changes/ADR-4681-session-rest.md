@@ -13,7 +13,7 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
 
 ## A session at rest
 
-- `audit/session.rest.json` and the outbox: the runner reports the newest main session of a task at rest as `session.rest {workspace, terminal}`.
+- `audit/session.rest.json` and the outbox: the runner reports a main session of a task at rest as `session.rest {workspace, terminal}`: at first the newest one, since [SESSION-REST-CHECKS.md](SESSION-REST-CHECKS.md) every one.
   - `workspace`: `git` (git holds every file, or there is none), `git_unsaved` or `unknown`, from the checkpoint of that rest.
   - `terminal`: whether a person's terminal is attached.
   - It is sent once per rest after the checkpoint, and again when an answer changes.

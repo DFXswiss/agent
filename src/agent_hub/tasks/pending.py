@@ -53,14 +53,23 @@ main sessions never worked:
 
 - `pull_missing`: a session changed a repository without a pull request (`hub.session.draft_missing_since`), and no pull
   request of the task is open or merged;
-- `files_unknown`: the device has not reported this rest of the newest main session that worked, or could not say
-  whether git holds its files, or its runner does not count the terminals (`rest_attaches` NULL: nothing binds such a
-  report to this rest);
+- `files_unknown`: the device has not reported this rest of a main session that worked, or could not say whether git
+  holds its files, or its runner does not count the terminals (`rest_attaches` NULL: nothing binds such a report to this
+  rest) or did not compare all that `CHECKS` stands for (`rest_checks`: an older runner calls a workspace saved whose
+  file modes changed or whose commit no branch names);
 - `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet, or its device joined the
   tunnel of one (`terminal_attaches`) that no report of a rest covers yet (`rest_attaches`), so a report that was on
   its way when the terminal came closes nothing. Such a session counts also when it never worked;
-- `files_unsaved`: it holds files or commits git does not hold;
+- `files_unsaved`: it holds files git does not hold, or stands on a commit no branch at GitHub names;
 - `files_unknown` again for a task with a live subagent: it has files of its own, and no device counts them.
+
+Every main session of the task is asked, on whatever device, since the close removes the files of all. An earlier one
+holds nothing once its files can no longer exist by what the hub recorded: its VM is deleted (also when its device was
+retired), or it ended and the task was closed since it began - that close gave its files up, and the device removes
+them. A session that only took its work over is no such proof: it may have started from a checkpoint without the last
+files. The newest one always counts, since the next prompt goes on with it or from its checkpoint.
+`earlier_unsaved_sql` answers for the earlier ones alone: the agent's own report at the end of its turn names the end of
+its own session, and says nothing of theirs.
 
 A session without a repository reports `git` when its workspace is empty, so its task closes like every other one. Files
 it left keep the task open as `files_unsaved` until they are saved or a person closes the task.
@@ -86,6 +95,10 @@ PULL_MISSING, TERMINAL_OPEN, FILES_UNSAVED, FILES_UNKNOWN = (
     "files_unknown",
 )
 """The words of `unsaved_sql`, each a reason of the attention record as well (`agent_hub.attention.derive.UNSAVED`)."""
+CHECKS = 1
+"""The least `checks` of a report `session.rest` whose `git` proves that nothing is lost (`hub.session.rest_checks`, a
+copy of `agent_runner.contexts.rest.CHECKS`; a test holds both equal). 1: contents, file modes and that a branch at
+GitHub names each commit. A report without the number is of a runner that does not compare all of it."""
 REPORT = "task.complete"
 """The operation with which a main session books its own task as done (`agent_hub.tasks.completion.COMPLETE_TYPE`)."""
 _ENDED = ", ".join(f"'{state}'" for state in sorted(FINAL))
@@ -281,22 +294,44 @@ def _late_child_sql(now: str) -> str:
 def unsaved_sql(task: str) -> str:
     """SQL, a word or NULL: what a close of the task may lose (module docstring, `unsaved_sql`). Every lookup is by the
     task or the session and reads one row, the one of a link that is not closed by the partial index
-    `pr_link_task_kept`; the report of the device is on the session's row."""
+    `pr_link_task_kept`; the report of the device is on the session's row. The newest session's own word comes before
+    that of an earlier one."""
     return (
         f"(SELECT CASE WHEN (SELECT true FROM hub.session pd WHERE pd.task_id = {task}"
         " AND pd.draft_missing_since IS NOT NULL LIMIT 1) IS NOT NULL AND (SELECT true FROM hub.pr_link pk"
         f" WHERE pk.task_id = {task} AND pk.outcome IS DISTINCT FROM 'closed' ORDER BY pk.created_at LIMIT 1) IS NULL"
-        f" THEN '{PULL_MISSING}'"
+        f" THEN '{PULL_MISSING}' WHEN px.word IS NOT NULL THEN px.word"
+        f" WHEN (SELECT true FROM hub.session pb WHERE pb.task_id = {task} AND pb.depth > 0"
+        f" AND pb.state NOT IN ({_ENDED}) LIMIT 1) IS NOT NULL THEN '{FILES_UNKNOWN}' END"
+        f" FROM ({_unsaved_sessions_sql(task)}) px ORDER BY px.word IS NULL, px.n LIMIT 1)"
+    )
+
+
+def earlier_unsaved_sql(task: str) -> str:
+    """SQL, a word or NULL: what a close of the task may lose of its earlier main sessions alone (module docstring)."""
+    return (
+        f"(SELECT px.word FROM ({_unsaved_sessions_sql(task)}) px WHERE px.n > 1 AND px.word IS NOT NULL"
+        " ORDER BY px.n LIMIT 1)"
+    )
+
+
+def _unsaved_sessions_sql(task: str) -> str:
+    """SQL, a row `(n, word)` for each main session of the task that worked or whose terminal no report covers, the
+    newest first (`n` 1): what a close may lose of it, NULL for nothing. Read by the index `session_task`; the lookups
+    of an earlier one, its VM and the task's newest close, read one row each."""
+    return (
+        "SELECT pu.n, CASE WHEN pu.n > 1 AND ((SELECT pv.state FROM hub.vm pv WHERE pv.id = pu.vm_id) = 'deleted'"
+        f" OR pu.state IN ({_ENDED}) AND pu.created_at <= (SELECT pc.at FROM hub.task_transition pc"
+        f" WHERE pc.task_id = {task} AND pc.state = 'closed' ORDER BY pc.seq DESC LIMIT 1)) THEN NULL"
         f" WHEN pu.rest_seq IS NULL OR pu.rest_seq < pu.worked THEN '{FILES_UNKNOWN}'"
         f" WHEN pu.rest_terminal OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0) THEN '{TERMINAL_OPEN}'"
         f" WHEN pu.rest_workspace = 'git_unsaved' THEN '{FILES_UNSAVED}'"
-        f" WHEN pu.rest_workspace IS DISTINCT FROM 'git' OR pu.rest_attaches IS NULL THEN '{FILES_UNKNOWN}'"
-        f" WHEN (SELECT true FROM hub.session pb WHERE pb.task_id = {task} AND pb.depth > 0"
-        f" AND pb.state NOT IN ({_ENDED}) LIMIT 1) IS NOT NULL THEN '{FILES_UNKNOWN}' END"
-        " FROM (SELECT ps.id, ps.created_at, ps.rest_seq, ps.rest_workspace, ps.rest_terminal,"
-        " ps.rest_attaches, ps.terminal_attaches,"
+        " WHEN pu.rest_workspace IS DISTINCT FROM 'git' OR pu.rest_attaches IS NULL"
+        f" OR COALESCE(pu.rest_checks, 0) < {CHECKS} THEN '{FILES_UNKNOWN}' END AS word"
+        " FROM (SELECT pt.*, row_number() OVER (ORDER BY pt.created_at DESC, pt.id DESC) AS n"
+        " FROM (SELECT ps.id, ps.created_at, ps.state, ps.vm_id, ps.rest_seq, ps.rest_workspace, ps.rest_terminal,"
+        " ps.rest_attaches, ps.rest_checks, ps.terminal_attaches,"
         " (SELECT pw.seq FROM hub.session_transition pw WHERE pw.session_id = ps.id AND pw.state = 'working'"
-        f" ORDER BY pw.seq DESC LIMIT 1) AS worked FROM hub.session ps WHERE ps.task_id = {task} AND ps.depth = 0) pu"
-        " WHERE pu.worked IS NOT NULL OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0)"
-        " ORDER BY pu.created_at DESC, pu.id DESC LIMIT 1)"
+        f" ORDER BY pw.seq DESC LIMIT 1) AS worked FROM hub.session ps WHERE ps.task_id = {task} AND ps.depth = 0) pt"
+        " WHERE pt.worked IS NOT NULL OR pt.terminal_attaches > COALESCE(pt.rest_attaches, 0)) pu"
     )

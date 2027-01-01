@@ -1,0 +1,19 @@
+# SESSION-REST-CHECKS: a report of a rest names what was compared
+
+Follow-up of #5176, pull request #5301, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-delivered-tasks.md) section 8.
+
+- `audit/session.rest.json` and the outbox: the optional `checks` (at least 1), the number of what the runner compared before it said `git`.
+  1 stands for the contents and modes of the files, and for a branch at GitHub that names each commit a directory stands on.
+  A later fact gets the next number, and the hub asks for it with `agent_hub.tasks.pending.CHECKS`.
+- `workspace` is `git_unsaved` also when a directory stands on a commit that was made with `github.commit` and never pushed.
+- The runner reports every main session of a task on its device, also one that ended, and no longer the newest one alone.
+- `api/device-state.response.json`: `contexts.api` 5 says that the hub takes `checks`.
+- Hub migration `20270101185100_session_rest_checks`: `hub.session.rest_checks`, NULL for a report without the number.
+- Runner migration `20270101185200_rest_commits`: no new column. It marks the checkouts of commits that were never pushed, and has each resting session checked and reported again.
+
+## Old and new side by side
+
+- A report without `checks` is of an older runner, which sees neither a changed execute bit nor an unpushed commit.
+  The hub reads its `git` as unknown, and the task stays open (`files_unknown`) until the runner is updated.
+- A runner sends `checks` only to a hub with `contexts.api` 5, since an older one rejects an unknown field. It reports the rest again once the hub names 5.
+- The previous hub code reads and writes `hub.session` without the column.

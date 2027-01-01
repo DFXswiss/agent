@@ -2853,15 +2853,18 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   `vm/extensions.py`, bounded to 120 s; a stopped VM with due checkpoints is restarted instead of replaced by a newer
   golden).
   A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
-- After the checkpoint of a turn's end the runner reports the session at rest: outbox audit `session.rest {workspace: "git"|"git_unsaved"|"unknown", terminal, attaches}` (`contexts/rest.py`, ADR-4681 section 8).
-  It sends it once per rest and again when an answer changes, and an attached terminal at once.
+- After the checkpoint of a turn's end the runner reports the session at rest: outbox audit `session.rest {workspace: "git"|"git_unsaved"|"unknown", terminal, attaches, checks}` (`contexts/rest.py`, ADR-4681 section 8).
+  It does so for every main session of a task on the device, also for one that ended, and sends the report once per rest and again when an answer changes, and an attached terminal at once.
   Each report is queued in a transaction that locks the session's `context_session` row and reads it again, so a report never gets a number after the transitions of a later turn.
   A terminal is counted in the store before it is granted (`context_session.terminal_attaches`, `terminal_open`, `store.terminal_attached`), so neither a restart nor a full round forgets it.
   When a terminal left, a new checkpoint is due before the next report.
   The report names as `attaches` how many terminals it covers.
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
   A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
-  Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
+  A directory that stands on a commit no branch at GitHub names makes it `git_unsaved` (`gittree.Tip.unpushed`), and a push of that commit by another session of the task asks the session again.
+  Without an answer a checkpoint that was `git` counts once the VM is deleted.
+  `checks` is the number of what the runner compared (`rest.CHECKS`).
+  Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`; one below 5 gets no `checks`.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
   Every mark of a request numbers it (`runner.context_session.due_seq`).
   A take reads the request again under the session's lock right before the export (`store.current`; one taken or

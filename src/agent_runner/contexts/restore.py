@@ -254,6 +254,11 @@ def references_text(context: archive.Context) -> str:
 
 def _reference_text(item: gitpart.Reference) -> str:
     """One repository of the note: the checkout to make, after the push of an unpushed commit."""
+    if item.head is not None and item.head == item.commit:
+        return (
+            f"{item.dir}: first github.push of {item.head} to a branch - this task made that commit but never pushed"
+            f" it, GitHub keeps it only for a while -, then github.checkout of {item.repo} ref that branch"
+        )
     if item.head is not None:
         branch = item.branch or "its branch"
         return (

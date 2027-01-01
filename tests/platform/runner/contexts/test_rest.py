@@ -23,7 +23,7 @@ from agent_runner.terminal import requests as terminal
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
 from .kit import CKit
-from .test_checkpoint import AT, due_rows, guest_changes, idle_for, observe, prepared, turn_start
+from .test_checkpoint import AT, due_rows, guest_changes, idle_for, objects_due, observe, prepared, turn_start
 
 
 @pytest.fixture(autouse=True)
@@ -377,6 +377,95 @@ def test_a_hub_that_holds_no_task_for_a_terminal_never_hears_that_git_holds_the_
         assert await rest.round(ck.contexts) == 1
         assert await reports(ck) == [("unknown", False), ("git", False)]
         assert await attaches(ck) == [None, 0]
+
+    run(rig, body)
+
+
+def test_a_hub_hears_what_was_compared_once_it_takes_it(rig: Rig) -> None:
+    """Red before: the report did not say what stood behind its `git`, so the hub could not tell an older runner."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        for version in (rest.BOUND_API, rest.CHECKS_API):  # the hub is updated while the session rests
+            api(ck, version)
+            assert await rest.round(ck.contexts) == 1
+            assert await rest.round(ck.contexts) == 0
+        assert [item["detail"].get("checks") for item in await ck.audits(rest.ACTION)] == [None, rest.CHECKS]
+        assert await reports(ck) == [("git", False)] * 2
+
+    run(rig, body)
+
+
+async def ended(env: Any, sid: str, state: str = "stopped") -> None:
+    """The session ended after its turn."""
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, sid))
+
+
+@pytest.mark.parametrize("state", ["stopped", "failed"])
+def test_an_earlier_main_session_of_the_task_is_reported_too(rig: Rig, state: str) -> None:
+    """Red before: only the newest one was, so the hub never heard of files an earlier one had left."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git_unsaved")
+        await ended(env, sid, state)
+        newest = await ck.pk.add_session(2, state="working")
+        await observe(ck, newest, state="idle", at=AT)
+        await says(ck, newest, "git")
+        assert await rest.round(ck.contexts) == 2
+        found = {item["session_id"]: item["detail"]["workspace"] for item in await ck.audits(rest.ACTION)}
+        assert found == {sid: "git_unsaved", newest: "git"}
+
+    run(rig, body)
+
+
+def test_a_checkpoint_git_held_answers_once_its_vm_is_deleted(rig: Rig) -> None:
+    """Nobody knew the file modes, so its rest was `unknown`. With the VM its files are gone and git holds what the
+    checkpoint named: the task must not stay open for ever for it. Red before: `unknown` stayed."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET workspace_state = NULL")
+        assert await rest.round(ck.contexts) == 1
+        vm = await ck.pk.vm()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'deleted' WHERE id = %s", (vm.id,))
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False), ("git", False)]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(("vm_state", "asked"), [("running", True), ("stopped", False)])
+def test_an_ended_session_without_an_answer_is_asked_again_only_while_its_vm_runs(
+    rig: Rig, vm_state: str, asked: bool
+) -> None:
+    """Red before for the running VM: only an idle or suspended session was. Nothing starts a VM for an ended one."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.CHECKS_API)
+        await observe(ck, sid, state="idle", at=AT)
+        ck.guest.fail["export_context"] = GuestRefused("context_export", 403, "forbidden")
+        assert await Checkpointer(ck.contexts).round() == 1
+        assert await stored(ck, sid) == ("dropped", None)
+        await ended(env, sid)
+        vm = await ck.pk.vm()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = %s WHERE id = %s", (vm_state, vm.id))
+        await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
+        assert await rest.round(ck.contexts) == 1
+        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
 
     run(rig, body)
 

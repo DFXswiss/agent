@@ -14,3 +14,5 @@ Repair of #4681, pull request #5176, [ADR-4681](../../docs/platform/adr/4681-the
   The hub then keeps the task open (`files_unknown`) until a `github.checkout` on an updated device records the modes.
 - `git_unsaved` stays an answer in every case, and the state of the checkpoint itself does not change, so unknown modes hold no switch of a VM.
 - An older runner sends no `executable` and leaves the column NULL.
+  It compares contents only and still reports `git` after a changed execute bit.
+  The hub takes that `git` for unknown, because the report names no `checks` ([SESSION-REST-CHECKS.md](SESSION-REST-CHECKS.md)), and keeps the task open (`files_unknown`) until the runner is updated.

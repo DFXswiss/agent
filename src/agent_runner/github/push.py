@@ -52,11 +52,13 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote
 
 from agent_runner import bulkio
 from agent_runner.contexts import gittree
+from agent_runner.contexts import store as context_store
 from agent_runner.github import access, app, branch_home, fork, gitdata, gitsend, identity, merge_prep, objects, ops
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
@@ -405,6 +407,9 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
+        # an earlier session that made the commit rests: its answer is asked again (ADR-4681 section 8)
+        others = await gittree.record_push_of_others(conn, ctx.session.id, branch, sha)
+        await context_store.ask_again(conn, others, at=datetime.now(UTC))
     commits: list[dict[str, Any]] = []
     # every commit of the task, also those made on another device before the session moved
     operation = ctx.operation

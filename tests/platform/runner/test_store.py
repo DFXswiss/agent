@@ -1021,6 +1021,69 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
     }
 
 
+def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270101185200_rest_commits` (ADR-4681 section 8): the runner before recorded a checkout by ID as pushed, also
+    of a commit it had made and never pushed, and answered `git` for it. A session whose VM is gone is never checked
+    again, so its answer is corrected from the rows; one with a VM is checked again."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270101185200_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    own, pushed, foreign = "1" * 40, "2" * 40, "3" * 40
+    rests = {  # the commit, its branch, whether it was recorded as pushed, the VM: what must be known afterwards
+        uid(): ((own, None, True, "deleted"), (False, "git_unsaved", False)),
+        uid(): ((own, "feature", False, "deleted"), (False, "git_unsaved", False)),
+        uid(): ((pushed, None, True, "deleted"), (True, "git", False)),
+        uid(): ((foreign, None, True, "deleted"), (True, "git", False)),
+        uid(): ((foreign, "main", True, "stopped"), (True, "git", True)),
+    }
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        vms = {"stopped": "vm-00000001", "deleted": "vm-00000002"}
+        for state, vm_id in vms.items():
+            conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                " VALUES (%s, %s, 'g1', %s, 'x', 2, 4096)",
+                (vm_id, f"lima-{vm_id}", state),
+            )
+        for kind, result in (
+            ("github.commit", {"commit_sha": own}),
+            ("github.commit", {"commit_sha": pushed}),
+            ("github.push", {"sha": pushed}),
+        ):
+            conn.execute(
+                "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
+                " VALUES (%s, %s, %s, %s, %s, 'succeeded', '{}', %s)",
+                (uid(), uid(), uid(), uid(), kind, json.dumps(result)),
+            )
+        for session, ((commit, branch, recorded, vm), _after) in rests.items():
+            ids = (session, uid(), uid(), uid())
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state)"
+                " VALUES (%s, %s, %s, %s, %s, 'idle')",
+                (*ids, vms[vm]),
+            )
+            conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
+                " rest_reported) VALUES (%s, %s, %s, %s, true, 'git', 'git')",
+                ids,
+            )
+            conn.execute(
+                "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed)"
+                " VALUES (%s, 'repos/r', %s, 'o/r', %s, '', %s)",
+                (session, commit, branch, recorded),
+            )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT c.session_id::text, t.pushed, c.workspace_state, c.terminal_open, c.rest_reported"
+            " FROM runner.context_session c JOIN runner.git_tree t ON t.session_id = c.session_id"
+        ).fetchall()
+    assert {row[0]: row[1:4] for row in rows} == {session: after for session, (_before, after) in rests.items()}
+    assert {row[4] for row in rows} == {None}  # every one is reported again
+
+
 def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:
     """`0076_skill_settings` (ADR-433 section 1): an older runner moved its cursor past `settings.skills` events it had
     no consumer for; the org scopes start again from 0, a workgroup scope keeps its cursor."""

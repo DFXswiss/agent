@@ -20,6 +20,7 @@ from agent_runner.contexts.checkpoint import Checkpointer, current_key
 from agent_runner.contexts.gittree import Base
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.crypto.ids import uuid7
 from agent_runner.github import gitobj, tarsafe
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.sessions import records
@@ -29,7 +30,7 @@ from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import WG, session_id
 from .kit import CONVERSATION, TURN, archive, ckit, context_json, real_stage, tar_bytes
-from .test_checkpoint import due_now, guest_changes, objects
+from .test_checkpoint import due_now, due_rows, guest_changes, objects
 from .test_restore import forget_cache, name_context, start
 
 REPO_DIR = "repos/example-org/example-repo"
@@ -247,6 +248,143 @@ def test_git_answers_for_the_rest_only_when_the_file_modes_were_compared(
             assert await workspace_state(ck, sid) == answer
             assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
         assert await workspace_state(ck, sid) == answer
+
+    run(rig, body)
+
+
+CLEAN = {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": []}
+KNOWN = frozenset({"README.md"})
+"""The executable files of the checkouts below: their modes are known, so only a commit decides the answer."""
+
+
+async def clean_session(ck: Any, n: int = 1) -> str:
+    """A session at rest whose guest finds every file as the commit has it, contents and modes."""
+    sid: str = await ck.pk.add_session(n, state="idle")
+    await guest_changes(ck, guest_features.NO_WORKSPACE.name, guest_features.TREE_MODES.name)
+    head_json = json.dumps(context_json(workspace="none", workspace_files=31, unsaved=CLEAN)).encode()
+    ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+    return sid
+
+
+async def checked_out(ck: Any, sid: str, commit: str = FIRST, branch: str | None = "main") -> None:
+    async with ck.pk.env.pool.connection() as conn:
+        await gittree.record_checkout(conn, sid, replace(base(commit), branch=branch, executable=KNOWN))
+
+
+async def committed(ck: Any, sid: str, *, pushed: bool) -> None:
+    """`SECOND` is made from the checkout of `FIRST` with `github.commit`, and pushed when asked."""
+    async with ck.pk.env.pool.connection() as conn:
+        assert await gittree.record_commit(
+            conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=FIRST,
+            commit=SECOND, entries=[], modes=True,
+        )  # fmt: skip
+    if pushed:
+        async with ck.pk.env.pool.connection() as conn:
+            assert await gittree.record_push(conn, sid, "feature", SECOND) == 1
+
+
+@pytest.mark.parametrize("path", ["checkpoint", "refused"])
+@pytest.mark.parametrize(("pushed", "answer"), [(False, "git_unsaved"), (True, "git")])
+def test_a_rest_on_a_commit_no_branch_names_is_unsaved_work(rig: Rig, *, path: str, pushed: bool, answer: str) -> None:
+    """ADR-4681 section 8. Red before: no file differs from the commit, so the rest was `git`, and the close of the
+    task left no name of the commit anywhere. The checkpoint names it, so its own state stays complete."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await checked_out(ck, sid)
+        await committed(ck, sid, pushed=pushed)
+        if path == "refused":
+            ck.guest.fail["export_context"] = GuestRefused(
+                "context_export", 409, "state_conflict", cause="workspace_clean"
+            )
+            assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "dropped"
+        else:
+            await checkpoint_object(ck, sid)
+            assert await checkpoint_state(ck, sid) == "git"
+            assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
+        assert await workspace_state(ck, sid) == answer
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("made", "pushed", "answer"),
+    [(True, False, "git_unsaved"), (True, True, "git"), (False, False, "git")],
+)
+def test_a_checkout_by_id_is_unsaved_only_for_a_commit_the_task_never_pushed(
+    rig: Rig, *, made: bool, pushed: bool, answer: str
+) -> None:
+    """A detached head: the session checks out `SECOND` by its ID. An earlier session of the task `made` it here. Red
+    before: every checkout counted as pushed. One of somebody else's commit holds no task, as in a review."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        first = await clean_session(ck)
+        if made:
+            await checked_out(ck, first)
+            await committed(ck, first, pushed=pushed)
+        sid = await clean_session(ck, 2)
+        await checked_out(ck, sid, SECOND, None)
+        await checkpoint_object(ck, sid)
+        assert await workspace_state(ck, sid) == answer
+        async with ck.pk.env.pool.connection() as conn:
+            [tip] = await gittree.tips(conn, sid)
+            assert await gittree.stands_on(conn, sid, REPO_DIR) == [SECOND]
+        assert (tip.base.commit, tip.head, tip.unpushed) == (SECOND, None, answer == "git_unsaved")
+
+    run(rig, body)
+
+
+def test_a_restored_session_still_stands_on_the_commit_nobody_pushed(rig: Rig) -> None:
+    """The directory was a checkout by ID of the session's own unpushed commit: the reference, the note and the next
+    session keep that it is not pushed."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await checked_out(ck, sid)
+        await committed(ck, sid, pushed=False)
+        await checked_out(ck, sid, SECOND, None)
+        object_id = await checkpoint_object(ck, sid)
+        [repo] = json.loads(entries(uploaded(ck, object_id))["git.json"] or b"")["repos"]
+        assert (repo["branch"], repo["commit"], repo["head"]) == (None, SECOND, SECOND)
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        note = (await start(ck))["restore"]["note"]
+        assert f"{REPO_DIR}: first github.push of {SECOND} to a branch" in note
+        async with ck.pk.env.pool.connection() as conn:
+            [tip] = await gittree.tips(conn, session_id(2))
+        assert (tip.base.commit, tip.base.branch, tip.head, tip.unpushed) == (SECOND, None, None, True)
+
+    run(rig, body)
+
+
+def test_a_push_by_the_next_session_saves_the_commit_of_the_one_before(rig: Rig) -> None:
+    """Without it the earlier session would hold its task for a commit its successor pushed: it is asked again, and
+    answers `git`. A session of another task is none of them."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await checked_out(ck, sid)
+        await committed(ck, sid, pushed=False)
+        await checkpoint_object(ck, sid)
+        assert await workspace_state(ck, sid) == "git_unsaved"
+        newest = await clean_session(ck, 2)
+        stranger = await ck.pk.add_session(3, state="idle", task=uuid7())
+        async with ck.pk.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET turn_ended = true")
+            assert await gittree.record_push_of_others(conn, stranger, "feature", SECOND) == []
+            others = await gittree.record_push_of_others(conn, newest, "feature", SECOND)
+            assert others == [sid]
+            await store.ask_again(conn, others, at=ck.contexts.now())
+            [tip] = await gittree.tips(conn, sid)
+        assert (tip.base.commit, tip.base.branch, tip.unpushed) == (SECOND, "feature", False)
+        [due] = await due_rows(ck)
+        assert due.session_id == sid
+        await Checkpointer(ck.contexts).take(due)
+        assert await workspace_state(ck, sid) == "git"
 
     run(rig, body)
 

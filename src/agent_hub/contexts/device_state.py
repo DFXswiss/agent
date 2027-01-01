@@ -1,7 +1,7 @@
 """The section `contexts` of `GET /v1/device/state` (ADR-111, addendum "a refused checkpoint stores nothing"; ADR-072
 addendum 2026-12-12; extension point `<area>/device_state.py:SECTION`).
 
-`{"api": 4, "max_object_bytes", "log_max_object_bytes", "exclude"}`:
+`{"api": 5,"max_object_bytes", "log_max_object_bytes", "exclude"}`:
 
 - the hub's limit of one checkpoint (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`); `log_max_object_bytes`
   (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`) stays in the section for older runners and bounds nothing, because the hub
@@ -35,10 +35,11 @@ from agent_hub.device.state import Section, StateRequest
 __all__ = ["API", "EXCLUDE", "SECTION", "provide"]
 """`EXCLUDE` stays a name of this module (mypy's strict mode exports only what `__all__` names)."""
 
-API = 4
-"""4 (ADR-4681 section 8): that audit also takes `attaches`, and the hub holds the task of a main session open from the
-moment its device joins a terminal tunnel (`agent_hub.terminal.routes`); to an older hub a runner never says that git
-holds a session's files (`agent_runner.contexts.rest.BOUND_API`). 3 (ADR-4681 section 8): the hub also takes the outbox
+API = 5
+"""5 (ADR-4681 section 8): that audit also takes `checks`, and the hub counts `git` as a proof only with it
+(`agent_runner.contexts.rest.CHECKS_API`). 4 (ADR-4681 section 8): that audit also takes `attaches`, and the hub holds
+the task of a main session open from the moment its device joins a terminal tunnel (`agent_hub.terminal.routes`); to an
+older hub a runner never says that git holds a session's files (`agent_runner.contexts.rest.BOUND_API`). 3 (ADR-4681 section 8): the hub also takes the outbox
 audit `session.rest` (`agent_hub.contexts.outbox`); a runner sends it only to a hub of at least this `api`
 (`agent_runner.contexts.rest.takes`). 2 (ADR-072 addendum 2026-12-12): the hub also knows the restore outcome of a
 checkpoint without workspace - audit `session.context_restored` with `workspace` `git` or `git_unsaved` and `unsaved`

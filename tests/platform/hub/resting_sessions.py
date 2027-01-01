@@ -15,7 +15,7 @@ FIXTURES = """
 CREATE FUNCTION hub.fixture_rest() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
   UPDATE hub.session s SET rest_seq = n.seq, rest_workspace = 'git', rest_terminal = false, rest_at = n.received_at,
-    rest_attaches = COALESCE(s.terminal_attaches, 0)
+    rest_attaches = COALESCE(s.terminal_attaches, 0), rest_checks = 1
     FROM (SELECT DISTINCT ON (session_id) session_id, seq, received_at FROM new_rows
       WHERE state IN ('idle', 'suspended', 'stopped', 'failed') ORDER BY session_id, seq DESC) n
     WHERE s.id = n.session_id AND s.depth = 0;

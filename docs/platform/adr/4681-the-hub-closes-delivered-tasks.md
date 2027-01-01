@@ -181,11 +181,17 @@ The first of these that holds keeps the task open and is the reason of its recor
 | Reason (`blocked/…`) | What is missing | What ends it |
 |---|---|---|
 | `pull_missing` | a session changed a repository, and no pull request of the task is open or merged | a pull request, or a person closes the task |
-| `files_unknown` | the device has not reported this rest, cannot say what git holds, or a subagent with files of its own is live | the report of the device, or the end of the subagent |
+| `files_unknown` | no report of this rest, one that cannot say what git holds, or a live subagent with files of its own | the report of the device, or the end of the subagent |
 | `terminal_open` | a terminal is attached, or was and the workspace is not checked since | it is closed, and the device reports the next check |
 | `files_unsaved` | files or commits git does not hold | they are pushed, or a person closes the task |
 
-- The runner reports each rest of a task's newest main session: `session.rest {workspace, terminal, attaches}`, once after the checkpoint of the turn's end and again when an answer changes.
+- The close removes the files of every main session the task had, on whatever device, so each of them that worked is asked; the record names the word of the newest one first.
+  An earlier session holds nothing once the hub recorded that its files can no longer exist. Two records say so, and only these:
+  - its VM is deleted (`hub.vm.state`), also by the retirement of its device;
+  - it ended, and the task was closed since it began: that close gave its files up, and the device removes them even when the task was opened again.
+  That a later session took the work over was not chosen as a proof: it starts from a checkpoint, which may be older than the last files, and which names what is lost but does not hold it.
+  The newest session always counts, since the next prompt goes on with it.
+- The runner reports each rest of each main session of a task, also of one that ended: `session.rest {workspace, terminal, attaches, checks}`, once after the checkpoint of the turn's end and again when an answer changes.
   An attached terminal is reported at once; after it is gone a new checkpoint comes first, since the person may have changed files.
 - A turn can end normally and its conversation still not be savable: it has no complete turn, or it is over its limit.
   The guest then refuses the export, and names in the refusal whether git holds the workspace, so an empty or clean workspace lets the task close.
@@ -204,18 +210,33 @@ The first of these that holds keeps the task open and is the reason of its recor
   The runner keeps the executable files of the commit a directory stands on and sends them with the export.
   Where the modes cannot be compared - a guest without `CONTEXT-TREE-MODES`, a directory imported without git's modes, or a commit recorded before the runner kept them - equal contents prove nothing, and the rest is `unknown` (`files_unknown`).
   This holds for the checkpoint and for the refused export alike, and only for the rest: a switch of the VM is not held by unknown modes.
+  Once the VM is deleted nothing is left to compare, and a checkpoint that was `git` answers for the rest.
+- Git holds a commit only while a branch names it: GitHub keeps one without a branch for a while only.
+  A rest on a commit that was made with `github.commit` and never pushed is unsaved (`files_unsaved`), although every file equals that commit.
+  So is a checkout of such a commit by its ID. A checkout by ID of a commit the task did not make here stays saved, so a task that only read one closes.
+  The push by any session of the task on the device saves it for the others, and the device then checks those again.
+  A commit whose successor was pushed, checked out again by its ID, counts as unsaved until the next checkout or push: the runner does not ask GitHub for the history, and this error keeps a task open and loses nothing.
+  Like unknown modes, an unpushed commit changes only the answer for the rest: the checkpoint names the commit, so it holds no switch of a VM.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.
 - A task whose main sessions never worked has no files and needs no proof.
 - The booking of the agent's own report at the end of its turn needs no proof: the agent named the end while its session still ran, and no checkpoint of that rest can exist yet.
+  It named the end of its own session only: the earlier main sessions of the task need their proof then too (`earlier_unsaved_sql`).
   Only the transition that ends the reporting turn itself is that booking (`working` to `idle`, and not a turn that was cut).
   Every later refresh of the task asks for the proof, whatever caused it: a suspension of the resting session, the end of an operation or of a subagent, or the end of a wait for a pull request.
   The hub looks again right after the device's report of the rest, so a clean task closes without waiting for the next pass.
+- A close by a person needs no proof at any time: it is the person's decision, and the record names the reason before it.
 - An older runner sends no report, so none of these closes happens on its device until it is updated; the runner sends the report only to a hub that takes it (`contexts.api` 3).
   A runner whose report names no `attaches` proves nothing either: its tasks stay `files_unknown`.
   A hub with `contexts.api` 3 holds no task for a terminal, so an updated runner tells it `unknown` instead of `git`, and reports the rest again once the hub names 4.
-- The update of a runner checks each resting session whose VM still exists once more, because the runner before may have forgotten a terminal.
+  One without `checks`, or with fewer than the hub asks for (`agent_hub.tasks.pending.CHECKS`), may call a workspace saved whose execute bits changed or whose commit no branch names, so its `git` is `files_unknown` too.
+  The runner sends `checks` to a hub with `contexts.api` 5, and reports the rest again once the hub names it.
+- The update of a runner checks each resting session whose VM still exists once more, because the runner before may have forgotten a terminal and did not look at commits.
   A session whose VM is stopped stays `files_unknown` until the VM runs again.
+  So each task that rests today is `files_unknown` until the runner of its device is updated.
+  The updated runner then asks its resting sessions in its first rounds, at most 32 in each.
+  A directory whose modes nobody recorded stays unknown until the next `github.checkout` or the deletion of its VM: the next switch of the VM to a new golden ends it for an ended session.
+  A person can close such a task at any time.
 
 These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) are no result:
 
@@ -227,7 +248,7 @@ These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) 
 
 The words are those the rules return (`agent_hub.tasks.delivered.held`, `agent_hub.tasks.completion.waits`, `pending`); a rule that finds none of them closes the task.
 "No limit" says that no time ends the reason: the task stays open, visible in the overview, until what the third column names happens.
-For every row a person can close the task at once, and the close by the hub follows within about a minute after the reason ended (after an urgency hold, whose end is no event, within an hour).
+For every row a person can close the task at once, and the close by the hub follows within about a minute after the reason ended (after an urgency hold or the deletion of an earlier session's VM, which are no events, within an hour).
 
 | What keeps it open | Holds | Who ends it, and after what time |
 |---|---|---|
@@ -247,6 +268,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | `pull_missing` | every later close | a pull request of the task; no limit |
 | `terminal_open` | every later close | the person who closes the terminal, and the check of the device after it; no limit |
 | `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
+| `files_unsaved`, `files_unknown` or `terminal_open` of an earlier main session | every close of the hub | its device, or the deletion of its VM; no limit |
 | `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
 | `files_unknown`, a dropped checkpoint | every later close | the device, which asks again every hour while the VM exists |
 | `files_unknown`, a live subagent | every later close | `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |
@@ -267,7 +289,7 @@ For every row a person can close the task at once, and the close by the hub foll
   There is no limit while the session holds its prompts on purpose (credit, budget, model quota).
 - The device cannot say whether files are saved when its runner or guest is older, when its guest lacks the export route, when neither the conversation nor the workspace can be read, when the file modes of a repository cannot be compared, or when the VM is gone before it answered.
   The modes are known again after the next `github.checkout` on an updated device.
-- "Every later close" are the three rules of section 8; the booking of the agent's own report by the transition that ends its turn asks none of these questions, and every later booking of it asks all of them.
+- "Every later close" are the three rules of section 8; the booking of the agent's own report by the transition that ends its turn asks these questions of the earlier main sessions only, and every later booking of it asks all of them.
 - The rows with no limit are meant so: the hub has no proof there, and a guess could lose work or answer for a person.
 
 ## Consequences
@@ -278,6 +300,9 @@ For every row a person can close the task at once, and the close by the hub foll
   They close no task as a delivered result whose last turn ended before the update of its device, since nobody checked that turn; one whose pull requests all ended closes once its updated device reported its rest.
 - An event that finishes a task that rested long enough closes it in the pass it begins; only one the hub lost waits for the hourly look, and the log names it.
 - A finished task whose device was retired stays open until a person closes it.
+  An earlier main session on a retired device holds no task: its VM is recorded as deleted.
+- A task stays open for the unsaved files of an earlier main session, also after its successor finished the work.
+  No session can push them once that one ended, so the record asks a person: look at them, or close the task.
 - A conversation somebody leaves for 15 minutes is closed; the next prompt opens it again.
 - A task that ends with a question in plain text stays open while the early-stop check has not found the end legitimate.
   So does a task whose pull requests all ended.

@@ -100,9 +100,10 @@ never in the middle of it (closing stops every live session, also the one still 
 
 A report that waits (a link) is checked again by `attention.recheck` every minute
 (`pending_reports`, `recheck_reports`), so the task is booked once the wait ends, without another prompt. Only the end
-transition of the reporting turn itself books without more. Every later booking also needs the device's report that the
-close loses nothing (`pending.unsaved_sql`, ADR-4681 section 8), whatever refreshed the task: that job, a suspension of
-the resting session, the end of an operation or of a subagent.
+transition of the reporting turn itself books without the proof of the reporting session; the earlier main sessions of
+the task need theirs then too (`pending.earlier_unsaved_sql`), since the agent names the end of its own work only.
+Every later booking needs the device's report that the close loses nothing (`pending.unsaved_sql`, ADR-4681 section 8),
+whatever refreshed the task: that job, a suspension of the resting session, the end of an operation or of a subagent.
 
 Then it is closed like `POST /v1/tasks/{task}/close` with the requesting session as actor (`completed_by` `agent`) and
 audited `task.close {by: "agent", reason: "agent_done", operation}`.
@@ -182,7 +183,15 @@ from agent_hub.sessions.taskstate import (
     read_task,
 )
 from agent_hub.tasks import obligations
-from agent_hub.tasks.pending import REPORT, ended_early_sql, stopped_at_sql, unread_sql, unsaved_sql, waits_sql
+from agent_hub.tasks.pending import (
+    REPORT,
+    earlier_unsaved_sql,
+    ended_early_sql,
+    stopped_at_sql,
+    unread_sql,
+    unsaved_sql,
+    waits_sql,
+)
 
 Connection = psycopg.Connection[Any]
 MAX_ITEMS = 50
@@ -619,17 +628,22 @@ EARLY = "early_stop"
 UNREAD = RESULT_UNREAD[1]
 """The word for a task whose agent has not read what its last turn left at work while the wake for it may still come
 (`agent_hub.tasks.pending.unread_sql`), the reason of its attention record as well."""
+ALL, EARLIER = "all", "earlier"
+"""Of which main sessions a close needs the proof that it loses nothing (`waits_sent`, `proof`): of every one with the
+live subagents and the pull requests (`pending.unsaved_sql`), or only of the earlier ones
+(`pending.earlier_unsaved_sql`)."""
 _WAITS = (
     f"SELECT k.id, {waits_sql('k.id')}, {ended_early_sql('k.id')}, {unread_sql('k.id', 'n.at')},"
-    f" {unsaved_sql('k.id')} FROM unnest(%b::uuid[]) AS k(id) CROSS JOIN (SELECT %s::timestamptz AS at) n"
+    f" CASE n.proof WHEN '{ALL}' THEN {unsaved_sql('k.id')} WHEN '{EARLIER}' THEN {earlier_unsaved_sql('k.id')} END"
+    " FROM unnest(%b::uuid[]) AS k(id) CROSS JOIN (SELECT %s::timestamptz AS at, %s::text AS proof) n"
 )
 """What each task waits for (`agent_hub.tasks.pending`), NULL for nothing, whether an early stop of it is open, whether
 a wake for what it left may still come at the time given (false without one), and what a close of it may lose, NULL for
-nothing."""
+nothing and where the caller asks no proof."""
 
 
 def waits_sent(
-    connection: Connection, task_ids: Sequence[UUID], *, early: datetime | None = None, saved: bool = False
+    connection: Connection, task_ids: Sequence[UUID], *, early: datetime | None = None, proof: str | None = None
 ) -> Callable[[], dict[UUID, str]]:
     """What keeps each of the tasks from being closed although it is stored at rest: an undelivered prompt (`PROMPT`,
     `prompts.undelivered_sent`), else a wait or a silent device (`agent_hub.tasks.pending`, ADR-4681 section 6); a task
@@ -638,19 +652,19 @@ def waits_sent(
     (`agent_hub.tasks.delivered`). With `early`, the time now, a turn that is no end keeps the task as well: one that
     stopped early and nothing settled since (`EARLY`), or a last one that left an operation or a subagent at work whose
     result its agent has not read while the wake for it may still come (`UNREAD`); the agent's own report asks neither
-    here, since it names the end - after an early stop only a report made later does (`_books_from`). With `saved` a
-    task whose close may lose files or the text of an open terminal is kept as well, by the word of
-    `pending.unsaved_sql`: every close the hub makes later than the turn's own end asks for it (ADR-4681 section 8).
+    here, since it names the end - after an early stop only a report made later does (`_books_from`). With `proof` a
+    task whose close may lose files or the text of an open terminal is kept as well: every close the hub makes later
+    than the turn's own end asks for `ALL`, and the booking at that end for `EARLIER` (ADR-4681 section 8).
     Four statements for one task and for many, sent now and read by the returned function (ADR-1191)."""
     ids = list(task_ids)
-    sent = connection.execute(_WAITS, (ids, early))
+    sent = connection.execute(_WAITS, (ids, early, proof))
     undelivered = prompts.undelivered_sent(connection, ids)
 
     def read() -> dict[UUID, str]:
         found: dict[UUID, str] = {}
         for task_id, wait, stopped_early, unread, unsaved in sent.fetchall():
             no_end = EARLY if stopped_early else UNREAD if unread else None
-            word = wait or (no_end if early is not None else None) or (unsaved if saved else None)
+            word = wait or (no_end if early is not None else None) or unsaved
             if word is not None:
                 found[task_id] = word
         return found | dict.fromkeys(undelivered(), PROMPT)
@@ -658,9 +672,9 @@ def waits_sent(
     return read
 
 
-def waits(connection: Connection, task_id: UUID, *, saved: bool = False) -> str | None:
+def waits(connection: Connection, task_id: UUID, *, proof: str | None = None) -> str | None:
     """`waits_sent` of the one task: the word of what it waits for, None for nothing."""
-    return waits_sent(connection, [task_id], saved=saved)().get(task_id)
+    return waits_sent(connection, [task_id], proof=proof)().get(task_id)
 
 
 def _before_close(
@@ -676,7 +690,7 @@ def _before_close(
     ids = list(task_ids)
     if not ids:
         return {}, set(), set(), {}, set()
-    waiting = waits_sent(connection, ids, early=now, saved=True)
+    waiting = waits_sent(connection, ids, early=now, proof=ALL)
     sent = (
         connection.execute(_PULLS, (ids,)),
         connection.execute(_CALM, (ids, list(NO_AGENT))),
@@ -907,7 +921,8 @@ def agent_done(
     row, None when it stays open. Called at the end of `refresh_task`, after the task's attention record was derived.
     `turns_ended`: the sessions whose turn ends with the transition being recorded. Unless the reporting session is one
     of them, the hub books the task after that turn, so the device must have shown that the close loses nothing
-    (`waits_sent`, `saved`); a caller that names none always asks for that proof."""
+    (`waits_sent`, `proof`); a caller that names none always asks for that proof. At the end of the reporting turn only
+    the earlier main sessions of the task need it: the agent named the end of its own work, not of theirs."""
     reported = _done_report(connection, task, turns_ended)
     if reported is None:
         return None
@@ -935,8 +950,8 @@ def _done_report(
     reported = _reported(connection, task.id)
     if reported is None:
         return None
-    late = reported[1] not in turns_ended
-    if waits(connection, task.id, saved=late) is not None or _link_pending(connection, task.id):
+    proof = EARLIER if reported[1] in turns_ended else ALL
+    if waits(connection, task.id, proof=proof) is not None or _link_pending(connection, task.id):
         return None
     pulls = _pulls(connection, task.id)
     # ADR-1153: an open obligation of a merge, or a merge whose review facts were never read, is no done task either

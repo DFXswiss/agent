@@ -37,6 +37,7 @@ from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered, looks, pending
 from agent_hub.terminal import routes
+from agent_runner.contexts import rest
 from agent_runner.pings import note, wake
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
 from tests.platform.hub.measuring.support import prompted
@@ -933,13 +934,22 @@ def test_an_unchecked_turn_keeps_no_task_of_ended_pull_requests_open(ops: Ops) -
 
 
 def reported(
-    ops: Ops, session: str, workspace: str = "git", *, terminal: bool = False, attaches: int | None = 0
+    ops: Ops,
+    session: str,
+    workspace: str = "git",
+    *,
+    terminal: bool = False,
+    attaches: int | None = 0,
+    checks: int | None = rest.CHECKS,
 ) -> str:
     """The runner's report of the session at rest (ADR-4681 section 8); the hub's answer to it. `attaches`: how many
-    terminals it covers, None for a runner that does not count them."""
+    terminals it covers, None for a runner that does not count them; `checks`: what it compared, None for a runner
+    that sees no changed file mode and no unpushed commit."""
     detail: dict[str, Any] = {"workspace": workspace, "terminal": terminal}
     if attaches is not None:
         detail["attaches"] = attaches
+    if checks is not None:
+        detail["checks"] = checks
     item = ops.outbox.audit(ops.outbox.position() + 1, "session.rest", detail, session_id=session)
     [(_seq, status, _error)] = ops.outbox.statuses(item)
     return str(status)
@@ -968,7 +978,9 @@ UNSAVED: dict[str, tuple[Callable[[Ops, str, str], object], str]] = {
     "no_report": (lambda _ops, _task, _session: None, "files_unknown"),
     "device_cannot_say": (lambda ops, _task, session: reported(ops, session, "unknown"), "files_unknown"),
     # nothing binds its report to this rest, and it names no terminal to the hub before a person types
-    "older_runner": (lambda ops, _task, session: reported(ops, session, attaches=None), "files_unknown"),
+    "older_runner": (lambda ops, _task, session: reported(ops, session, attaches=None, checks=None), "files_unknown"),
+    # it calls a workspace saved after a `chmod` and on a commit nobody pushed
+    "compares_less": (lambda ops, _task, session: reported(ops, session, checks=None), "files_unknown"),
     "files": (lambda ops, _task, session: reported(ops, session, "git_unsaved"), "files_unsaved"),
     "terminal": (lambda ops, _task, session: reported(ops, session, terminal=True), "terminal_open"),
     "no_pull": (lambda ops, _task, session: _unpublished(ops, session), "pull_missing"),
@@ -1027,6 +1039,129 @@ def test_a_report_counts_for_its_own_rest_alone(ops: Ops, owner: psycopg.Connect
     assert _why(ops, task) != "files_unknown"
     _as_subagent(ops, session)
     assert reported(ops, session) == "rejected"
+
+
+def _elsewhere(ops: Ops, session: str) -> None:
+    """The session ran on another device, which has not said anything about it."""
+    other = UUID(str(uuid7()))
+    ops.hub.device(other)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", other, session)
+
+
+EARLIER: dict[str, tuple[Callable[[Ops, str], object], str]] = {
+    "files": (lambda ops, session: reported(ops, session, "git_unsaved"), "files_unsaved"),
+    "no_report": (lambda _ops, _session: None, "files_unknown"),
+    "another_device": (_elsewhere, "files_unknown"),
+    "compares_less": (lambda ops, session: reported(ops, session, checks=None), "files_unknown"),
+    "terminal": (lambda ops, session: reported(ops, session, terminal=True), "terminal_open"),
+}
+"""What the devices said of an earlier main session of the task, which worked and ended, and the reason it is."""
+
+
+def _followed(ops: Ops, leave: Callable[[Ops, str], object], *, closed: bool = False) -> tuple[str, str, str]:
+    """A task whose main session worked and ended (`leave`: what is known of its files) and, after a close of the task
+    when `closed`, got a successor; the task and both sessions."""
+    task, first = _asked(ops)
+    _turn(ops, first)
+    ops.hub.clock.advance(1)
+    ops.desk.transition(first, "stopped")
+    leave(ops, first)
+    if closed:
+        _close(ops, task)
+    _prompt(ops, task)
+    newest = _successor(ops, task)
+    assert newest != first
+    return task, first, newest
+
+
+def _vm_deleted(ops: Ops, session: str) -> None:
+    """The hub recorded that the VM of the session is deleted, and its files with it."""
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
+        " state_at) SELECT 'vm-0000000a', device_id, wg_id, 'deleted', 'golden-1', 1, 2048, 15, %s, %s"
+        " FROM hub.session WHERE id = %s",
+        *(now, now, session),
+    )
+    ops.desk.execute("UPDATE hub.session SET vm_id = 'vm-0000000a' WHERE id = %s", session)
+
+
+@pytest.mark.parametrize("merged", [False, True])
+@pytest.mark.parametrize("case", sorted(EARLIER))
+def test_an_earlier_main_session_that_may_lose_something_keeps_its_task_open(
+    ops: Ops, owner: psycopg.Connection[Any], case: str, merged: bool
+) -> None:
+    """Red before: only the newest main session was asked, so the close removed what an earlier one had left. Once the
+    hub recorded that its VM is deleted there is nothing left to lose, and the task does not stay open for ever."""
+    unreported(owner)
+    leave, reason = EARLIER[case]
+    task, first, newest = _followed(ops, leave)
+    _turn(ops, newest)
+    assert reported(ops, newest) == "ok"
+    if merged:
+        _merged(ops, task, newest)
+    _wait(ops)
+    assert (_pass(ops), _why(ops, task)) == (0, reason)
+    assert _record(ops, task)[:2] == ("blocked", reason)
+    assert audit_rows(ops.desk, "task.close") == []
+    _vm_deleted(ops, first)
+    _restart()  # the end of a VM is no event of the task: the hourly look finds it
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_the_newest_session_needs_its_proof_although_its_vm_is_deleted(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    """The next prompt goes on with it, so the record must say what its device could not."""
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _vm_deleted(ops, session)
+    _wait(ops)
+    assert (_pass(ops), _why(ops, task)) == (0, "files_unknown")
+
+
+def test_a_close_gave_up_the_files_of_the_sessions_before_it(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """The device removes them whether the task is opened again or not, so they hold the opened task no more."""
+    unreported(owner)
+    task, _first, newest = _followed(ops, lambda ops, session: reported(ops, session, "git_unsaved"), closed=True)
+    _turn(ops, newest)
+    assert reported(ops, newest) == "ok"
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_the_agents_own_report_does_not_speak_for_an_earlier_session(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """Red before: the end of the reporting turn booked the task without a question, and the files of the session
+    before it went with the close."""
+    unreported(owner)
+    task, first, newest = _followed(ops, lambda ops, session: reported(ops, session, "git_unsaved"))
+    _turn(ops, newest, report=True)
+    assert _state(ops, task)[0] == "idle"
+    assert audit_rows(ops.desk, "task.close") == []
+    assert reported(ops, newest) == "ok"
+    attention_jobs.recheck(ops.hub.app.state.hub)
+    assert _state(ops, task)[0] == "idle"
+    assert reported(ops, first) == "ok"  # its files are saved
+    attention_jobs.recheck(ops.hub.app.state.hub)
+    assert _state(ops, task) == ("closed", "completed", "agent")
+
+
+def test_the_agents_own_report_closes_when_the_earlier_session_is_saved(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    """The end of the reporting turn still needs no proof of that session itself."""
+    unreported(owner)
+    task, _first, newest = _followed(ops, reported)
+    _turn(ops, newest, report=True, proven=False)
+    assert _state(ops, task) == ("closed", "completed", "agent")
+
+
+def test_the_hub_asks_for_no_more_than_the_runner_proves() -> None:
+    """`pending.CHECKS` is a copy of `rest.CHECKS`: a greater one would leave every task open."""
+    assert pending.CHECKS == rest.CHECKS
 
 
 def _joined(ops: Ops, session: str, number: int) -> None:
@@ -1610,7 +1745,7 @@ def test_the_rule_reads_the_events_and_links_of_its_task_alone(
         "running": list(completion.RUNNING),
     }
     if statement == "_WAITS":
-        text, parameters = completion._WAITS, ([UUID(uuid7())], ops.hub.clock())
+        text, parameters = completion._WAITS, ([UUID(uuid7())], ops.hub.clock(), completion.ALL)
     elif statement == "_AFTER_STOP":
         text, parameters = completion._AFTER_STOP, (str(uuid7()),)
     else:

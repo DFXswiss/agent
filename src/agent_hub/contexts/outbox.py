@@ -40,9 +40,11 @@ are ordered as the guest saw them, also when one push carries several; and the p
 `agent_hub.sessions.overflow`. The action needs `session_id` too.
 
 What a device proves about a main session at rest (ADR-4681 section 8): for `session.rest
-{workspace, terminal, attaches?}` it stores them on the session row with the seq of the session's newest transition, the
-rest the report is about (`rest_seq`, `rest_workspace`, `rest_terminal`, `rest_attaches`, `rest_at`), and derives the
-task's attention record again. It stores nothing when that transition is no rest: the session works again, and the next
+{workspace, terminal, attaches?, checks?}` it stores them on the session row with the seq of the session's newest
+transition, the rest the report is about (`rest_seq`, `rest_workspace`, `rest_terminal`, `rest_attaches`, `rest_checks`,
+`rest_at`), and derives the task's attention record again. The session may be an earlier one of its task, which ended
+long ago: its files count as well. `checks` says what the device compared (`agent_hub.tasks.pending.CHECKS`); without
+it `git` proves nothing. It stores nothing when that transition is no rest: the session works again, and the next
 rest brings a report of its own. A runner that names `attaches` queues the report under the lock its transitions need
 too, so the order of the outbox is the order of the facts; `attaches` is the number of the newest terminal the report
 covers, and a greater one (`terminal_attaches`, `agent_hub.terminal.routes`) keeps the task open. A report without it
@@ -98,7 +100,7 @@ SESSION_REST = "session.rest"
 REST_STATES = ("idle", "suspended", "stopped", "failed")
 _REST = (
     "UPDATE hub.session s SET rest_seq = t.seq, rest_workspace = %(workspace)s, rest_terminal = %(terminal)s,"
-    " rest_attaches = %(attaches)s, rest_at = %(now)s"
+    " rest_attaches = %(attaches)s, rest_checks = %(checks)s, rest_at = %(now)s"
     " FROM (SELECT seq, state FROM hub.session_transition WHERE session_id = %(session)s"
     " ORDER BY seq DESC LIMIT 1) t WHERE s.id = %(session)s AND t.state = ANY(%(states)s)"
 )
@@ -192,6 +194,7 @@ def session_rest(item: ItemContext, body: AuditBody) -> None:
         "workspace": body.detail["workspace"],
         "terminal": body.detail["terminal"],
         "attaches": body.detail.get("attaches"),
+        "checks": body.detail.get("checks"),
         "now": item.push.now,
     }
     if item.connection.execute(_REST, parameters).rowcount:

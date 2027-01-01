@@ -4957,6 +4957,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "workspace": [{"type": "string", "enum": ["git", "git_unsaved", "unknown"]}],
             "terminal": [{"type": "boolean"}],
             "attaches": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "checks": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
         },
         "required": ["workspace", "terminal"],
     },

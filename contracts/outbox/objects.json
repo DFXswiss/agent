@@ -5281,7 +5281,7 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
             },
             "detail": {
-              "description": "detail of audit rows with action session.rest (pull request #4681, contracts/changes/ADR-4681-session-rest.md): what a device proves about a main session whose turn ended; workspace = whether git holds every file of it (git), does not (git_unsaved), or the device cannot say (unknown); terminal = whether a terminal of a person is attached to it; attaches = how many terminals were granted on it until this report, absent from an older runner (the hub then closes no task on it). Sent once per rest and again when an answer changes; the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never a path or a name.",
+              "description": "detail of audit rows with action session.rest (pull request #4681, contracts/changes/ADR-4681-session-rest.md): what a device proves about a main session whose turn ended; workspace = whether git holds every file and commit of it (git), does not (git_unsaved), or the device cannot say (unknown); terminal = whether a terminal of a person is attached to it; attaches = how many terminals were granted on it until this report, absent from an older runner (the hub then closes no task on it); checks = what the device compared, 1 = contents, file modes and that a branch at GitHub names each commit, absent from an older runner (the hub then takes git for unknown, contracts/changes/SESSION-REST-CHECKS.md). Sent once per rest and again when an answer changes; the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never a path or a name.",
               "type": "object",
               "properties": {
                 "workspace": {
@@ -5298,6 +5298,11 @@
                 "attaches": {
                   "type": "integer",
                   "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "checks": {
+                  "type": "integer",
+                  "minimum": 1,
                   "maximum": 2147483647
                 }
               },
