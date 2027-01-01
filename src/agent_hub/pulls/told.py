@@ -159,12 +159,13 @@ TOLD = Told()
 
 
 _RELAY: list[Callable[[Iterable[Key]], object] | None] = [None]
+_RELAY_OUTDATED: list[Callable[[], object] | None] = [None]
 
 
-def relay(to: Callable[[Iterable[Key]], object] | None) -> None:
+def relay(to: Callable[[Iterable[Key]], object] | None, views: Callable[[], object] | None = None) -> None:
     """In a process without the job `JOB` - the mirror process (`agent_hub.mirror.link`, ADR-4716) - `announce` tells
-    the hub's instead; None: this process's own."""
-    _RELAY[0] = to
+    the hub's instead with `to` and `outdated` with `views`; None: this process's own."""
+    _RELAY[0], _RELAY_OUTDATED[0] = to, views
 
 
 def announce(keys: Iterable[Key]) -> None:
@@ -202,11 +203,12 @@ def outdated() -> None:
     can be read or is one the hub merges in: the job `evaluation.decide` marks the stored views that rest on facts that
     do not any more and decides those again that do once more (`agent_hub.evaluation.decide.outdated`), and the job
     `evaluation.hold` stores what holds the merges now, whatever `evaluation.decide` finds
-    (`agent_hub.evaluation.hold`). The job `pulls.counts` counts the pull requests again (`agent_hub.pulls.counts`). In
-    the mirror process the hub is told. Memory only, after the commit."""
-    to = _RELAY[0]
+    (`agent_hub.evaluation.hold`). The job `pulls.counts` counts the pull requests again (`agent_hub.pulls.counts`). No
+    build of a pull request begins: a changed one is announced by itself. In the mirror process the hub is told.
+    Memory only, after the commit."""
+    to = _RELAY_OUTDATED[0]
     if to is not None:
-        to(())
+        to()
         return
     from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports auto-merge, which imports this area
 
