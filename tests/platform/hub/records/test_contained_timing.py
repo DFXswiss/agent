@@ -1,6 +1,6 @@
 """U-HUB-records-contained (timing, ADR-1191): every statement of the count of the open to-dos a release pull request
-contains (`agent_hub.records.contained`) stays within 100 ms on each single call, on a real PostgreSQL, at the volume of
-the core repositories in production and above it.
+contains (`agent_hub.records.contained`) stays within the maximum on each single call, on a real PostgreSQL, at the
+volume of the core repositories in production and above it.
 
 No request counts: the queue's statements run in the transactions of the writers of a task's count, a stage row, a task
 link and a pull request, and the job's statements each in a short transaction of its own; each one is bounded like a
@@ -32,6 +32,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.http import maximum
 from agent_hub.records import contained
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -45,7 +46,7 @@ SEEDED = (
     "hub.release_todos_due",
 )
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 MERGED = 20_000
 OPEN = 3_000
@@ -340,7 +341,7 @@ def test_a_tasks_queue_the_open_rows_and_the_count_read_by_index_and_only_a_chan
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_count_stays_within_100_ms(
+def test_every_statement_of_the_count_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     times = _statements(writer, owner, clock, migrated_db)

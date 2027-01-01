@@ -18,7 +18,7 @@ import pytest
 from agent_runner.cli import run_cli
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.vm.lifecycle import UNHEALTHY_LIMIT, VmManager
-from agent_runner.vm.lima import LimaNotFound
+from agent_runner.vm.lima import Lima, LimaNotFound
 from agent_runner.vm.records import VmRow
 
 from .conftest import STATE_ENV, FakeLimactl, install_binary
@@ -159,6 +159,177 @@ def test_a_failing_limactl_is_no_missing_instance_and_a_vm_deleted_meanwhile_is_
     harness.run(body, reconcile=False)
     assert "vm.instance_missing" not in [line[0] for line in harness.logs]
     assert harness.unreachable == []
+
+
+# -- the periodic search among the stopped VMs (ADR-093 addendum PR-4761) ---------------------------------------------
+
+
+def missing(harness: Harness, *steps: Callable[[VmManager], Any]) -> list[list[str]]:
+    """One `missing_pass` of a daemon that runs, and one more after each of `steps`; what each pass found."""
+
+    async def body(manager: VmManager) -> list[list[str]]:
+        manager._reconciled.set()
+        found = [await manager.missing_pass()]
+        for step in steps:
+            step(manager)
+            found.append(await manager.missing_pass())
+        return found
+
+    made: list[list[str]] = harness.run(body, reconcile=False)
+    return made
+
+
+def names(harness: Harness) -> list[str]:
+    return [line[0] for line in harness.logs]
+
+
+def listings(harness: Harness) -> int:
+    """The listings of all instances so far; a look at one instance names it."""
+    return [argv for argv, _timeout in harness.fake.calls].count(["list", "--json"])
+
+
+def test_a_stopped_vm_whose_instance_is_gone_is_marked_deleted_without_a_restart(harness: Harness) -> None:
+    old = stop_vm_of(harness_with_golden(harness))
+    kept = stop_vm_of(harness, WG_B)
+    harness.fake.instances.pop(old.lima_name)
+    before = listings(harness)
+
+    assert missing(harness) == [[old.id]]
+    assert listings(harness) == before + 1  # one listing of all instances per pass, however many VMs are stopped
+    assert {row["id"]: row["state"] for row in harness.vms()} == {old.id: "deleted", kept.id: "stopped"}
+    assert names(harness).count("vm.instance_missing") == 1
+    assert harness.unreachable == []
+    assert missing(harness) == [[]]  # found once
+
+
+@pytest.mark.parametrize("waits", [True, False])
+def test_a_stopped_vm_found_missing_is_rebuilt_only_for_a_session_that_waits(harness: Harness, waits: bool) -> None:
+    old = stop_vm_of(harness_with_golden(harness))
+    harness.session(old.id, WG_A, "suspended" if waits else "stopped")
+    harness.fake.instances.pop(old.lima_name)
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str]]:
+        manager._reconciled.set()
+        return await manager.missing_pass(), await manager.rebuild_pass()
+
+    found, made = harness.run(body, reconcile=False)
+    assert found == [old.id]
+    assert len(made) == int(waits)
+    assert ("vm.rebuild_unneeded" in names(harness)) is not waits
+
+
+def test_a_failed_or_implausible_listing_deletes_nothing(harness: Harness) -> None:
+    old = stop_vm_of(harness_with_golden(harness))
+    kept = dict(harness.fake.instances)
+
+    def fails(_manager: VmManager) -> None:
+        harness.fake.fail["list"] = (1, "", "boom\n")
+
+    def empty(_manager: VmManager) -> None:
+        harness.fake.fail.pop("list", None)
+        harness.fake.instances.clear()
+
+    def foreign(_manager: VmManager) -> None:
+        harness.fake.add("somebody-elses")  # another Lima home: none of the runner's own names
+
+    def back(_manager: VmManager) -> None:
+        harness.fake.instances.update(kept)
+
+    assert missing(harness, fails, empty, foreign, back) == [[], [], [], [], []]
+    assert [(row["id"], row["state"]) for row in harness.live()] == [(old.id, "stopped")]
+    assert "vm.instance_missing" not in names(harness)
+    assert names(harness).count("vm.listing_failed") == 1
+    assert names(harness).count("vm.listing_implausible") == 1  # said once, not every minute
+
+
+def test_a_vm_somebody_works_on_waits_for_the_next_pass(harness: Harness) -> None:
+    old = stop_vm_of(harness_with_golden(harness))
+    harness.fake.instances.pop(old.lima_name)
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str]]:
+        manager._reconciled.set()
+        async with manager.claims.alone(WG_A, old.id, "stop", shared=False, wait=False) as mine:
+            assert mine
+            busy = await manager.missing_pass()
+        return busy, await manager.missing_pass()
+
+    assert harness.run(body, reconcile=False) == ([], [old.id])
+
+
+def after_the_listing(monkeypatch: pytest.MonkeyPatch, step: Callable[[], None]) -> list[int]:
+    """Run `step` once, directly after the pass listed all instances and before it judges a VM; the listings so far."""
+    real = Lima.list
+    seen: list[int] = []
+
+    def listed(self: Lima) -> Any:
+        found = real(self)
+        seen.append(1)
+        if len(seen) == 1:
+            step()
+        return found
+
+    monkeypatch.setattr(Lima, "list", listed)
+    return seen
+
+
+@pytest.mark.parametrize("case", ["shutdown", "running", "deleted", "row_gone", "reappeared", "lookup_failed"])
+def test_what_changes_after_the_listing_of_a_pass_deletes_nothing(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Review 2 of #4761: the listing names the instance of a stopped VM no more, and before the VM counts as gone the
+    daemon shuts down, somebody started or deleted the VM, the instance is back, or the second look at it fails. The
+    pass deletes no row, reports nothing missing and loses no instance; once nothing is in its way, a later pass still
+    finds a VM whose instance really is gone."""
+    old = stop_vm_of(harness_with_golden(harness))
+    kept = harness.fake.instances.pop(old.lima_name)
+    state: dict[str, Any] = {}
+
+    def step() -> None:
+        if case == "shutdown":
+            state["manager"].env.stopping = lambda: True
+        elif case in ("running", "deleted"):
+            harness.sql("UPDATE runner.vm SET state = %s WHERE id = %s", (case, old.id))
+        elif case == "row_gone":
+            harness.sql("DELETE FROM runner.vm WHERE id = %s", (old.id,))
+        elif case == "reappeared":
+            harness.fake.instances[old.lima_name] = kept
+        elif case == "lookup_failed":
+            harness.fake.fail["list"] = (1, "", "boom\n")  # the look at the one instance, which follows the listing
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str]]:
+        manager._reconciled.set()
+        state["manager"] = manager
+        seen = after_the_listing(monkeypatch, step)
+        first = await manager.missing_pass()
+        assert seen == [1]
+        rows = {row["id"]: row["state"] for row in harness.vms()}
+        assert rows == {
+            "running": {old.id: "running"},
+            "deleted": {old.id: "deleted"},
+            "row_gone": {},
+        }.get(case, {old.id: "stopped"})
+        assert "vm.instance_missing" not in names(harness)
+        assert harness.unreachable == []
+        assert manager._rebuild == {}
+        assert "delete" not in harness.fake.ops()
+        assert ("list" in harness.fake.fail) is False  # the failing look was the pass's own second one
+        manager.env.stopping = lambda: False
+        return first, await manager.missing_pass()
+
+    first, later = harness.run(body, reconcile=False)
+    assert first == []
+    # a pass without anything in its way: only the VM that is still stopped without an instance is found
+    assert later == ([old.id] if case in ("shutdown", "lookup_failed") else [])
+    if case == "reappeared":
+        assert old.lima_name in harness.fake.instances
+        assert [(row["id"], row["state"]) for row in harness.live()] == [(old.id, "stopped")]
+
+
+def test_without_a_stopped_workgroup_vm_nothing_is_listed(harness: Harness) -> None:
+    running_vm(harness)
+    calls = harness.fake.ops().count("list")
+    assert missing(harness) == [[]]
+    assert harness.fake.ops().count("list") == calls
 
 
 # -- `agent-runner vm replace` --------------------------------------------------------------------------------------

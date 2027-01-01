@@ -1,6 +1,6 @@
 """E-87 / ADR-1191 for the to-dos of origin `order` a task's creation carries (docs/platform/pull-request-records.md,
 "How the to-do list is built"; switch `task_todos`; inventory entry of the call docs/platform/hub-call-inventory/V7.md):
-`POST /v1/tasks` with the most to-dos a creation takes (`lists.MAX_ORDER_TODOS`) answers within 100 ms, each single
+`POST /v1/tasks` with the most to-dos a creation takes (`lists.MAX_ORDER_TODOS`) answers within the maximum, each single
 request, and so does each of its statements, at a volume beyond production's (where the list is new and holds nothing
 yet); and so does its repetition, which reads the stored to-dos back (`records.store.ORDER_TODOS`).
 
@@ -32,7 +32,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.records import lists
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -42,8 +42,8 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 from tests.platform.hub.tasks.support import Desk
 
-BOUND_MS = 100.0
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+BOUND_MS = maximum.of_ms("POST /v1/tasks")
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
 RUNS = 20
 TASKS = 20_000
 PER_TASK = 20
@@ -123,7 +123,7 @@ def _body(desk: Desk, task: str) -> dict[str, Any]:
 
 
 @pytest.mark.timing
-def test_a_creation_with_its_todos_answers_within_100_ms_at_volume(
+def test_a_creation_with_its_todos_answers_within_the_maximum_at_volume(
     seeded: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = seeded

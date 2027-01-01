@@ -519,19 +519,19 @@ describe('the pages of the tasks', () => {
 });
 
 describe('recordAsk', () => {
-  it('records the request under the current epoch and never throws', async () => {
+  it('records the request under the current epoch and hands a refusal on', async () => {
     const t = await taskWorld();
     const calls: unknown[] = [];
     t.client.on(`POST /v1/workgroups/${t.wg}/pr-involvement`, (body) => {
       calls.push(body);
       return { created: true, involvement: {} };
     });
-    expect(await recordAsk(t.context, t.org, t.wg, TASK, REF)).toBe(true);
+    await recordAsk(t.context, t.org, t.wg, TASK, REF);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ epoch: 1, task_id: TASK, role: 'asked' });
     t.client.on(`POST /v1/workgroups/${t.wg}/pr-involvement`, () => {
       throw new HubError('not_found', 404);
     });
-    expect(await recordAsk(t.context, t.org, t.wg, TASK, REF)).toBe(false);
+    await expect(recordAsk(t.context, t.org, t.wg, TASK, REF)).rejects.toMatchObject({ code: 'not_found' });
   });
 });

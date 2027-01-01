@@ -38,7 +38,7 @@ final class PresentationTests: XCTestCase {
             XCTAssertEqual(model.questions.map(\.id), store.questions.value?.rows.prefix(3).map(\.taskId))
             XCTAssertEqual(model.count, state == .big ? "99+" : "4")
             XCTAssertEqual(model.showAll, state == .big ? "Show all 120" : "Show all 4")
-            XCTAssertEqual(model.rows.map(\.situation), [.stuck, .person, .working])
+            XCTAssertEqual(model.rows.map(\.situation), [.stuck, .person, .pending, .working])
             XCTAssertEqual(model.offline, state == .offline)
             XCTAssertEqual(model.readAt.hasPrefix("Offline · As of "), state == .offline)
             XCTAssertEqual(model.runsAgain != nil, state == .low)

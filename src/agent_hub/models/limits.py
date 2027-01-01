@@ -670,6 +670,19 @@ def carry_back(connection: Connection, record: UUID, key: str, now: datetime) ->
     return kept
 
 
+_RENEWS = (
+    "SELECT EXISTS (SELECT 1 FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
+    " AND created_at <= %s)"
+)
+"""Whether `renewed` would end a block (`renews`)."""
+
+
+def renews(connection: Connection, owner: UUID | str, family: str | None, *, stored: datetime) -> bool:
+    """Whether the own subscription stored at `stored` ends a block (`renewed`), read without a lock."""
+    [(found,)] = connection.execute(_RENEWS, (own_key(owner, family), stored)).fetchall()
+    return bool(found)
+
+
 def renewed(
     connection: Connection,
     owner: UUID | str,

@@ -1,8 +1,9 @@
 """Routes of the platform area (03-api.md sections 4.1 to 4.3).
 
 - `POST /v1/platform/log` (root): append root-signed entries (`agent_hub.platform.log`); after commit the hint
-  `decertified` to every newly decertified device and the signal `device.decertified`, and a certification or
-  decertification of a device is laid over the stored answer of the platform overview (`_lay_over_fleet`);
+  `decertified` to every newly decertified device and the signal `device.decertified`, for a certified one the signal
+  `device.certified`, and a certification or decertification of a device is laid over the stored answer of the platform
+  overview (`_lay_over_fleet`);
 - `GET /v1/platform/log` (browser, `user`): `?after=&limit=` gives entries ascending, `head` and `next_after`;
 - `GET /v1/platform/enrollments` (root): verified pending enrollments and the platform log (at most
   `paging.CAP_LARGE` entries with `truncated: true` when cut, or one page `?after=&limit=` with `next_after`,
@@ -60,9 +61,11 @@ from agent_hub.health import restarts
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
+from agent_hub.jobs import wake
 from agent_hub.models import candidate_rows
 from agent_hub.monitoring import capacity
 from agent_hub.notifications.rules import Notification, publish_rows_async
+from agent_hub.ops import COLLECT_JOB
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import (
     enrollments,
@@ -206,6 +209,9 @@ async def append_log(body: AppendRequest, context: Context, request: Request) ->
         except Exception:
             LOG.error("platform log: the decertified hint could not be published", exc_info=True)
         signals.emit("device.decertified", device=UUID(device))
+    for _seq, entry in result.appended:
+        if entry["type"] == "device_certify":
+            signals.emit("device.certified", device=UUID(cast(str, entry["device"])))
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(list(result.hints))
@@ -460,7 +466,9 @@ async def _lay_over_fleet(request: Request, context: HubContext) -> None:
     answer of `GET /v1/platform/fleet` shows it at once (`fleet_store.lay`). A failure is logged and never turns the
     stored change into an error; the reads then find that the answer misses the change and serve nothing that shows the
     device until the next build has it (`fleet_store.read`). A route calls it last, after everything else that follows
-    its commit: the end of revoked keys, hints, signals and notifications never wait for it."""
+    its commit: the end of revoked keys, hints, signals and notifications never wait for it. The items of the
+    operations page follow in their job, woken here (ADR-4753)."""
+    wake(COLLECT_JOB)
     try:
         await asyncio.to_thread(fleet_store.lay, context.pool, fleet_store.copies_of(request.app.state))
     except Exception:

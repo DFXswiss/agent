@@ -1,6 +1,6 @@
-"""ADR-1191: `GET /v1/device/core-reviews/{owner}/{name}/{head}` answers every single call within 100 ms in the hub's
-process, and every database statement of it stays within 100 ms, on a real PostgreSQL, for a pull request of a core
-repository (`agent_hub.pulls.device_reviews`, switch `records_decide`). Every statement of the route runs: the
+"""ADR-1191: `GET /v1/device/core-reviews/{owner}/{name}/{head}` answers every single call within the maximum in the
+hub's process, and every database statement of it stays within the maximum, on a real PostgreSQL, for a pull request of
+a core repository (`agent_hub.pulls.device_reviews`, switch `records_decide`). Every statement of the route runs: the
 repository by its key, the pull request by its key (`?number=`) and by its head (without a number), the review rows of
 the head (`store.HEAD_REVIEWS`) and, for the Review 2 of another model than the policy's, the fallback of the pull
 request (`store.fallback_of`). No volume is seeded, as for the local CI read of the same records
@@ -42,7 +42,7 @@ reads the fallback of the pull request) and the fallback the policy names for th
 
 
 @pytest.mark.timing
-def test_the_reviews_of_a_head_and_each_statement_stay_below_100_ms(
+def test_the_reviews_of_a_head_and_each_statement_stay_below_the_maximum(
     ops: Ops,  # noqa: F811
     core_org: CoreOrg,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

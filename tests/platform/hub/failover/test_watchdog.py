@@ -20,6 +20,7 @@ from agent_hub.failover import jobs as failover_jobs
 from agent_hub.failover import watchdog
 from agent_hub.models import moves
 from agent_hub.scheduler import health
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.effects import Effects
@@ -36,7 +37,11 @@ def context(desk: Desk) -> Any:
 
 
 def run(desk: Desk) -> int:
-    return watchdog.run(context(desk))
+    """One pass of the watchdog; the placement it left for the scheduler's worker ran as well (#4724). On the test's
+    clock, which stands still, an attempt's time comes only when the clock moves on."""
+    ended = watchdog.run(context(desk))
+    scheduler_signals.wait()
+    return ended
 
 
 def mains(desk: Desk, task: str) -> list[tuple[str, str, str | None, str | None]]:
@@ -89,19 +94,24 @@ def waiting_with_a_prompt(desk: Desk, state: str, *, waited: float = 1) -> tuple
 
 @pytest.mark.parametrize("state", ["idle", "suspended"])
 def test_a_prompt_that_is_never_delivered_is_delivered_by_a_new_attempt(
-    desk: Desk, published: MemoryPublisher, state: str
+    desk: Desk, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
     """The owner's addendum of 2026-12-01 ("PRD-Betrieb der Passkey-Wallet" 34 minutes, "Sync-Dienst Schritte 1+2"
     30 minutes, "Architekturregel wallet-api" hours): after `PROMPT_SECONDS` the session is ended `stalled` and the
-    automatic next attempt takes the prompt at once - nobody stops the session and writes the prompt again."""
+    automatic next attempt takes the prompt at once - nobody stops the session and writes the prompt again. Its
+    placement is left to the scheduler's worker with the commit, not to the job's next run (#4724)."""
     task, first, follow = waiting_with_a_prompt(desk, state)
+    signalled: list[UUID] = []
+    monkeypatch.setattr(scheduler_signals, "on_workgroup", signalled.append)
     desk.hub.clock.advance(watchdog.PROMPT_SECONDS - 1)
     keep_online(desk)
     assert run(desk) == 0
     desk.hub.clock.advance(1)
     keep_online(desk)
     published.clear()
+    assert signalled == []
     assert run(desk) == 1
+    assert signalled == [UUID(desk.wg)]
     found = mains(desk, task)
     assert found[0][1:3] == ("failed", "stalled")
     assert found[1][1:] == ("requested", None, "stalled")
@@ -110,7 +120,7 @@ def test_a_prompt_that_is_never_delivered_is_delivered_by_a_new_attempt(
     assert desk.rows("SELECT not_before = created_at FROM hub.session WHERE id = %s", attempt) == [(True,)]
     with desk.hub.pool.connection() as connection:
         assert [p.event_id for p in prompts.routing(connection, [task])[attempt].pending] == [follow]
-    desk.hub.clock.advance(1)  # the scheduler's next run, not 30 s later
+    desk.hub.clock.advance(1)  # the pass the signal asks for, not one 30 s later
     keep_online(desk)
     assert reschedule(context(desk), [UUID(desk.wg)]) == 1
     assert desk.task(task)["state"] == "starting"
@@ -493,6 +503,36 @@ def test_a_report_on_time_and_a_device_without_a_report_have_no_lag(desk: Desk) 
     desk.transition(first, "vm_assigning", device=device, at=context(desk).clock() - on_time)
     with desk.hub.pool.connection() as connection:
         assert watchdog.report_lag(connection, UUID(str(device.id)), context(desk).clock()) == timedelta(0)
+
+
+def test_the_delays_of_all_connected_devices_are_read_at_once_as_for_each(desk: Desk) -> None:
+    """`report_lags` names every connected device with what `report_lag` says of it, and no other device: one that is
+    late, one beyond the cap, one on time and, once the report is no longer fresh, none. A device whose connection has
+    ended is left out, also while its last heartbeat is recent."""
+    _task, first = desk.started()
+    device = placed_on(desk, first)
+    both = {str(desk.scene.device.id), str(desk.scene.other_device.id)}
+    keep_online(desk)
+    steps = (("vm_assigning", 300, 300), ("vm_ready", 18_000, watchdog.LAG_CAP_SECONDS), ("sandbox_ready", 10, 0))
+    for state, late, expected in steps:
+        now = context(desk).clock()
+        desk.transition(first, state, device=device, at=now - timedelta(seconds=late))
+        with desk.hub.pool.connection() as connection:
+            found = watchdog.report_lags(connection, now, now - timedelta(seconds=30))
+            assert found == {item: watchdog.report_lag(connection, UUID(item), now) for item in both}
+        assert found == {**dict.fromkeys(both, timedelta(0)), str(device.id): timedelta(seconds=expected)}
+    desk.transition(first, "agent_starting", device=device, at=now - timedelta(seconds=300))
+    with desk.hub.pool.connection() as connection:
+        fresh = timedelta(seconds=watchdog.LAG_FRESH_SECONDS)
+        assert watchdog.report_lags(connection, now, now - timedelta(seconds=30))[str(device.id)] > timedelta(0)
+        old = watchdog.report_lags(connection, now + fresh, now - timedelta(seconds=30))
+        assert old == dict.fromkeys(both, timedelta(0))
+        assert watchdog.report_lags(connection, now, now) == {}  # no heartbeat after the moment: not connected
+    # its connection ended, its last heartbeat still is after the moment
+    desk.execute("UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s", now, device.id)
+    with desk.hub.pool.connection() as connection:
+        left = watchdog.report_lags(connection, now, now - timedelta(seconds=30))
+        assert left == dict.fromkeys(both - {str(device.id)}, timedelta(0))
 
 
 def test_which_state_is_judged_later_by_the_delay_of_the_reports(desk: Desk) -> None:

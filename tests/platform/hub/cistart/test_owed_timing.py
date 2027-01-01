@@ -1,5 +1,6 @@
 """U-HUB-cistart (timing, ADR-1191): the statements of the jobs `cistart.owed` and `cistart.ended`, each start ordered
-and each one ended stay within 100 ms on every single call, on a real PostgreSQL, at a volume far above the real one.
+and each one ended stay within the maximum on every single call, on a real PostgreSQL, at a volume far above the real
+one.
 
 The estate is that of the routes' timing test (`test_routes_timing.seed`: 50 repositories with 1,000 pull requests each
 and the starts of `VOLUME`), its measured repository made one whose light checks the platform runs, with `OPEN` open
@@ -79,7 +80,7 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
 
 
 @pytest.mark.timing
-def test_the_job_and_each_start_it_orders_stay_below_100_ms(
+def test_the_job_and_each_start_it_orders_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hub = checkpoints.outbox.hub
@@ -136,7 +137,7 @@ def test_the_job_and_each_start_it_orders_stay_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_end_of_outdated_starts_stays_below_100_ms(
+def test_the_end_of_outdated_starts_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The job `cistart.ended`: the search at its first pass, with `EXPIRED` starts that wait, and at rest, where it

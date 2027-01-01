@@ -101,10 +101,10 @@ times() {
 
 scene() {
   # before: the commit the branch starts from, in a checkout of its own; run.sh measures the checkout it is started in
-  local base=${BASE:-f708d07bc827a48a8d215e7a235b17b4fe424f5c} phases=(65 65+100x1 65+100x2 65+100x4 65+100x8)
+  local base=${BASE:-f708d07bc827a48a8d215e7a235b17b4fe424f5c} given=(--backlog 360 --phases 65 65+100x4)
   [ -d /tmp/before ] || check checkout git worktree add --detach /tmp/before "$base"
-  check before bash -c 'cd /tmp/before && bash "$@"' - "$here/run.sh" --title before --phases "${phases[@]}"
-  check after bash "$here/run.sh" --title after --phases "${phases[@]}"
+  check before bash -c 'cd /tmp/before && bash "$@"' - "$here/run.sh" --title before "${given[@]}"
+  check after bash "$here/run.sh" --title after "${given[@]}"
   cat "$out/before.log" "$out/after.log"
 }
 

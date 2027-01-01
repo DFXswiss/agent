@@ -1268,30 +1268,46 @@ def test_a_platform_prompt_keeps_the_persons_scope(context: ControlContext, mana
     prompted(context, "Go on?", PLATFORM)
     assert ended(context, "I will continue once the checks are green.")["early_stop"]["cause"] == "announced"
     prompted(context, "What is the state?")  # a person's question: an answer is all that is asked
-    assert ended(context, QUESTION) == {"state": "idle"}
+    assert ended(context, QUESTION) == ANSWERED
     prompted(context, "Continue the work, please?", PLATFORM)
-    assert ended(context, QUESTION) == {"state": "idle"}  # the platform's prompt changes nothing of that
+    assert ended(context, QUESTION) == ANSWERED  # the platform's prompt changes nothing of that
+
+
+CHECKED = {"state": "idle", "early_stop_checked": hub_rule.VERSION, "early_stop_scope": "work"}
+"""The record of a turn end the rule was applied to without a finding (#4681), after an instruction to work."""
+ANSWERED = {**CHECKED, "early_stop_scope": "only"}
+"""The same after an instruction that asked only for an answer, a plan or a stop: the turn ended no work."""
+UNCHECKED = {"state": "idle"}
+"""The record of a turn end nobody checked."""
 
 
 @pytest.mark.parametrize(
     "case",
     [
-        (0, hub_rule.RULE, "Make a plan only.", QUESTION),  # the person asked only for a plan
-        (0, hub_rule.RULE, "Fix it.", "All tests pass and both reviews are posted."),  # finished work
-        (0, hub_rule.RULE, "Fix it.", None),  # no final text
-        (0, None, "Fix it.", QUESTION),  # a session started without the rule (an older runner, the switch off)
-        (0, {"version": 1}, "Fix it.", QUESTION),  # a rule that cannot be applied
-        (1, hub_rule.RULE, "Fix it.", QUESTION),  # a subagent: it reports to its main agent
+        (0, hub_rule.RULE, "Make a plan only.", QUESTION, ANSWERED),  # the person asked only for a plan
+        (0, hub_rule.RULE, "Fix it.", "All tests pass and both reviews are posted.", CHECKED),  # finished work
+        (0, hub_rule.RULE, "Fix it.", None, UNCHECKED),  # no final text
+        (0, hub_rule.RULE, "Fix it.", " \n", UNCHECKED),  # an empty one
+        (0, None, "Fix it.", QUESTION, UNCHECKED),  # started without the rule (an older runner, the switch off)
+        (0, {"version": 1}, "Fix it.", QUESTION, UNCHECKED),  # a rule that cannot be applied
+        (1, hub_rule.RULE, "Fix it.", QUESTION, UNCHECKED),  # a subagent: it reports to its main agent
     ],
-    ids=["plan-only", "finished", "no-text", "no-rule", "broken-rule", "subagent"],
+    ids=["plan-only", "finished", "no-text", "empty-text", "no-rule", "broken-rule", "subagent"],
 )
 def test_no_early_stop_without_a_main_session_a_rule_a_work_instruction_and_an_early_end(
-    context: ControlContext, manager: sessions.SessionManager, case: tuple[int, object, str, str | None]
+    context: ControlContext,
+    manager: sessions.SessionManager,
+    schemas: Any,
+    case: tuple[int, object, str, str | None, dict[str, Any]],
 ) -> None:
-    depth, rule, prompt, text = case
+    """No early stop is named; the record says whether the rule was applied to this turn (#4681), so a turn nobody
+    checked is never taken for a checked one."""
+    depth, rule, prompt, text, expected = case
     write_rules(manager, depth, rule)
     prompted(context, prompt)
-    assert ended(context, text) == {"state": "idle"}
+    assert ended(context, text) == expected
+    records, _ = context.journal.read(after=0, limit=100)
+    assert not schemas.errors("guest/journal/session.state.json", records[-1]["body"])
 
 
 def test_no_instruction_of_a_person_seen_since_the_control_process_started_reports_nothing(

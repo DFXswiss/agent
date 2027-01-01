@@ -1,7 +1,7 @@
 """U-HUB-operations-timing (rule E-87, ADR-1191 sections 2 and 6): `remote_children` of `GET /v1/device/state`
-(`agent_hub.operations.remote.listing`, ADR-631 section 7) and the whole request answer within 100 ms each, every single
-call, the cold first one included, for a device that ran `ENDED` sessions before (most of them main sessions, every
-third a child its parent placed on another device, all ended hours ago), while `LIVE_ELSEWHERE` children of other
+(`agent_hub.operations.remote.listing`, ADR-631 section 7) and the whole request answer within the maximum each, every
+single call, the cold first one included, for a device that ran `ENDED` sessions before (most of them main sessions,
+every third a child its parent placed on another device, all ended hours ago), while `LIVE_ELSEWHERE` children of other
 devices' parents run and as many ended within the hour on the whole hub. The device itself lists its one live child
 placed elsewhere and `OWN_RECENT` children that ended within the hour (`remote.RECENT`).
 
@@ -20,16 +20,16 @@ history). The former statements and the counts of the volume are the test's own 
 so they run without parallel workers and JIT; every statement of the hub runs as the served hub runs it.
 
 `CLIENTS` clients of the device ask for its state at the same time from the hub's first request on, on the pools of the
-served hub (`hub_pool`): every single request within 100 ms, the cold first ones included. Nothing here hides a call.
-Before its first request each test prepares the connections of the device calls with the function the served hub calls
-at its start, before it listens (`_started`): here after the seed, since the served hub starts on a database that has
-its rows. So the first request is the first one after a start of the served hub.
+served hub (`hub_pool`): every single request within the maximum, the cold first ones included. Nothing here hides a
+call. Before its first request each test prepares the connections of the device calls with the function the served hub
+calls at its start, before it listens (`_started`): here after the seed, since the served hub starts on a database that
+has its rows. So the first request is the first one after a start of the served hub.
 
 The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
 `AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
 there. CI never sets the variable. The figures are printed (`pytest -s`).
 
-The bound of 100 ms is the measurement's (ADR-3753): the tests marked `timing` hold it. The plans and the rows are
+The maximum is the measurement's (ADR-3753): the tests marked `timing` hold it. The plans and the rows are
 proved in every run beside `PLANNED_ENDED` ended sessions, with the planner's thresholds lowered in proportion
 (`PLANNER`) and every table of the hub analyzed (`_vacuumed`). The plans of the statements of a replaced start are
 read in every run as well, beside all `ENDED` sessions."""
@@ -53,7 +53,8 @@ from agent_hub.db.pool import HubPool, open_served_pool
 from agent_hub.device import rehearsal
 from agent_hub.device.state import LIVE_SQL
 from agent_hub.failover import watchdog
-from agent_hub.operations import remote
+from agent_hub.http import maximum
+from agent_hub.operations import remote, resting
 from agent_hub.sessions import child_retry, device_state
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -64,11 +65,12 @@ from tests.platform.hub.operations.test_remote_children import _remote_child, _t
 from tests.platform.hub.quiet import quiet
 
 CLIENTS = 8
-"""Devices' clients that ask for the device state at the same time (`test_the_device_state_answers_within_100_ms_for_
-concurrent_clients`), each with its own connection, signature and nonces."""
+"""Devices' clients that ask for the device state at the same time
+(`test_the_device_state_answers_within_the_maximum_for_concurrent_clients`), each with its own connection,
+signature and nonces."""
 SERVED, LIFETIME = 25.0, 10.0
 """Seconds `CLIENTS` devices ask without a pause, and the age at which the pool replaces a connection meanwhile
-(`test_the_device_state_answers_within_100_ms_while_connections_are_replaced`; the served hub's pool: an hour)."""
+(`test_the_device_state_answers_within_the_maximum_while_connections_are_replaced`; the served hub's pool: an hour)."""
 
 
 @pytest.fixture
@@ -84,8 +86,8 @@ def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 """The run on the base branch's source (module docstring); never set in CI."""
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.of_seconds("GET /v1/device/state")
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 ENDED = 300_000
 """Sessions the measured device ran before, all ended two hours ago or earlier (E-66: never deleted); every third one a
@@ -225,7 +227,7 @@ def planned(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
 def former_session_list(seeded: tuple[Ops, str]) -> list[float]:
     """For the record, outside the pass condition: the former one statement of the device's session list at the
     hub's normal settings (the plan with parallel workers and JIT it chooses from its estimate), five calls, timed in
-    this fixture's setup, where the statement budget reports a statement over 100 ms instead of failing the test.
+    this fixture's setup, where the statement budget reports a statement over the maximum instead of failing the test.
     Empty on the base branch's source (`BEFORE`), which runs that statement in the route itself."""
     ops, _child = seeded
     if BEFORE:
@@ -269,7 +271,7 @@ def _entered(node: dict[str, Any]) -> str:
 def _reference(ops: Ops, sql: str, *params: Any) -> list[tuple[Any, ...]]:
     """The rows of a statement of the test itself - a count of the volume, or a former statement whose result the
     answers are compared with - never one of the hub's: only its result counts, not its plan, so it runs without
-    parallel workers and compilation (JIT), which made the former statements take over 100 ms on their own."""
+    parallel workers and compilation (JIT), which made the former statements take over the maximum on their own."""
     with ops.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL jit = off")
         connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
@@ -399,7 +401,7 @@ def test_the_children_and_the_sessions_of_a_device_are_read_by_their_indexes_and
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
+def test_remote_children_and_the_device_state_answer_within_the_maximum_beside_a_long_history(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch, former_session_list: list[float]
 ) -> None:
     ops, child = seeded
@@ -448,12 +450,12 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
+def test_the_device_state_answers_within_the_maximum_for_concurrent_clients(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` clients of the device ask for its state at the same time, `TRIES` times each, from the hub's first
     request on: every single request at the hub (ADR-1191 section 2: its wait for a worker thread, a pool connection
-    and the database included) within 100 ms, the cold first ones included, and every answer the same."""
+    and the database included) within the maximum, the cold first ones included, and every answer the same."""
     ops, _child = seeded
     timer = Timer(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
@@ -482,7 +484,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
     seen = list(timer.seen)
     print(
         f"\nE-87 GET /v1/device/state, {CLIENTS} clients at once: worst {max(seen) * 1000:.1f} ms,"
-        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over 100 ms;"
+        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over the maximum;"
         f" every call ms {[round(value * 1000, 1) for value in seen]}"
     )
     assert failures == [], failures
@@ -493,13 +495,13 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
+def test_the_device_state_answers_within_the_maximum_for_concurrent_devices(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` distinct devices of the workgroup - the measured one with its history and `CLIENTS - 1` enrolled
     devices of their own identity - ask for their state at the same time, `TRIES` times each, from the hub's first
     request on: no two requests share a read (`agent_hub.device.routes._coalesced_state` joins only one device's
-    requests), and every single request at the hub stays within 100 ms, the cold first ones included."""
+    requests), and every single request at the hub stays within the maximum, the cold first ones included."""
     ops, _child = seeded
     devices = [ops.device, *(_third(ops) for _ in range(CLIENTS - 1))]
     assert len({device.id for device in devices}) == CLIENTS
@@ -527,7 +529,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
     seen = list(timer.seen)
     print(
         f"\nE-87 GET /v1/device/state, {CLIENTS} devices at once: worst {max(seen) * 1000:.1f} ms,"
-        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over 100 ms;"
+        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over the maximum;"
         f" every call ms {[round(value * 1000, 1) for value in seen]}"
     )
     assert failures == [], failures
@@ -537,12 +539,12 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_state_answers_within_100_ms_while_connections_are_replaced(
+def test_the_device_state_answers_within_the_maximum_while_connections_are_replaced(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` distinct devices ask for their state without a pause for `SERVED` seconds, while the pool replaces
     every connection of the device lane that is `LIFETIME` seconds old by a new one, whose statements are prepared
-    before it is lent (`agent_hub.device.rehearsal.renew`): every single request at the hub within 100 ms."""
+    before it is lent (`agent_hub.device.rehearsal.renew`): every single request at the hub within the maximum."""
     ops, _child = seeded
     clients = [ops.fleet.client(device) for device in (ops.device, *(_third(ops) for _ in range(CLIENTS - 1)))]
     timer = Timer(ops.hub.app.middleware_stack)
@@ -579,7 +581,7 @@ def test_the_device_state_answers_within_100_ms_while_connections_are_replaced(
     print(
         f"\nE-87 GET /v1/device/state, {CLIENTS} devices for {SERVED:.0f} s, connections replaced after"
         f" {LIFETIME:.0f} s: worst {max(seen) * 1000:.1f} ms, {sum(value >= BOUND for value in seen)} of {len(seen)}"
-        " over 100 ms"
+        " over the maximum"
     )
     assert failures == [], failures
     assert len(before) == hub_pool.max_size
@@ -604,6 +606,8 @@ def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str]
         "child_retry.UNJUDGED_SQL": (child_retry.UNJUDGED_SQL, (session,)),
         "child_retry.KEEP_REASON_SQL": (child_retry.KEEP_REASON_SQL, ("load_unknown", session, "load_unknown")),
         "remote.HANDED_SQL": (remote.HANDED_SQL, (recent,)),
+        # of every device state with a suspended child (ADR-093 addendum PR-4761)
+        "resting.RESTING_SQL": (resting.RESTING_SQL, ([session],)),
     }
     with hub_pool.connection() as connection:
         for name, (sql, params) in statements.items():

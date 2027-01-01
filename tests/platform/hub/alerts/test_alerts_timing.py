@@ -1,11 +1,11 @@
 """U-HUB-alerts (timing, rule E-87, ADR-1191, ADR-4754): a pass of the job `alerts.evaluate` with every window full and
 `GET /v1/platform/alerts` with as many rows as the list ever holds. The slowest statement of the job is the row `WORK
-alerts.evaluate` of the list of the response times, which holds it to 100 ms as the route's row does the answer; the
-test judges no time (ADR-3753).
+alerts.evaluate` of the list of the response times, which holds it to the maximum of that row as the route's row does
+the answer; the test judges no time (ADR-3753).
 
 The windows hold more than any hub writes: a value a minute for the whole day of the database's size and of the mirror
 process's duty and for the six hours of the stored deliveries, `SERIES` series of every other counter and `OVER_KEPT`
-over-long routes and statements in each minute. No production row was read."""
+routes and statements over their maximum, each with that maximum, in each minute. No production row was read."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def volume(watch: Watch) -> None:
     """Every window full."""
     with statement_budget.fixture_setup("alerts_volume"):
         for kept in rules.KEPT:
-            many = rules.OVER_KEPT if kept.metric in (rules.REQUESTS, rules.STATEMENTS) else SERIES
+            many = rules.OVER_KEPT if kept.over is not None else SERIES
             series = 1 if kept.metric in SINGLE else many
             watch.desk.execute(PAST, kept.metric, watch.now(), series, kept.seconds // 60, series)
         watch.desk.execute("ANALYZE hub.alert_input")

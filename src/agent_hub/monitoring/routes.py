@@ -188,8 +188,8 @@ async def get_capacity(
 
 def _capacity_response(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> JSONResponse:
     """The answer written as JSON at once: it holds only JSON values (strings, numbers, null, lists and objects), and
-    the generic conversion of FastAPI took 17 ms of a 90-day answer of 50 devices (18 000 points), a sixth of the bound
-    of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms")."""
+    the generic conversion of FastAPI took 17 ms of a 90-day answer of 50 devices (18 000 points), which counts
+    towards the maximum every single request keeps (ADR-1191)."""
     return JSONResponse(_capacity(context, user, org, range_id))
 
 
