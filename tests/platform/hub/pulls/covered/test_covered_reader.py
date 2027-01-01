@@ -12,18 +12,19 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from psycopg.types.json import Jsonb
 
 from agent_doubles.github import webhooks
 from agent_doubles.github.repos import Pull, Repo
 from agent_hub import github_access
 from agent_hub.pulls import review_source, shown
 from agent_hub.pulls import store as core_store
-from agent_hub.pulls.covered import delivery, reader, store
+from agent_hub.pulls.covered import created, delivery, reader, repos, store
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.records import outside
 from tests.platform.fixtures.a38_review_comments import generate as comments
@@ -777,6 +778,77 @@ def test_a_read_and_the_job_that_learns_of_another_repository_take_the_rows_in_o
     kept = "SELECT github_id, name_taken_at, read_at FROM hub.covered_repo WHERE full_name = %s"
     assert world.one(kept, NAME) == (75, world.clock(), now)
     assert world.pull(11, "state, updated_at = 'epoch', generation, review1_result") == ("closed", True, 0, None)
+
+
+def test_the_job_and_a_batch_of_created_pull_requests_take_the_rows_of_the_repositories_in_one_order(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4914 (to-do 01a2d03b-ae3f-7df0-865b-9c71cb7cafcc): the job `pulls.covered_repos` held the row of a
+    name another repository took before it wrote the row of an earlier name, while a batch of the job
+    `pulls.covered_created` takes the rows of its repositories in the order of their names, also of one that is not
+    retired. The job holds every row it goes on to write in that order now. Two real connections: the job is stopped
+    right after it took its rows, the batch is seen waiting in the database's list of the locks, and the job goes on.
+    Red before: the job held the later name and waited for the earlier one, which the batch held while it waited for
+    the later one, and the database ended one of them as a deadlock."""
+    scene.run()
+    world, look = scene.world, repos._others
+    assert NAME < QUIET
+    (quiet_id,) = world.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", QUIET)
+    asked = world.clock.advance(1)
+    # the earlier name changes without another ID, the later one was taken by another repository
+    world.facts = {
+        NAME: fact(github_id=71, archived=True, asked_at=asked),
+        QUIET: fact(github_id=quiet_id + 1, asked_at=asked),
+    }
+    world.reach(NAME, QUIET)
+    stopped, resume = threading.Event(), threading.Event()
+    errors: list[BaseException] = []
+
+    def stopping(*given: Any) -> Any:
+        found = look(*given)
+        stopped.set()
+        assert resume.wait(30)
+        return found
+
+    def batch() -> None:
+        now = world.clock()
+        rows = [
+            {"id": str(uuid4()), "org_id": ORG, "repo": name, "name": name, "number": 1, "at": now.isoformat()}
+            for name in (QUIET, NAME)
+        ]
+        with world.pool.connection() as connection, connection.transaction():
+            connection.execute(created.KEEP_REPO, {"rows": Jsonb(rows), "now": now, "home": ORG})
+
+    def own(work: Any) -> threading.Thread:
+        def run() -> None:
+            try:
+                work()
+            except BaseException as error:
+                errors.append(error)
+                resume.set()
+
+        return threading.Thread(target=run)
+
+    monkeypatch.setattr(repos, "_others", stopping)
+    one, two = own(world.pass_), own(batch)
+    one.start()
+    assert stopped.wait(30), errors
+    two.start()
+    waits = "SELECT count(*) FROM pg_catalog.pg_locks WHERE NOT granted"
+    ends = time.monotonic() + 30
+    while world.one(waits) == (0,):  # the batch has not reached a row the job holds yet
+        assert time.monotonic() < ends, "the batch never waited for the job"
+        assert two.is_alive(), errors
+    resume.set()
+    one.join(30)
+    two.join(30)
+    monkeypatch.setattr(repos, "_others", look)
+    assert not one.is_alive()
+    assert not two.is_alive()
+    assert errors == []
+    kept = "SELECT full_name, state, github_id FROM hub.covered_repo WHERE full_name = ANY(%s) ORDER BY full_name"
+    rows = world.writer.execute(kept, ([NAME, QUIET],)).fetchall()
+    assert rows == [(NAME, "archived", 71), (QUIET, "covered", quiet_id + 1)]
 
 
 def test_a_reconciliation_of_the_repository_that_had_the_name_is_dropped(

@@ -100,6 +100,7 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
 - Every transaction that writes the row of a repository and rows of its pull requests takes the repository's row first.
   The reader holds it before it looks at a pull request (`hold` in `src/agent_hub/pulls/covered/store.py`), with the lock an update takes, which waits for no insert of a pull request.
   The job `pulls.covered_repos` writes the rows of the repositories before it ends the pull requests of a name another repository took (`settle`), and the job `pulls.covered_created` retires a repository in a transaction of its own.
+  The job `pulls.covered_repos` holds every row of a repository it goes on to write in the order of the names, in one statement (`KEPT_IDS` in `src/agent_hub/pulls/covered/repos.py`), as a batch of the job `pulls.covered_created` takes the rows of its repositories.
   So two of them never wait for each other's rows.
   No request waits for such a hold (ADR-1191).
   The registration of a release pull request (`POST /v1/device/pr-involvement`, ADR-4675) adds the row of a repository the hub has none of and takes no lock of a row that exists (`KEEP_NEW_REPO` in `src/agent_hub/pulls/covered/created.py`).
