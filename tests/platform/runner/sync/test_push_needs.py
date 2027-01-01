@@ -55,7 +55,9 @@ def book(env: Env) -> Callable[[], Ticks]:
     return lambda: expected(*accepted)
 
 
-NTH = pytest.mark.parametrize("nth", [None, 0, 1, 2], ids=["none-lost", "refusal-lost", "position-lost", "receipt-lost"])
+NTH = pytest.mark.parametrize(
+    "nth", [None, 0, 1, 2], ids=["none-lost", "refusal-lost", "position-lost", "receipt-lost"]
+)
 """The answer that gets lost: that of the push the older hub refuses, its position, or that of the divided items."""
 
 
@@ -92,9 +94,7 @@ def test_an_older_hub_charges_every_tick_once_whatever_answer_is_lost(harness: H
 
 
 @NTH
-def test_an_item_the_newer_hub_charged_is_not_charged_again_by_the_older_one(
-    harness: Harness, nth: int | None
-) -> None:
+def test_an_item_the_newer_hub_charged_is_not_charged_again_by_the_older_one(harness: Harness, nth: int | None) -> None:
     """The newer hub took the first item and its answer got lost; then the hub went back. Its position says so."""
 
     async def body() -> None:

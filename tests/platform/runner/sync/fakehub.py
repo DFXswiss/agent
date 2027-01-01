@@ -89,8 +89,8 @@ class FakeHub:
     device_state: dict[str, Any] | None = None
     # the most new items one push stores (the hub runs only some parts of a push), None: all of them
     stores: int | None = None
-    # False: a hub from before `needs` and `ticks`, which refuses a push with an unknown field as a whole and a body with
-    # one as a single item, as its strict models do
+    # False: a hub from before `needs` and `ticks`, which refuses a push with an unknown field as a whole and a body
+    # with one as a single item, as its strict models do
     takes_ticks: bool = True
     # observation and fault injection
     requests: list[Received] = field(default_factory=list)
