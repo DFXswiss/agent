@@ -318,8 +318,9 @@ WAIT_LOCK: LiteralString = (
 _BOUND_WAIT: LiteralString = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
 WAIT_MS = 400
 """The longest wait of `held` with `wait_ms` for a writer that holds an organization: longer than one page of a pass
-holds it (at 45,000 open pull requests 41 ms in the median and at most 185 to 262 ms in three measuring runs, the row
-`WORK coordinator.next_steps_page` of the response times, Review 1 of #5163), and below the maximum of a statement
+holds it (at 45,000 open pull requests at most 50 ms, the row `WORK coordinator.next_steps_page` of the response times,
+which measures the pages of the pass alone since Review 2 of #5163; the 185 to 262 ms of #5163 counted settlements after
+saves as pages too), and below the maximum of a statement
 (`agent_hub.http.maximum`, 500 ms, ADR-1191), which the waiting statement keeps."""
 
 

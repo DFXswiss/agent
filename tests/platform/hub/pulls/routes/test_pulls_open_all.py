@@ -837,8 +837,9 @@ def test_a_hub_never_waits_in_a_statement_for_another_one(
     monkeypatch.setattr(nextstore, "_pause", lambda: pauses.append(1))
     with desk.hub.pool.connection() as other, shown.held(other, [UUID(seed.org)]):
         assert store(desk) == 0
-        # the page and the end of the pass, each with a pause before every further try
-        assert len(pauses) == 2 * (nextstore.ATTEMPTS - 1)
+        # the page, the note of the pass (`nextstore._note_worked`) and its end, each with a pause before every further
+        # try
+        assert len(pauses) == 3 * (nextstore.ATTEMPTS - 1)
     assert read(desk) == before
     assert "coordinator.next_steps" not in caplog.text
     with desk.hub.pool.connection() as other:

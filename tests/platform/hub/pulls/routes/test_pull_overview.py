@@ -1362,8 +1362,8 @@ def test_a_first_save_counts_no_repository_with_a_row_stored_after_the_pass(
 ) -> None:
     """Review 2 of #5163: a pull request opened after the last pass that worked its repository out completely, whose row
     `nextstore.store_now` stored at once, has the present facts too; but the pass did not work it out, so the first save
-    does not count that repository from the pass's note (`shown.PROVEN`: no row stored since the pass), and the next pass
-    counts it."""
+    does not count that repository from the pass's note (`shown.PROVEN`: no row stored since the pass), and the next
+    pass counts it."""
     del saved
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     seed.pull(app, 1)
@@ -1376,7 +1376,7 @@ def test_a_first_save_counts_no_repository_with_a_row_stored_after_the_pass(
     put(desk, ["example-org/app"], counted=False)
     assert nextstore.settle_saved(hub) == 1
     found = get(desk, counts_path(desk))
-    assert plain(found) == {"repos": [{"repo": "example-org/app", "open": None}], "total": 0, "uncounted": 1}
+    assert plain(found) == {"repos": [{"repo": "example-org/app", "open": None}], "total": None, "uncounted": 1}
     count(desk)
     assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 2}]
 

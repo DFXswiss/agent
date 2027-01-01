@@ -216,6 +216,37 @@ def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) ->
     return tasks
 
 
+def first_save(
+    owner: psycopg.Connection[Any],
+    database: HubDatabase,
+    *,
+    pool: Any,
+    org: UUID,
+    now: datetime,
+    pulls: list[UUID],
+    whole: list[float],
+) -> float:
+    """The first save of the setting at the volume: no row of the organization yet and no row counted, so the run of the
+    job `coordinator.saved_settings` after it counts every repository from the passes' note (`shown.PROVEN`), with every
+    flip and figure (Review 2 of #5163). The longest of its statements in seconds (`settled`), the whole run in
+    `whole`."""
+    for statement in (
+        "DELETE FROM hub.core_pull_counted",
+        "UPDATE hub.core_pull_shown SET counted = false",
+        "UPDATE hub.core_pull_figure SET value = 0",
+    ):
+        owner.execute(statement)
+    quiet(database, *FACTS)
+    longest = settled(pool, org, now, pulls, whole=whole)
+    found = owner.execute(
+        "SELECT (SELECT count(*) FROM hub.core_pull_shown WHERE counted), uncounted, counted_at"
+        " FROM hub.core_pull_counted WHERE org_id = %s",
+        (org,),
+    ).fetchall()
+    assert found == [(len(pulls), 0, None)], found  # counted at once; no pass checked this setting's figures yet
+    return longest
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -250,22 +281,7 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
         quiet(migrated_db, *FACTS)
         took[change] = settled(pool, ident, now, pulls)
     whole: list[float] = []
-    # the first save of the setting: no row of the organization yet and no row counted, so the run of the job after the
-    # save counts every repository from the passes' note (`shown.PROVEN`), with every flip and figure (Review 2 of #5163)
-    for statement in (
-        "DELETE FROM hub.core_pull_counted",
-        "UPDATE hub.core_pull_shown SET counted = false",
-        "UPDATE hub.core_pull_figure SET value = 0",
-    ):
-        owner.execute(statement)
-    quiet(migrated_db, *FACTS)
-    took["after a first save"] = settled(pool, ident, now, pulls, whole=whole)
-    first = owner.execute(
-        "SELECT (SELECT count(*) FROM hub.core_pull_shown WHERE counted), uncounted, counted_at"
-        " FROM hub.core_pull_counted WHERE org_id = %s",
-        (org,),
-    ).fetchall()
-    assert first == [(len(pulls), 0, None)], first  # counted at once; no pass checked this setting's figures yet
+    took["after a first save"] = first_save(owner, migrated_db, pool=pool, org=ident, now=now, pulls=pulls, whole=whole)
     for change, statement in {
         "after a save of a new order": "UPDATE hub.core_pull_overview SET repos = repos[2:] || repos[1:1]",
         "after a save of a repository more": "UPDATE hub.core_pull_overview SET repos = repos[1:49]",
