@@ -153,14 +153,20 @@ def password_file(password: str) -> bytes:
 
 class Failed(Exception):
     """A local connection whose handshake failed: at which `step` (`version`, `security_type`, `password`), why
-    (`refused` by the tool, `closed` by the viewer, `timeout`) and the version or type that was `received`. At the step
-    `password` nothing received is named: that would be the answer to the challenge."""
+    (`refused` by the tool, `closed` by the viewer, `timeout`, `ended` with the device's stream) and the version or type
+    that was `received`. At the step `password` nothing received is named: that would be the answer to the challenge."""
 
     def __init__(self, step: str, reason: str, received: str | None = None) -> None:
         super().__init__(step, reason)
         self.step = step
         self.reason = reason
         self.received = received
+
+    @property
+    def slight(self) -> bool:
+        """Whether it says little of the viewer: one that only looked (closed by itself, or said no version in time), or
+        one the device's end cut off."""
+        return self.reason in ("closed", "ended") or (self.step, self.reason) == ("version", "timeout")
 
     def result(self) -> dict[str, str]:
         """The field `handshake` of the command's result."""
@@ -271,7 +277,7 @@ class Viewers:
         self.started = False
         """Whether the tool started a viewer itself; without one the person may need the whole time for another try."""
         self.failure: Failed | None = None
-        """The failed handshake the result names: the newest, but one a viewer only closed never hides another."""
+        """The failed handshake the result names: the newest, but a `slight` one never hides another."""
         self.deadline = 0.0
         self.limit: asyncio.Timeout | None = None
 
@@ -280,6 +286,9 @@ class Viewers:
         return int(self.server.sockets[0].getsockname()[1])
 
     async def _arrive(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self.chosen.done():  # accepted before the listening ended, but its turn comes after `stop`
+            await close_writer(writer)
+            return
         viewer = Viewer(reader, writer)
         self.waiting.add(viewer)
         self._set_limit()
@@ -301,7 +310,7 @@ class Viewers:
 
     def note(self, failure: Failed) -> None:
         """Say a failed handshake on stderr and keep it for the result."""
-        if self.failure is None or self.failure.reason == "closed" or failure.reason != "closed":
+        if self.failure is None or self.failure.slight or not failure.slight:
             self.failure = failure
         received = "" if failure.received is None else f", received {failure.received}"
         print(
@@ -311,28 +320,36 @@ class Viewers:
             flush=True,
         )
 
+    def unfinished(self, reason: str) -> None:
+        """Say every handshake that is still open when the wait ends without a `chosen` connection."""
+        if not self.chosen.done():
+            for viewer in self.waiting:
+                self.note(Failed(viewer.step, reason))
+
     def _set_limit(self) -> None:
-        """How long `join` still waits: to its deadline, but only `retry_seconds` after the viewer the tool started
-        failed for a reason another try of it would meet again, unless a handshake is open. A viewer that closed the
-        connection itself may have only looked and come back, so that shortens nothing."""
+        """How long `join` still waits: to its deadline, but only `retry_seconds` after the tool refused the viewer it
+        started, which another try of it would meet again, unless a handshake is open. A connection that closed by
+        itself or said no version may have only looked before the real one, so that shortens nothing."""
         if self.limit is None or self.limit.expired():
             return
         when = self.deadline
-        if self.started and not self.waiting and self.failure is not None and self.failure.reason != "closed":
+        if self.started and not self.waiting and self.failure is not None and self.failure.reason == "refused":
             when = min(when, asyncio.get_running_loop().time() + self.retry_seconds)
         self.limit.reschedule(when)
 
     async def join(self, device: DeviceStream, seconds: float) -> Viewer:
         """The `chosen` connection, while `device` is held (`DeviceStream.hold`); `TimeoutError` when none is chosen in
-        time. The listening ends with it."""
+        time. The listening ends with it, and a handshake still open then is named (`unfinished`)."""
         self.deadline = asyncio.get_running_loop().time() + seconds
         try:
             async with asyncio.timeout_at(self.deadline) as self.limit:
                 self._set_limit()
                 return await device.hold(self.chosen)
         except TimeoutError:
-            for viewer in self.waiting:
-                self.note(Failed(viewer.step, "timeout"))
+            self.unfinished("timeout")
+            raise
+        except (Refused, SocketClosed, TunnelBroken):
+            self.unfinished("ended")
             raise
         finally:
             self.limit = None
@@ -526,6 +543,8 @@ async def bridge(
         _tell(port, password, started)
         async with connect(url, dict(headers)) as socket:
             if not await _paired(socket, pair_seconds):
+                viewers.unfinished("ended")
+                viewers.stop()
                 return "unpaired", viewers.failure
             device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
             try:

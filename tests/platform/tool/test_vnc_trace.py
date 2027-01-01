@@ -108,6 +108,57 @@ def test_a_picture_is_measured_in_the_pixels_the_viewer_asked_for(traced: Traced
     assert traced.messages(SCREEN)[1:] == [("FramebufferUpdate", 28), ("Bell", 1)]
 
 
+REQUEST = VIEWER_SAYS[4][0]
+BITS_16, BITS_32 = (b"\x00" + bytes(3) + bytes([bits]) + bytes(15) for bits in (16, 32))
+
+
+@pytest.mark.parametrize(("encoding", "mask"), [(0, 0), (-239, 3)])
+def test_a_picture_that_may_still_have_the_old_pixels_is_not_measured(encoding: int, mask: int, traced: Traced) -> None:
+    """The viewer asks for 16 bits after it asked for a picture; the update on its way has 32. Measured with 16, its
+    second half would be read as messages, here as a clipboard of 43981 bytes."""
+    traced.trace.screen.passed(INIT, traced.now)
+    traced.trace.viewer.passed(b"\x01" + REQUEST + BITS_16, traced.now)
+    header = _update(_rectangle(2, 3, encoding))
+    traced.trace.screen.passed(header + bytes(12 + mask) + struct.pack(">BxxxI", 3, 0xABCD) + b"\xab" * 4, traced.now)
+    traced.trace.screen.passed(struct.pack(">BxxxI", 3, 0), traced.now)
+    assert traced.messages(SCREEN)[1:] == [
+        (f"FramebufferUpdate, encoding {encoding}", len(header)),
+        ("unread", 24 + mask),
+        ("unread", 8),
+    ]
+
+
+def test_an_update_begun_before_the_pixels_changed_is_measured_to_the_next_picture(traced: Traced) -> None:
+    traced.trace.screen.passed(INIT, traced.now)
+    traced.trace.viewer.passed(b"\x01" + REQUEST, traced.now)
+    begun = _update(_rectangle(2, 3, 0, bytes(24)), count=2)
+    traced.trace.screen.passed(begun[:20], traced.now)
+    traced.trace.viewer.passed(BITS_16, traced.now)
+    traced.trace.screen.passed(begun[20:] + _rectangle(1, 1, 0, SECRET), traced.now)
+    assert traced.messages(SCREEN)[1:] == [
+        ("FramebufferUpdate, encoding 0", len(begun) + 12),
+        ("unread", len(SECRET)),
+    ]
+
+
+def test_pictures_stay_measured_where_their_pixels_are_certain(traced: Traced) -> None:
+    """The format before the first request, also before the screen's own, the same size again, and after a change the
+    messages whose length names itself."""
+    update = _update(_rectangle(2, 3, 0, bytes(12)))
+    packed = _update(_rectangle(9, 9, 6, struct.pack(">I", 7) + bytes(7)))
+    traced.trace.viewer.passed(b"\x01" + BITS_16, traced.now)
+    traced.trace.screen.passed(INIT, traced.now)
+    traced.trace.viewer.passed(REQUEST + BITS_16, traced.now)
+    traced.trace.screen.passed(update, traced.now)
+    traced.trace.viewer.passed(BITS_32, traced.now)
+    traced.trace.screen.passed(packed + b"\x02", traced.now)
+    assert traced.messages(SCREEN)[1:] == [
+        ("FramebufferUpdate", len(update)),
+        ("FramebufferUpdate", len(packed)),
+        ("Bell", 1),
+    ]
+
+
 def test_a_message_is_dated_by_its_first_byte(traced: Traced) -> None:
     traced.trace.screen.passed(INIT, 100.0)
     traced.trace.screen.passed(b"\x03", 115.44)

@@ -8,7 +8,9 @@ per RFB message (RFC 6143 section 7.3 on) between the viewer and the screen, fro
 `ms` is when the message began, `size` its bytes with its type. Nothing of a message's content is written: no picture,
 no key, no pointer position, no text of a clipboard; the handshake with the password is over before the trace begins.
 A message whose length this module does not know ends the reading of its direction: every later chunk of it is a line
-of the type `unread`. The last line, `from` `tool`, names why the connection ended here (`local` of the result).
+of the type `unread`. So does a picture whose pixels may be of the old or the new size, because the viewer changed them
+while an update could be on its way: nothing in the stream tells which, and a wrong guess would read the picture's bytes
+as types and lengths. The last line, `from` `tool`, names why the connection ended here (`local` of the result).
 
 The file is made only when the option asks for it, readable by its user alone. A line that cannot be written is left
 out: the diagnosis never ends the connection it watches.
@@ -112,8 +114,12 @@ class Trace:
         self.descriptor = descriptor
         self.clock = clock
         self.joined = clock()
-        self.pixel = 4
-        """The bytes of a pixel, as the screen says them or the viewer last asked for."""
+        self.pixel = 0
+        """The bytes of a pixel, as the viewer last asked for, else as the screen says them; 0 before both."""
+        self.asked = False
+        """Whether the viewer asked for a picture, so an update may be on its way at any time from then on."""
+        self.unsure = False
+        """Whether the size of a pixel changed after that: an update may still have the old one."""
         self.viewer = Stream(lambda began, name, size: self._line(began, VIEWER, name, size), self._viewer)
         self.screen = Stream(lambda began, name, size: self._line(began, SCREEN, name, size), self._screen)
 
@@ -142,10 +148,13 @@ class Trace:
             kind = (yield 1)[0]
             if kind in FIXED:
                 name, size = FIXED[kind]
+                self.asked = self.asked or kind == 3
                 yield -size
             elif kind == 0:
                 name = "SetPixelFormat"
-                self.pixel = (yield 19)[3] // 8
+                pixel = (yield 19)[3] // 8
+                self.unsure = self.unsure or (self.asked and pixel != self.pixel)
+                self.pixel = pixel
             elif kind == 2:
                 name = "SetEncodings"
                 yield -4 * _u16((yield 3)[1:])
@@ -159,7 +168,7 @@ class Trace:
 
     def _screen(self, done: Done) -> Steps:
         init = yield 24
-        self.pixel = init[4] // 8
+        self.pixel = self.pixel or init[4] // 8
         yield -_u32(init[20:])
         done("ServerInit")
         while True:
@@ -188,6 +197,8 @@ class Trace:
         for _ in range(_u16((yield 3)[1:])):
             width, height, encoding = struct.unpack(">4xHHi", (yield 12))
             mask = (width + 7) // 8 * height
+            if self.unsure and encoding in (RAW, CURSOR):
+                return int(encoding)
             if encoding == RAW:
                 yield -width * height * self.pixel
             elif encoding == COPY:

@@ -212,12 +212,14 @@ Until the pull request that opens it lands, the code still behaves as described 
   LibVNCServer, the library of the sandbox's `x11vnc`, and TigerVNC decide the same.
 - The protection is the same in every version: VNC authentication is the only security type, the one-time password is required, and one connection is joined.
 - A connection whose handshake fails uses up neither the listener nor the tunnel, so a viewer may probe first.
-- **A failed handshake is never silent**: the tool names each one on stderr at once with its step (`version`, `security_type`, `password`), its reason (`refused`, `closed`, `timeout`) and the version or type it received, never the password or the answer to the challenge.
+- **A failed handshake is never silent**: the tool names each one on stderr at once with its step (`version`, `security_type`, `password`), its reason (`refused`, `closed`, `timeout`, `ended`) and the version or type it received, never the password or the answer to the challenge.
+  `ended` is a handshake that was still open when the device's stream ended or the device did not join; `local` keeps the device's reason (`refused`, `unpaired`).
   When no connection was joined, the result carries the same under `handshake`, and `local` is `handshake_failed`; `not_opened` means that nothing connected.
   For the button a password the device refuses stays `password`.
 - After a viewer the tool started itself was refused, the tool waits 15 s more for another connection instead of the rest of its 120 s.
-  A viewer that closed its connection itself shortens nothing, and neither does a refusal where the person starts the viewer.
+  A viewer that closed its connection itself shortens nothing, nor does one that said no version, and neither does a refusal where the person starts the viewer.
 - A connection that does not say its version within 10 s is closed.
+- A connection that was accepted but is handled only after the listening ended is closed at once, without a handshake.
 
 ### 4c. A still picture stays open (amendment of 2027-01-01)
 - **What happened**: macOS Screen Sharing connected, showed the whole screen and left 15.0 s and 14.3 s later, in both attempts on a real Mac; the picture was still and nobody typed.
@@ -231,6 +233,7 @@ Until the pull request that opens it lands, the code still behaves as described 
   The price: a viewer left open holds the session's browser (section 4a) for up to 15 minutes instead of 2; closing the viewer frees it at once.
 - **The diagnosis**: `agent-platform vnc --trace FILE` writes one JSON line per message of both directions with its time, type and size, and at the end who ended the connection.
   It never writes a content: no picture, no key, no pointer position, no clipboard text, and it begins after the handshake, so neither the password nor its answer.
+  Where the length of a message is not certain, for example of a picture on its way while the viewer changes the size of a pixel, it reads no further in that direction and notes only the size and time of each chunk, so no byte of a picture can appear as a type or a length.
   It is an option of the command only; without it nothing is recorded.
 - **Not built: a viewer that connects again to the same port.**
   A request, its key and its password serve one connection (section 3b), and the hub and the device end the tunnel with it; a second viewer would need a new message between the tool and the device and a one-time password that is valid twice.
