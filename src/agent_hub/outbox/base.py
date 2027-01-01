@@ -288,6 +288,9 @@ class ItemContext:
     taken: bool = False
     """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
     (`agent_hub.outbox.ahead`). It changed nothing now."""
+    unwritten: bool = False
+    """The handler only read so far: a refusal (`HubError`) raised now leaves nothing to undo
+    (`agent_hub.outbox.process`, rule 3). A handler sets it for its checks and clears it before its first write."""
 
     @property
     def status(self) -> str:
