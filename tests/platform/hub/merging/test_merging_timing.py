@@ -104,20 +104,36 @@ def _without_access(owner: psycopg.Connection[Any], person: str, prepare_one: Ca
     return reset
 
 
+def _queue_hubs(
+    owner: psycopg.Connection[Any], org: str, wg: str, now: datetime, make_room: Callable[[], None]
+) -> None:
+    """A request of the hub waits for the base in the measured pull request's place."""
+    make_room()
+    ident = uuid7()
+    owner.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, reason, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s,"
+        " 'develop', %s, 'hub', 'auto_merge', %s, 'queued', 'base_session', %s, %s)",
+        (ident, org, wg, MEASURED, HEAD, f"hubs-{ident}", now, now),
+    )
+
+
+def _seed(owner: psycopg.Connection[Any], script: str, values: dict[str, Any]) -> None:
+    """The statements of `script` (`SEED`, `VOLUME`), each with `values` where it names one."""
+    for statement in script.split(";"):
+        if statement.strip():
+            owner.execute(statement, values if "%(" in statement else None)
+
+
 def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
     """Seed the volume, grant the admin and the writer and put the timer around the app (module docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org, wg, now = str(scene_.org), str(scene_.wg), hub.clock()
-    for statement in SEED.split(";"):
-        if statement.strip():
-            params = {"org": org, "user": scene_.reader.id, "now": now} if "%(" in statement else None
-            owner.execute(statement, params)
+    _seed(owner, SEED, {"org": org, "user": scene_.reader.id, "now": now})
     task, _session = scene(checkpoints)
-    values = {"org": org, "wg": wg, "task": task, "admin": scene_.admin.id, "now": now}
-    for statement in VOLUME.split(";"):
-        owner.execute(statement, values if "%(" in statement else None)
+    _seed(owner, VOLUME, {"org": org, "wg": wg, "task": task, "admin": scene_.admin.id, "now": now})
     admin, reader = scene_.admin.browser, scene_.reader.browser
     grants_path = f"/v1/workgroups/{wg}/merge-grants"
     requests_path = f"/v1/workgroups/{wg}/merge-requests"
@@ -166,17 +182,6 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             ),
         )
         fresh.append(ident)
-
-    def queue_hubs() -> None:
-        """A request of the hub waits for the base in the measured pull request's place."""
-        end_live(MEASURED)
-        ident = uuid7()
-        owner.execute(
-            "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
-            " idempotency_key, state, reason, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s,"
-            " 'develop', %s, 'hub', 'auto_merge', %s, 'queued', 'base_session', %s, %s)",
-            (ident, org, wg, MEASURED, HEAD, f"hubs-{ident}", hub.clock(), hub.clock()),
-        )
 
     def revoke_timed() -> None:
         owner.execute(
@@ -298,7 +303,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests (new, under a grant)": lambda: end_live(MEASURED),
-        IN_PLACE: queue_hubs,
+        IN_PLACE: lambda: _queue_hubs(owner, org, wg, hub.clock(), lambda: end_live(MEASURED)),
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": queue_one,
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": lambda: queue_one(enqueued=True),
         "POST /v1/workgroups/{wg}/merge-requests (new, an admin without write access)": _without_access(
